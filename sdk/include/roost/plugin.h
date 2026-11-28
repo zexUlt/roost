@@ -44,7 +44,9 @@
  *    refuses them (call and subscribe return 0, publish -1, unsubscribe does
  *    nothing) and logs a warning.
  *  - shutdown is not called when init returned non-zero: init cleans up after
- *    itself.
+ *    itself. If init returns non-zero, roost closes the host before control
+ *    returns to the event loop: no callback or queued function of that plugin
+ *    runs (what init had made pending, a call or a post_to_gui, is cancelled).
  *  - The roost_host pointer is valid until shutdown returns. The plugin stops
  *    its own threads before it returns from shutdown.
  *  - Before shutdown roost cancels the subscriptions and the pending calls of

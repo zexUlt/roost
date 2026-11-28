@@ -355,6 +355,40 @@ private slots:
         QCOMPARE(host.Lines, (QStringList{"1:init", "1:shutdown"}));
     }
 
+    void TheWrapperRefusesATableShorterThanSdk01_data() {
+        QTest::addColumn<QString>("path");
+        QTest::newRow("header_hpp17")
+            << QStringLiteral(HEADER_HPP17_PLUGIN_PATH);
+        QTest::newRow("header_hpp23")
+            << QStringLiteral(HEADER_HPP23_PLUGIN_PATH);
+    }
+
+    // A roost older than the plugin hands over a smaller table: the wrapper
+    // checks struct_size against the last field of 0.1 (log) before it makes
+    // the plugin class, and init returns 1 without a call of it.
+    void TheWrapperRefusesATableShorterThanSdk01() {
+        QFETCH(QString, path);
+        QLibrary library(path);
+        QVERIFY2(library.load(), qPrintable(library.errorString()));
+        const Exports exports = ResolveExports(library);
+        QVERIFY(exports.Init != nullptr);
+
+        RecordingHost host = MakeHost();
+        host.Table.struct_size = static_cast<uint32_t>(
+            offsetof(roost_host, log) + sizeof(host.Table.log) - 1);
+        void* context = nullptr;
+        QCOMPARE(exports.Init(&host.Table, &context), 1);
+        QVERIFY(context == nullptr);
+        QVERIFY(host.Lines.isEmpty());
+
+        // One byte more covers log: the same table is taken.
+        host.Table.struct_size += 1;
+        QCOMPARE(exports.Init(&host.Table, &context), 0);
+        QVERIFY(context != nullptr);
+        exports.Shutdown(context);
+        QCOMPARE(host.Lines, (QStringList{"1:init", "1:shutdown"}));
+    }
+
     // The same code under two ids in one process: each library has its own
     // three functions, its own answer and its own state.
     void TwoPluginsInOneProcessKeepTheirOwnIds() {

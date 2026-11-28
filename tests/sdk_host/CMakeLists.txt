@@ -83,6 +83,11 @@ roost_add_plugin(sdk_host_fixture_init_fails ID init_fails VERSION 1.0.0
     SOURCES fixtures/init_fails.c MANIFEST ${manifest}
     COMPONENT ${fixture_component})
 
+# init asks for a call and a queued function, then refuses.
+roost_add_plugin(sdk_host_fixture_init_pending ID init_pending VERSION 1.0.0
+    SOURCES fixtures/init_pending.c MANIFEST ${manifest}
+    COMPONENT ${fixture_component})
+
 # The plugin on the C++ wrapper (sdk/include/roost/plugin.hpp), and the same
 # source with a constructor that throws.
 find_package(Threads REQUIRED)
@@ -93,7 +98,15 @@ roost_add_plugin(sdk_host_fixture_cpp_throws ID cpp_throws VERSION 1.0.0
     SOURCES fixtures/cpp_ok.cpp MANIFEST ${manifest}
     COMPONENT ${fixture_component})
 target_compile_definitions(sdk_host_fixture_cpp_throws PRIVATE CPP_THROWS)
-foreach(_cpp sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws)
+# ... and one that throws after it has made a call and queued a function.
+roost_add_plugin(sdk_host_fixture_cpp_throws_after_call
+    ID cpp_throws_after_call VERSION 1.0.0
+    SOURCES fixtures/cpp_ok.cpp MANIFEST ${manifest}
+    COMPONENT ${fixture_component})
+target_compile_definitions(sdk_host_fixture_cpp_throws_after_call PRIVATE
+    CPP_THROWS_AFTER_CALL)
+foreach(_cpp sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
+        sdk_host_fixture_cpp_throws_after_call)
     target_link_libraries(${_cpp} PRIVATE roost::compile_options
         Threads::Threads)
     # The runtime of UBSan is linked into executables only, so a library with

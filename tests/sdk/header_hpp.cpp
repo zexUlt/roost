@@ -24,6 +24,8 @@ extern "C" int HeaderHppHiddenHelper() { return 7; }
 
 namespace {
 
+// A template with a comma in its name: ROOST_PLUGIN_CLASS takes it whole.
+template <class TFirst, class TSecond>
 class HeaderHpp {
 public:
     explicit HeaderHpp(roost::sdk::Host& host) : Host_(host) {
@@ -67,4 +69,4 @@ private:
 
 }  // namespace
 
-ROOST_PLUGIN_CLASS(HeaderHpp)
+ROOST_PLUGIN_CLASS(HeaderHpp<int, long>)

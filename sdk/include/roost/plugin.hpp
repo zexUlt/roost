@@ -36,17 +36,22 @@
  *    plugin without telling it, so Host keeps them and destroys what is left in
  *    its destructor. The plugin class lives inside the context that
  *    ROOST_PLUGIN_CLASS makes, and that context destroys the plugin first and
- *    the Host after it, in shutdown.
+ *    the Host after it, in shutdown. So a pending callable is destroyed after
+ *    the plugin class: one whose destructor touches T is undefined behaviour,
+ *    and a thread of the plugin that may still run it (PostToGui from a worker)
+ *    must be stopped in ~T.
  *  - A Subscription is move-only and unsubscribes when it is destroyed; that
  *    is safe in its own callback (the callable stays alive until the callback
- *    returns). Keep Subscriptions inside the plugin class (or destroy them
- *    before shutdown returns): the roost_host* behind them is valid only until
- *    then.
+ *    returns). One destroyed off the GUI thread hands the unsubscribe to
+ *    PostToGui and takes effect when the GUI thread runs it. Keep Subscriptions
+ * inside the plugin class (or destroy them before shutdown returns): the
+ * roost_host* behind them is valid only until then.
  *  - Payloads go in as std::string_view of JSON (an empty one is "no params")
  *    and come out as std::string.
- *  - Threads are those of plugin.h: Call, Subscribe, Publish and the
- *    destruction of a Subscription are for the GUI thread; PostToGui and Log
- *    may be used from any thread.
+ *  - Threads are those of plugin.h: Call, Subscribe and Publish are for the
+ *    GUI thread (as is the thread that makes the Host, in init), PostToGui and
+ *    Log may be used from any thread, and so may the destruction of a
+ *    Subscription (see above).
  *
  * Functions newer than SDK 0.1 are used only after
  * ROOST_HAS_FIELD(table, roost_host, <field>) says the table has them (a
@@ -68,6 +73,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -160,6 +166,9 @@ public:
 
     const roost_host& Table() const noexcept { return *Table_; }
 
+    // The thread that made the Host: init runs in the GUI thread.
+    std::thread::id GuiThread() const noexcept { return GuiThread_; }
+
     // Calls a method of the API catalogue; params is JSON, empty for none.
     // callback(Reply) runs once in the GUI thread, never inside Call, and may
     // be move-only. Returns the id of the call, or 0 when roost refused it
@@ -199,6 +208,7 @@ private:
     bool Forget(detail::Slot& slot) noexcept;
 
     const roost_host* Table_;
+    const std::thread::id GuiThread_ = std::this_thread::get_id();
     std::mutex PendingMutex_;
     std::set<detail::Slot*> Pending_;
 };
@@ -227,7 +237,9 @@ public:
     explicit operator bool() const noexcept { return Slot_ != nullptr; }
 
     // Unsubscribes now. In the callback of this very subscription too: the
-    // callable is destroyed when the callback returns.
+    // callable is destroyed when the callback returns. Off the GUI thread the
+    // unsubscribe is handed to PostToGui (roost refuses it there, and the state
+    // is not for two threads): events may still come until it runs.
     void Reset() noexcept;
 
 private:
@@ -269,10 +281,10 @@ public:
 
     static void Run(void* user, const char* result, std::size_t resultSize,
                     const roost_error* error) noexcept {
+        // roost runs a callback only while the host is open, so the slot is
+        // still kept (Host::~Host has not taken it): it is ours from here.
         auto* raw = static_cast<CallSlot*>(user);
-        if (!raw->Owner().Forget(*raw)) {
-            return;
-        }
+        static_cast<void>(raw->Owner().Forget(*raw));
         const std::unique_ptr<CallSlot> self(raw);
         try {
             Reply reply;
@@ -307,10 +319,9 @@ public:
         : Slot(owner), Function_(std::move(function)) {}
 
     static void Run(void* user) noexcept {
+        // As in CallSlot::Run: only an open host runs it, the slot is ours.
         auto* raw = static_cast<PostSlot*>(user);
-        if (!raw->Owner().Forget(*raw)) {
-            return;
-        }
+        static_cast<void>(raw->Owner().Forget(*raw));
         const std::unique_ptr<PostSlot> self(raw);
         try {
             self->Function_();
@@ -359,6 +370,35 @@ public:
 private:
     int Running_ = 0;
     bool Orphaned_ = false;
+};
+
+// The unsubscribe of a Subscription destroyed off the GUI thread, as a function
+// for PostToGui. Owns the state: it frees it when it runs (after the
+// unsubscribe) and when it is destroyed unrun.
+class DeferredRelease {
+public:
+    DeferredRelease(Host& host, std::uint64_t id,
+                    SubscriptionBase& slot) noexcept
+        : Host_(&host), Id_(id), Slot_(&slot) {}
+    DeferredRelease(const DeferredRelease&) = delete;
+    DeferredRelease& operator=(const DeferredRelease&) = delete;
+    DeferredRelease(DeferredRelease&& other) noexcept
+        : Host_(other.Host_),
+          Id_(other.Id_),
+          Slot_(std::exchange(other.Slot_, nullptr)) {}
+    DeferredRelease& operator=(DeferredRelease&&) = delete;
+    ~DeferredRelease() {
+        if (Slot_ != nullptr) {
+            Slot_->Release();
+        }
+    }
+
+    void operator()();
+
+private:
+    Host* Host_;
+    std::uint64_t Id_;
+    SubscriptionBase* Slot_;
 };
 
 template <class TCallback>
@@ -421,7 +461,10 @@ std::uint64_t Host::Call(std::string_view method, std::string_view params,
         Table_->call(Table_, method8.c_str(), detail::PayloadData(params),
                      params.size(), &Slot::Run, slot.get());
     if (id == 0) {
-        Forget(*slot);
+        // Not kept any more means ~Host took it (it deletes it): not ours.
+        if (!Forget(*slot)) {
+            static_cast<void>(slot.release());
+        }
         return 0;
     }
     static_cast<void>(slot.release());
@@ -466,7 +509,10 @@ bool Host::PostToGui(TFunction&& function) {
         *this, std::decay_t<TFunction>(std::forward<TFunction>(function)));
     Keep(*slot);
     if (Table_->post_to_gui(Table_, &Slot::Run, slot.get()) != 0) {
-        Forget(*slot);
+        // From another thread ~Host may have taken the slot already.
+        if (!Forget(*slot)) {
+            static_cast<void>(slot.release());
+        }
         return false;
     }
     static_cast<void>(slot.release());
@@ -479,15 +525,34 @@ inline void Host::Log(ELogLevel level,
                 message.empty() ? "" : message.data(), message.size());
 }
 
+namespace detail {
+
+inline void DeferredRelease::operator()() {
+    Host_->Table().unsubscribe(&Host_->Table(), Id_);
+    std::exchange(Slot_, nullptr)->Release();
+}
+
+}  // namespace detail
+
 inline void Subscription::Reset() noexcept {
     if (Slot_ == nullptr) {
         return;
     }
-    Host_->Table().unsubscribe(&Host_->Table(), Id_);
+    Host* host = std::exchange(Host_, nullptr);
+    const std::uint64_t id = std::exchange(Id_, 0);
     detail::SubscriptionBase* slot = std::exchange(Slot_, nullptr);
-    Host_ = nullptr;
-    Id_ = 0;
-    slot->Release();
+    if (std::this_thread::get_id() == host->GuiThread()) {
+        host->Table().unsubscribe(&host->Table(), id);
+        slot->Release();
+        return;
+    }
+    // Another thread: unsubscribe is refused there, and the state is not for
+    // two threads (a callback may be running in the GUI thread). The release
+    // goes to the GUI thread. If the function is dropped unrun (the host
+    // closed), no event can come any more, so its destructor frees the state.
+    // And if PostToGui refuses (-1: the host is closed), the function is
+    // destroyed at once, with the same result.
+    host->PostToGui(detail::DeferredRelease(*host, id, *slot));
 }
 
 namespace detail {
@@ -533,18 +598,19 @@ void ShutdownPlugin(void* ctx) noexcept {
  * ROOST_PLUGIN_CLASS(T): the three functions of ROOST_PLUGIN around a class T.
  * init makes a T from `roost::sdk::Host&` (new T(host)); shutdown destroys it.
  * ROOST_PLUGIN_ID and ROOST_PLUGIN_QT_VERSION are defined before it, as for
- * ROOST_PLUGIN. Once, at file scope, without a trailing semicolon.
+ * ROOST_PLUGIN. Once, at file scope, without a trailing semicolon. T may be a
+ * template-id with commas (ROOST_PLUGIN_CLASS(Plugin<A, B>)).
  */
-#define ROOST_PLUGIN_CLASS(plugin_class)                                   \
-    namespace {                                                            \
-    std::int32_t RoostInitPluginClass(const roost_host* table,             \
-                                      void** ctx) noexcept {               \
-        return ::roost::sdk::detail::InitPlugin<plugin_class>(table, ctx); \
-    }                                                                      \
-    void RoostShutdownPluginClass(void* ctx) noexcept {                    \
-        ::roost::sdk::detail::ShutdownPlugin<plugin_class>(ctx);           \
-    }                                                                      \
-    }                                                                      \
+#define ROOST_PLUGIN_CLASS(...)                                           \
+    namespace {                                                           \
+    std::int32_t RoostInitPluginClass(const roost_host* table,            \
+                                      void** ctx) noexcept {              \
+        return ::roost::sdk::detail::InitPlugin<__VA_ARGS__>(table, ctx); \
+    }                                                                     \
+    void RoostShutdownPluginClass(void* ctx) noexcept {                   \
+        ::roost::sdk::detail::ShutdownPlugin<__VA_ARGS__>(ctx);           \
+    }                                                                     \
+    }                                                                     \
     ROOST_PLUGIN(RoostInitPluginClass, RoostShutdownPluginClass)
 
 #endif /* ROOST_PLUGIN_HPP */

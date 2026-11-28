@@ -1,9 +1,10 @@
 // A plugin on the C++ wrapper (sdk/include/roost/plugin.hpp), built as "cpp_ok"
-// and, with CPP_THROWS, as "cpp_throws" (a constructor that throws). Every
-// effect is visible from the window: the plugin answers on the bus, as events
-// named cppok.*, and through its log (roost.plugin.<id>), which host_calls_test
-// reads. Nothing here is a mock: the table is the one of a real Host over the
-// API of a window.
+// and, with CPP_THROWS, as "cpp_throws" (a constructor that throws), with
+// CPP_THROWS_AFTER_CALL as "cpp_throws_after_call" (it throws after a call and
+// a queued function are pending). Every effect is visible from the window: the
+// plugin answers on the bus, as events named cppok.*, and through its log
+// (roost.plugin.<id>), which host_calls_test reads. Nothing here is a mock: the
+// table is the one of a real Host over the API of a window.
 
 #define ROOST_PLUGIN_QT_VERSION ""
 #include <roost/plugin.hpp>
@@ -91,6 +92,16 @@ public:
             Kept_ = Subscription();
             Host_.Publish("cppok.replaced", "1");
         });
+        // A Subscription destroyed in another thread: the release goes to the
+        // GUI thread, the plugin hears nothing more of it.
+        Off_ = Host_.Subscribe("cppok.off", [this](const Event&) {
+            Host_.Publish("cppok.off_heard", "1");
+        });
+        OffDestroy_ =
+            Host_.Subscribe("cppok.off_destroy", [this](const Event&) {
+                std::thread([this] { Off_ = Subscription(); }).join();
+                Host_.Publish("cppok.off_destroyed", "1");
+            });
 
 #ifdef CPP_THROWS
         throw std::runtime_error("the constructor failed");
@@ -122,6 +133,10 @@ public:
             });
         Host_.Log(ELogLevel::Info, queued ? "post queued" : "post refused");
         Host_.PostToGui([] { throw std::runtime_error("post boom"); });
+
+#ifdef CPP_THROWS_AFTER_CALL
+        throw std::runtime_error("the constructor failed late");
+#endif
 
         // From another thread.
         Poster_ = std::thread([this] {
@@ -160,6 +175,8 @@ private:
     Subscription Scope_;
     Subscription Kept_;
     Subscription Replace_;
+    Subscription Off_;
+    Subscription OffDestroy_;
     std::thread Poster_;
 };
 

@@ -270,7 +270,8 @@ target_compile_definitions(host_calls_test PRIVATE
     SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
 # sdk_host_fixture_cpp_ok: the plugin on the C++ wrapper that it loads.
 add_dependencies(host_calls_test roostd fixture_backend
-    sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws)
+    sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
+    sdk_host_fixture_cpp_throws_after_call sdk_host_fixture_init_pending)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
