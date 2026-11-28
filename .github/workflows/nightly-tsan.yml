@@ -215,6 +215,7 @@ jobs:
         run: ctest --preset asan-ubsan
         env:
           ROOST_FRAME_BUDGET: report
+          ROOST_SDK_BENCH: report
 
       - name: Qt is linked dynamically
         run: tools/check_qt_dynamic.sh build/asan-ubsan

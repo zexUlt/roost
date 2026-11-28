@@ -185,9 +185,10 @@ jobs:
         if: env.NEEDED == 'true'
         run: ccache --show-stats
 
-      # The frame budget (tests/bench/frame_budget_test.cpp) is a timing on
-      # real hardware: a shared runner is about twice as slow and noisy, so
-      # here it only prints its numbers.
+      # The frame budget (tests/bench/frame_budget_test.cpp) and the SDK call
+      # bench (tests/bench/sdk_call_bench_test.cpp) are timings on real
+      # hardware: a shared runner is about twice as slow and noisy, so here
+      # they only print their numbers.
       #
       # A pull request of test sources only runs the tests of those files;
       # anything the script cannot map (a file of no test, a library) runs
@@ -208,6 +209,7 @@ jobs:
           ctest --preset ${{ matrix.preset }} "${args[@]}"
         env:
           ROOST_FRAME_BUDGET: report
+          ROOST_SDK_BENCH: report
           TESTS_ONLY: ${{ needs.changes.outputs.tests_only }}
           TESTS_FILES: ${{ needs.changes.outputs.tests_files }}
           EVENT: ${{ github.event_name }}
