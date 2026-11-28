@@ -31,7 +31,7 @@ std::expected<void, QString> NativePlugins::Load(const QString& pluginId,
         return std::unexpected(library.error());
     }
     auto host = std::make_unique<Host>(Api_, pluginId);
-    if (auto initialized = library->Init(host->Table()); !initialized) {
+    if (auto initialized = library->Init(*host); !initialized) {
         return std::unexpected(initialized.error());
     }
     Plugins_.emplace(pluginId,
