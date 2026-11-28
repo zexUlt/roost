@@ -231,7 +231,7 @@ target_compile_definitions(sdk_install_test PRIVATE
     C_COMPILER="${CMAKE_C_COMPILER}"
     MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
 add_dependencies(sdk_install_test roost roostd claude-adapter codex-adapter
-    notifications-backend sessions_qml)
+    notifications-backend notifications_library sessions_qml)
 # `cmake --install` writes install_manifest_<component>.txt into the build
 # directory: this test and install_layout_test both install `roost` there.
 set_tests_properties(sdk_install_test PROPERTIES RESOURCE_LOCK install_build_dir)
@@ -267,6 +267,13 @@ add_test(NAME sdk_header_needs_unstable_macro
         -I${PROJECT_SOURCE_DIR}/sdk/include ${CMAKE_CURRENT_SOURCE_DIR}/sdk/no_macro.c)
 set_tests_properties(sdk_header_needs_unstable_macro PROPERTIES
     PASS_REGULAR_EXPRESSION "SDK 0.x is unstable, define ROOST_SDK_UNSTABLE_API")
+# The library of notifications (plugins/notifications/window), as the linker
+# made it: the three functions of the SDK and nothing else.
+add_test(NAME notifications_library_exports
+    COMMAND ${CMAKE_COMMAND}
+        -DLIBRARY=$<TARGET_FILE:notifications_library>
+        -DEXPORTS=${PROJECT_SOURCE_DIR}/sdk/cmake/RoostSdkExports.txt
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/sdk/check_library_exports.cmake)
 
 # The loader of native libraries of the window (src/sdk_host): real dlopen of
 # the plugins of tests/sdk_host, built as roost_add_plugin lays them out.
@@ -1153,7 +1160,7 @@ if(ROOST_INSTALL_RPATH_TO_QT)
     endif()
 endif()
 roost_add_qt_test(install_layout_test install/install_layout_test.cpp
-    roost_test_lifeline Qt6::Gui)
+    roost_test_lifeline Qt6::Gui RoostSdk::sdk)
 target_compile_definitions(install_layout_test PRIVATE
     CMAKE_COMMAND="${CMAKE_COMMAND}"
     BUILD_DIR="${PROJECT_BINARY_DIR}"
@@ -1163,10 +1170,11 @@ target_compile_definitions(install_layout_test PRIVATE
     CLAUDE_ADAPTER_FILE="$<TARGET_FILE_NAME:claude-adapter>"
     CODEX_ADAPTER_FILE="$<TARGET_FILE_NAME:codex-adapter>"
     NOTIFICATIONS_BACKEND_FILE="$<TARGET_FILE_NAME:notifications-backend>"
+    NOTIFICATIONS_LIBRARY_FILE="$<TARGET_FILE_NAME:notifications_library>"
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(install_layout_test roost roostd claude-adapter codex-adapter
-    notifications-backend sessions_qml)
+    notifications-backend notifications_library sessions_qml)
 # The manifest of the install in the build directory, shared with sdk_install_test.
 set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_dir)
 
@@ -1182,7 +1190,8 @@ target_compile_definitions(smoke_sessions_test PRIVATE
     SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(smoke_sessions_test roostd roost claude-adapter sessions_qml
-    fixture_backend sdk_host_fixture_other_minor)
+    notifications-backend notifications_library fixture_backend
+    sdk_host_fixture_other_minor)
 
 # roost.log, the log of the window: the lines, rotation, an unopenable file,
 # writers at once; temporary directories only.
