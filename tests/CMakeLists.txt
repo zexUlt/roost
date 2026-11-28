@@ -201,6 +201,19 @@ target_compile_definitions(sdk_layout_test PRIVATE
     LAYOUT_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sdk/layout-0.1.txt")
 add_dependencies(sdk_layout_test sdk_layout sdk_sample_plugin
     sdk_sample_plugin_two sdk_header_cxx17 sdk_header_cxx23)
+# The SDK as a package: `cmake --install --component sdk`, then a plugin outside
+# the tree (tests/sdk/projects/hello) built against it. The install of the component
+# `roost` needs everything built, as in install_layout_test.
+roost_add_qt_test(sdk_install_test sdk/sdk_install_test.cpp RoostSdk::sdk)
+target_compile_definitions(sdk_install_test PRIVATE
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    HELLO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sdk/projects/hello"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
+add_dependencies(sdk_install_test roost roostd claude-adapter codex-adapter
+    notifications-backend sessions_qml)
 # Without ROOST_SDK_UNSTABLE_API the header does not compile. The test passes
 # when the compiler prints the #error of the header: with a regular expression
 # set ctest ignores the exit code, and WILL_FAIL would invert the match, so a

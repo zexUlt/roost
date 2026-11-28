@@ -1,0 +1,118 @@
+# roost_add_plugin(), for a plugin in or out of the tree. Included by
+# RoostSdkConfig.cmake (find_package(RoostSdk)) and by sdk/CMakeLists.txt.
+#
+#   roost_add_plugin(<target>
+#       ID <id> VERSION <version>
+#       SOURCES <file>...
+#       [MANIFEST <plugin.json.in>]   default: plugin.json.in of the source dir
+#       [DESTINATION <dir>]           default: roost-plugins/<id>
+#       [COMPONENT <component>])
+#
+# Builds a native plugin of the C tier and lays it out as roost expects:
+#
+#   ${CMAKE_CURRENT_BINARY_DIR}/<id>/plugin.json
+#   ${CMAKE_CURRENT_BINARY_DIR}/<id>/lib/lib<id>.<ext>
+#
+# <target> is a MODULE library with hidden symbol visibility that exports the
+# symbols of RoostSdkExports.txt and nothing else, and defines ROOST_PLUGIN_ID
+# and ROOST_SDK_UNSTABLE_API. The manifest template is plain JSON; the id, the
+# version and native.library and native.sdk are set here, so that the id is
+# written in CMakeLists.txt only. install() puts the directory at DESTINATION.
+include_guard(GLOBAL)
+
+# Where the file of the exports is, whichever way this file was included.
+set_property(GLOBAL PROPERTY ROOST_SDK_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+# roost_sdk_write_exports(<target> <out_var>): the file of exports in the
+# format of the linker, made from RoostSdkExports.txt.
+function(roost_sdk_write_exports target out_var)
+    get_property(cmake_dir GLOBAL PROPERTY ROOST_SDK_CMAKE_DIR)
+    file(STRINGS ${cmake_dir}/RoostSdkExports.txt lines REGEX "^[^#]")
+    if(NOT lines)
+        message(FATAL_ERROR "${cmake_dir}/RoostSdkExports.txt names no symbol.")
+    endif()
+    if(APPLE)
+        # Mach-O symbols have a leading underscore.
+        list(TRANSFORM lines PREPEND "_")
+        list(JOIN lines "\n" content)
+        set(file ${CMAKE_CURRENT_BINARY_DIR}/${target}.exports)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(TRANSFORM lines APPEND ";")
+        list(JOIN lines "\n    " symbols)
+        set(content "{\n  global:\n    ${symbols}\n  local:\n    *;\n};")
+        set(file ${CMAKE_CURRENT_BINARY_DIR}/${target}.map)
+    else()
+        message(FATAL_ERROR
+            "roost_add_plugin: no list of exports for ${CMAKE_SYSTEM_NAME}.")
+    endif()
+    file(GENERATE OUTPUT ${file} CONTENT "${content}\n")
+    set(${out_var} ${file} PARENT_SCOPE)
+endfunction()
+
+function(roost_add_plugin target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg ""
+        "ID;VERSION;MANIFEST;DESTINATION;COMPONENT" "SOURCES")
+    if(arg_UNPARSED_ARGUMENTS OR NOT arg_ID OR NOT arg_VERSION OR NOT arg_SOURCES)
+        message(FATAL_ERROR
+            "roost_add_plugin(<target> ID <id> VERSION <version> "
+            "SOURCES <file>...) needs an id, a version and sources.")
+    endif()
+    if(NOT arg_ID MATCHES "^[a-z][a-z0-9_-]*$")
+        message(FATAL_ERROR "roost_add_plugin: the id \"${arg_ID}\" is not "
+            "lower case letters, digits, '-' and '_'.")
+    endif()
+    if(NOT arg_MANIFEST)
+        set(arg_MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/plugin.json.in)
+    elseif(NOT IS_ABSOLUTE "${arg_MANIFEST}")
+        set(arg_MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/${arg_MANIFEST})
+    endif()
+    if(NOT arg_DESTINATION)
+        set(arg_DESTINATION roost-plugins/${arg_ID})
+    endif()
+    get_target_property(sdk_version RoostSdk::sdk ROOST_SDK_VERSION)
+    set(plugin_dir ${CMAKE_CURRENT_BINARY_DIR}/${arg_ID})
+
+    add_library(${target} MODULE ${arg_SOURCES})
+    target_link_libraries(${target} PRIVATE RoostSdk::sdk)
+    target_compile_definitions(${target} PRIVATE
+        ROOST_PLUGIN_ID="${arg_ID}" ROOST_SDK_UNSTABLE_API)
+    roost_sdk_write_exports(${target} exports_file)
+    if(APPLE)
+        target_link_options(${target} PRIVATE
+            "LINKER:-exported_symbols_list,${exports_file}")
+    else()
+        target_link_options(${target} PRIVATE
+            "LINKER:--version-script=${exports_file}")
+    endif()
+    # $<1:...> keeps a multi-config generator from adding a directory per
+    # configuration: the layout is the same in every one.
+    set_target_properties(${target} PROPERTIES
+        C_VISIBILITY_PRESET hidden
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+        PREFIX ""
+        OUTPUT_NAME lib${arg_ID}
+        LIBRARY_OUTPUT_DIRECTORY $<1:${plugin_dir}/lib>
+        LINK_DEPENDS ${exports_file})
+
+    # plugin.json: the template with the id, the version and the native key.
+    file(READ ${arg_MANIFEST} manifest)
+    string(JSON manifest SET "${manifest}" id "\"${arg_ID}\"")
+    string(JSON manifest SET "${manifest}" version "\"${arg_VERSION}\"")
+    string(JSON native ERROR_VARIABLE no_native GET "${manifest}" native)
+    if(no_native)
+        set(native "{}")
+    endif()
+    string(JSON native SET "${native}" library "\"lib/lib${arg_ID}\"")
+    string(JSON native SET "${native}" sdk "\"${sdk_version}\"")
+    string(JSON manifest SET "${manifest}" native "${native}")
+    file(GENERATE OUTPUT ${plugin_dir}/plugin.json CONTENT "${manifest}\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${arg_MANIFEST})
+
+    if(arg_COMPONENT)
+        set(component COMPONENT ${arg_COMPONENT})
+    endif()
+    install(DIRECTORY ${plugin_dir}/ DESTINATION ${arg_DESTINATION}
+        ${component})
+endfunction()
