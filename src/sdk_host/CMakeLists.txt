@@ -3,6 +3,7 @@
 # the plugin its roost_host. Window only; Qt Core, no GUI.
 add_library(roost_sdk_host STATIC
     native_library.cpp
+    native_plugins.cpp
     plugin_host.cpp
 )
 

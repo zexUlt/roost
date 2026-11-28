@@ -35,6 +35,15 @@ public:
 
     const roost_host& Table() const { return *this; }
 
+    // Cancels everything of the plugin that is pending in this host: its
+    // subscriptions, its calls that have not answered and the functions queued
+    // by post_to_gui, so that no callback of the plugin runs after it. The
+    // window calls it before shutdown, and keeps the object until shutdown has
+    // returned; never from inside a callback of the plugin. Idempotent. Nothing
+    // is pending while the functions are not wired: #422 (the host over the
+    // API, PR #447) fills it in.
+    void Close();
+
 private:
     // The category keeps the pointer to the name.
     QByteArray CategoryName_;

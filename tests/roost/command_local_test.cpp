@@ -115,7 +115,7 @@ private:
             return false;
         }
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         return true;
     }
 
@@ -145,6 +145,7 @@ private:
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
+    roost::sdk_host::NativePlugins Natives_;
     std::unique_ptr<PluginLoader> Loader_;
 
 private slots:

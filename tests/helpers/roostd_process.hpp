@@ -49,6 +49,13 @@ public:
                       const QString& version = "0.1.0",
                       const QJsonValue& native = QJsonValue::Undefined);
 
+    // The native library of a plugin for the next Start: copies `libraryFile`
+    // (a built fixture, laid out by roost_add_plugin) to lib/lib<id>.<ext> of
+    // the plugin directory, the path native.library "lib/lib<id>" names. The
+    // library answers to <id>, so the plugin must have that id. Replaces a copy
+    // that is there.
+    bool AddNativeLibrary(const QString& id, const QString& libraryFile);
+
     // Starts roostd and waits until it answers hello. After Stop it starts
     // again on the same socket and directories, and what is on disk stays.
     bool Start(const QString& roostdPath);

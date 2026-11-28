@@ -90,6 +90,11 @@ struct PluginHostCallbacks {
     }
 };
 
+void PluginHost::Close() {
+    // Nothing to cancel until the host functions are real (#422): call and
+    // subscribe refuse, so no subscription or pending call exists.
+}
+
 QByteArray PluginHost::CategoryName(const QString& pluginId) {
     return QByteArrayLiteral("roost.plugin.") + pluginId.toUtf8();
 }

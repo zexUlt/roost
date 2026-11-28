@@ -953,6 +953,19 @@ target_compile_definitions(plugin_template_test PRIVATE
     PLUGIN_TEMPLATE_DIR="${PROJECT_SOURCE_DIR}/templates/plugin-qml")
 add_dependencies(plugin_template_test roostd)
 
+# The native library of a plugin loads before its QML and shuts down after it:
+# the fixtures of tests/sdk_host copied into the plugins directory of the real
+# roostd, the window with the Shell and the PluginLoader.
+roost_add_qt_test(native_plugin_test roost/native_plugin_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(native_plugin_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+add_dependencies(native_plugin_test roostd
+    sdk_host_fixture_ok sdk_host_fixture_other_minor
+    sdk_host_fixture_static_init)
+
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
 # The window is the unmodified build.
@@ -1104,15 +1117,16 @@ set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_
 # `roost --smoke-sessions` as a process: the real roostd with the built-in
 # plugins behind a fake `claude`; a sessions plugin without its QML module and
 # a claude with no sessions must fail it.
-roost_add_qt_test(smoke_sessions_test roost/smoke_sessions_test.cpp roost_test_helpers)
+roost_add_qt_test(smoke_sessions_test roost/smoke_sessions_test.cpp roost_test_helpers RoostSdk::sdk)
 target_compile_definitions(smoke_sessions_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     ROOST_PATH="$<TARGET_FILE:roost>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(smoke_sessions_test roostd roost claude-adapter sessions_qml
-    fixture_backend)
+    fixture_backend sdk_host_fixture_other_minor)
 
 # roost.log, the log of the window: the lines, rotation, an unopenable file,
 # writers at once; temporary directories only.

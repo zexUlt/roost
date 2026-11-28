@@ -38,8 +38,13 @@ constexpr const char* SETTINGS_PROBLEM_NAME = "(settings)";
 }  // namespace
 
 PluginLoader::PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
-                           RoostSingleton& roost, QObject* parent)
-    : QObject(parent), Engine_(engine), Plugins_(plugins), Roost_(roost) {
+                           RoostSingleton& roost,
+                           sdk_host::NativePlugins& natives, QObject* parent)
+    : QObject(parent),
+      Engine_(engine),
+      Plugins_(plugins),
+      Roost_(roost),
+      Natives_(natives) {
     connect(&Plugins_, &api::PluginService::Changed, this,
             &PluginLoader::OnPluginsChanged);
     if (Plugins_.IsLoaded()) {
@@ -272,10 +277,15 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Load(
     plugin->Native = declared.Native;
     plugin->Contributes = declared.Contributes;
     plugin->Context = std::make_unique<QQmlContext>(Engine_.rootContext());
+    Plugin& ref = *plugin;
+    // The library first: a plugin that is refused loads none of its QML.
+    if (const QString refusal = LoadNative(ref); !refusal.isEmpty()) {
+        AddProblem(ref.Id, {}, refusal);
+        return plugin;
+    }
     // The QML of the plugin that no panel made (a singleton of its module) is
     // its own by the file.
     Roost_.addPluginDirectory(plugin->Id, plugin->Directory);
-    Plugin& ref = *plugin;
 
     const QJsonValue panels = ref.Contributes.value("panels");
     if (!panels.isUndefined() && !panels.isArray()) {
@@ -286,6 +296,30 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Load(
     }
     LoadSettings(ref);
     return plugin;
+}
+
+QString PluginLoader::LoadNative(const Plugin& plugin) {
+    const QJsonValue library = plugin.Native.value("library");
+    if (!library.isString()) {
+        return {};
+    }
+    // roostd has checked the key: library and sdk come together, as strings.
+    const sdk_host::NativeSpec spec{
+        .Library = library.toString(),
+        .Sdk = plugin.Native.value("sdk").toString(),
+        .Qt = plugin.Native.value("qt").toString()};
+    const auto loaded = Natives_.Load(plugin.Id, plugin.Directory, spec);
+    if (loaded) {
+        return {};
+    }
+    // The messages of sdk_host name the plugin; a problem names it already.
+    QString reason = loaded.error();
+    const QString named = QStringLiteral("plugin %1: ").arg(plugin.Id);
+    if (reason.startsWith(named)) {
+        reason.remove(0, named.size());
+    }
+    return reason.isEmpty() ? QStringLiteral("the library was refused")
+                            : reason;
 }
 
 void PluginLoader::LoadSettings(Plugin& plugin) {
@@ -537,6 +571,9 @@ void PluginLoader::Unload(Plugin& plugin) {
     plugin.Panels.clear();
     plugin.Settings.reset();
     plugin.Context.reset();
+    // Last: the instances and the context are gone, so nothing of the plugin's
+    // QML calls it; then its subscriptions and calls, then shutdown.
+    Natives_.Unload(plugin.Id);
     Roost_.dropPluginDirectory(plugin.Id);
     DropProblems(plugin.Id);
 }

@@ -287,7 +287,7 @@ private:
         QSignalSpy connected(Api_.get(), &api::Api::Connected);
         if (!listLoaded) {
             Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                     *Singleton_);
+                                                     *Singleton_, Natives_);
             if (!Loader_->PanelTypes().isEmpty()) {
                 return fail("the check that the loader starts without types");
             }
@@ -310,7 +310,7 @@ private:
             return fail("the plugin list of the Api");
         }
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         return true;
     }
 
@@ -388,6 +388,7 @@ private:
     std::unique_ptr<QQmlEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
     QPointer<QObject> Shell_;
+    roost::sdk_host::NativePlugins Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     // Set by Boot(false): the changes of Loader_'s types since before Connect.
     std::unique_ptr<QSignalSpy> LoaderTypes_;

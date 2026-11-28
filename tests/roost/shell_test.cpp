@@ -153,7 +153,7 @@ private:
             return false;
         }
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         Shell_ = std::make_unique<Shell>(*Engine_->rootObjects().first(),
                                          *Loader_, *Api_, socket);
         return true;
@@ -276,6 +276,7 @@ private:
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
+    roost::sdk_host::NativePlugins Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
     QString Socket_;
@@ -796,7 +797,7 @@ private slots:
         QVERIFY(Singleton_ != nullptr);
         Singleton_->setApi(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         QObject bareRoot;
         Shell_ = std::make_unique<Shell>(bareRoot, *Loader_, *Api_,
                                          Daemon_->SocketPath());

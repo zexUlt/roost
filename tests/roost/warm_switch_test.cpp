@@ -307,7 +307,7 @@ private:
         Engine_->loadFromModule("Roost.Shell", "Main");
         QVERIFY(!Engine_->rootObjects().isEmpty());
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         Shell_ = std::make_unique<Shell>(*Engine_->rootObjects().first(),
                                          *Loader_, *Api_, Proxy_->Path());
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -482,6 +482,7 @@ private:
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
+    roost::sdk_host::NativePlugins Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
     std::unique_ptr<IoThread> Direct_;

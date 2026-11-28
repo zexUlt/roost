@@ -1,0 +1,56 @@
+#pragma once
+
+#include <QString>
+
+#include <expected>
+#include <map>
+#include <memory>
+
+#include "sdk_host/native_library.hpp"
+#include "sdk_host/plugin_host.hpp"
+
+namespace roost::sdk_host {
+
+// The native libraries of the plugins that are loaded in this window, by
+// plugin id (05-plugins.md, "Загрузка и рукопожатие"): for each, the
+// NativeLibrary and the PluginHost whose table it got in init. PluginLoader
+// owns the order (the library before the QML of its plugin, shutdown after it);
+// this class owns the pair and keeps the two calls that bracket the life of a
+// plugin together. GUI thread only. It must outlive the PluginLoader that uses
+// it, and goes with a Shutdown for each library still live.
+class NativePlugins {
+public:
+    NativePlugins();
+    ~NativePlugins();
+
+    NativePlugins(const NativePlugins&) = delete;
+    NativePlugins& operator=(const NativePlugins&) = delete;
+
+    // Opens <directory>/<spec.Library>, checks it against the manifest
+    // (NativeLibrary::Open) and calls its init with the table of a PluginHost.
+    // A plugin of this id that is loaded already is unloaded first. The error
+    // is a message for the user, and nothing of the plugin stays loaded.
+    std::expected<void, QString> Load(const QString& pluginId,
+                                      const QString& directory,
+                                      const NativeSpec& spec);
+
+    // The closing of a plugin: cancels what it has pending in the host (its
+    // subscriptions and calls), then calls shutdown. Nothing for an id that
+    // has no live library. The library stays in the process.
+    void Unload(const QString& pluginId);
+
+    // Whether init of the library of this plugin is live.
+    bool IsLoaded(const QString& pluginId) const;
+
+private:
+    struct Entry {
+        // The table is valid until Shutdown has returned, so the host goes
+        // after the library (members are destroyed in reverse order).
+        std::unique_ptr<PluginHost> Host;
+        NativeLibrary Library;
+    };
+
+    std::map<QString, Entry> Plugins_;
+};
+
+}  // namespace roost::sdk_host

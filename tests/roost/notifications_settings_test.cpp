@@ -94,6 +94,7 @@ struct NotificationsWindow {
     std::unique_ptr<api::Api> Api = std::make_unique<api::Api>();
     std::unique_ptr<QQmlEngine> Engine = std::make_unique<QQmlEngine>();
     RoostSingleton* Singleton = nullptr;
+    roost::sdk_host::NativePlugins Natives;
     std::unique_ptr<PluginLoader> Loader;
     std::unique_ptr<QObject> Object;
     std::unique_ptr<SettingsPages> Pages;
@@ -144,7 +145,8 @@ private:
             return nullptr;
         }
         window->Loader = std::make_unique<PluginLoader>(
-            *window->Engine, window->Api->Plugins(), *window->Singleton);
+            *window->Engine, window->Api->Plugins(), *window->Singleton,
+            window->Natives);
         QQmlComponent component(window->Engine.get(), "Roost.Shell",
                                 "SettingsWindow");
         window->Object.reset(component.create());

@@ -137,7 +137,7 @@ private:
             return false;
         }
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, Natives_);
         Shell_ = std::make_unique<Shell>(*Window_, *Loader_, *Api_,
                                          Daemon_->SocketPath());
         Api_->Connect(Daemon_->SocketPath());
@@ -222,6 +222,7 @@ private:
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
     std::unique_ptr<QQuickWindow> Window_;
+    roost::sdk_host::NativePlugins Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
 };
