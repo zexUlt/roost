@@ -187,7 +187,10 @@ jobs:
 
       # The frame budget (tests/bench/frame_budget_test.cpp) is a timing on
       # real hardware: a shared runner is about twice as slow and noisy, so
-      # here it only prints its numbers.
+      # here it only prints its numbers. The SDK call bench
+      # (tests/bench/sdk_call_bench_test.cpp) prints by default too; in the
+      # release job it is left out of this step and runs on its own below,
+      # with its output.
       #
       # A pull request of test sources only runs the tests of those files;
       # anything the script cannot map (a file of no test, a library) runs
@@ -205,12 +208,33 @@ jobs:
               echo "Cannot select tests: the whole suite runs"
             fi
           fi
+          if [ "${{ matrix.preset }}" = release ]; then
+            args+=(-E '^sdk_call_bench_test$')
+            # A selection of the bench alone is empty now.
+            args+=(--no-tests=ignore)
+          fi
           ctest --preset ${{ matrix.preset }} "${args[@]}"
         env:
           ROOST_FRAME_BUDGET: report
           TESTS_ONLY: ${{ needs.changes.outputs.tests_only }}
           TESTS_FILES: ${{ needs.changes.outputs.tests_files }}
           EVENT: ${{ github.event_name }}
+
+      # The numbers of the SDK call bench: GUI-thread CPU time per round trip
+      # of host->call against Roost.call. The lines go to the summary of the
+      # run. Always the whole bench: it takes seconds, and a pull request that
+      # touches the SDK or the host wants the numbers whatever it selected.
+      - name: SDK call bench
+        if: env.NEEDED == 'true' && matrix.preset == 'release'
+        run: |
+          set -o pipefail
+          ctest --preset release -R '^sdk_call_bench_test$' -V | tee sdk_call_bench.log
+          {
+            echo "### SDK call bench (${{ matrix.label || matrix.preset }}, ${{ runner.os }} ${{ runner.arch }})"
+            echo '```'
+            grep -o 'sdk call bench.*' sdk_call_bench.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Qt is linked dynamically
         if: env.NEEDED == 'true'
@@ -264,8 +288,9 @@ jobs:
   # tests/qml_api/terminal_item_input_test.cpp,
   # tests/bench/frame_budget_test.cpp), nor tests/bench/terminal_memory.cpp,
   # src/qml_api/update_install_macos.cpp,
-  # src/roost/desktop_notifier_macos.mm (Objective-C++, not for tidy at all),
-  # src/roost/desktop_notifier_make_macos.cpp, tests/roost/mac_notifier_test.cpp
+  # plugins/notifications/window/desktop_notifier_macos.mm (Objective-C++, not
+  # for tidy at all), plugins/notifications/window/desktop_notifier_make_macos.cpp,
+  # tests/plugins/mac_notifier_test.cpp
   # and tests/qml_api/terminal_grid_tree_test.cpp (it needs Qt6::QuickPrivate,
   # which the Linux images lack), which are built on macOS only: nothing in
   # this workflow covers them but the macOS build and its tests (the pre-commit
@@ -405,8 +430,8 @@ jobs:
       # tests/gates/ holds deliberate violations; the gates job owns them.
       # tests/bench/terminal_memory.cpp (mach) and
       # src/qml_api/update_install_macos.cpp (statfs, hdiutil),
-      # src/roost/desktop_notifier_make_macos.cpp and
-      # tests/roost/mac_notifier_test.cpp (the macOS notifier) are built on
+      # plugins/notifications/window/desktop_notifier_make_macos.cpp and
+      # tests/plugins/mac_notifier_test.cpp (the macOS notifier) are built on
       # macOS only, so they are not in the compilation database here.
       - name: Naming and the static analyser
         env:
@@ -419,8 +444,8 @@ jobs:
           find src tests plugins \( -name '*.cpp' -o -name '*.c' \) -not -path 'tests/gates/*' -not -path 'tests/probes/*' -not -path 'tests/sdk/projects/*' -not -path 'tests/sdk_host/fixtures/*' \
             -not -path tests/bench/terminal_memory.cpp \
             -not -path src/qml_api/update_install_macos.cpp \
-            -not -path src/roost/desktop_notifier_make_macos.cpp \
-            -not -path tests/roost/mac_notifier_test.cpp \
+            -not -path plugins/notifications/window/desktop_notifier_make_macos.cpp \
+            -not -path tests/plugins/mac_notifier_test.cpp \
             -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do
