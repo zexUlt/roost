@@ -1046,6 +1046,11 @@ ApplicationWindow {
     readonly property int ringSpace: 2 + Roost.theme.cursorRingWidth
     // The height of a row of the list of categories.
     readonly property real categoryRowHeight: 34
+    // The padding of a row of the list, at each side of its name.
+    readonly property real categoryPadding: 12
+    // The least height of the page: the title of a page and one row of a form,
+    // as the Appearance page has them, with the padding of the scroll area.
+    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + themeBox.implicitHeight + scroll.topPadding + scroll.bottomPadding
     // The room between the edge of the window and the layout of the card.
     readonly property real contentMargin: Roost.theme.windowMargin + Roost.theme.panelPadding
 
@@ -1175,7 +1180,7 @@ ApplicationWindow {
             // every category.
             Layout.minimumWidth: {
                 void categoryMetrics.font;
-                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, categoryMetrics.advanceWidth(c.title)), 0)) + 24;
+                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, categoryMetrics.advanceWidth(c.title)), 0)) + 2 * root.categoryPadding;
             }
             Layout.preferredWidth: 150
             Layout.minimumHeight: root.categories.length * root.categoryRowHeight
@@ -1211,8 +1216,8 @@ ApplicationWindow {
                 objectName: "categoryItem"
                 width: ListView.view.width
                 implicitHeight: root.categoryRowHeight
-                leftPadding: 12
-                rightPadding: 12
+                leftPadding: root.categoryPadding
+                rightPadding: root.categoryPadding
                 focusPolicy: Qt.NoFocus
                 highlighted: ListView.isCurrentItem
                 font: Roost.theme.rowFont
@@ -1256,8 +1261,9 @@ ApplicationWindow {
             // sides: the one of the page shown, and no less than the Keys
             // rows need, so that the window does not grow when Keys is chosen.
             Layout.minimumWidth: Math.max(pages.Layout.minimumWidth, keysPage.leastWidth) + 2 * root.ringSpace + leftPadding + rightPadding
-            // The page scrolls: the height of the list gives the window's.
-            Layout.minimumHeight: 0
+            // The page scrolls, but it stays in sight: its title and one row of
+            // a form (the window's height is the list's, when that is more).
+            Layout.minimumHeight: root.pageLeastHeight
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
@@ -1298,6 +1304,8 @@ ApplicationWindow {
                     spacing: 8
 
                     SectionTitle {
+                        id: appearanceTitle
+
                         text: "Appearance"
                     }
 
@@ -1926,9 +1934,10 @@ ApplicationWindow {
                                 return widest;
                             }
 
-                            // The least width of the row: the title, the keys, Add key
-                            // and the place of Reset, with the spaces between them.
-                            readonly property real leastWidth: titleColumn.Layout.minimumWidth + keysFlow.Layout.minimumWidth + addButton.implicitWidth + resetSlot.implicitWidth + 3 * spacing
+                            // The least width of the row is the one its layout asks for
+                            // (as Main.qml reads it): the title, the keys, Add key and
+                            // the place of Reset keep their widths, with the spaces.
+                            readonly property real leastWidth: keyRow.Layout.minimumWidth
 
                             objectName: "keymapRow"
                             Layout.fillWidth: true
@@ -2021,6 +2030,10 @@ ApplicationWindow {
                                         required property var modelData
 
                                         objectName: "keymapHeld"
+                                        // Wraps inside the column, and asks for no
+                                        // width of it (the column's least is a chip).
+                                        width: Math.min(implicitWidth, keysFlow.width)
+                                        wrapMode: Text.Wrap
                                         color: Roost.theme.textMuted
                                         font: Roost.theme.smallFont
                                         text: modelData.key + " is held by " + root.titleOf(modelData.command)
@@ -2033,6 +2046,7 @@ ApplicationWindow {
 
                                 objectName: "addKeyButton"
                                 Layout.alignment: Qt.AlignTop
+                                Layout.minimumWidth: implicitWidth
                                 text: "Add key"
                                 enabled: !root.keysWriting
                                 Accessible.name: "Add a key to " + keyRow.modelData.title
@@ -2047,6 +2061,7 @@ ApplicationWindow {
 
                                 objectName: "resetKeysSlot"
                                 Layout.alignment: Qt.AlignTop
+                                Layout.minimumWidth: implicitWidth
                                 implicitWidth: resetKeysButton.implicitWidth
                                 implicitHeight: resetKeysButton.implicitHeight
 
