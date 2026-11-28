@@ -53,8 +53,9 @@ on:
       - packaging/**
       - cmake/Install.cmake
       - tools/package_*.sh
+      # The SDK archive is a release asset: a change to the SDK is packaged.
+      # A fixture (tests/sdk/projects) is not: the CI tests cover it.
       - sdk/**
-      - tests/sdk/projects/**
       - tools/check_bundle.sh
       - tools/check_appimage.sh
       - .github/actions/ccache/**
@@ -379,9 +380,10 @@ jobs:
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
 
   # The SDK archive (tools/package_sdk.sh): the standalone sdk/ project, no Qt
-  # and no zig. Built into a plugin the way an author does it: extracted, and
-  # tests/sdk/projects/hello (C only) configured with the extracted directory
-  # as CMAKE_PREFIX_PATH.
+  # and no zig. Built into plugins the way an author does it: extracted, and
+  # tests/sdk/projects/hello (C) and the C++ plugin of tests/sdk/projects/fixtures
+  # (roost/plugin.hpp) configured with the extracted directory as
+  # CMAKE_PREFIX_PATH, so a header lost from the archive fails the job.
   sdk:
     name: sdk
     needs: changes
@@ -400,11 +402,11 @@ jobs:
           echo "archive=$archive" >>"$GITHUB_OUTPUT"
           tar -tzvf "$archive"
 
-      # The same commit gives the same bytes.
+      # The same commit gives the same bytes, whatever the umask.
       - name: Package again
         run: |
           first=$(sha256sum "${{ steps.package.outputs.archive }}")
-          tools/package_sdk.sh build/sdk-package-again >/dev/null
+          (umask 077; tools/package_sdk.sh build/sdk-package-again >/dev/null)
           second=$(cd build/sdk-package-again && sha256sum -- *.tar.gz)
           [ "${first%% *}" = "${second%% *}" ] || { echo "::error::the archive is not reproducible"; exit 1; }
 
@@ -418,6 +420,13 @@ jobs:
           cmake --build "$RUNNER_TEMP/hello"
           test -f "$RUNNER_TEMP"/hello/hello/plugin.json
           test -f "$RUNNER_TEMP"/hello/hello/lib/libhello.so
+          # The C++ wrapper: roost/plugin.hpp has to be in the archive. The
+          # three FIXTURES_* values only go to manifests, which are not built.
+          cmake -S tests/sdk/projects/fixtures -B "$RUNNER_TEMP/fixtures" \
+            -DCMAKE_PREFIX_PATH="$prefix" -DFIXTURES_OTHER_MAJOR_SDK=1.0 \
+            -DFIXTURES_NEWER_MINOR_SDK=0.9 -DFIXTURES_NEWER_QT=9.0
+          cmake --build "$RUNNER_TEMP/fixtures" --target native_cpp
+          test -f "$RUNNER_TEMP"/fixtures/native-cpp/lib/libnative-cpp.so
 
       - name: Upload the archive
         uses: actions/upload-artifact@v4
