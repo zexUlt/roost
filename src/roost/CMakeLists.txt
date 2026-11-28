@@ -32,6 +32,8 @@ add_library(roost_app STATIC
     window_icon.hpp
     window_log.cpp
     window_log.hpp
+    window_methods.cpp
+    window_methods.hpp
     window_notifications.cpp
     window_notifications.hpp
 )

@@ -35,6 +35,12 @@ class StoreService;
 // itself. Subscribing takes a callback, so it is a pair of methods here and not
 // a by-name call.
 //
+// The window adds its own facts with Register (WindowMethods:
+// src/roost/window_methods.hpp), window.get among them. The events under the
+// root `window.` are the window's, local to it: BusService::Emit says them,
+// roostd never hears of a subscription to them, and bus.publish of such a name
+// is InvalidParams.
+//
 // The methods that have a cache go through its service: sessions.list always
 // asks roostd and refreshes the rows, store.get answers from the documents
 // that are warm, store.set and store.patch leave the cache to the event that
@@ -55,6 +61,11 @@ public:
     // As rpc::Dispatcher::Register: false if the method is taken, or the name
     // is reserved by JSON-RPC (starts with "rpc.").
     [[nodiscard]] bool Register(const QString& method, rpc::Handler handler);
+
+    // Removes a method that Register added, for an owner that goes before the
+    // Dispatcher: the calls that follow are MethodNotFound. False if there is
+    // no such method.
+    bool Unregister(const QString& method);
 
     // The names of the methods, sorted.
     QStringList Methods() const;
