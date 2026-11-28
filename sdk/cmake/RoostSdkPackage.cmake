@@ -30,6 +30,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/RoostSdkConfigVersion.cmake
     cmake/RoostSdkFunctions.cmake
     cmake/RoostSdkExports.txt
+    cmake/RoostSdkQtExports.txt
     DESTINATION ${_roost_sdk_cmake_dir} COMPONENT sdk)
 
 install(FILES ../LICENSE ../NOTICE

@@ -1,0 +1,8 @@
+{
+  "api": "0",
+  "contributes": {
+    "panels": [
+      { "id": "counter", "qml": "qml/CounterPanel.qml", "inputs": {}, "outputs": {} }
+    ]
+  }
+}

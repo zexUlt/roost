@@ -4,7 +4,9 @@
 #   cmake -DLIBRARY=<file> -DEXPORTS=<RoostSdkExports.txt> -P check_library_exports.cmake
 # so that the check reads the real library with the nm of the platform and
 # takes the list from the file the linker options are made from, not from a
-# second copy.
+# second copy. For a library with a QML module add
+# -DQT_EXPORTS=<RoostSdkQtExports.txt>: the entry points of a Qt plugin are
+# expected too, and only then.
 foreach(_var LIBRARY EXPORTS)
     if(NOT ${_var})
         message(FATAL_ERROR "${_var} is not set.")
@@ -37,6 +39,13 @@ foreach(_line IN LISTS _lines)
 endforeach()
 
 file(STRINGS "${EXPORTS}" _expected REGEX "^[^#]")
+if(QT_EXPORTS)
+    file(STRINGS "${QT_EXPORTS}" _qt_expected REGEX "^[^#]")
+    if(NOT _qt_expected)
+        message(FATAL_ERROR "${QT_EXPORTS} names no symbol.")
+    endif()
+    list(APPEND _expected ${_qt_expected})
+endif()
 list(SORT _found)
 list(SORT _expected)
 if(NOT _expected)
