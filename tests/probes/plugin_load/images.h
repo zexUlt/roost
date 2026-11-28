@@ -15,6 +15,13 @@
 
 #define PROBE_PATHS_SIZE 4096
 
+// The path of QtCore in the loaded images: QtCore.framework, libQt6Core.so.6.
+#ifdef __APPLE__
+#define PROBE_QTCORE "QtCore"
+#else
+#define PROBE_QTCORE "libQt6Core"
+#endif
+
 struct ProbeImages {
     const char* Needle;
     int Count;

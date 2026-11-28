@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "usage: host [--preload <path>]... <library>\n");
         return 2;
     }
-    PrintImages("QtCore");
+    PrintImages(PROBE_QTCORE);
     void* handle = dlopen(argv[arg], RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL) {
         printf("dlopen: error %s\n", dlerror());
@@ -39,6 +39,6 @@ int main(int argc, char** argv) {
             (const char* (*)(void))dlsym(handle, "probe_call");
         printf("call: %s\n", call != NULL ? call() : "(no probe_call)");
     }
-    PrintImages("QtCore");
+    PrintImages(PROBE_QTCORE);
     return 0;
 }

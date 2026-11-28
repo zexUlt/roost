@@ -95,7 +95,7 @@ outcome() {
         echo "process killed by SIG$(kill -l $((rc - 128))): $(reason "$(grep -v '^$' "$file" | head -n 3)")"
     elif grep -q '^dlopen: ok' "$file"; then
         call=$(sed -n 's/^call: //p' "$file")
-        images=$(grep '^images(QtCore)' "$file" | tail -n 1 | sed 's/^images(QtCore): //')
+        images=$(grep '^images(' "$file" | tail -n 1 | sed 's/^images([^)]*): //')
         echo "loads; call=\"$(shorten "$call")\"; QtCore images: $(shorten "$images")"
     elif grep -q '^dlopen: error' "$file"; then
         echo "dlopen error: $(reason "$(sed -n 's/^dlopen: error //p' "$file")")"
@@ -142,6 +142,8 @@ mac_probe() {
     say "Machine: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
     say "Xcode: $(xcodebuild -version 2>/dev/null | tr '\n' ' ' || true)(developer dir $(xcode-select -p)) | clang: $(clang --version | head -n 1)"
     say "Qt: $(qmake -query QT_VERSION 2>/dev/null || true) at $qt_root$qt_note"
+    # Whether the machine enforces code signing at all: a runner is a VM.
+    say "Enforcement: SIP $(csrutil status 2>&1 | head -n 1 | sed 's/.*: //'); boot-args \"$(nvram boot-args 2>&1 | sed 's/^boot-args[[:space:]]*//')\"; kern.hv_vmm_present=$(sysctl -n kern.hv_vmm_present 2>&1); AMFI: $(sysctl -n security.mac.amfi.allow_any_signature 2>&1 | head -n 1)"
     say ""
 
     cat >"$ent_dlv" <<'PLIST'
