@@ -84,6 +84,7 @@ include(cmake/Install.cmake)
 include(cmake/PluginGate.cmake)
 
 add_subdirectory(third_party/monocypher)
+add_subdirectory(sdk)
 
 add_subdirectory(src)
 add_subdirectory(plugins)

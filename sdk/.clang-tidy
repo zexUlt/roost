@@ -1,0 +1,23 @@
+# The C ABI of plugins: roost_* snake_case names, as in C, not the C++ naming
+# of the rest of the project. The check takes the style from the .clang-tidy
+# next to where an identifier is declared, so this applies wherever the header
+# is included from. Macros stay UPPER_CASE.
+InheritParentConfig: true
+
+CheckOptions:
+  - key: readability-identifier-naming.StructCase
+    value: lower_case
+  - key: readability-identifier-naming.TypedefCase
+    value: lower_case
+  - key: readability-identifier-naming.FunctionCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  - key: readability-identifier-naming.LocalVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.PublicMemberCase
+    value: lower_case
+  - key: readability-identifier-naming.MemberCase
+    value: lower_case
