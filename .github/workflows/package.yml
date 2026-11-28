@@ -2,7 +2,7 @@ name: Package
 
 # The packages of a release: the macOS .app and .dmg, the x86_64 and aarch64
 # AppImages, their check on the build runner (which has Qt), their smoke on a
-# clean machine, and the draft release. The jobs come with the packaging
+# clean machine, the SDK archive of native plugins, and the draft release. The jobs come with the packaging
 # scripts (tools/package_*.sh, tools/package_smoke.sh).
 #
 # A change to the workflow or to the packaging is proved by dispatching it on
@@ -53,6 +53,8 @@ on:
       - packaging/**
       - cmake/Install.cmake
       - tools/package_*.sh
+      - sdk/**
+      - tests/sdk/projects/**
       - tools/check_bundle.sh
       - tools/check_appimage.sh
       - .github/actions/ccache/**
@@ -376,6 +378,55 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
 
+  # The SDK archive (tools/package_sdk.sh): the standalone sdk/ project, no Qt
+  # and no zig. Built into a plugin the way an author does it: extracted, and
+  # tests/sdk/projects/hello (C only) configured with the extracted directory
+  # as CMAKE_PREFIX_PATH.
+  sdk:
+    name: sdk
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package
+        id: package
+        run: |
+          archive=$(tools/package_sdk.sh build/sdk-package)
+          echo "version=$(basename "$archive" .tar.gz | sed 's/^roost-sdk-//')" >>"$GITHUB_OUTPUT"
+          echo "archive=$archive" >>"$GITHUB_OUTPUT"
+          tar -tzvf "$archive"
+
+      # The same commit gives the same bytes.
+      - name: Package again
+        run: |
+          first=$(sha256sum "${{ steps.package.outputs.archive }}")
+          tools/package_sdk.sh build/sdk-package-again >/dev/null
+          second=$(cd build/sdk-package-again && sha256sum -- *.tar.gz)
+          [ "${first%% *}" = "${second%% *}" ] || { echo "::error::the archive is not reproducible"; exit 1; }
+
+      - name: Build a plugin from the extracted archive
+        run: |
+          mkdir "$RUNNER_TEMP/sdk"
+          tar -xzf "${{ steps.package.outputs.archive }}" -C "$RUNNER_TEMP/sdk"
+          prefix=$(echo "$RUNNER_TEMP"/sdk/roost-sdk-*)
+          cmake -S tests/sdk/projects/hello -B "$RUNNER_TEMP/hello" \
+            -DCMAKE_PREFIX_PATH="$prefix" -DHELLO_SDK_VERSION="${{ steps.package.outputs.version }}"
+          cmake --build "$RUNNER_TEMP/hello"
+          test -f "$RUNNER_TEMP"/hello/hello/plugin.json
+          test -f "$RUNNER_TEMP"/hello/hello/lib/libhello.so
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: roost-sdk
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
+
   # The .dmg on a macOS with no Qt: the runner image, the .dmg artifact and the
   # script, nothing built here. It fails if a Qt is on the machine (the smoke
   # would prove nothing) or if the app loads one from outside itself, and
@@ -509,7 +560,7 @@ jobs:
           ROOST_SMOKE_QPA: xcb
 
   # A draft release of the packages that passed their smoke: the .dmg, the two
-  # AppImages and SHA256SUMS. Three kinds of run:
+  # AppImages, the SDK archive and SHA256SUMS. Three kinds of run:
   #   - a pushed tag v*: the tag is there, the real key signs;
   #   - a release (the night, or a dispatch with `release`, planned by the job
   #     `changes`): the real key signs, and when the assets and the signature
@@ -524,7 +575,7 @@ jobs:
   # notes and the assets are read. The only job with the right to write.
   release:
     name: release (draft)
-    needs: [changes, smoke-macos, smoke-linux]
+    needs: [changes, sdk, smoke-macos, smoke-linux]
     if: startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.draft_release)
     runs-on: ubuntu-24.04
     permissions:
@@ -548,16 +599,19 @@ jobs:
           path: ${{ runner.temp }}/artifacts
 
       - name: Assets and SHA256SUMS
+        env:
+          SDK_VERSION: ${{ needs.sdk.outputs.version }}
         run: |
           mkdir "$RUNNER_TEMP/release"
-          find "$RUNNER_TEMP/artifacts" -type f \( -name '*.dmg' -o -name '*.AppImage' \) \
+          find "$RUNNER_TEMP/artifacts" -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name 'roost-sdk-*.tar.gz' \) \
             -exec cp {} "$RUNNER_TEMP/release/" \;
           cd "$RUNNER_TEMP/release"
           files=(*)
           dmgs=(*.dmg)
-          if [ "${#files[@]}" -ne 3 ] || [ "${#dmgs[@]}" -ne 1 ] ||
-            [ ! -f roost-x86_64.AppImage ] || [ ! -f roost-aarch64.AppImage ]; then
-            echo "::error::expected one .dmg and the two AppImages, got: ${files[*]}"
+          if [ "${#files[@]}" -ne 4 ] || [ "${#dmgs[@]}" -ne 1 ] ||
+            [ ! -f roost-x86_64.AppImage ] || [ ! -f roost-aarch64.AppImage ] ||
+            [ ! -f "roost-sdk-$SDK_VERSION.tar.gz" ]; then
+            echo "::error::expected one .dmg, the two AppImages and roost-sdk-$SDK_VERSION.tar.gz, got: ${files[*]}"
             exit 1
           fi
           sha256sum -- "${files[@]}" >SHA256SUMS
@@ -634,6 +688,7 @@ jobs:
       # The source of the Qt of the packages must be where the notes say.
       - name: Notes
         env:
+          SDK_VERSION: ${{ needs.sdk.outputs.version }}
           KEYSRC: ${{ env.IS_REAL == 'true' && 'packaging/minisign.pub in the repository' || 'a dry run, so a throwaway key and not the release key' }}
         run: |
           src="https://download.qt.io/official_releases/qt/${QT_VERSION%.*}/${QT_VERSION}/single/qt-everywhere-src-${QT_VERSION}.tar.xz"
@@ -655,6 +710,15 @@ jobs:
 
               minisign -Vm SHA256SUMS -P @KEY@
 
+          ## SDK
+
+          `roost-sdk-@SDK@.tar.gz` is the SDK of native plugins, version @SDK@ (a header and a CMake package, no Qt needed). Extract it and point CMake at the directory:
+
+              tar -xzf roost-sdk-@SDK@.tar.gz
+              cmake -S . -B build -DCMAKE_PREFIX_PATH=$PWD/roost-sdk-@SDK@
+
+          and in the plugin's `CMakeLists.txt`: `find_package(RoostSdk @SDK@ REQUIRED)`.
+
           ## Licences
 
           roost is under the licence in `LICENSE`; the licence texts of the packages are in the packages (`Contents/Resources/licenses` of the app, `usr/share/licenses/roost` of the AppImage), with `THIRD_PARTY_LICENSES`.
@@ -669,6 +733,7 @@ jobs:
           notes=${notes//@TAG@/"$TAG"}
           notes=${notes//@KEY@/"$(cat "$RUNNER_TEMP/verify-key.txt")"}
           notes=${notes//@KEYSRC@/"$KEYSRC"}
+          notes=${notes//@SDK@/"$SDK_VERSION"}
           notes=${notes//@QT@/"$QT_VERSION"}
           notes=${notes//@SRC@/"$src"}
           printf '%s\n' "$notes" >"$RUNNER_TEMP/notes.md"
