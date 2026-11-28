@@ -75,6 +75,22 @@ roost_add_plugin(sdk_host_fixture_init_fails ID init_fails VERSION 1.0.0
     SOURCES fixtures/init_fails.c MANIFEST ${manifest}
     COMPONENT ${fixture_component})
 
+# The plugin on the C++ wrapper (sdk/include/roost/plugin.hpp), and the same
+# source with a constructor that throws.
+find_package(Threads REQUIRED)
+roost_add_plugin(sdk_host_fixture_cpp_ok ID cpp_ok VERSION 1.0.0
+    SOURCES fixtures/cpp_ok.cpp MANIFEST ${manifest}
+    COMPONENT ${fixture_component})
+roost_add_plugin(sdk_host_fixture_cpp_throws ID cpp_throws VERSION 1.0.0
+    SOURCES fixtures/cpp_ok.cpp MANIFEST ${manifest}
+    COMPONENT ${fixture_component})
+target_compile_definitions(sdk_host_fixture_cpp_throws PRIVATE CPP_THROWS)
+foreach(_cpp sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws)
+    target_link_libraries(${_cpp} PRIVATE roost::compile_options
+        Threads::Threads)
+    target_compile_options(${_cpp} PRIVATE -Werror)
+endforeach()
+
 # The dependency lives in a directory of its own and the plugin gets no rpath
 # to it, so the loader cannot find it: dlopen fails with the name of the file.
 add_library(sdk_host_missing_dependency SHARED fixtures/missing_dep_helper.c)

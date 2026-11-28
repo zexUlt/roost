@@ -311,6 +311,14 @@ private slots:
         QTest::newRow("header_cxx23")
             << QStringLiteral(HEADER_CXX23_PLUGIN_PATH) << "header_cpp" << ""
             << cppHelper;
+        // The C++ wrapper: the same three exports and no symbol of its own.
+        const QString hppHelper = QStringLiteral("HeaderHppHiddenHelper");
+        QTest::newRow("header_hpp17")
+            << QStringLiteral(HEADER_HPP17_PLUGIN_PATH) << "header_hpp" << ""
+            << hppHelper;
+        QTest::newRow("header_hpp23")
+            << QStringLiteral(HEADER_HPP23_PLUGIN_PATH) << "header_hpp" << ""
+            << hppHelper;
     }
 
     void EveryPluginExportsTheThreeFunctionsAndAnswersTheHandshake() {

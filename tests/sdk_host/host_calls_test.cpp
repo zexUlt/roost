@@ -4,6 +4,7 @@
 // the plugin gets, called as C calls it. Every rule of the lifetimes in
 // sdk/include/roost/plugin.h has its case.
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,6 +15,7 @@
 #include <QString>
 #include <QTest>
 #include <QThread>
+#include <QtLogging>
 
 #include <algorithm>
 #include <atomic>
@@ -29,10 +31,13 @@
 #include "helpers/roostd_process.hpp"
 #include "roost/window_methods.hpp"
 #include "sdk_host/host.hpp"
+#include "sdk_host/native_library.hpp"
 
 using namespace roost;
 using namespace roost::api_test;
 using roost::sdk_host::Host;
+using roost::sdk_host::NativeLibrary;
+using roost::sdk_host::NativeSpec;
 using roost::testing::RoostdProcess;
 
 namespace {
@@ -162,6 +167,46 @@ struct Window {
     std::unique_ptr<QQuickWindow> Surface;
     std::unique_ptr<WindowMethods> Methods;
 };
+
+// The log of a plugin on the C++ wrapper (fixtures/cpp_ok.cpp): every message
+// of roost.plugin.<id>, in order; the others go on to the handler of QTest.
+QStringList PLUGIN_LINES;
+QtMessageHandler PREVIOUS_HANDLER = nullptr;
+
+void CapturePluginLog(QtMsgType type, const QMessageLogContext& context,
+                      const QString& message) {
+    if (context.category != nullptr &&
+        QByteArrayView(context.category).startsWith("roost.plugin.")) {
+        PLUGIN_LINES.append(message);
+        return;
+    }
+    PREVIOUS_HANDLER(type, context, message);
+}
+
+// What a listener of "cppok.*" heard under one name.
+// Installs the capture for the length of one case: the other cases check the
+// warnings of the plugin `fixture` with QTest::ignoreMessage, which a handler
+// that swallows them would hide.
+class PluginLogScope {
+public:
+    PluginLogScope() {
+        PLUGIN_LINES.clear();
+        PREVIOUS_HANDLER = qInstallMessageHandler(CapturePluginLog);
+    }
+    ~PluginLogScope() { qInstallMessageHandler(PREVIOUS_HANDLER); }
+    PluginLogScope(const PluginLogScope&) = delete;
+    PluginLogScope& operator=(const PluginLogScope&) = delete;
+};
+
+QList<QByteArray> PayloadsOf(const Listener& listener, const char* name) {
+    QList<QByteArray> payloads;
+    for (const Heard& heard : listener.Events) {
+        if (heard.Name == name) {
+            payloads.append(heard.Payload);
+        }
+    }
+    return payloads;
+}
 
 }  // namespace
 
@@ -818,6 +863,226 @@ private slots:
         QCOMPARE(published, -1);
         // The refusals left nothing behind: the host still works here.
         QVERIFY(Barrier(host));
+    }
+
+private:
+    // The fixture plugin `id` of the C++ wrapper, loaded as the loader does.
+    static std::expected<NativeLibrary, QString> OpenCppFixture(
+        const QString& id) {
+        const QString directory =
+            QDir(QStringLiteral(SDK_HOST_FIXTURES_DIR)).filePath(id);
+        return NativeLibrary::Open(id, directory,
+                                   {.Library = QStringLiteral("lib/lib") + id,
+                                    .Sdk = QStringLiteral("%1.%2")
+                                               .arg(ROOST_SDK_VERSION_MAJOR)
+                                               .arg(ROOST_SDK_VERSION_MINOR),
+                                    .Qt = {}});
+    }
+
+    static bool WaitHeard(const Listener& listener, const char* name,
+                          size_t count = 1) {
+        return QTest::qWaitFor(
+            [&] {
+                return static_cast<size_t>(PayloadsOf(listener, name).size()) >=
+                       count;
+            },
+            TIMEOUT_MS);
+    }
+
+    static bool WaitLine(const QString& text) {
+        return QTest::qWaitFor([&] { return PLUGIN_LINES.contains(text); },
+                               TIMEOUT_MS);
+    }
+
+private slots:
+
+    // The plugin of fixtures/cpp_ok.cpp, written on roost/plugin.hpp, loaded
+    // through NativeLibrary over a Host of a real window: its init's call,
+    // subscribe, publish, post_to_gui and log work, and a Subscription that is
+    // destroyed (in its own callback, at the end of a scope, by an
+    // assignment) is unsubscribed.
+    void ACppPluginUsesEveryFunctionOfTheTable() {
+        const PluginLogScope logScope;
+        QVERIFY(Start());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Host observer(*window->Api, "observer");
+        Listener heard;
+        QVERIFY(Subscribe(observer, "cppok.*", &heard) != 0);
+        QVERIFY(Barrier(observer));
+
+        Host pluginHost(*window->Api, "cpp_ok");
+        auto library = OpenCppFixture("cpp_ok");
+        QVERIFY2(library, library ? "" : qPrintable(library.error()));
+        const auto inited = library->Init(pluginHost.Table());
+        QVERIFY2(inited, inited ? "" : qPrintable(inited.error()));
+
+        // call (a result, a failure with its code), post_to_gui from the GUI
+        // thread and from another one.
+        QVERIFY(WaitHeard(heard, "cppok.call"));
+        QVERIFY(WaitHeard(heard, "cppok.failed"));
+        QVERIFY(WaitHeard(heard, "cppok.posted"));
+        QVERIFY(WaitHeard(heard, "cppok.thread"));
+        QCOMPARE(Parse(PayloadsOf(heard, "cppok.call").front())
+                     .toObject()
+                     .value("plugins")
+                     .toArray()
+                     .size(),
+                 2);
+        QCOMPARE(PayloadsOf(heard, "cppok.failed").front(),
+                 QByteArray::number(METHOD_NOT_FOUND));
+        // log, and the callables that were passed: each ran, then was
+        // destroyed, once.
+        QVERIFY(WaitLine("init"));
+        QVERIFY(WaitLine("post queued"));
+        for (const char* what : {"call", "post"}) {
+            const QString ran = QStringLiteral("sentinel %1 ran").arg(what);
+            const QString gone =
+                QStringLiteral("sentinel %1 destroyed").arg(what);
+            QVERIFY(WaitLine(gone));
+            QCOMPARE(PLUGIN_LINES.count(ran), 1);
+            QCOMPARE(PLUGIN_LINES.count(gone), 1);
+            QVERIFY(PLUGIN_LINES.indexOf(ran) < PLUGIN_LINES.indexOf(gone));
+        }
+        // An exception in a callback is a line in the log, nothing more.
+        QVERIFY(WaitLine("exception in a call callback: call boom"));
+        QVERIFY(WaitLine("exception in a function of PostToGui: post boom"));
+
+        // subscribe and publish: an event in, an event out.
+        QCOMPARE(Publish(observer, "cppok.in", R"({"a":1})"), 0);
+        QVERIFY2(WaitHeard(heard, "cppok.heard"),
+                 qPrintable(PLUGIN_LINES.join('|')));
+        QCOMPARE(PayloadsOf(heard, "cppok.heard").front(),
+                 QByteArray(R"({"name":"cppok.in","payload":{"a":1}})"));
+
+        // An exception in the callback of a subscription: logged, and the
+        // plugin goes on.
+        QCOMPARE(Publish(observer, "cppok.throw", "1"), 0);
+        QVERIFY(WaitLine("exception in a subscription callback: boom"));
+        QCOMPARE(Publish(observer, "cppok.in", "2"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.heard", 2));
+
+        // A Subscription destroyed in its own callback: that callback runs
+        // once, and the next event of it is not heard. cppok.in is the barrier.
+        QCOMPARE(Publish(observer, "cppok.drop", "1"), 0);
+        QCOMPARE(Publish(observer, "cppok.drop", "2"), 0);
+        QCOMPARE(Publish(observer, "cppok.in", "3"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.heard", 3));
+        QCOMPARE(PayloadsOf(heard, "cppok.dropped").size(), 1);
+        // The callable of the callback lived until the callback returned.
+        QVERIFY(PLUGIN_LINES.contains("sentinel drop destroyed"));
+        QVERIFY(PLUGIN_LINES.indexOf("drop callback returns") <
+                PLUGIN_LINES.indexOf("sentinel drop destroyed"));
+        QCOMPARE(PLUGIN_LINES.count("sentinel drop destroyed"), 1);
+
+        // The destructor of a Subscription (a local of a scope) unsubscribes.
+        QCOMPARE(Publish(observer, "cppok.scope", "1"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.local_open"));
+        QCOMPARE(PayloadsOf(heard, "cppok.local_open").front(),
+                 QByteArray("true"));
+        QCOMPARE(Publish(observer, "cppok.local", "1"), 0);
+        QCOMPARE(Publish(observer, "cppok.in", "4"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.heard", 4));
+        QVERIFY(Barrier(observer));
+        QCOMPARE(PayloadsOf(heard, "cppok.local_heard").size(), 0);
+
+        // So does the move assignment that replaces one.
+        QCOMPARE(Publish(observer, "cppok.kept", "1"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.kept_heard"));
+        QCOMPARE(Publish(observer, "cppok.replace", "1"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.replaced"));
+        QCOMPARE(Publish(observer, "cppok.kept", "2"), 0);
+        QCOMPARE(Publish(observer, "cppok.in", "5"), 0);
+        QVERIFY(WaitHeard(heard, "cppok.heard", 5));
+        QVERIFY(Barrier(observer));
+        QCOMPARE(PayloadsOf(heard, "cppok.kept_heard").size(), 1);
+
+        // The loader closes the host, then shuts the plugin down. Everything
+        // the plugin asks of the closed host is refused, and what it passed
+        // with the refused call is destroyed without running.
+        pluginHost.Close();
+        library->Shutdown();
+        QVERIFY(PLUGIN_LINES.contains(
+            "shutdown call=0 subscribe=0 publish=0 post=0"));
+        QCOMPARE(PLUGIN_LINES.count("sentinel refused destroyed"), 1);
+        QCOMPARE(PLUGIN_LINES.count("sentinel refused ran"), 0);
+        // And its subscriptions stay cancelled: nothing of it answers.
+        const qsizetype heardBefore = PayloadsOf(heard, "cppok.heard").size();
+        QCOMPARE(Publish(observer, "cppok.in", "6"), 0);
+        QVERIFY(Barrier(observer));
+        QVERIFY(Barrier(observer));
+        QCOMPARE(PayloadsOf(heard, "cppok.heard").size(), heardBefore);
+    }
+
+    // roost cancels the pending calls and the queued functions of a plugin
+    // without telling it, so the wrapper keeps what it owns for them and
+    // destroys it with the Host of the plugin: the callables carry a sentinel
+    // that logs its destruction. init runs and the host closes without a turn
+    // of the event loop in between, so the call and the function are still
+    // pending for sure.
+    void ACallableThatTheHostDroppedIsDestroyedAtShutdown() {
+        const PluginLogScope logScope;
+        QVERIFY(Start());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Host observer(*window->Api, "observer");
+        Listener heard;
+        QVERIFY(Subscribe(observer, "cppok.*", &heard) != 0);
+        QVERIFY(Barrier(observer));
+
+        Host pluginHost(*window->Api, "cpp_ok");
+        auto library = OpenCppFixture("cpp_ok");
+        QVERIFY2(library, library ? "" : qPrintable(library.error()));
+        const auto inited = library->Init(pluginHost.Table());
+        QVERIFY2(inited, inited ? "" : qPrintable(inited.error()));
+        pluginHost.Close();
+
+        // Dropped, not run; and not yet destroyed: the wrapper holds them.
+        QCOMPARE(PLUGIN_LINES.count("sentinel call ran"), 0);
+        QCOMPARE(PLUGIN_LINES.count("sentinel call destroyed"), 0);
+        QCOMPARE(PLUGIN_LINES.count("sentinel post destroyed"), 0);
+        library->Shutdown();
+        QCOMPARE(PLUGIN_LINES.count("sentinel call destroyed"), 1);
+        QCOMPARE(PLUGIN_LINES.count("sentinel post destroyed"), 1);
+        // The window goes on without them: no callback runs afterwards.
+        QVERIFY(Barrier(observer));
+        QVERIFY(Barrier(observer));
+        QCOMPARE(PLUGIN_LINES.count("sentinel call ran"), 0);
+        QCOMPARE(PLUGIN_LINES.count("sentinel post ran"), 0);
+        QCOMPARE(PayloadsOf(heard, "cppok.call").size(), 0);
+        QCOMPARE(PayloadsOf(heard, "cppok.posted").size(), 0);
+    }
+
+    // A constructor of the plugin class that throws is a failed init that is
+    // logged, not an exception through the boundary; what the constructor
+    // had made is destroyed, a Subscription unsubscribes.
+    void AConstructorThatThrowsFailsInitAndIsLogged() {
+        const PluginLogScope logScope;
+        QVERIFY(Start());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Host observer(*window->Api, "observer");
+        Listener heard;
+        QVERIFY(Subscribe(observer, "cppok.*", &heard) != 0);
+        QVERIFY(Barrier(observer));
+
+        Host pluginHost(*window->Api, "cpp_throws");
+        auto library = OpenCppFixture("cpp_throws");
+        QVERIFY2(library, library ? "" : qPrintable(library.error()));
+        const auto inited = library->Init(pluginHost.Table());
+        QVERIFY(!inited);
+        QVERIFY(!library->IsInitialized());
+        QVERIFY(PLUGIN_LINES.contains(
+            "exception in the constructor of the plugin: the constructor "
+            "failed"));
+        // The host is still open: it is the Subscription that was destroyed
+        // that stops the plugin from hearing.
+        QVERIFY(!pluginHost.IsClosed());
+        QCOMPARE(Publish(observer, "cppok.in", "1"), 0);
+        QVERIFY(Barrier(observer));
+        QVERIFY(Barrier(observer));
+        QCOMPARE(PayloadsOf(heard, "cppok.heard").size(), 0);
+        pluginHost.Close();
     }
 };
 
