@@ -1,0 +1,237 @@
+name: Probe plugin load
+
+# Not a product check: a probe (zexUlt/roost#415). It reports how macOS and
+# Linux load a plugin library into a packaged roost: the observed outcomes
+# are the facts for the hardened runtime, the Qt tier and the package smoke of
+# the plugin SDK. Every job ends green when the probe ran, whatever it saw; the
+# table of what it saw is in the job summary and the artifact.
+#
+# A workflow that is not on trunk cannot be dispatched from a branch, so the
+# pull request that carries it makes its run: `pull_request` with a path
+# filter on the files of the probe (no other pull request starts it), and
+# `workflow_dispatch` once it is on trunk.
+#
+# The .app and the AppImages are those of the last green run of package.yml on
+# trunk (artifacts of 7 days): the jobs download them with the token of the run.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/probe-plugin-load.yml
+      - tests/probes/plugin_load/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: 6.12.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The last green run of package.yml on trunk whose three artifacts have not
+  # expired.
+  package-run:
+    name: package run
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+      head_sha: ${{ steps.find.outputs.head_sha }}
+    steps:
+      - name: Find it
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for id in $(gh api "repos/$REPO/actions/workflows/package.yml/runs?branch=trunk&status=success&per_page=20" \
+            --jq '.workflow_runs[].id'); do
+            names=$(gh api "repos/$REPO/actions/runs/$id/artifacts" \
+              --jq '[.artifacts[] | select(.expired | not) | .name] | sort | join(" ")')
+            case " $names " in
+              *" roost-aarch64.AppImage "*" roost-macos-dmg "*" roost-x86_64.AppImage "*)
+                sha=$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha)
+                echo "package.yml run $id on $sha"
+                {
+                  echo "run_id=$id"
+                  echo "head_sha=$sha"
+                } >>"$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+          done
+          echo "::error::no green run of package.yml on trunk with the three artifacts"
+          exit 1
+
+  # Hosts and libraries on the runner, with the Qt of the build (the Qt the
+  # package is built with). The risky cells (no signature, quarantine) run
+  # here: the runner is not somebody's Mac.
+  macos-matrix:
+    name: macOS matrix
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/probes/plugin_load
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Probe
+        env:
+          PROBE_RISKY: "1"
+        run: tests/probes/plugin_load/run.sh "$RUNNER_TEMP/probe"
+
+      - name: The table
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/probe/table.md" ] && cat "$RUNNER_TEMP/probe/table.md" >>"$GITHUB_STEP_SUMMARY"
+          for f in "$RUNNER_TEMP"/probe/cells/*.txt; do
+            echo "::group::$(basename "$f")"
+            cut -c1-600 "$f"
+            echo "::endgroup::"
+          done
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-macos-matrix
+          path: |
+            ${{ runner.temp }}/probe/table.md
+            ${{ runner.temp }}/probe/cells
+            ${{ runner.temp }}/probe/shots
+          retention-days: 30
+
+  # The real roost.app of the package, re-signed with the hardened runtime. On
+  # a runner with no Qt (as the smoke): the app carries its own.
+  macos-app:
+    name: macOS app
+    needs: package-run
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tests/probes/plugin_load
+            tests/fixtures
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-macos-dmg
+          path: ${{ runner.temp }}/dmg
+          run-id: ${{ needs.package-run.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Probe
+        env:
+          # The runner has a login session: the window runs on cocoa too.
+          PROBE_QPA: offscreen cocoa
+        run: |
+          echo "the app of package.yml run ${{ needs.package-run.outputs.run_id }} on ${{ needs.package-run.outputs.head_sha }}"
+          dmgs=("$RUNNER_TEMP"/dmg/*.dmg)
+          tests/probes/plugin_load/app.sh "${dmgs[0]}" "$RUNNER_TEMP/probe"
+
+      - name: The table
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/probe/table.md" ] && cat "$RUNNER_TEMP/probe/table.md" >>"$GITHUB_STEP_SUMMARY"
+          for f in "$RUNNER_TEMP"/probe/*/*/window.out; do
+            echo "::group::$f"
+            tail -n 40 "$f"
+            echo "::endgroup::"
+          done
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-macos-app
+          path: |
+            ${{ runner.temp }}/probe/table.md
+            ${{ runner.temp }}/probe/*/*/window.out
+          retention-days: 30
+
+  # A Qt library built against the Qt 6 of the distro, loaded into a host that
+  # has the libQt6Core of the AppImage; GLIBCXX_ of a library built by clang
+  # against the libstdc++ of stock 24.04 and the AppImage's. The container as
+  # of smoke-linux in package.yml (stock ubuntu:24.04), plus the compiler and
+  # qt6-base-dev: this is what a plugin author on 24.04 has.
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: package-run
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: ubuntu:24.04
+    steps:
+      - name: Install the compiler and the Qt of the distro
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates clang-20 libstdc++-14-dev libc6-dev binutils file pkgconf \
+            qt6-base-dev
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/probes/plugin_load
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-${{ matrix.arch }}.AppImage
+          path: ${{ runner.temp }}/appimage
+          run-id: ${{ needs.package-run.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      # Unpacked, not mounted: this probe needs the libraries, not FUSE.
+      - name: Unpack the AppImage
+        working-directory: ${{ runner.temp }}/appimage
+        run: |
+          chmod +x roost-${{ matrix.arch }}.AppImage
+          ./roost-${{ matrix.arch }}.AppImage --appimage-extract >/dev/null
+          find squashfs-root/usr/lib -maxdepth 1 | head -n 20
+
+      - name: Probe
+        env:
+          APPIMAGE_ROOT: ${{ runner.temp }}/appimage/squashfs-root
+          CXX: clang++-20
+        run: |
+          echo "the AppImage of package.yml run ${{ needs.package-run.outputs.run_id }} on ${{ needs.package-run.outputs.head_sha }}"
+          tests/probes/plugin_load/run.sh "$RUNNER_TEMP/probe"
+
+      - name: The table
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/probe/table.md" ] && cat "$RUNNER_TEMP/probe/table.md" >>"$GITHUB_STEP_SUMMARY"
+          for f in "$RUNNER_TEMP"/probe/cells/*.txt "$RUNNER_TEMP"/probe/ld/*; do
+            echo "::group::$(basename "$f")"
+            grep -E 'libQt6Core|dlopen|call|images|preload|error' "$f" | cut -c1-300 | head -n 60
+            echo "::endgroup::"
+          done
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/probe/table.md
+            ${{ runner.temp }}/probe/cells
+            ${{ runner.temp }}/probe/ld
+          retention-days: 30
