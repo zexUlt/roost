@@ -9,6 +9,7 @@
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -44,6 +45,9 @@ namespace roost::sdk_host {
 //                a name under window. (the window's own events), bad JSON or a
 //                closed host.
 //   post_to_gui  any thread; -1 after Close.
+// The others are for the GUI thread only: from another thread (in any build
+// type) call and subscribe return 0, publish -1, unsubscribe does nothing, and
+// the first such call logs one warning.
 //   log          any thread.
 // The payload of a result and of an event is JSON text, "null" for a value
 // that is absent.
@@ -97,6 +101,8 @@ private:
     // refused.
     mutable std::mutex ContextMutex_;
     std::unique_ptr<QObject> Context_;
+    // One warning about a call from another thread is enough.
+    std::atomic<bool> WrongThreadWarned_{false};
     // The rest is for the GUI thread.
     std::uint64_t NextCall_ = 1;
     // The ids of the bus that this plugin subscribed.

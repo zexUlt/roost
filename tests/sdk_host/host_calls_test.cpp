@@ -15,6 +15,7 @@
 #include <QTest>
 #include <QThread>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -24,7 +25,6 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
-#include "api/thread_check.hpp"
 #include "core/rpc.hpp"
 #include "helpers/roostd_process.hpp"
 #include "roost/window_methods.hpp"
@@ -136,14 +136,6 @@ QJsonValue Parse(const QByteArray& text) {
     return document.array().at(0);
 }
 
-std::mutex CHECKS_MUTEX;
-std::vector<QString> CHECKS;
-
-void RecordCheck(const char* message) {
-    const std::scoped_lock lock(CHECKS_MUTEX);
-    CHECKS.emplace_back(message);
-}
-
 // One window of the real code: its own connection, its dispatcher with the
 // methods of the window over a Quick window.
 struct Window {
@@ -250,11 +242,6 @@ private:
     std::unique_ptr<RoostdProcess> Roostd_;
 
 private slots:
-    void init() {
-        const std::scoped_lock lock(CHECKS_MUTEX);
-        CHECKS.clear();
-    }
-
     void cleanup() { Roostd_.reset(); }
 
     void EveryMethodOfTheDispatcherAnswersThroughTheTable() {
@@ -582,7 +569,14 @@ private slots:
         QCOMPARE(table.publish(&table, nullptr, nullptr, 0), -1);
         QCOMPARE(table.publish(&table, "t.x", nullptr, 4), -1);
         QCOMPARE(Publish(host, "t.last", "1"), 0);
-        QTRY_VERIFY_WITH_TIMEOUT(!listener.Events.empty(), TIMEOUT_MS);
+        // t.last goes after every refused one, through the same connection:
+        // when it is heard, a refused one that was sent would be heard too.
+        const auto heardLast = [&] {
+            return std::any_of(
+                listener.Events.begin(), listener.Events.end(),
+                [](const Heard& heard) { return heard.Name == "t.last"; });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(heardLast(), TIMEOUT_MS);
         for (const Heard& heard : listener.Events) {
             QVERIFY2(heard.Name != "t.bad" && heard.Name != "t.x" &&
                          heard.Name != "window.changed",
@@ -606,10 +600,11 @@ private slots:
         Answer refused;
         Answer sent;
         Counter posted;
-        // A call that is still on its way, one whose answer is known at once
-        // (a method that is not there) and one that is sent for sure; an event
-        // on its way; a function that is queued.
-        QVERIFY(Call(closed, "plugins.list", {}, &pending) != 0);
+        // A call that is on its way to roostd (sessions.list always asks it;
+        // plugins.list is answered from the cache of the window), one whose
+        // answer is known at once (a method that is not there) and one that
+        // is sent for sure; an event on its way; a function that is queued.
+        QVERIFY(Call(closed, "sessions.list", {}, &pending) != 0);
         QVERIFY(Call(closed, "hello", {}, &refused) != 0);
         QVERIFY(Call(closed, "store.get", R"({"plugin":"fixture"})", &sent) !=
                 0);
@@ -713,15 +708,27 @@ private slots:
         std::atomic<int> posts{0};
         std::atomic<bool> refused{false};
         std::atomic<bool> stop{false};
+        std::atomic<bool> closedDone{false};
+        // A bound on the queue: ASan runs are slow, and an unbounded poster
+        // would queue hundreds of thousands of functions.
+        constexpr int maxPosts = 10000;
         std::thread poster([&] {
-            // Until it is refused, which only Close can do; `stop` is the way
-            // out of a host that never refuses.
-            while (!stop && !refused) {
+            // Until the bound or a refusal, which only Close can do; `stop`
+            // is the way out of a host that never refuses.
+            while (!stop && !refused && posts < maxPosts) {
                 if (table.post_to_gui(&table, &OnPost, &counter) == 0) {
                     ++posts;
                 } else {
                     refused = true;
                 }
+            }
+            // The bound came first: what Close has done is still refused.
+            while (!stop && !refused && !closedDone) {
+                std::this_thread::yield();
+            }
+            if (!stop && !refused &&
+                table.post_to_gui(&table, &OnPost, &counter) != 0) {
+                refused = true;
             }
         });
         QTRY_VERIFY_WITH_TIMEOUT(posts.load() > 100, TIMEOUT_MS);
@@ -729,6 +736,7 @@ private slots:
         QVERIFY(QTest::qWaitFor([&] { return counter.Runs.load() > 0; },
                                 TIMEOUT_MS));
         closed.Close();
+        closedDone = true;
         const int runsAtClose = counter.Runs.load();
         const bool wasRefused =
             QTest::qWaitFor([&] { return refused.load(); }, TIMEOUT_MS);
@@ -750,11 +758,17 @@ private slots:
         QVERIFY(second);
         Host firstHost(*first->Api, "fixture");
         Host secondHost(*second->Api, "fixture");
+        // A witness on the first window's own connection: what it has heard,
+        // the closed host would have heard.
+        Host witness(*first->Api, "witness");
+        Listener witnessHears;
         Listener firstHears;
         Listener secondHears;
         QVERIFY(Subscribe(firstHost, "t.*", &firstHears) != 0);
         QVERIFY(Subscribe(secondHost, "t.*", &secondHears) != 0);
+        QVERIFY(Subscribe(witness, "t.*", &witnessHears) != 0);
         QVERIFY(Barrier(firstHost));
+        QVERIFY(Barrier(witness));
         QVERIFY(Barrier(secondHost));
         QCOMPARE(Publish(firstHost, "t.a", "1"), 0);
         QTRY_COMPARE_WITH_TIMEOUT(firstHears.Events.size(), size_t{1},
@@ -766,22 +780,26 @@ private slots:
         QCOMPARE(Publish(secondHost, "t.b", "2"), 0);
         QTRY_COMPARE_WITH_TIMEOUT(secondHears.Events.size(), size_t{2},
                                   TIMEOUT_MS);
-        QVERIFY(Barrier(secondHost));
+        // t.b has reached the first window's connection: the witness heard it.
+        QTRY_COMPARE_WITH_TIMEOUT(witnessHears.Events.size(), size_t{2},
+                                  TIMEOUT_MS);
+        QCOMPARE(witnessHears.Events.back().Name, QByteArray("t.b"));
         QCOMPARE(firstHears.Events.size(), size_t{1});
         QVERIFY(!Ask(secondHost, "plugins.list").Failed);
     }
 
     void TheFunctionsThatNeedTheGuiThreadCheckIt() {
-#ifdef NDEBUG
-        QSKIP("the check is compiled out of release builds");
-#endif
         QVERIFY(Start());
         auto window = OpenWindow();
         QVERIFY(window);
         Host host(*window->Api, "fixture");
         const roost_host& table = host.Table();
         Listener listener;
-        const auto previous = api::SetCheckHandler(&RecordCheck);
+        // One warning for the first refusal, in every build type.
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(
+                "roost_host\\.call: .*other than the GUI thread"));
         uint64_t called = 1;
         uint64_t subscribed = 1;
         int32_t published = 0;
@@ -795,12 +813,11 @@ private slots:
             table.log(&table, ROOST_LOG_INFO, "from a thread", 13);
         });
         other.join();
-        api::SetCheckHandler(previous);
         QCOMPARE(called, uint64_t{0});
         QCOMPARE(subscribed, uint64_t{0});
         QCOMPARE(published, -1);
-        const std::scoped_lock lock(CHECKS_MUTEX);
-        QCOMPARE(CHECKS.size(), size_t{4});
+        // The refusals left nothing behind: the host still works here.
+        QVERIFY(Barrier(host));
     }
 };
 

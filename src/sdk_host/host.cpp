@@ -8,12 +8,12 @@
 #include <QJsonValue>
 #include <QMetaObject>
 #include <QString>
+#include <QThread>
 #include <QtLogging>
 
 #include <optional>
 #include <utility>
 
-#include "api/thread_check.hpp"
 #include "core/rpc.hpp"
 
 namespace roost::sdk_host {
@@ -98,7 +98,9 @@ void AnswerLater(QObject* context, roost_call_callback callback, void* user,
 struct HostCallbacks {
     static Host& Of(const roost_host* host) {
         // The table is the base of a Host that is not const: the plugin gets
-        // it as a pointer to const.
+        // it as a pointer to const. The cast is only valid for the very
+        // pointer that init got (documented in plugin.h): a copy of the table
+        // is not a Host.
         return *static_cast<Host*>(const_cast<roost_host*>(host));
     }
 
@@ -301,7 +303,15 @@ bool Host::IsClosed() const {
 }
 
 QObject* Host::GuiContext(const char* function) {
-    if (!api::CheckThread(Api_.Dispatch(), function)) {
+    // Checked in every build type: a plugin that calls from its own thread is
+    // refused, not trusted to be rare. (api::CheckThread is a debug-build
+    // assert that aborts, which is not a refusal.)
+    if (!Api_.Dispatch().thread()->isCurrentThread()) {
+        if (!WrongThreadWarned_.exchange(true)) {
+            Warn(QStringLiteral("%1: called from a thread other than the GUI "
+                                "thread, refused")
+                     .arg(QString::fromUtf8(function)));
+        }
         return nullptr;
     }
     // Only this thread writes Context_ (Close), so it reads without the lock.
