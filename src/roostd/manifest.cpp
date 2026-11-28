@@ -435,6 +435,11 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
                            "plugin's")
                 .arg(id.toString()));
     }
+    if (id.toString() == QStringLiteral("window")) {
+        return std::unexpected(QStringLiteral(
+            "\"id\" \"window\" is reserved: the window owns the window.* "
+            "names"));
+    }
     manifest.Id = id.toString();
     const QJsonValue version = root.value("version");
     if (!IsNonEmptyString(version)) {
