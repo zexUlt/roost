@@ -1,0 +1,6 @@
+# The symbols a native plugin exports, and nothing else: one per line. The
+# macOS exported_symbols_list and the version script of Linux are made from
+# this file by roost_add_plugin (RoostSdkFunctions.cmake).
+roost_plugin_query
+roost_plugin_init
+roost_plugin_shutdown
