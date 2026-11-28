@@ -1,6 +1,7 @@
-# The SDK of native plugins: the C header roost/plugin.h. Header only, so it
-# needs no compiler, no Qt and no zig: `cmake -S sdk` works on its own, and so
-# does add_subdirectory(sdk) from the root CMakeLists.txt.
+# The SDK of native plugins: the C header roost/plugin.h and its CMake package
+# (cmake/). Header only, so it needs no compiler, no Qt and no zig: `cmake -S
+# sdk` works on its own, and so does add_subdirectory(sdk) from the root
+# CMakeLists.txt.
 cmake_minimum_required(VERSION 3.25)
 
 # One source for the version: the macros of the header.
@@ -24,4 +25,12 @@ project(RoostSdk
 add_library(roost_sdk INTERFACE)
 add_library(RoostSdk::sdk ALIAS roost_sdk)
 target_include_directories(roost_sdk INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+# The version travels with the target: roost_add_plugin writes it to plugin.json.
+set_target_properties(roost_sdk PROPERTIES EXPORT_NAME sdk
+    ROOST_SDK_VERSION ${PROJECT_VERSION}
+    EXPORT_PROPERTIES ROOST_SDK_VERSION)
+
+include(cmake/RoostSdkFunctions.cmake)
+include(cmake/RoostSdkPackage.cmake)
