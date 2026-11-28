@@ -16,7 +16,8 @@ project(roost
     LANGUAGES C CXX
 )
 
-# Objective-C++ only for the macOS notifier (src/roost/desktop_notifier_macos.mm).
+# Objective-C++ only for the macOS notifier of the notifications plugin
+# (plugins/notifications/window/desktop_notifier_macos.mm).
 if(APPLE)
     enable_language(OBJCXX)
 endif()
@@ -63,7 +64,8 @@ option(ROOST_WERROR "Treat warnings as errors" ON)
 # the test is built only where the module is found.
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 # DBus: the desktop notifications of Linux (org.freedesktop.Notifications,
-# src/roost/desktop_notifier_linux.cpp); required there, optional elsewhere,
+# plugins/notifications/window/desktop_notifier_linux.cpp, a part of the native
+# library of the notifications plugin); required there, optional elsewhere,
 # where the same code is built only to be tested.
 # A component is never both required and optional: find_package fails on that.
 set(_roost_qt_required Core Gui Network Qml Quick QuickControls2 QmlPrivate)

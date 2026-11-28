@@ -264,8 +264,9 @@ jobs:
   # tests/qml_api/terminal_item_input_test.cpp,
   # tests/bench/frame_budget_test.cpp), nor tests/bench/terminal_memory.cpp,
   # src/qml_api/update_install_macos.cpp,
-  # src/roost/desktop_notifier_macos.mm (Objective-C++, not for tidy at all),
-  # src/roost/desktop_notifier_make_macos.cpp, tests/roost/mac_notifier_test.cpp
+  # plugins/notifications/window/desktop_notifier_macos.mm (Objective-C++, not
+  # for tidy at all), plugins/notifications/window/desktop_notifier_make_macos.cpp,
+  # tests/plugins/mac_notifier_test.cpp
   # and tests/qml_api/terminal_grid_tree_test.cpp (it needs Qt6::QuickPrivate,
   # which the Linux images lack), which are built on macOS only: nothing in
   # this workflow covers them but the macOS build and its tests (the pre-commit
@@ -405,8 +406,8 @@ jobs:
       # tests/gates/ holds deliberate violations; the gates job owns them.
       # tests/bench/terminal_memory.cpp (mach) and
       # src/qml_api/update_install_macos.cpp (statfs, hdiutil),
-      # src/roost/desktop_notifier_make_macos.cpp and
-      # tests/roost/mac_notifier_test.cpp (the macOS notifier) are built on
+      # plugins/notifications/window/desktop_notifier_make_macos.cpp and
+      # tests/plugins/mac_notifier_test.cpp (the macOS notifier) are built on
       # macOS only, so they are not in the compilation database here.
       - name: Naming and the static analyser
         env:
@@ -419,8 +420,8 @@ jobs:
           find src tests plugins \( -name '*.cpp' -o -name '*.c' \) -not -path 'tests/gates/*' -not -path 'tests/probes/*' -not -path 'tests/sdk/projects/*' -not -path 'tests/sdk_host/fixtures/*' \
             -not -path tests/bench/terminal_memory.cpp \
             -not -path src/qml_api/update_install_macos.cpp \
-            -not -path src/roost/desktop_notifier_make_macos.cpp \
-            -not -path tests/roost/mac_notifier_test.cpp \
+            -not -path plugins/notifications/window/desktop_notifier_make_macos.cpp \
+            -not -path tests/plugins/mac_notifier_test.cpp \
             -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do

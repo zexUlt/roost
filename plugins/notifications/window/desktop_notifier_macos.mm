@@ -1,4 +1,4 @@
-#include "roost/desktop_notifier_macos.hpp"
+#include "notifications/window/desktop_notifier_macos.hpp"
 
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
@@ -13,7 +13,7 @@
 #include <deque>
 #include <utility>
 
-#include "roost/notification_ids.hpp"
+#include "notifications/window/notification_ids.hpp"
 
 namespace {
 
@@ -67,7 +67,7 @@ NSString* ToNSString(const QString& string) {
 
 @end
 
-namespace roost {
+namespace roost::notifications {
 
 namespace {
 
@@ -196,8 +196,8 @@ MacDesktopNotifier::MacDesktopNotifier() : Impl_(std::make_unique<Impl>()) {
     Impl_->Delegate.onActivated = ^(NSString* identifier, NSString* userInfoId) {
       const auto id = ActivatedNotificationId(ToQString(identifier), ToQString(userInfoId), token);
       if (id) {
-          Impl::OnGuiThread(owner,
-                            [id = *id](MacDesktopNotifier& self) { emit self.Activated(id); });
+          Impl::OnGuiThread(
+              owner, [id = *id](MacDesktopNotifier& self) { emit self.Activated(id, QString()); });
       }
     };
     [UNUserNotificationCenter currentNotificationCenter].delegate = Impl_->Delegate;
@@ -242,4 +242,4 @@ void MacDesktopNotifier::Show(const QString& id, const QString& title, const QSt
     }
 }
 
-}  // namespace roost
+}  // namespace roost::notifications

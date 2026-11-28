@@ -1,10 +1,14 @@
-// The desktop notifications of the window (src/roost/window_notifications.hpp):
-// the real roostd with the real notifications plugin and a fixture agent whose
-// sessions change state, and windows of the real controller, each on a
-// connection of its own, with a notifier that records what it is asked to show
-// instead of the operating system. What is checked is the decision of the
-// window: whether it shows and what, and which of two windows does; the
-// notification of the system itself is checked by hand.
+// The desktop notifications of the window
+// (plugins/notifications/window/window_notifications.hpp): the real roostd with
+// the real notifications plugin and a fixture agent whose sessions change
+// state, and windows of the real controller, each on a connection of its own,
+// with a notifier that records what it is asked to show instead of the
+// operating system. A window is what the library of the plugin has in the real
+// one: the window's own methods (window.*) over a Quick window, the host of the
+// plugin over the API (src/sdk_host) and the controller over the wrapper of the
+// SDK. What is checked is the decision of the window: whether it shows and
+// what, and which of two windows does; and the click: how it reaches the
+// window. The notification of the system itself is checked by hand.
 
 #include <QEventLoop>
 #include <QFutureWatcher>
@@ -15,23 +19,31 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
+#include <QUuid>
 #include <QWindow>
 
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "api/api.hpp"
 #include "core/rpc_client.hpp"
 #include "helpers/recording_notifier.hpp"
 #include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
+#include "notifications/window/desktop_notifier.hpp"
+#include "notifications/window/window_notifications.hpp"
 #include "qml_api/terminal_item.hpp"
-#include "roost/desktop_notifier.hpp"
-#include "roost/window_notifications.hpp"
+#include "roost/window_methods.hpp"
+#include "sdk_host/host.hpp"
 
 using namespace roost;
+using roost::notifications::WindowNotifications;
 using roost::testing::RecordingNotifier;
 using roost::testing::RoostdProcess;
+using roost::testing::ScopedEnv;
 using roost::testing::Shown;
 
 namespace {
@@ -39,6 +51,7 @@ namespace {
 constexpr int TIMEOUT_MS = 10000;
 const QString AGENT = QStringLiteral("fix-agent");
 const QString PLUGIN = QStringLiteral("notifications");
+const char* const TOKEN_VARIABLE = "XDG_ACTIVATION_TOKEN";
 
 bool WaitFor(const QFuture<rpc::Result>& future) {
     if (future.isFinished()) {
@@ -71,23 +84,46 @@ QJsonObject Report(const QString& id, const QString& state,
                                                        {"state", state}}}}}};
 }
 
+// What a window.raise did to the window: the token the environment held while
+// the window was asked for the focus, and the thread it was asked in.
+struct Activation {
+    QString Token;
+    bool InGuiThread = false;
+};
+
 // One window of the real code: a connection of its own, a notifier that
 // records, and a plain window (the platform of the tests is offscreen) that it
-// reacts to the focus of (a Quick window, so that it can hold a terminal).
+// reacts to the focus of (a Quick window, so that it can hold a terminal). The
+// controller is the one of the library of the plugin, over the host of the
+// plugin "notifications" and the window's own methods, as in the real window.
 struct Window {
     explicit Window(const QString& socket)
         : Api(std::make_unique<api::Api>()),
           Notifier(std::make_unique<RecordingNotifier>()),
           Surface(std::make_unique<QQuickWindow>()),
-          Notifications(std::make_unique<WindowNotifications>(*Api, *Notifier,
-                                                              *Surface)) {
+          Methods(std::make_unique<WindowMethods>(
+              *Api, *Surface,
+              [this](QQuickWindow& window) {
+                  Activations.push_back(
+                      {qEnvironmentVariable(TOKEN_VARIABLE),
+                       QThread::currentThread() == Api->thread()});
+                  window.requestActivate();
+              })),
+          Host(std::make_unique<sdk_host::Host>(*Api, PLUGIN)),
+          Sdk(std::make_unique<sdk::Host>(Host->Table())),
+          Notifications(std::make_unique<WindowNotifications>(
+              *Sdk, *Notifier,
+              QUuid::createUuid().toString(QUuid::WithoutBraces))) {
         Surface->resize(200, 100);
         Api->Connect(socket);
     }
 
     ~Window() {
         Notifications.reset();
+        Sdk.reset();
+        Host.reset();
         Other.reset();
+        Methods.reset();
         Surface.reset();
         Notifier.reset();
         Api.reset();
@@ -136,9 +172,13 @@ struct Window {
     std::unique_ptr<api::Api> Api;
     std::unique_ptr<RecordingNotifier> Notifier;
     std::unique_ptr<QQuickWindow> Surface;
+    std::unique_ptr<WindowMethods> Methods;
+    std::unique_ptr<sdk_host::Host> Host;
+    std::unique_ptr<sdk::Host> Sdk;
     std::unique_ptr<WindowNotifications> Notifications;
     std::unique_ptr<QWindow> Other;
     QPointer<TerminalItem> Terminal;
+    std::vector<Activation> Activations;
 };
 
 }  // namespace
@@ -397,6 +437,139 @@ private slots:
                                   other->Notifications->WindowId(), TIMEOUT_MS);
         QVERIFY(unfocused.Notifier->Calls.empty());
         QVERIFY(other->Notifier->Calls.empty());
+    }
+
+private:
+    // The stand-in of the command `sessions.open` of the sessions panel (the
+    // click on the real one is sessions_open_test): it records its arguments.
+    bool RegisterOpen(Window& window, std::vector<QJsonValue>& opened) {
+        return window.Api->Commands().Register(
+            QStringLiteral("sessions.open"), window.Surface.get(),
+            [&opened](const QJsonValue& args) -> rpc::Result {
+                opened.push_back(args);
+                return QJsonValue(QJsonValue::Null);
+            });
+    }
+
+    // The window has shown the notification of the session `id`, whose title
+    // is `title`: the Id the notifier was given.
+    QString ShowOne(Window& window, const QString& id, const QString& title) {
+        const size_t before = window.Notifier->Calls.size();
+        Reports({Report(id, "working", title), Report(id, "blocked", title)});
+        [&] {
+            QTRY_COMPARE_WITH_TIMEOUT(window.Notifier->Calls.size(), before + 1,
+                                      TIMEOUT_MS);
+        }();
+        return QTest::currentTestFailed() ? QString()
+                                          : window.Notifier->Calls.back().Id;
+    }
+
+private slots:
+    void AClickRaisesTheWindowWithItsTokenAndOpensTheSession() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        std::vector<QJsonValue> opened;
+        QVERIFY(RegisterOpen(*window, opened));
+        const QString id = ShowOne(*window, "c1", "Click me");
+        QVERIFY(!id.isEmpty());
+
+        const ScopedEnv unset(TOKEN_VARIABLE, std::nullopt);
+        window->Notifier->Click(id, "token-1");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Activations.size(), size_t{1},
+                                  TIMEOUT_MS);
+        // The token is the environment of that requestActivate only.
+        QCOMPARE(window->Activations[0].Token, "token-1");
+        QVERIFY(!qEnvironmentVariableIsSet(TOKEN_VARIABLE));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), size_t{1}, TIMEOUT_MS);
+        QCOMPARE(opened[0].toObject(),
+                 (QJsonObject{{"agent", AGENT}, {"id", "c1"}}));
+
+        // The notification is spent: a second click only raises. A click on
+        // one that names no session (the test of the plugin) is the barrier.
+        window->Notifier->Click(id);
+        QVERIFY(Test());
+        QTRY_COMPARE_WITH_TIMEOUT(window->Notifier->Calls.size(), size_t{2},
+                                  TIMEOUT_MS);
+        window->Notifier->Click(window->Notifier->Calls[1].Id);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Activations.size(), size_t{3},
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Activations[1].Token, QString());
+        QCOMPARE(window->Activations[2].Token, QString());
+        QCOMPARE(opened.size(), size_t{1});
+    }
+
+    void AClickFromAnotherThreadReachesTheWindowInTheGuiThread() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        std::vector<QJsonValue> opened;
+        QVERIFY(RegisterOpen(*window, opened));
+        const QString id = ShowOne(*window, "t1", "From a thread");
+        QVERIFY(!id.isEmpty());
+
+        // As the notification center of macOS would, were the notifier not to
+        // hand the click over: the Host refuses calls from a thread that is not
+        // the GUI thread, so the click must be queued to it.
+        RecordingNotifier* notifier = window->Notifier.get();
+        std::thread([notifier, id] { notifier->Click(id, "token-t"); }).join();
+        QTRY_COMPARE_WITH_TIMEOUT(window->Activations.size(), size_t{1},
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Activations[0].Token, "token-t");
+        QVERIFY(window->Activations[0].InGuiThread);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), size_t{1}, TIMEOUT_MS);
+    }
+
+    void AClickAfterTheHostIsClosedOrTheControllerIsGoneTouchesNothing() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        std::vector<QJsonValue> opened;
+        QVERIFY(RegisterOpen(*window, opened));
+        const QString first = ShowOne(*window, "h1", "First");
+        const QString second = ShowOne(*window, "h2", "Second");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+
+        // The window closes the host before shutdown of the plugin: the calls
+        // of the controller are refused, and refused at once.
+        window->Host->Close();
+        window->Notifier->Click(first, "token-closed");
+        QCoreApplication::processEvents();
+        QVERIFY(window->Activations.empty());
+        QVERIFY(opened.empty());
+
+        // Shutdown deletes the controller, then the notifier: a click that the
+        // notifier still emits has nobody to reach.
+        window->Notifications.reset();
+        window->Notifier->Click(second, "token-gone");
+        QCoreApplication::processEvents();
+        QVERIFY(window->Activations.empty());
+        QVERIFY(opened.empty());
+    }
+
+    void AnAnswerThatComesAfterTheControllerIsGoneDoesNothing() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        // A listener of the same event, subscribed after the controller's: it
+        // runs after it, when the controller has asked window.shownSessions
+        // and has not been answered, and deletes the controller.
+        bool deleted = false;
+        QVERIFY(window->Api->Dispatch()
+                    .Subscribe("notifications.show", window->Surface.get(),
+                               [&](const QString&, const QJsonValue&) {
+                                   window->Notifications.reset();
+                                   deleted = true;
+                               })
+                    .has_value());
+        QVERIFY(Test());
+        QTRY_VERIFY_WITH_TIMEOUT(deleted, TIMEOUT_MS);
+        // window.get, asked after the answer the controller waits for, is
+        // answered after it.
+        const QFuture<rpc::Result> barrier = window->Api->Dispatch().Call(
+            "window.get", QJsonValue(), window->Surface.get());
+        QVERIFY(WaitFor(barrier));
+        QVERIFY(window->Notifier->Calls.empty());
     }
 };
 

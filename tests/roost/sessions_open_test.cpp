@@ -21,6 +21,7 @@
 
 using namespace roost;
 using namespace roost::testing;
+using roost::notifications::WindowNotifications;
 
 // The static plugins of the modules Roost.Api and Roost.Shell, linked into this
 // executable.
@@ -114,6 +115,25 @@ private slots:
         QCOMPARE(TerminalSession(), "claude/" + ALPHA);
         Settle();
         QCOMPARE(ScreenNow().contains(Greeting(ALPHA)), true);
+    }
+
+    void TheWindowOfTheCasesNeverLoadsTheRealNotifier() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The plugin is there, with its backend, and its library is not
+        // loaded: the cases drive the controller with a notifier of their own.
+        QJsonObject manifest;
+        for (const QJsonValue& plugin :
+             Api_->Plugins().Plugins().value("plugins").toArray()) {
+            if (plugin.toObject().value("id").toString() == "notifications") {
+                manifest = plugin.toObject();
+            }
+        }
+        QVERIFY(!manifest.isEmpty());
+        QVERIFY(!manifest.contains("native"));
+        QVERIFY(!Natives_->IsLoaded("notifications"));
     }
 
     void AClickOnTheTestNotificationOnlyRaisesTheWindow() {

@@ -10,10 +10,14 @@ set -uo pipefail
 build=${1:?usage: tools/check_qt_dynamic.sh <build dir>}
 failed=0
 
+# <binary> is a file of bin/, or a path below the build directory (a library).
 check() {
     local binary=$1
     shift
     local path=$build/bin/$binary
+    if [[ $binary == */* ]]; then
+        path=$build/$binary
+    fi
     if [ ! -x "$path" ]; then
         echo "FAIL: $path was not built"
         failed=1
@@ -39,10 +43,13 @@ check() {
     done
 }
 
-# The desktop notifications of Linux go over QtDBus (src/roost/desktop_notifier_linux.cpp).
+check roost Core Gui Qml Quick
+# The desktop notifications of Linux go over QtDBus
+# (plugins/notifications/window/desktop_notifier_linux.cpp), which is the
+# library of the notifications plugin's to load, not the window's.
 case $(uname -s) in
-    Linux) check roost Core Gui Qml Quick DBus ;;
-    *) check roost Core Gui Qml Quick ;;
+    Linux) check roost-plugins/notifications/lib/libnotifications.so Core DBus ;;
+    *) check roost-plugins/notifications/lib/libnotifications.dylib Core ;;
 esac
 check roostd Core
 check ghostty_formatter_test Core Test
