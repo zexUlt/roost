@@ -94,6 +94,8 @@ QString SdkVersion() {
 // The files of the component `sdk`.
 QSet<QString> ExpectedSdkFiles() {
     return {"include/roost/plugin.h",
+            "include/roost/plugin.hpp",
+            "include/roost/plugin_qt.hpp",
             "lib/cmake/RoostSdk/RoostSdkConfig.cmake",
             "lib/cmake/RoostSdk/RoostSdkConfigVersion.cmake",
             "lib/cmake/RoostSdk/RoostSdkTargets.cmake",

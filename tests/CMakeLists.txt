@@ -190,6 +190,15 @@ foreach(_std 17 23)
         CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
     target_compile_options(sdk_header_cxx${_std} PRIVATE -Werror
         -Wmissing-prototypes)
+    # The C++ wrapper roost/plugin.hpp under the same warnings and standards.
+    add_library(sdk_header_hpp${_std} MODULE sdk/header_hpp.cpp)
+    target_link_libraries(sdk_header_hpp${_std} PRIVATE
+        roost::compile_options RoostSdk::sdk)
+    set_target_properties(sdk_header_hpp${_std} PROPERTIES
+        CXX_STANDARD ${_std} CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+    target_compile_options(sdk_header_hpp${_std} PRIVATE -Werror
+        -Wmissing-prototypes)
 endforeach()
 roost_add_qt_test(sdk_layout_test sdk/sdk_layout_test.cpp RoostSdk::sdk)
 target_compile_definitions(sdk_layout_test PRIVATE
@@ -198,9 +207,14 @@ target_compile_definitions(sdk_layout_test PRIVATE
     SAMPLE_PLUGIN_TWO_PATH="$<TARGET_FILE:sdk_sample_plugin_two>"
     HEADER_CXX17_PLUGIN_PATH="$<TARGET_FILE:sdk_header_cxx17>"
     HEADER_CXX23_PLUGIN_PATH="$<TARGET_FILE:sdk_header_cxx23>"
+    HEADER_HPP17_PLUGIN_PATH="$<TARGET_FILE:sdk_header_hpp17>"
+    HEADER_HPP23_PLUGIN_PATH="$<TARGET_FILE:sdk_header_hpp23>"
     LAYOUT_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sdk/layout-0.1.txt")
 add_dependencies(sdk_layout_test sdk_layout sdk_sample_plugin
-    sdk_sample_plugin_two sdk_header_cxx17 sdk_header_cxx23)
+    sdk_sample_plugin_two sdk_header_cxx17 sdk_header_cxx23
+    sdk_header_hpp17 sdk_header_hpp23)
+# roost/plugin_qt.hpp, the helpers for a plugin that links QtCore.
+roost_add_qt_test(plugin_qt_test sdk/plugin_qt_test.cpp RoostSdk::sdk)
 # The SDK as a package: `cmake --install --component sdk`, then a plugin outside
 # the tree (tests/sdk/projects/hello) built against it. The install of the component
 # `roost` needs everything built, as in install_layout_test.
@@ -259,8 +273,12 @@ roost_add_qt_test(host_calls_test sdk_host/host_calls_test.cpp
     roost_test_helpers Qt6::Gui Qt6::Qml)
 target_compile_definitions(host_calls_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
-    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
-add_dependencies(host_calls_test roostd fixture_backend)
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+# sdk_host_fixture_cpp_ok: the plugin on the C++ wrapper that it loads.
+add_dependencies(host_calls_test roostd fixture_backend
+    sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
+    sdk_host_fixture_cpp_throws_after_call sdk_host_fixture_init_pending)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
