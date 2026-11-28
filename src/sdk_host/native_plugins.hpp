@@ -28,8 +28,9 @@ public:
 
     // Opens <directory>/<spec.Library>, checks it against the manifest
     // (NativeLibrary::Open) and calls its init with the table of a PluginHost.
-    // A plugin of this id that is loaded already is unloaded first. The error
-    // is a message for the user, and nothing of the plugin stays loaded.
+    // An id that is loaded already is refused (the loaded one stays): a second
+    // Load without Unload is a bug of the caller. The error is a message for
+    // the user, and nothing of the plugin stays loaded.
     std::expected<void, QString> Load(const QString& pluginId,
                                       const QString& directory,
                                       const NativeSpec& spec);

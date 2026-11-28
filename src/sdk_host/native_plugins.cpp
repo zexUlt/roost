@@ -1,5 +1,7 @@
 #include "sdk_host/native_plugins.hpp"
 
+#include <QtLogging>
+
 #include <utility>
 
 namespace roost::sdk_host {
@@ -16,7 +18,14 @@ NativePlugins::~NativePlugins() {
 std::expected<void, QString> NativePlugins::Load(const QString& pluginId,
                                                  const QString& directory,
                                                  const NativeSpec& spec) {
-    Unload(pluginId);
+    // A second Load without Unload is a bug of the caller: the plugin may
+    // have live QML, and shutting it down here would pull the library from
+    // under it.
+    if (Plugins_.contains(pluginId)) {
+        qWarning("roost: plugin %s is loaded already", qPrintable(pluginId));
+        return std::unexpected(
+            QStringLiteral("plugin %1: already loaded").arg(pluginId));
+    }
     auto library = NativeLibrary::Open(pluginId, directory, spec);
     if (!library) {
         return std::unexpected(library.error());

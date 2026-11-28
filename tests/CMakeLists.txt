@@ -964,7 +964,7 @@ target_compile_definitions(native_plugin_test PRIVATE
     SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
 add_dependencies(native_plugin_test roostd
     sdk_host_fixture_ok sdk_host_fixture_other_minor
-    sdk_host_fixture_static_init)
+    sdk_host_fixture_static_init sdk_host_fixture_init_fails)
 
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.

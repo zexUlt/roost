@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QQmlAbstractUrlInterceptor>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -23,6 +24,7 @@
 #include <QTest>
 #include <QtLogging>
 
+#include <algorithm>
 #include <memory>
 
 #define ROOST_SDK_UNSTABLE_API
@@ -73,6 +75,24 @@ void Capture(QtMsgType type, const QMessageLogContext& context,
     }
     PREVIOUS_HANDLER(type, context, message);
 }
+
+// Marks in EVENTS that the engine resolved the panel file of a plugin: the
+// synchronous compile of PluginLoader::LoadPanel. It tells where in the order
+// the QML of a plugin is read, which no log of the plugin shows. Off unless a
+// test turns it on.
+class CompileMark : public QQmlAbstractUrlInterceptor {
+public:
+    QUrl intercept(const QUrl& url, DataType type) override {
+        if (Active && type == QmlFile && url.fileName() == "Hello.qml") {
+            EVENTS.append("compile Hello.qml");
+        }
+        return url;
+    }
+
+    bool Active = false;
+};
+
+CompileMark COMPILE_MARK;
 
 QByteArray WindowFor(const QString& panel) {
     return QByteArray(R"(
@@ -126,16 +146,26 @@ class NativePluginTest : public QObject {
 private:
     // A plugin with one panel and the library of the fixture of the same id.
     // `sdk` is what the manifest says the library was built with.
+    // `importPath` is the plugin's native.qmlImportPath, `files` what else the
+    // plugin directory holds (a QML module under it).
     bool AddPlugin(const QString& id, const QString& sdk = SDK,
-                   const QString& version = QStringLiteral("1.0.0")) {
+                   const QString& version = QStringLiteral("1.0.0"),
+                   const QByteArray& panel = PanelQml(),
+                   const QMap<QString, QByteArray>& files = {},
+                   const QString& importPath = {}) {
+        QJsonObject native{{"library", "lib/lib" + id}, {"sdk", sdk}};
+        if (!importPath.isEmpty()) {
+            native.insert("qmlImportPath", importPath);
+        }
+        auto all = files;
+        all.insert("Hello.qml", panel);
         return Daemon_->AddQmlPlugin(
                    id,
                    QJsonArray{QJsonObject{{"id", PANEL_NAME},
                                           {"qml", "Hello.qml"},
                                           {"inputs", QJsonObject{}},
                                           {"outputs", QJsonObject{}}}},
-                   {{"Hello.qml", PanelQml()}}, version,
-                   QJsonObject{{"library", "lib/lib" + id}, {"sdk", sdk}}) &&
+                   all, version, native) &&
                Daemon_->AddNativeLibrary(id, LibraryOf(id));
     }
 
@@ -151,6 +181,7 @@ private:
             return false;
         }
         Singleton_->setApi(*Api_);
+        Engine_->addUrlInterceptor(&COMPILE_MARK);
         QQmlComponent window(Engine_.get());
         window.setData(WindowFor(panel), QUrl());
         Window_.reset(qobject_cast<QQuickWindow*>(window.create()));
@@ -198,6 +229,7 @@ private slots:
 
     void init() {
         EVENTS.clear();
+        COMPILE_MARK.Active = false;
         Daemon_ = std::make_unique<roost::testing::RoostdProcess>();
     }
 
@@ -225,6 +257,96 @@ private slots:
         QVERIFY(Natives_.IsLoaded("ok"));
         QCOMPARE(EVENTS, QStringList{"init ok #1"});
         QCOMPARE(Panel()->property("pluginId").toString(), QString("ok"));
+    }
+
+    // The order itself: init is said before the engine reads the panel file
+    // (the synchronous compile of the loader), not only before the instance.
+    void TheLibraryIsInitializedBeforeThePanelFileIsRead() {
+        COMPILE_MARK.Active = true;
+        QVERIFY(AddPlugin("ok"));
+        QVERIFY(Boot("ok." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
+        QVERIFY2(EVENTS.contains("compile Hello.qml"),
+                 qPrintable(EVENTS.join('\n')));
+        QCOMPARE(EVENTS.first(), QString("init ok #1"));
+    }
+
+    // A refused plugin gives the engine nothing: its qmlImportPath is not on
+    // the import path, and a module only it ships cannot be imported by the
+    // panel of another plugin. The problem of the refused plugin says the list
+    // has been applied (the QML of the others loads in the same call).
+    void TheImportPathOfARefusedPluginIsNotOnTheEngine() {
+        const QByteArray module = "module Thing\nThing 1.0 Thing.qml\n";
+        QVERIFY(
+            AddPlugin("other_minor", SDK, "1.0.0", PanelQml(),
+                      {{"qml/Thing/qmldir", module},
+                       {"qml/Thing/Thing.qml", "import QtQuick\nItem {}\n"}},
+                      "qml"));
+        QVERIFY(AddPlugin("ok", SDK, "1.0.0",
+                          "import QtQuick\nimport Thing\nThing {\n"
+                          "    property string pluginId\n}\n"));
+        QVERIFY(Boot("ok." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::ranges::any_of(Loader_->Problems(),
+                                [](const auto& problem) {
+                                    return problem.Plugin == "other_minor";
+                                }),
+            TIMEOUT_MS);
+
+        QVERIFY2(std::ranges::none_of(Engine_->importPathList(),
+                                      [](const QString& path) {
+                                          return path.contains("/other_minor/");
+                                      }),
+                 qPrintable(Engine_->importPathList().join('\n')));
+        QVERIFY(Loader_->PanelTypes().isEmpty());
+        QVERIFY(!Natives_.IsLoaded("other_minor"));
+        const auto problems = Loader_->Problems();
+        const auto panel = std::ranges::find_if(
+            problems,
+            [](const auto& problem) { return problem.Plugin == "ok"; });
+        QVERIFY(panel != problems.end());
+        QVERIFY2(panel->Message.contains("Thing"), qPrintable(panel->Message));
+    }
+
+    // init returns non-zero: a problem, no panel, and no shutdown at unload.
+    // The barrier is another plugin whose shutdown is recorded: a plain
+    // "shutdown" (the fixture of init_fails says it without an id) would come
+    // before it.
+    void AnInitThatFailsIsAProblemAndShutdownIsNotCalled() {
+        QVERIFY(AddPlugin("ok"));
+        QVERIFY(AddPlugin("init_fails"));
+        QVERIFY(Boot("ok." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
+        QCOMPARE(Loader_->PanelTypes(), QStringList{"ok." + PANEL_NAME});
+        QVERIFY(!Natives_.IsLoaded("init_fails"));
+        QCOMPARE(Loader_->Problems().size(), 1);
+        QCOMPARE(Loader_->Problems().first().Plugin, QString("init_fails"));
+        QVERIFY(Loader_->Problems().first().Panel.isEmpty());
+        QVERIFY(!Loader_->CreatePanel("init_fails." + PANEL_NAME));
+
+        // Unload the plugin whose shutdown is recorded.
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddPlugin("ok", SDK, "1.0.1"));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QTRY_VERIFY_WITH_TIMEOUT(EVENTS.contains("init ok #2"), TIMEOUT_MS);
+        QVERIFY(EVENTS.contains("shutdown ok"));
+        QVERIFY(!EVENTS.contains("shutdown"));
+        QCOMPARE(EVENTS.count("init refuses"), 1);
+    }
+
+    // The same order as at a change of the manifest, through Reload (the
+    // developer mode): the panel goes first, then shutdown, then init again.
+    void ReloadDestroysThePanelBeforeShutdownAndInitsAgainAfter() {
+        QVERIFY(AddPlugin("ok"));
+        QVERIFY(Boot("ok." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
+        QCOMPARE(EVENTS, QStringList{"init ok #1"});
+
+        Loader_->Reload("ok");
+        QCOMPARE(EVENTS, (QStringList{"init ok #1", "panel destroyed ok",
+                                      "shutdown ok", "init ok #2"}));
+        QVERIFY(Natives_.IsLoaded("ok"));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
     }
 
     // The library says it is built with another minor of the SDK than the
