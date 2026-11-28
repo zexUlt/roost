@@ -6,12 +6,15 @@
 #       SOURCES <file>...
 #       [MANIFEST <plugin.json.in>]   default: plugin.json.in of the source dir
 #       [DESTINATION <dir>]           default: roost-plugins/<id>
-#       [COMPONENT <component>])     default: roost-plugin
+#       [COMPONENT <component>]       default: roost-plugin
+#       [OUTPUT_DIRECTORY <dir>]      default: ${CMAKE_CURRENT_BINARY_DIR}/<id>
+#       [NO_INSTALL]
+#       [QT_COMPONENTS <component>...])
 #
 # Builds a native plugin of the C tier and lays it out as roost expects:
 #
-#   ${CMAKE_CURRENT_BINARY_DIR}/<id>/plugin.json
-#   ${CMAKE_CURRENT_BINARY_DIR}/<id>/lib/lib<id>.<ext>
+#   <output directory>/plugin.json
+#   <output directory>/lib/lib<id>.<ext>
 #
 # <ext> is dylib on macOS and so on Linux, the extension roost adds to
 # native.library (05-plugins.md).
@@ -22,9 +25,25 @@
 # version and native.library and native.sdk are set here, so that the id is
 # written in CMakeLists.txt only. install() puts the directory at DESTINATION,
 # in COMPONENT: an out-of-tree plugin leaves it alone and gets `roost-plugin`,
-# never the unnamed component. A plugin that ships inside roost (#434) passes
-# COMPONENT roost, the component of everything else roost installs
-# (cmake/Install.cmake).
+# never the unnamed component.
+#
+# OUTPUT_DIRECTORY is where the plugin directory is laid out. A plugin of the
+# tree puts it next to its backend/ and qml/ (${ROOST_PLUGINS_OUTPUT_DIR}/<id>).
+# NO_INSTALL installs nothing: neither the library nor plugin.json, which the
+# plugin of the tree puts where it wants (its own install() for the manifest,
+# roost_install_plugin_binary of cmake/Install.cmake for the library, which
+# puts code where the OS wants it: on macOS outside Resources, with a link in
+# the plugin directory).
+#
+# QT_COMPONENTS names the Qt6 components the library uses. They are found
+# (find_package(Qt6 REQUIRED COMPONENTS ...)) and linked as Qt6::<component>.
+# Qt must be findable by the caller (CMAKE_PREFIX_PATH): find_package(RoostSdk)
+# does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
+# the MAJOR.MINOR of the Qt found, the Qt the library is built with. roost
+# loads the library when that has the same major as the Qt in roost and a minor
+# not higher than it (05-plugins.md). Without QT_COMPONENTS the library links
+# no Qt, plugin.json has no native.qt, and the source defines
+# ROOST_PLUGIN_QT_VERSION as "".
 include_guard(GLOBAL)
 
 # Where the file of the exports is, whichever way this file was included.
@@ -58,12 +77,18 @@ function(roost_sdk_write_exports target out_var)
 endfunction()
 
 function(roost_add_plugin target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg ""
-        "ID;VERSION;MANIFEST;DESTINATION;COMPONENT" "SOURCES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg
+        "NO_INSTALL"
+        "ID;VERSION;MANIFEST;DESTINATION;COMPONENT;OUTPUT_DIRECTORY"
+        "SOURCES;QT_COMPONENTS")
     if(arg_UNPARSED_ARGUMENTS OR NOT arg_ID OR NOT arg_VERSION OR NOT arg_SOURCES)
         message(FATAL_ERROR
             "roost_add_plugin(<target> ID <id> VERSION <version> "
             "SOURCES <file>...) needs an id, a version and sources.")
+    endif()
+    if(arg_NO_INSTALL AND (arg_DESTINATION OR arg_COMPONENT))
+        message(FATAL_ERROR "roost_add_plugin: NO_INSTALL and "
+            "DESTINATION or COMPONENT do not go together.")
     endif()
     if(NOT arg_ID MATCHES "^[a-z][a-z0-9_-]*$")
         message(FATAL_ERROR "roost_add_plugin: the id \"${arg_ID}\" is not "
@@ -78,7 +103,12 @@ function(roost_add_plugin target)
         set(arg_DESTINATION roost-plugins/${arg_ID})
     endif()
     get_target_property(sdk_version RoostSdk::sdk ROOST_SDK_VERSION)
-    set(plugin_dir ${CMAKE_CURRENT_BINARY_DIR}/${arg_ID})
+    if(NOT arg_OUTPUT_DIRECTORY)
+        set(arg_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${arg_ID})
+    elseif(NOT IS_ABSOLUTE "${arg_OUTPUT_DIRECTORY}")
+        set(arg_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${arg_OUTPUT_DIRECTORY})
+    endif()
+    set(plugin_dir ${arg_OUTPUT_DIRECTORY})
     # CMake names a MODULE library .so on macOS too; roost looks for .dylib.
     if(APPLE)
         set(plugin_suffix .dylib)
@@ -90,6 +120,14 @@ function(roost_add_plugin target)
     target_link_libraries(${target} PRIVATE RoostSdk::sdk)
     target_compile_definitions(${target} PRIVATE
         ROOST_PLUGIN_ID="${arg_ID}" ROOST_SDK_UNSTABLE_API)
+    if(arg_QT_COMPONENTS)
+        find_package(Qt6 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
+        list(TRANSFORM arg_QT_COMPONENTS PREPEND Qt6:: OUTPUT_VARIABLE qt_targets)
+        target_link_libraries(${target} PRIVATE ${qt_targets})
+        set(qt_version ${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR})
+        target_compile_definitions(${target} PRIVATE
+            ROOST_PLUGIN_QT_VERSION="${qt_version}")
+    endif()
     roost_sdk_write_exports(${target} exports_file)
     if(APPLE)
         target_link_options(${target} PRIVATE
@@ -120,13 +158,29 @@ function(roost_add_plugin target)
     endif()
     string(JSON native SET "${native}" library "\"lib/lib${arg_ID}\"")
     string(JSON native SET "${native}" sdk "\"${sdk_version}\"")
+    if(arg_QT_COMPONENTS)
+        string(JSON native SET "${native}" qt "\"${qt_version}\"")
+    endif()
     string(JSON manifest SET "${manifest}" native "${native}")
     # file(WRITE), not file(GENERATE): a `$<` in a string of the template is
     # text, not a generator expression.
-    file(WRITE ${plugin_dir}/plugin.json "${manifest}\n")
+    # Written only when the content changes, so that a configure that changes
+    # nothing leaves the mtime alone and nothing that depends on it reruns.
+    set(manifest_file ${plugin_dir}/plugin.json)
+    set(manifest_text "${manifest}\n")
+    set(manifest_old "")
+    if(EXISTS ${manifest_file})
+        file(READ ${manifest_file} manifest_old)
+    endif()
+    if(NOT manifest_old STREQUAL manifest_text)
+        file(WRITE ${manifest_file} "${manifest_text}")
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         ${arg_MANIFEST})
 
+    if(arg_NO_INSTALL)
+        return()
+    endif()
     if(NOT arg_COMPONENT)
         set(arg_COMPONENT roost-plugin)
     endif()

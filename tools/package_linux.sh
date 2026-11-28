@@ -157,6 +157,7 @@ done < <(grep -v -e '^#' -e '^$' "$root/packaging/linux/system-libraries.txt")
         --executable "$appdir/usr/bin/roostd" \
         --executable "$appdir/usr/lib/roost/plugins/claude/backend/claude-adapter" \
         --library "$appdir/usr/lib/roost/plugins/sessions/qml/RoostSessions/libsessions_qml.so" \
+        --library "$appdir/usr/lib/roost/plugins/notifications/lib/libnotifications.so" \
         --desktop-file "$appdir/usr/share/applications/roost.desktop" \
         --icon-file "$appdir/usr/share/icons/hicolor/256x256/apps/roost.png" \
         --custom-apprun "$root/packaging/linux/AppRun" \
@@ -167,9 +168,9 @@ done < <(grep -v -e '^#' -e '^$' "$root/packaging/linux/system-libraries.txt")
     exit 1
 }
 
-# --library puts a copy of the module into usr/lib for linuxdeploy to follow
-# its dependencies; the window loads the one in lib/roost/plugins/sessions.
-rm -f "$appdir/usr/lib/libsessions_qml.so"
+# --library puts a copy of each into usr/lib for linuxdeploy to follow its
+# dependencies; the window loads the one in lib/roost/plugins/<id>.
+rm -f "$appdir/usr/lib/libsessions_qml.so" "$appdir/usr/lib/libnotifications.so"
 
 # linuxdeploy-plugin-qt copies the libraries of the xcb platform plugin with
 # no regard for --exclude-library: what is on the list goes out here, and is
