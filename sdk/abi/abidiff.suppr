@@ -1,0 +1,4 @@
+# Appending a member to a public struct is compatible: the struct_size prefix
+# lets old plugins and old hosts read what they know (design.md §11).
+[suppress_type]
+  has_data_member_inserted_at = end
