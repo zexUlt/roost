@@ -83,6 +83,7 @@ roost_add_qt_test(appimage_install_test core/appimage_install_test.cpp)
 # The environment of what an AppImage starts: pure functions.
 roost_add_qt_test(appimage_environment_test core/appimage_environment_test.cpp)
 roost_add_qt_test(rpc_test core/rpc_test.cpp)
+roost_add_qt_test(rpc_value_text_test core/rpc_value_text_test.cpp)
 roost_add_qt_test(rpc_client_peer_pid_test core/rpc_client_peer_pid_test.cpp
     roost_test_helpers)
 roost_add_qt_test(key_chord_test core/key_chord_test.cpp)
@@ -336,6 +337,12 @@ target_compile_definitions(host_calls_test PRIVATE
 add_dependencies(host_calls_test roostd fixture_backend
     sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
     sdk_host_fixture_cpp_throws_after_call sdk_host_fixture_init_pending)
+
+# What the plugin is handed as the text of a result or an event: the frame's
+# own bytes for roostd, the serialization for the window; a scripted roostd.
+roost_add_qt_test(host_frame_text_test sdk_host/host_frame_text_test.cpp
+    roost_sdk_host roost_app roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Gui Qt6::Qml)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)

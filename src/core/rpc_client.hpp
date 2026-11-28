@@ -67,7 +67,11 @@ public:
     qint64 PeerPid() const { return PeerPid_; }
 
 signals:
-    void NotificationReceived(const QString& method, const QJsonValue& params);
+    // `frame` is the body of the frame that `params` was parsed from, for the
+    // consumer that wants its text (rpc::Value); empty for a frame that is a
+    // batch.
+    void NotificationReceived(const QString& method, const QJsonValue& params,
+                              const QByteArray& frame);
     // Frames of session channels (design.md §4). roostd sending input, or a
     // channel frame without a channel number, loses the connection.
     void OutputReceived(std::uint32_t channel, const QByteArray& bytes);
@@ -80,7 +84,8 @@ private:
 
     void OnConnected();
     void Read();
-    void Dispatch(const QJsonValue& message);
+    // `frame` is the body that `message` came from, if that is one object.
+    void Dispatch(const QJsonValue& message, const QByteArray& frame);
     // `data` goes into the ConnectionLost error of the pending requests.
     void Lose(const QString& reason,
               const QJsonValue& data = QJsonValue::Undefined);

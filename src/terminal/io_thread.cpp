@@ -292,9 +292,10 @@ private:
         MarkUpdated(channel, it->second);
     }
 
-    void OnNotification(const QString& method, const QJsonValue& params) {
+    void OnNotification(const QString& method, const QJsonValue& params,
+                        const QByteArray& frame) {
         if (method != QStringLiteral("session.closed")) {
-            emit Owner_.Notified(method, params);
+            emit Owner_.Notified(method, params, frame);
             return;
         }
         const QJsonObject object = params.toObject();

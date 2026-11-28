@@ -15,6 +15,130 @@ namespace {
 
 const QString VERSION = QStringLiteral("2.0");
 
+// The scanner of Value::Text. The text was parsed by Qt before it got here, so
+// it is valid JSON; what is checked is only what the walk itself needs, and a
+// walk that finds anything else gives up (the caller serializes the value).
+
+const char* SkipSpace(const char* at, const char* end) {
+    while (at < end &&
+           (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r')) {
+        ++at;
+    }
+    return at;
+}
+
+// Past the string that starts at `at` (a quote); null if it does not end.
+// `escaped` is set if it has a backslash.
+const char* SkipString(const char* at, const char* end, bool& escaped) {
+    for (++at; at < end; ++at) {
+        if (*at == '\\') {
+            escaped = true;
+            ++at;
+        } else if (*at == '"') {
+            return at + 1;
+        }
+    }
+    return nullptr;
+}
+
+// Past the value that starts at `at`; null if it does not end.
+const char* SkipValue(const char* at, const char* end) {
+    if (at >= end) {
+        return nullptr;
+    }
+    bool escaped = false;
+    if (*at == '"') {
+        return SkipString(at, end, escaped);
+    }
+    if (*at != '{' && *at != '[') {
+        // A number, true, false or null.
+        const char* const start = at;
+        while (at < end && *at != ',' && *at != '}' && *at != ']' &&
+               *at != ' ' && *at != '\t' && *at != '\n' && *at != '\r') {
+            ++at;
+        }
+        return at == start ? nullptr : at;
+    }
+    int depth = 0;
+    for (; at < end; ++at) {
+        switch (*at) {
+            case '"':
+                at = SkipString(at, end, escaped);
+                if (at == nullptr) {
+                    return nullptr;
+                }
+                --at;
+                break;
+            case '{':
+            case '[':
+                ++depth;
+                break;
+            case '}':
+            case ']':
+                if (--depth == 0) {
+                    return at + 1;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return nullptr;
+}
+
+// The text of the member `key` of the JSON object that `object` is, as it
+// stands; nothing if there is none, if a key of the object has an escape or
+// `key` is there twice, or if the text is not as expected.
+std::optional<QByteArrayView> MemberText(QByteArrayView object,
+                                         QByteArrayView key) {
+    const char* at = object.data();
+    const char* const end = at + object.size();
+    at = SkipSpace(at, end);
+    if (at >= end || *at != '{') {
+        return std::nullopt;
+    }
+    ++at;
+    std::optional<QByteArrayView> found;
+    for (;;) {
+        at = SkipSpace(at, end);
+        if (at >= end) {
+            return std::nullopt;
+        }
+        if (*at == '}') {
+            return found;
+        }
+        if (*at == ',') {
+            ++at;
+            continue;
+        }
+        if (*at != '"') {
+            return std::nullopt;
+        }
+        bool escaped = false;
+        const char* const afterKey = SkipString(at, end, escaped);
+        if (afterKey == nullptr || escaped) {
+            return std::nullopt;
+        }
+        const QByteArrayView name(at + 1, afterKey - 1 - (at + 1));
+        at = SkipSpace(afterKey, end);
+        if (at >= end || *at != ':') {
+            return std::nullopt;
+        }
+        at = SkipSpace(at + 1, end);
+        const char* const afterValue = SkipValue(at, end);
+        if (afterValue == nullptr) {
+            return std::nullopt;
+        }
+        if (name == key) {
+            if (found) {
+                return std::nullopt;
+            }
+            found = QByteArrayView(at, afterValue - at);
+        }
+        at = afterValue;
+    }
+}
+
 Result Fail(EErrorCode code, const QString& message) {
     return std::unexpected(Error::FromCode(code, message));
 }
@@ -35,9 +159,10 @@ QJsonValue Response(const QJsonValue& id, const Result& result) {
     if (result) {
         // An undefined value would drop the key, and a response must carry
         // either "result" or "error".
-        object.insert(
-            QStringLiteral("result"),
-            result->isUndefined() ? QJsonValue(QJsonValue::Null) : *result);
+        object.insert(QStringLiteral("result"),
+                      result->isUndefined()
+                          ? QJsonValue(QJsonValue::Null)
+                          : static_cast<const QJsonValue&>(*result));
     } else {
         object.insert(QStringLiteral("error"), ErrorObject(result.error()));
     }
@@ -107,6 +232,30 @@ Error Error::FromCode(EErrorCode code, QString message, QJsonValue data) {
         .Message = std::move(message),
         .Data = std::move(data),
     };
+}
+
+Value Value::OfResult(const QJsonValue& value, QByteArray frame) {
+    return Value(value, std::move(frame), EPlace::Result);
+}
+
+Value Value::OfEventPayload(const QJsonValue& value, QByteArray frame) {
+    return Value(value, std::move(frame), EPlace::EventPayload);
+}
+
+std::optional<QByteArrayView> Value::Text() const {
+    switch (Place_) {
+        case EPlace::Result:
+            return MemberText(Frame_, QByteArrayView("result"));
+        case EPlace::EventPayload: {
+            const std::optional<QByteArrayView> params =
+                MemberText(Frame_, QByteArrayView("params"));
+            return params ? MemberText(*params, QByteArrayView("payload"))
+                          : std::nullopt;
+        }
+        case EPlace::None:
+            break;
+    }
+    return std::nullopt;
 }
 
 QFuture<Result> Ready(Result result) {
