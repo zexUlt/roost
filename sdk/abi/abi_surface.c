@@ -5,8 +5,10 @@
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
 
-#define ROOST_ABI_SURFACE(type) \
-    ROOST_PLUGIN_EXPORT void roost_abi_surface_##type(type* value) { (void)value; }
+#define ROOST_ABI_SURFACE(type)                                      \
+    ROOST_PLUGIN_EXPORT void roost_abi_surface_##type(type* value) { \
+        (void)value;                                                 \
+    }
 
 ROOST_ABI_SURFACE(roost_plugin_info)
 ROOST_ABI_SURFACE(roost_error)
