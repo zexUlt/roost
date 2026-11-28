@@ -3,9 +3,9 @@
 
 #include <QTest>
 
-#include "roost/notification_ids.hpp"
+#include "notifications/window/notification_ids.hpp"
 
-using namespace roost;
+using namespace roost::notifications;
 
 class NotificationIdsTest : public QObject {
     Q_OBJECT

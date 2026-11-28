@@ -1,4 +1,4 @@
-#include "roost/desktop_notifier_linux.hpp"
+#include "notifications/window/desktop_notifier_linux.hpp"
 
 #include <QCoreApplication>
 #include <QDBusMessage>
@@ -11,7 +11,7 @@
 
 #include <utility>
 
-namespace roost {
+namespace roost::notifications {
 
 namespace {
 
@@ -20,7 +20,6 @@ const QString PATH = QStringLiteral("/org/freedesktop/Notifications");
 const QString INTERFACE = QStringLiteral("org.freedesktop.Notifications");
 const QString APP_NAME = QStringLiteral("roost");
 const QString DESKTOP_ENTRY = QStringLiteral("roost");
-constexpr const char* ACTIVATION_TOKEN_VARIABLE = "XDG_ACTIVATION_TOKEN";
 const QString DEFAULT_ACTION = QStringLiteral("default");
 // The icon of the theme, when the file is not next to the executable.
 const QString THEME_ICON = QStringLiteral("roost");
@@ -122,15 +121,7 @@ void LinuxDesktopNotifier::OnActionInvoked(uint dbusId, const QString& action) {
     if (action != DEFAULT_ACTION || shown == Ids_.constEnd()) {
         return;
     }
-    // Set for the activation that Activated leads to, and no longer.
-    const QString token = Tokens_.take(dbusId);
-    if (!token.isEmpty()) {
-        qputenv(ACTIVATION_TOKEN_VARIABLE, token.toUtf8());
-    }
-    emit Activated(*shown);
-    if (!token.isEmpty()) {
-        qunsetenv(ACTIVATION_TOKEN_VARIABLE);
-    }
+    emit Activated(*shown, Tokens_.take(dbusId));
 }
 
 void LinuxDesktopNotifier::OnClosed(uint dbusId, uint /*reason*/) {
@@ -145,4 +136,4 @@ void LinuxDesktopNotifier::OnActivationToken(uint dbusId,
     }
 }
 
-}  // namespace roost
+}  // namespace roost::notifications

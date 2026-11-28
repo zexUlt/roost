@@ -1,6 +1,6 @@
-#include "roost/desktop_notifier.hpp"
+#include "notifications/window/desktop_notifier.hpp"
 
-namespace roost {
+namespace roost::notifications {
 
 namespace {
 
@@ -17,4 +17,4 @@ std::unique_ptr<DesktopNotifier> MakeDesktopNotifier() {
     return std::make_unique<NoDesktopNotifier>();
 }
 
-}  // namespace roost
+}  // namespace roost::notifications
