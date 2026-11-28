@@ -12,6 +12,7 @@ roost_plugin_info.sdk_minor offset=8 size=4
 roost_plugin_info.id offset=16 size=8
 roost_plugin_info.qt_version offset=24 size=8
 roost_plugin_info.encoding offset=32 size=4
+roost_plugin_info.reserved offset=36 size=4
 roost_error size=32 align=8
 roost_error.code offset=0 size=4
 roost_error.message offset=8 size=8
