@@ -20,14 +20,14 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "helpers/program_run.hpp"
+
 namespace {
 
-constexpr int INSTALL_TIMEOUT_MS = 120000;
 constexpr int BUILD_TIMEOUT_MS = 120000;
 
 #ifdef Q_OS_MACOS
@@ -36,29 +36,8 @@ constexpr bool IS_MACOS = true;
 constexpr bool IS_MACOS = false;
 #endif
 
-struct Result {
-    bool Ok = false;
-    QString Output;
-};
-
-// Runs a program to the end; Output is what it printed, errors included.
-Result Run(const QString& program, const QStringList& arguments,
-           int timeoutMs = INSTALL_TIMEOUT_MS) {
-    QProcess process;
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(program, arguments);
-    Result result;
-    if (!process.waitForFinished(timeoutMs)) {
-        process.kill();
-        process.waitForFinished();
-        result.Output = "timed out\n" + QString::fromUtf8(process.readAll());
-        return result;
-    }
-    result.Output = QString::fromUtf8(process.readAll());
-    result.Ok =
-        process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
-    return result;
-}
+using roost::testing::Result;
+using roost::testing::Run;
 
 Result Install(const QString& prefix, const QString& component) {
     return Run(CMAKE_COMMAND, {"--install", BUILD_DIR, "--prefix", prefix,

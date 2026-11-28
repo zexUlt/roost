@@ -23,6 +23,7 @@ target_link_libraries(roost_test_lifeline PUBLIC roost::compile_options Qt6::Cor
 # Shared by several tests.
 add_library(roost_test_helpers STATIC
     helpers/detached_daemons.cpp
+    helpers/program_run.cpp
     helpers/refusing_server.cpp
     helpers/roostd_process.cpp
     helpers/scoped_env.cpp
@@ -218,7 +219,8 @@ roost_add_qt_test(plugin_qt_test sdk/plugin_qt_test.cpp RoostSdk::sdk)
 # The SDK as a package: `cmake --install --component sdk`, then a plugin outside
 # the tree (tests/sdk/projects/hello) built against it. The install of the component
 # `roost` needs everything built, as in install_layout_test.
-roost_add_qt_test(sdk_install_test sdk/sdk_install_test.cpp RoostSdk::sdk)
+roost_add_qt_test(sdk_install_test sdk/sdk_install_test.cpp RoostSdk::sdk
+    roost_test_helpers)
 target_compile_definitions(sdk_install_test PRIVATE
     CMAKE_COMMAND="${CMAKE_COMMAND}"
     BUILD_DIR="${PROJECT_BINARY_DIR}"
@@ -233,6 +235,29 @@ add_dependencies(sdk_install_test roost roostd claude-adapter codex-adapter
 # `cmake --install` writes install_manifest_<component>.txt into the build
 # directory: this test and install_layout_test both install `roost` there.
 set_tests_properties(sdk_install_test PROPERTIES RESOURCE_LOCK install_build_dir)
+# A native plugin built outside the tree (tests/sdk/projects/fixtures) against
+# the installed SDK, loaded by the real roostd and the window's loader; the
+# incompatible ones are refused with their versions in the message. The install
+# of `sdk` writes install_manifest_sdk.txt into the build directory, as
+# sdk_install_test does.
+roost_add_qt_test(sdk_out_of_tree_test sdk/sdk_out_of_tree_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(sdk_out_of_tree_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    FIXTURES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sdk/projects/fixtures"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(sdk_out_of_tree_test roostd)
+set_tests_properties(sdk_out_of_tree_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
 # Without ROOST_SDK_UNSTABLE_API the header does not compile. The test passes
 # when the compiler prints the #error of the header: with a regular expression
 # set ctest ignores the exit code, and WILL_FAIL would invert the match, so a
