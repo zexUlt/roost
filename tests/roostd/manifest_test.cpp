@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+// Needed while the SDK is 0.x.
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
 
@@ -218,6 +219,10 @@ private slots:
                    .arg(QT_VERSION_MINOR);
         QTest::newRow("a major alone") << QString::number(QT_VERSION_MAJOR);
         QTest::newRow("text") << "latest";
+        // A number that does not fit an int is not read as 0.
+        QTest::newRow("major out of range") << "99999999999.1";
+        QTest::newRow("minor out of range")
+            << QStringLiteral("%1.99999999999").arg(QT_VERSION_MAJOR);
     }
 
     void NativeQtOfAnotherMajorOrNewerMinorIsRefused() {
@@ -351,11 +356,85 @@ private slots:
                  qPrintable(manifest.error()));
     }
 
+    void NativeLibraryMustBeAString() {
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "native", Library(1, SDK))), DIRECTORY);
+        QVERIFY(!manifest);
+        QVERIFY2(manifest.error().contains("native.library") &&
+                     manifest.error().contains("must be a string") &&
+                     !manifest.error().contains("inside the plugin"),
+                 qPrintable(manifest.error()));
+    }
+
+    void NativeLibraryWithAnExtensionIsRefused_data() {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("extension");
+        QTest::newRow("dylib") << "lib/libfoo.dylib" << ".dylib";
+        QTest::newRow("so") << "lib/libfoo.so" << ".so";
+        QTest::newRow("dll") << "lib/foo.dll" << ".dll";
+        QTest::newRow("upper case") << "lib/libfoo.DYLIB" << ".dylib";
+    }
+
+    void NativeLibraryWithAnExtensionIsRefused() {
+        QFETCH(QString, path);
+        QFETCH(QString, extension);
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "native", Library(path, SDK))), DIRECTORY);
+        QVERIFY(!manifest);
+        QVERIFY2(manifest.error().contains("native.library") &&
+                     manifest.error().contains("without the extension " +
+                                               extension) &&
+                     manifest.error().contains("roost adds it"),
+                 qPrintable(manifest.error()));
+    }
+
+    void NativeLibraryNamesThatOnlyLookLikeAnExtensionAreAccepted_data() {
+        QTest::addColumn<QString>("path");
+        QTest::newRow("a version") << "lib/libfoo.1";
+        QTest::newRow("so inside the name") << "lib/libfoo.so.1";
+        QTest::newRow("no dot") << "lib/libsodll";
+    }
+
+    void NativeLibraryNamesThatOnlyLookLikeAnExtensionAreAccepted() {
+        QFETCH(QString, path);
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "native", Library(path, SDK))), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Native->Library, path);
+    }
+
+    void SdkVersionLoadsByTheRulesOfItsMajor_data() {
+        QTest::addColumn<int>("hostMajor");
+        QTest::addColumn<int>("hostMinor");
+        QTest::addColumn<int>("major");
+        QTest::addColumn<int>("minor");
+        QTest::addColumn<bool>("loads");
+        // 0.x: the same minor only.
+        QTest::newRow("0.1 on 0.1") << 0 << 1 << 0 << 1 << true;
+        QTest::newRow("0.0 on 0.1") << 0 << 1 << 0 << 0 << false;
+        QTest::newRow("0.2 on 0.1") << 0 << 1 << 0 << 2 << false;
+        QTest::newRow("1.0 on 0.1") << 0 << 1 << 1 << 0 << false;
+        // From 1.0: the same major and a minor not newer.
+        QTest::newRow("1.0 on 1.2") << 1 << 2 << 1 << 0 << true;
+        QTest::newRow("1.1 on 1.2") << 1 << 2 << 1 << 1 << true;
+        QTest::newRow("1.2 on 1.2") << 1 << 2 << 1 << 2 << true;
+        QTest::newRow("1.3 on 1.2") << 1 << 2 << 1 << 3 << false;
+        QTest::newRow("2.0 on 1.2") << 1 << 2 << 2 << 0 << false;
+        QTest::newRow("0.9 on 1.2") << 1 << 2 << 0 << 9 << false;
+    }
+
+    void SdkVersionLoadsByTheRulesOfItsMajor() {
+        QFETCH(int, hostMajor);
+        QFETCH(int, hostMinor);
+        QFETCH(int, major);
+        QFETCH(int, minor);
+        QFETCH(bool, loads);
+        QCOMPARE(SdkVersionLoads(hostMajor, hostMinor, major, minor), loads);
+    }
+
     void NativeLibraryAndSdkOfTheWrongShapeAreRefused_data() {
         QTest::addColumn<QJsonObject>("native");
         QTest::addColumn<QString>("error");
-        QTest::newRow("library as a number")
-            << Library(1, SDK) << "native.library";
         QTest::newRow("sdk as a number")
             << Library("lib/libfoo", 0.1) << "native.sdk";
         QTest::newRow("sdk as text")
@@ -364,6 +443,19 @@ private slots:
             << Library("lib/libfoo", SDK + ".1") << "native.sdk";
         QTest::newRow("sdk as a major alone")
             << Library("lib/libfoo", QString::number(ROOST_SDK_VERSION_MAJOR))
+            << "native.sdk";
+        // A number that does not fit an int is not read as 0.
+        QTest::newRow("sdk major out of range")
+            << Library("lib/libfoo", "99999999999.1") << "native.sdk";
+        QTest::newRow("sdk minor out of range")
+            << Library("lib/libfoo", "0.99999999999") << "native.sdk";
+        QTest::newRow("sdk minor of this major out of range")
+            << Library("lib/libfoo", QStringLiteral("%1.99999999999")
+                                         .arg(ROOST_SDK_VERSION_MAJOR))
+            << "native.sdk";
+        QTest::newRow("sdk major out of range, this minor")
+            << Library("lib/libfoo", QStringLiteral("99999999999.%1")
+                                         .arg(ROOST_SDK_VERSION_MINOR))
             << "native.sdk";
     }
 

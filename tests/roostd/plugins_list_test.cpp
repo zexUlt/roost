@@ -11,6 +11,7 @@
 
 #include <memory>
 
+// Needed while the SDK is 0.x.
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
 
@@ -28,6 +29,9 @@ constexpr int TIMEOUT_MS = 5000;
 const QString SDK = QStringLiteral("%1.%2")
                         .arg(ROOST_SDK_VERSION_MAJOR)
                         .arg(ROOST_SDK_VERSION_MINOR);
+// One of the next major: no roost loads it.
+const QString NEWER_SDK =
+    QStringLiteral("%1.0").arg(ROOST_SDK_VERSION_MAJOR + 1);
 
 template <typename TValue>
 bool WaitFor(const QFuture<TValue>& future) {
@@ -70,6 +74,13 @@ private:
         QFile file(directory.filePath("plugin.json"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(json);
+    }
+
+    // The fixture backend, as the plugin's backend program.
+    void LinkBackend(const QString& directoryName) {
+        QVERIFY(QFile::link(
+            FIXTURE_BACKEND_PATH,
+            PluginsPath() + u'/' + directoryName + QStringLiteral("/backend")));
     }
 
     bool Start() {
@@ -178,7 +189,11 @@ private slots:
                                                    {"native", QJsonObject{}},
                                                })
                                      .toJson());
-        // A library of this roost's SDK: both keys are carried.
+        // A library of this roost's SDK: both keys are carried, and the
+        // backend starts.
+        const QJsonObject backend{
+            {"command", QJsonArray{"backend"}},
+        };
         WriteManifest(
             "d-library",
             QJsonDocument(
@@ -186,10 +201,12 @@ private slots:
                     {"id", "d-library"},
                     {"version", "1"},
                     {"api", PLUGIN_API},
+                    {"backend", backend},
                     {"native", QJsonObject{{"library", "lib/x"}, {"sdk", SDK}}},
                 })
                 .toJson());
-        // Refused: not in the list (so its backend does not start), and the
+        LinkBackend("d-library");
+        // Refused: not in the list, its backend does not start, and the
         // reason, naming both versions, is a problem.
         WriteManifest(
             "e-newer-sdk",
@@ -197,10 +214,12 @@ private slots:
                               {"id", "e-newer-sdk"},
                               {"version", "1"},
                               {"api", PLUGIN_API},
+                              {"backend", backend},
                               {"native", QJsonObject{{"library", "lib/x"},
-                                                     {"sdk", "1.0"}}},
+                                                     {"sdk", NEWER_SDK}}},
                           })
                 .toJson());
+        LinkBackend("e-newer-sdk");
         QVERIFY(Start());
         const rpc::Result result = List();
         QVERIFY2(result, qPrintable(result ? "" : result.error().Message));
@@ -223,10 +242,12 @@ private slots:
         const QJsonArray problems = answer.value("problems").toArray();
         QCOMPARE(problems.size(), 1);
         const QString problem = problems.at(0).toString();
-        QVERIFY2(problem.contains("e-newer-sdk") &&
-                     problem.contains("native.sdk") &&
-                     problem.contains("1.0") && problem.contains("SDK " + SDK),
-                 qPrintable(problem));
+        QVERIFY2(
+            problem.contains("e-newer-sdk") && problem.contains("native.sdk") &&
+                problem.contains(NEWER_SDK) && problem.contains("SDK " + SDK),
+            qPrintable(problem));
+        QVERIFY(Host_->BackendOf("d-library") != nullptr);
+        QVERIFY(Host_->BackendOf("e-newer-sdk") == nullptr);
     }
 
     void BrokenManifestIsAProblem() {
