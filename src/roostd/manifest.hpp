@@ -46,14 +46,19 @@ struct PluginAgent {
     QStringList Capabilities;
 };
 
-// The part of the "native" key that roost loads today: the QML module of the
-// plugin. "library" and "sdk" come with the SDK (13-plan.md, M6) and are
-// refused until then.
+// The "native" key: the QML module of the plugin and its library on the SDK
+// (13-plan.md, M9). roostd checks them; the window loads them.
 struct PluginNative {
     // As declared, "6.N"; empty if the manifest leaves it out.
     QString Qt;
     // As declared, relative to the plugin directory; empty if left out.
     QString QmlImportPath;
+    // As declared, relative to the plugin directory, without the extension;
+    // empty if left out. Set together with Sdk.
+    QString Library;
+    // As declared, "MAJOR.MINOR" of the SDK the library was built with;
+    // empty if left out.
+    QString Sdk;
 };
 
 // plugin.json, checked. What the daemon acts on is parsed out; the rest of
@@ -78,7 +83,10 @@ struct PluginManifest {
 // API. The backend program and the settings page are paths relative to the
 // plugin directory that stay inside it, as written: symlinks are not
 // followed. "native.qt" is a Qt of the major version roost is built with and
-// a minor not newer than it, as Qt loads no newer one. A keybinding names a
+// a minor not newer than it, as Qt loads no newer one. "native.library" (a path
+// inside the plugin directory) and "native.sdk" come together, and the SDK is
+// of the major version of roost's, with the same minor in 0.x and a minor not
+// newer from 1.0. A keybinding names a
 // command of the same plugin. A plugin with agents has a backend to serve them.
 std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
                                                      const QString& directory);

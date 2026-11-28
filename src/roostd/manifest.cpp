@@ -17,6 +17,10 @@
 #include "core/key_chord.hpp"
 #include "core/store.hpp"
 
+// Only the version macros are read; the header stays as it is.
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
+
 namespace roost {
 
 namespace {
@@ -108,6 +112,39 @@ Checked CheckQtVersion(const QString& version) {
     return {};
 }
 
+// "0.1": major and minor of the SDK the library was built with. The same
+// major; in 0.x the same minor too, as the ABI is not stable there, and from
+// 1.0 a minor not newer than the SDK of this roost (design 05-plugins.md,
+// "Версии SDK"). The window's query of the library only confirms this.
+Checked CheckSdkVersion(const QString& version) {
+    static const QRegularExpression SHAPE(
+        QStringLiteral("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"));
+    const QRegularExpressionMatch match = SHAPE.match(version);
+    if (!match.hasMatch()) {
+        return Fail(QStringLiteral("\"native.sdk\" must be an SDK version "
+                                   "such as \"%1.%2\"")
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR));
+    }
+    const int major = match.captured(1).toInt();
+    const int minor = match.captured(2).toInt();
+    const bool unstable = ROOST_SDK_VERSION_MAJOR == 0;
+    if (major != ROOST_SDK_VERSION_MAJOR ||
+        (unstable ? minor != ROOST_SDK_VERSION_MINOR
+                  : minor > ROOST_SDK_VERSION_MINOR)) {
+        return Fail(QStringLiteral("\"native.sdk\" is %1, but this roost has "
+                                   "SDK %2.%3: a library needs the same major "
+                                   "version and %4")
+                        .arg(version)
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR)
+                        .arg(unstable ? QStringLiteral("the same minor, as SDK "
+                                                       "0.x is unstable")
+                                      : QStringLiteral("a minor not newer")));
+    }
+    return {};
+}
+
 Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
     if (value.isUndefined()) {
         return {};
@@ -116,15 +153,6 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
         return Fail(QStringLiteral("\"native\" must be an object"));
     }
     const QJsonObject native = value.toObject();
-    // Refused rather than ignored: a plugin that needs its library would
-    // otherwise load without it and fail later, far from the cause.
-    for (const char* key : {"library", "sdk"}) {
-        if (native.contains(QLatin1String(key))) {
-            return Fail(QStringLiteral("\"native.%1\" is not supported yet: "
-                                       "native libraries come with SDK 0.1")
-                            .arg(QLatin1String(key)));
-        }
-    }
     PluginNative parsed;
     const QJsonValue qt = native.value("qt");
     if (!qt.isUndefined()) {
@@ -145,6 +173,32 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
                                "path inside the plugin directory"));
         }
         parsed.QmlImportPath = path.toString();
+    }
+    // Both or neither: a library of unknown SDK cannot be checked, and an SDK
+    // without a library says nothing the window can use.
+    const QJsonValue library = native.value("library");
+    const QJsonValue sdk = native.value("sdk");
+    if (library.isUndefined() != sdk.isUndefined()) {
+        return Fail(QStringLiteral("\"native.library\" and \"native.sdk\" "
+                                   "come together: \"native.%1\" is missing")
+                        .arg(library.isUndefined() ? QStringLiteral("library")
+                                                   : QStringLiteral("sdk")));
+    }
+    if (!library.isUndefined()) {
+        if (!library.isString() ||
+            !InsidePlugin(manifest.Directory, library.toString())) {
+            return Fail(
+                QStringLiteral("\"native.library\" must be a path inside the "
+                               "plugin directory, without an extension"));
+        }
+        if (!sdk.isString()) {
+            return Fail(QStringLiteral("\"native.sdk\" must be a string"));
+        }
+        if (auto checked = CheckSdkVersion(sdk.toString()); !checked) {
+            return checked;
+        }
+        parsed.Library = library.toString();
+        parsed.Sdk = sdk.toString();
     }
     manifest.Native = std::move(parsed);
     return {};

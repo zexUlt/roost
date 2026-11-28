@@ -11,6 +11,9 @@
 
 #include <memory>
 
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
+
 #include "core/rpc_client.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
@@ -20,6 +23,11 @@ using namespace roost;
 namespace {
 
 constexpr int TIMEOUT_MS = 5000;
+
+// The SDK of this roost, as the header says it.
+const QString SDK = QStringLiteral("%1.%2")
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR);
 
 template <typename TValue>
 bool WaitFor(const QFuture<TValue>& future) {
@@ -170,14 +178,27 @@ private slots:
                                                    {"native", QJsonObject{}},
                                                })
                                      .toJson());
-        // Refused: not in the list, and the reason is a problem.
+        // A library of this roost's SDK: both keys are carried.
         WriteManifest(
             "d-library",
+            QJsonDocument(
+                QJsonObject{
+                    {"id", "d-library"},
+                    {"version", "1"},
+                    {"api", PLUGIN_API},
+                    {"native", QJsonObject{{"library", "lib/x"}, {"sdk", SDK}}},
+                })
+                .toJson());
+        // Refused: not in the list (so its backend does not start), and the
+        // reason, naming both versions, is a problem.
+        WriteManifest(
+            "e-newer-sdk",
             QJsonDocument(QJsonObject{
-                              {"id", "d-library"},
+                              {"id", "e-newer-sdk"},
                               {"version", "1"},
                               {"api", PLUGIN_API},
-                              {"native", QJsonObject{{"library", "lib/x"}}},
+                              {"native", QJsonObject{{"library", "lib/x"},
+                                                     {"sdk", "1.0"}}},
                           })
                 .toJson());
         QVERIFY(Start());
@@ -185,7 +206,7 @@ private slots:
         QVERIFY2(result, qPrintable(result ? "" : result.error().Message));
         const QJsonObject answer = result->toObject();
         const QJsonArray plugins = answer.value("plugins").toArray();
-        QCOMPARE(plugins.size(), 3);
+        QCOMPARE(plugins.size(), 4);
         const QJsonObject plain = plugins.at(0).toObject();
         QCOMPARE(plain.value("id").toString(), QString("a-plain"));
         QVERIFY(!plain.contains("native"));
@@ -195,9 +216,17 @@ private slots:
         const QJsonObject empty = plugins.at(2).toObject();
         QVERIFY(empty.contains("native"));
         QCOMPARE(empty.value("native"), QJsonValue(QJsonObject{}));
+        const QJsonObject library = plugins.at(3).toObject();
+        QCOMPARE(library.value("id").toString(), QString("d-library"));
+        QCOMPARE(library.value("native").toObject(),
+                 (QJsonObject{{"library", "lib/x"}, {"sdk", SDK}}));
         const QJsonArray problems = answer.value("problems").toArray();
         QCOMPARE(problems.size(), 1);
-        QVERIFY(problems.at(0).toString().contains("native.library"));
+        const QString problem = problems.at(0).toString();
+        QVERIFY2(problem.contains("e-newer-sdk") &&
+                     problem.contains("native.sdk") &&
+                     problem.contains("1.0") && problem.contains("SDK " + SDK),
+                 qPrintable(problem));
     }
 
     void BrokenManifestIsAProblem() {
