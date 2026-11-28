@@ -27,6 +27,7 @@ add_library(roost_test_helpers STATIC
     helpers/refusing_server.cpp
     helpers/roostd_process.cpp
     helpers/scoped_env.cpp
+    helpers/thread_cpu.cpp
     helpers/window_teardown.cpp
 )
 target_include_directories(roost_test_helpers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -136,6 +137,37 @@ set_tests_properties(frame_budget_test PROPERTIES
     ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QSG_RENDER_LOOP=threaded"
     TIMEOUT 120
     # The budget is a timing check: never beside other tests under ctest -j.
+    RUN_SERIAL TRUE
+)
+
+# The benchmark that fixes the encoding of SDK 0.x: the GUI thread's CPU time
+# per round trip of host->call (a plugin on the C++ wrapper, loaded as roost
+# loads one) against Roost.call from QML. The plugin is laid out as
+# roost_add_plugin does, under the binary directory of this one; the manifest
+# is the one of the fixtures of tests/sdk_host. A timing: never beside other
+# tests under ctest -j. It prints the numbers and asserts nothing unless
+# ROOST_SDK_BENCH=check (a release build on a quiet machine).
+find_package(Threads REQUIRED)
+roost_add_plugin(sdk_bench_plugin ID sdk_bench VERSION 0.1.0
+    SOURCES bench/sdk_call_bench_plugin.cpp helpers/thread_cpu.cpp
+    MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/sdk_host/fixtures/plugin.json.in
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/sdk_bench_plugin
+    QT_COMPONENTS Core
+    NO_INSTALL)
+target_include_directories(sdk_bench_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# -fno-sanitize=undefined: a module cannot load the runtime of UBSan (see
+# tests/sdk_host/CMakeLists.txt).
+target_link_libraries(sdk_bench_plugin PRIVATE roost::compile_options
+    Threads::Threads)
+target_compile_options(sdk_bench_plugin PRIVATE -Werror -fno-sanitize=undefined)
+roost_add_qt_test(sdk_call_bench_test bench/sdk_call_bench_test.cpp
+    roost_sdk_host roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml)
+target_compile_definitions(sdk_call_bench_test PRIVATE
+    SDK_BENCH_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_bench_plugin")
+add_dependencies(sdk_call_bench_test sdk_bench_plugin)
+set_tests_properties(sdk_call_bench_test PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT}"
+    TIMEOUT 300
     RUN_SERIAL TRUE
 )
 
