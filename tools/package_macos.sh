@@ -5,7 +5,7 @@
 #   2. macdeployqt copies the Qt frameworks and plugins into roost.app and
 #      the QML modules the window and the plugins import into
 #      Contents/Resources/qml
-#   3. ad-hoc codesign, inside out
+#   3. ad-hoc codesign with the hardened runtime and the entitlements, inside out
 #   4. hdiutil: roost.app, a link to /Applications and the licences
 #
 # `macdeployqt` and `qmake` come from the PATH: the Qt the build was configured
@@ -105,9 +105,18 @@ done < <(find "$app" -type f -print0)
 # frameworks, then the app. --force replaces the signatures that macdeployqt or
 # install_name_tool left invalid; there is no identity ("-" is ad hoc), so
 # this is not a Developer ID signature and Gatekeeper still asks.
+#
+# The hardened runtime (--options runtime) makes dyld refuse a library of
+# another Team ID than the process, and an ad-hoc signature has none: without
+# com.apple.security.cs.disable-library-validation the window and roostd would
+# not load the Qt frameworks of their own bundle, let alone a plugin. The
+# entitlements (packaging/macos/roost.entitlements) go on every executable of
+# Contents/MacOS: the window, roostd and the adapters, each its own process.
+# Libraries and frameworks carry none.
 echo "== codesign"
+entitlements=$root/packaging/macos/roost.entitlements
 sign() {
-    codesign --force --sign - --timestamp=none "$@" 2>&1 | { grep -v "replacing existing signature" || true; }
+    codesign --force --sign - --timestamp=none --options runtime "$@" 2>&1 | { grep -v "replacing existing signature" || true; }
 }
 while IFS= read -r -d '' file; do
     # Code inside a framework is signed with the framework.
@@ -115,7 +124,10 @@ while IFS= read -r -d '' file; do
         *.framework/*) continue ;;
     esac
     if [ "$file" != "$contents/MacOS/roost" ] && is_macho "$file"; then
-        sign "$file"
+        case $file in
+            "$contents"/MacOS/*) sign --entitlements "$entitlements" "$file" ;;
+            *) sign "$file" ;;
+        esac
     fi
 done < <(find "$app" -type f -not -path '*/Contents/Frameworks/*' -print0)
 for framework in "$contents"/Frameworks/*.framework; do
@@ -129,7 +141,7 @@ while IFS= read -r -d '' file; do
         sign "$file"
     fi
 done < <(find "$contents/Frameworks" -maxdepth 1 -type f -print0)
-sign "$app"
+sign --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"
 
 echo "== dmg"
