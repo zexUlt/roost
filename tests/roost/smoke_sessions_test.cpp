@@ -12,6 +12,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -19,6 +21,9 @@
 
 #include <csignal>
 #include <memory>
+
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
 
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
@@ -28,6 +33,12 @@ using namespace roost;
 namespace {
 
 constexpr int TIMEOUT_MS = 10000;
+// The SDK of this build as the manifest writes it (roost/plugin.h).
+const QString SDK_VERSION = QStringLiteral("%1.%2")
+                                .arg(ROOST_SDK_VERSION_MAJOR)
+                                .arg(ROOST_SDK_VERSION_MINOR);
+// The Qt the manifest of the notifications case names instead of this build's.
+const QString OTHER_QT = QStringLiteral("6.0");
 // The mode gives up after 20 s (src/roost/main.cpp); and the window starts.
 constexpr int NOT_READY_WAIT_MS = 60000;
 
@@ -81,15 +92,22 @@ private:
     }
 
     // The built-in plugins in the plugin directory of the daemon, by link.
+    // `notifications` carries a native library (roost_add_plugin): the window
+    // opens it before the plugin's QML, so a library that cannot be loaded
+    // fails every run of this test.
     // The plugin `broken` is a copy of plugin.json and the panel of the plugin
     // without something it needs: `sessions` without its QML module, `terminal`
     // with a QML file that does not parse. `badManifest` adds a directory
     // whose plugin.json is not JSON, which roostd reports as a problem.
+    // `refusedNative` adds a plugin whose native library the window refuses
+    // (built with another minor of the SDK than its manifest says).
     enum class EFault {
         None,
         SessionsWithoutModule,
         BrokenTerminal,
-        BadManifest
+        BadManifest,
+        RefusedNative,
+        NotificationsQtMismatch
     };
 
     bool LinkPlugins(EFault fault) const {
@@ -103,15 +121,41 @@ private:
             : fault == EFault::BrokenTerminal      ? QStringLiteral("terminal")
                                                    : QString();
         for (const QString& id :
-             {QStringLiteral("claude"), QStringLiteral("terminal"),
-              QStringLiteral("sessions")}) {
+             {QStringLiteral("claude"), QStringLiteral("notifications"),
+              QStringLiteral("terminal"), QStringLiteral("sessions")}) {
+            if (id == QLatin1String("notifications") &&
+                fault == EFault::NotificationsQtMismatch) {
+                continue;
+            }
             if (id != copied &&
                 !QFile::link(source + "/" + id, plugins + "/" + id)) {
                 return false;
             }
         }
+        if (fault == EFault::NotificationsQtMismatch) {
+            return LinkNotificationsWithOtherQt(plugins, source);
+        }
         if (fault == EFault::BadManifest) {
             return WriteFile(plugins + "/garbled/plugin.json", "{ not json");
+        }
+        if (fault == EFault::RefusedNative) {
+            // roostd accepts the manifest (the SDK it names is this one); the
+            // library says it is built with the next minor.
+            const QString suffix =
+#ifdef Q_OS_MACOS
+                QStringLiteral(".dylib");
+#else
+                QStringLiteral(".so");
+#endif
+            return Daemon_->AddQmlPlugin(
+                       "other_minor", {}, {}, "1.0.0",
+                       QJsonObject{{"library", "lib/libother_minor"},
+                                   {"sdk", SDK_VERSION}}) &&
+                   Daemon_->AddNativeLibrary(
+                       "other_minor",
+                       QStringLiteral(SDK_HOST_FIXTURES_DIR "/other_minor/lib/"
+                                                            "libother_minor") +
+                           suffix);
         }
         if (copied.isEmpty()) {
             return true;
@@ -126,6 +170,32 @@ private:
                          fault == EFault::BrokenTerminal
                              ? QByteArray("import QtQuick\nItem { ][ }\n")
                              : ReadFile(from + "/qml/" + panel));
+    }
+
+    // The real notifications plugin (its files by link) with a manifest that
+    // says native.qt is 6.0: roostd accepts it (the same major, a lower
+    // minor), the window opens the real library, which says the Qt it is built
+    // with, and refuses it. Only a library that was opened and queried can
+    // be refused for that.
+    bool LinkNotificationsWithOtherQt(const QString& plugins,
+                                      const QString& source) const {
+        const QString from = source + "/notifications";
+        const QString to = plugins + "/notifications";
+        QJsonObject manifest =
+            QJsonDocument::fromJson(ReadFile(from + "/plugin.json")).object();
+        QJsonObject native = manifest.value("native").toObject();
+        native.insert("qt", OTHER_QT);
+        manifest.insert("native", native);
+        if (!WriteFile(to + "/plugin.json", QJsonDocument(manifest).toJson(
+                                                QJsonDocument::Compact))) {
+            return false;
+        }
+        for (const QString& entry : {"lib", "backend", "qml"}) {
+            if (!QFile::link(from + "/" + entry, to + "/" + entry)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // roostd with the plugins and the fake claude; false if any step failed.
@@ -348,6 +418,46 @@ private slots:
         // machine.
         QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
+    }
+
+    // The native library of a plugin is refused: its problem is the reason, as
+    // for a QML panel that does not load.
+    void FailsWhenANativeLibraryIsRefused() {
+        QVERIFY(Prepare(
+            EFault::RefusedNative,
+            ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json"))));
+        QElapsedTimer elapsed;
+        RunWindow(TIMEOUT_MS * 3, elapsed);
+        QCOMPARE(Window_.exitCode(), 1);
+        QVERIFY2(
+            Errors_.contains("roost --smoke-sessions: plugin other_minor") &&
+                Errors_.contains("the library is built with SDK"),
+            qPrintable(Errors_));
+        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
+        qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
+    }
+
+    // The library of notifications is really loaded by the window: with the
+    // manifest naming another Qt the window refuses that library, and the
+    // reason holds the Qt the library says it is built with. The plain case
+    // above only shows that nothing went wrong.
+    void LoadsTheNotificationsLibrary() {
+        QVERIFY(Prepare(
+            EFault::NotificationsQtMismatch,
+            ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json"))));
+        QElapsedTimer elapsed;
+        RunWindow(TIMEOUT_MS * 3, elapsed);
+        QCOMPARE(Window_.exitCode(), 1);
+        QVERIFY2(
+            Errors_.contains("roost --smoke-sessions: plugin notifications") &&
+                Errors_.contains(QStringLiteral("the library links Qt %1.%2, "
+                                                "the manifest says native.qt "
+                                                "\"%3\"")
+                                     .arg(QT_VERSION_MAJOR)
+                                     .arg(QT_VERSION_MINOR)
+                                     .arg(OTHER_QT)),
+            qPrintable(Errors_));
+        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
     }
 
     // Both check modes at once is a mistake of the caller; no daemon needed.

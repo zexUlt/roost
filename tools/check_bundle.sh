@@ -3,8 +3,8 @@
 # it names only libraries of the bundle (@rpath, @executable_path,
 # @loader_path) or of the system, the window links UserNotifications, the QML
 # modules the window and the plugins import are deployed, the licences are in
-# it, the signature verifies, and the bundled window starts the bundled roostd
-# and shows the sessions.
+# it, the signature verifies (with the hardened runtime and the entitlements),
+# and the bundled window starts the bundled roostd and shows the sessions.
 #
 # With a .dmg as the second argument the image is checked too: it verifies, it
 # holds roost.app (whose signature verifies), the link to /Applications and the
@@ -217,6 +217,22 @@ for path in Contents/Resources/qml/QtCore/qmldir \
     fi
 done
 
+# The native library of notifications: the code in Contents/PlugIns/roost (not
+# in Resources: codesign) and, where native.library of the manifest says, a
+# symlink in the plugin directory that leads to it (cmake/Install.cmake).
+library=libnotifications.dylib
+code=$app/Contents/PlugIns/roost/$library
+link=$app/Contents/Resources/roost-plugins/notifications/lib/$library
+if [ ! -f "$code" ] || [ -L "$code" ]; then
+    fail "Contents/PlugIns/roost/$library is not a file"
+elif [ ! -L "$link" ]; then
+    fail "Contents/Resources/roost-plugins/notifications/lib/$library is not a symlink"
+elif [ ! "$link" -ef "$code" ]; then
+    fail "lib/$library of the notifications plugin does not lead to Contents/PlugIns/roost/$library"
+else
+    echo "ok:   notifications: $library in PlugIns/roost, linked from its plugin directory"
+fi
+
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt; do
     if [ -s "$app/Contents/Resources/licenses/$name" ]; then
         echo "ok:   licenses/$name"
@@ -253,6 +269,84 @@ if verify=$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1); then
 else
     printf '%s\n' "$verify" | sed 's/^/    /'
     fail "codesign does not verify $app"
+fi
+
+# The hardened runtime and the entitlements (packaging/macos/roost.entitlements,
+# docs/design/12-trust.md). Every Mach-O of the bundle (frameworks, dylibs, QML
+# plugins, executables) is signed and carries the runtime flag. The app and
+# each executable of Contents/MacOS (the window, roostd, the adapters: each its
+# own process) carry exactly the one entitlement, set to true, which lets them
+# load a library of another Team ID: the Qt frameworks of the bundle (ad-hoc
+# signed) and a native plugin. Another entitlement (the QML JIT's allow-jit, if
+# a Qt ever needs it) is not given without a run that shows it is needed, so
+# any other key fails here. Libraries carry none, and none is looked for there.
+expected_entitlements=com.apple.security.cs.disable-library-validation
+# The dots of the key are escaped: plutil reads them as a key path.
+dot='\.'
+entitlement_path=${expected_entitlements//./$dot}
+hardened=1
+has_runtime_flag() {
+    local details
+    # In a variable: grep -q ends early, and codesign would die of SIGPIPE
+    # under pipefail.
+    details=$(codesign -dv "$1" 2>&1) || return 1
+    grep -q '^CodeDirectory .*flags=0x[0-9a-f]*([^)]*\<runtime\>' <<<"$details"
+}
+
+# The executables of Contents/MacOS. `file` goes into a variable, not into
+# `| grep -q`: grep ending early would kill `file` with SIGPIPE under
+# pipefail, and the executable would drop out of the list unnoticed.
+signed=()
+while IFS= read -r -d '' exe; do
+    kind=$(file -b "$exe")
+    if [[ $kind == Mach-O* ]]; then
+        signed+=("$exe")
+    fi
+done < <(find "$app/Contents/MacOS" -type f -print0)
+for name in roost roostd; do
+    found=0
+    for exe in "${signed[@]}"; do
+        if [ "$exe" = "$app/Contents/MacOS/$name" ]; then
+            found=1
+        fi
+    done
+    if [ "$found" -eq 0 ]; then
+        fail "Contents/MacOS/$name is not among the executables checked for the hardened runtime"
+        hardened=0
+    fi
+done
+
+# Every Mach-O of the bundle: signed, with the runtime flag.
+macho_count=0
+while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    macho_count=$((macho_count + 1))
+    if ! has_runtime_flag "$file"; then
+        fail "${file#"$app"/} is not signed with the hardened runtime"
+        hardened=0
+    fi
+done <<<"$macho"
+
+# The entitlements: the app and the executables only.
+for file in "$app" "${signed[@]}"; do
+    rel=${file#"$app"}
+    rel=${rel#/}
+    entitlements=$(codesign -d --entitlements :- "$file" 2>/dev/null)
+    keys=$(plutil -p - <<<"$entitlements" 2>/dev/null |
+        sed -n 's/^ *"\(.*\)" => .*/\1/p' | sort)
+    if [ "$keys" != "$expected_entitlements" ]; then
+        fail "${rel:-roost.app} has the entitlements [$(printf '%s' "$keys" | tr '\n' ' ')], expected [$expected_entitlements]"
+        hardened=0
+        continue
+    fi
+    value=$(plutil -extract "$entitlement_path" raw -o - - <<<"$entitlements" 2>/dev/null)
+    if [ "$value" != true ]; then
+        fail "${rel:-roost.app} has $expected_entitlements set to [$value], expected true"
+        hardened=0
+    fi
+done
+if [ "$hardened" -eq 1 ]; then
+    echo "ok:   hardened runtime on $macho_count Mach-O files; only disable-library-validation (true) on roost.app and ${#signed[@]} executables of Contents/MacOS"
 fi
 
 # ---------------------------------------------------------------------------

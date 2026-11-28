@@ -57,8 +57,9 @@ bool RoostdProcess::AddFixturePlugin(const QString& id,
         return false;
     }
     QJsonArray commands;
-    for (const char* command : {"fixture.echo", "fixture.pid", "fixture.crash",
-                                "fixture.hang", "fixture.notify"}) {
+    for (const char* command :
+         {"fixture.echo", "fixture.pid", "fixture.crash", "fixture.hang",
+          "fixture.notify", "fixture.received"}) {
         commands.append(QJsonObject{{"id", command}, {"title", command}});
     }
     const QJsonObject manifest{
@@ -124,6 +125,18 @@ bool RoostdProcess::AddQmlPlugin(const QString& id, const QJsonArray& panels,
     QFile manifestFile(directory.filePath("plugin.json"));
     return manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
            manifestFile.write(QJsonDocument(manifest).toJson()) > 0;
+}
+
+bool RoostdProcess::AddNativeLibrary(const QString& id,
+                                     const QString& libraryFile) {
+    const QDir directory(PluginsPath() + u'/' + id + u"/lib");
+    if (!directory.mkpath(".")) {
+        return false;
+    }
+    const QString target = directory.filePath(
+        QStringLiteral("lib%1.%2").arg(id, QFileInfo(libraryFile).suffix()));
+    return (!QFile::exists(target) || QFile::remove(target)) &&
+           QFile::copy(libraryFile, target);
 }
 
 bool RoostdProcess::Start(const QString& roostdPath) {

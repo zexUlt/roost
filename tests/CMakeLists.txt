@@ -23,6 +23,7 @@ target_link_libraries(roost_test_lifeline PUBLIC roost::compile_options Qt6::Cor
 # Shared by several tests.
 add_library(roost_test_helpers STATIC
     helpers/detached_daemons.cpp
+    helpers/program_run.cpp
     helpers/refusing_server.cpp
     helpers/roostd_process.cpp
     helpers/scoped_env.cpp
@@ -190,6 +191,15 @@ foreach(_std 17 23)
         CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
     target_compile_options(sdk_header_cxx${_std} PRIVATE -Werror
         -Wmissing-prototypes)
+    # The C++ wrapper roost/plugin.hpp under the same warnings and standards.
+    add_library(sdk_header_hpp${_std} MODULE sdk/header_hpp.cpp)
+    target_link_libraries(sdk_header_hpp${_std} PRIVATE
+        roost::compile_options RoostSdk::sdk)
+    set_target_properties(sdk_header_hpp${_std} PROPERTIES
+        CXX_STANDARD ${_std} CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+    target_compile_options(sdk_header_hpp${_std} PRIVATE -Werror
+        -Wmissing-prototypes)
 endforeach()
 roost_add_qt_test(sdk_layout_test sdk/sdk_layout_test.cpp RoostSdk::sdk)
 target_compile_definitions(sdk_layout_test PRIVATE
@@ -198,13 +208,19 @@ target_compile_definitions(sdk_layout_test PRIVATE
     SAMPLE_PLUGIN_TWO_PATH="$<TARGET_FILE:sdk_sample_plugin_two>"
     HEADER_CXX17_PLUGIN_PATH="$<TARGET_FILE:sdk_header_cxx17>"
     HEADER_CXX23_PLUGIN_PATH="$<TARGET_FILE:sdk_header_cxx23>"
+    HEADER_HPP17_PLUGIN_PATH="$<TARGET_FILE:sdk_header_hpp17>"
+    HEADER_HPP23_PLUGIN_PATH="$<TARGET_FILE:sdk_header_hpp23>"
     LAYOUT_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sdk/layout-0.1.txt")
 add_dependencies(sdk_layout_test sdk_layout sdk_sample_plugin
-    sdk_sample_plugin_two sdk_header_cxx17 sdk_header_cxx23)
+    sdk_sample_plugin_two sdk_header_cxx17 sdk_header_cxx23
+    sdk_header_hpp17 sdk_header_hpp23)
+# roost/plugin_qt.hpp, the helpers for a plugin that links QtCore.
+roost_add_qt_test(plugin_qt_test sdk/plugin_qt_test.cpp RoostSdk::sdk)
 # The SDK as a package: `cmake --install --component sdk`, then a plugin outside
 # the tree (tests/sdk/projects/hello) built against it. The install of the component
 # `roost` needs everything built, as in install_layout_test.
-roost_add_qt_test(sdk_install_test sdk/sdk_install_test.cpp RoostSdk::sdk)
+roost_add_qt_test(sdk_install_test sdk/sdk_install_test.cpp RoostSdk::sdk
+    roost_test_helpers)
 target_compile_definitions(sdk_install_test PRIVATE
     CMAKE_COMMAND="${CMAKE_COMMAND}"
     BUILD_DIR="${PROJECT_BINARY_DIR}"
@@ -215,10 +231,33 @@ target_compile_definitions(sdk_install_test PRIVATE
     C_COMPILER="${CMAKE_C_COMPILER}"
     MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
 add_dependencies(sdk_install_test roost roostd claude-adapter codex-adapter
-    notifications-backend sessions_qml)
+    notifications-backend notifications_library sessions_qml)
 # `cmake --install` writes install_manifest_<component>.txt into the build
 # directory: this test and install_layout_test both install `roost` there.
 set_tests_properties(sdk_install_test PROPERTIES RESOURCE_LOCK install_build_dir)
+# A native plugin built outside the tree (tests/sdk/projects/fixtures) against
+# the installed SDK, loaded by the real roostd and the window's loader; the
+# incompatible ones are refused with their versions in the message. The install
+# of `sdk` writes install_manifest_sdk.txt into the build directory, as
+# sdk_install_test does.
+roost_add_qt_test(sdk_out_of_tree_test sdk/sdk_out_of_tree_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(sdk_out_of_tree_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    FIXTURES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sdk/projects/fixtures"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(sdk_out_of_tree_test roostd)
+set_tests_properties(sdk_out_of_tree_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
 # Without ROOST_SDK_UNSTABLE_API the header does not compile. The test passes
 # when the compiler prints the #error of the header: with a regular expression
 # set ctest ignores the exit code, and WILL_FAIL would invert the match, so a
@@ -228,6 +267,43 @@ add_test(NAME sdk_header_needs_unstable_macro
         -I${PROJECT_SOURCE_DIR}/sdk/include ${CMAKE_CURRENT_SOURCE_DIR}/sdk/no_macro.c)
 set_tests_properties(sdk_header_needs_unstable_macro PROPERTIES
     PASS_REGULAR_EXPRESSION "SDK 0.x is unstable, define ROOST_SDK_UNSTABLE_API")
+# The library of notifications (plugins/notifications/window), as the linker
+# made it: the three functions of the SDK and nothing else.
+add_test(NAME notifications_library_exports
+    COMMAND ${CMAKE_COMMAND}
+        -DLIBRARY=$<TARGET_FILE:notifications_library>
+        -DEXPORTS=${PROJECT_SOURCE_DIR}/sdk/cmake/RoostSdkExports.txt
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/sdk/check_library_exports.cmake)
+
+# The loader of native libraries of the window (src/sdk_host): real dlopen of
+# the plugins of tests/sdk_host, built as roost_add_plugin lays them out.
+add_subdirectory(sdk_host)
+roost_add_qt_test(native_library_test sdk_host/native_library_test.cpp
+    roost_sdk_host)
+target_compile_definitions(native_library_test PRIVATE
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+add_dependencies(native_library_test
+    sdk_host_fixture_ok sdk_host_fixture_twin sdk_host_fixture_qt68
+    sdk_host_fixture_tiny_info sdk_host_fixture_old_info
+    sdk_host_fixture_bad_encoding sdk_host_fixture_no_query
+    sdk_host_fixture_other_id sdk_host_fixture_other_minor
+    sdk_host_fixture_init_fails sdk_host_fixture_missing_dep
+    sdk_host_fixture_undefined_symbol sdk_host_fixture_no_id)
+
+# The roost_host table of a plugin over the API of a window (src/sdk_host/
+# host.hpp): the real roostd with a fixture backend, windows of the real code
+# and the lifetime rules of sdk/include/roost/plugin.h, called as C calls them.
+roost_add_qt_test(host_calls_test sdk_host/host_calls_test.cpp
+    roost_sdk_host roost_app roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Gui Qt6::Qml)
+target_compile_definitions(host_calls_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+# sdk_host_fixture_cpp_ok: the plugin on the C++ wrapper that it loads.
+add_dependencies(host_calls_test roostd fixture_backend
+    sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
+    sdk_host_fixture_cpp_throws_after_call sdk_host_fixture_init_pending)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
@@ -350,6 +426,17 @@ target_compile_definitions(window_notifications_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(window_notifications_test roostd fixture_backend notifications-backend)
+
+# The window's own methods of the dispatcher (window.get, window.changed,
+# window.shownSessions, window.raise) and the local events under them, with
+# windows of the real code over the real roostd and a fixture backend.
+roost_add_qt_test(window_methods_test roost/window_methods_test.cpp
+    roost_app roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Gui
+    Qt6::Qml)
+target_compile_definitions(window_methods_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
+add_dependencies(window_methods_test roostd fixture_backend)
 
 # The runner of the commands of that plugin: the limits, on the real bash.
 roost_add_qt_test(notifications_runner_test plugins/notifications_runner_test.cpp
@@ -927,6 +1014,20 @@ target_compile_definitions(plugin_template_test PRIVATE
     PLUGIN_TEMPLATE_DIR="${PROJECT_SOURCE_DIR}/templates/plugin-qml")
 add_dependencies(plugin_template_test roostd)
 
+# The native library of a plugin loads before its QML and shuts down after it:
+# the fixtures of tests/sdk_host copied into the plugins directory of the real
+# roostd, the window with the Shell and the PluginLoader.
+roost_add_qt_test(native_plugin_test roost/native_plugin_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(native_plugin_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+add_dependencies(native_plugin_test roostd
+    sdk_host_fixture_ok sdk_host_fixture_other_minor
+    sdk_host_fixture_static_init sdk_host_fixture_init_fails
+    sdk_host_fixture_closing)
+
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
 # The window is the unmodified build.
@@ -976,6 +1077,7 @@ set_tests_properties(
     api_keymap_test
     api_thread_check_test
     api_unavailable_test
+    host_calls_test
     roost_calls_test
     roost_call_owner_test
     plugin_loader_test
@@ -1058,7 +1160,7 @@ if(ROOST_INSTALL_RPATH_TO_QT)
     endif()
 endif()
 roost_add_qt_test(install_layout_test install/install_layout_test.cpp
-    roost_test_lifeline Qt6::Gui)
+    roost_test_lifeline Qt6::Gui RoostSdk::sdk)
 target_compile_definitions(install_layout_test PRIVATE
     CMAKE_COMMAND="${CMAKE_COMMAND}"
     BUILD_DIR="${PROJECT_BINARY_DIR}"
@@ -1068,25 +1170,28 @@ target_compile_definitions(install_layout_test PRIVATE
     CLAUDE_ADAPTER_FILE="$<TARGET_FILE_NAME:claude-adapter>"
     CODEX_ADAPTER_FILE="$<TARGET_FILE_NAME:codex-adapter>"
     NOTIFICATIONS_BACKEND_FILE="$<TARGET_FILE_NAME:notifications-backend>"
+    NOTIFICATIONS_LIBRARY_FILE="$<TARGET_FILE_NAME:notifications_library>"
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(install_layout_test roost roostd claude-adapter codex-adapter
-    notifications-backend sessions_qml)
+    notifications-backend notifications_library sessions_qml)
 # The manifest of the install in the build directory, shared with sdk_install_test.
 set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_dir)
 
 # `roost --smoke-sessions` as a process: the real roostd with the built-in
 # plugins behind a fake `claude`; a sessions plugin without its QML module and
 # a claude with no sessions must fail it.
-roost_add_qt_test(smoke_sessions_test roost/smoke_sessions_test.cpp roost_test_helpers)
+roost_add_qt_test(smoke_sessions_test roost/smoke_sessions_test.cpp roost_test_helpers RoostSdk::sdk)
 target_compile_definitions(smoke_sessions_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     ROOST_PATH="$<TARGET_FILE:roost>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(smoke_sessions_test roostd roost claude-adapter sessions_qml
-    fixture_backend)
+    notifications-backend notifications_library fixture_backend
+    sdk_host_fixture_other_minor)
 
 # roost.log, the log of the window: the lines, rotation, an unopenable file,
 # writers at once; temporary directories only.

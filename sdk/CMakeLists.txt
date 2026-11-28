@@ -34,3 +34,14 @@ set_target_properties(roost_sdk PROPERTIES EXPORT_NAME sdk
 
 include(cmake/RoostSdkFunctions.cmake)
 include(cmake/RoostSdkPackage.cmake)
+
+# The library for tools/check_sdk_abi.sh: one exported function per public
+# struct, with debug info for abidiff. Off by default; the default build of
+# the SDK stays header only.
+option(ROOST_SDK_ABI_SURFACE "Build the ABI surface library for abidiff" OFF)
+if(ROOST_SDK_ABI_SURFACE)
+    enable_language(C)
+    add_library(roost_sdk_abi SHARED abi/abi_surface.c)
+    target_link_libraries(roost_sdk_abi PRIVATE roost_sdk)
+    target_compile_options(roost_sdk_abi PRIVATE -g -Og)
+endif()

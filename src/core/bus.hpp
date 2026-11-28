@@ -41,6 +41,8 @@ public:
 
     static bool IsValidName(const QString& name);
     static bool IsValidPattern(const QString& pattern);
+    // Whether the pattern takes the name; neither is checked to be valid.
+    static bool Matches(const QString& pattern, const QString& name);
 
     // Nothing if the pattern is not valid.
     std::optional<SubscriptionId> Subscribe(const QString& pattern,
@@ -62,8 +64,6 @@ private:
         // while it runs.
         std::shared_ptr<const Listener> Call;
     };
-
-    static bool Matches(const QString& pattern, const QString& name);
 
     std::map<SubscriptionId, Subscription> Subscriptions_;
     SubscriptionId NextId_ = 1;

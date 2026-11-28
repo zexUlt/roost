@@ -34,6 +34,11 @@ namespace roost::api {
 // after the next hello, asks for each pattern that still has a listener, so
 // that the listeners keep their ids and notice nothing but the gap. A Subscribe
 // made while there is no connection succeeds and waits for that.
+//
+// The events under the root `window.` belong to the window and are never
+// asked of roostd: a listener of `window.*` or `window.changed` hears what
+// Emit says and nothing from the bus, connected or not. A listener of `*`
+// hears both.
 class BusService : public QObject {
     Q_OBJECT
 
@@ -65,6 +70,16 @@ public:
     // pattern that has a listener, and does the same for those that come
     // later. Api calls it after each hello, before anything else asks.
     void Resubscribe();
+
+    // Whether the name, or the pattern, is under the root `window.` that the
+    // window keeps to itself.
+    static bool IsWindowLocal(const QString& nameOrPattern);
+
+    // Says a window event to the local listeners whose pattern takes it, in the
+    // order they subscribed, with no request to roostd, connected or not. A
+    // listener that subscribes meanwhile does not hear it. False, and nothing
+    // said, if the name is not a valid event name under `window.`.
+    bool Emit(const QString& name, const QJsonValue& payload);
 
     // bus.publish; roostd's answer or error. The future finishes in the IO
     // thread, so attach a continuation with a context.

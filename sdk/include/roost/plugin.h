@@ -40,9 +40,13 @@
  * Threads and lifetimes:
  *  - init and shutdown run in the GUI thread, as do all callbacks. Of the
  *    functions of roost_host only post_to_gui and log may be called from any
- *    thread; the others only from the GUI thread.
+ *    thread; the others only from the GUI thread. From another thread roost
+ *    refuses them (call and subscribe return 0, publish -1, unsubscribe does
+ *    nothing) and logs a warning.
  *  - shutdown is not called when init returned non-zero: init cleans up after
- *    itself.
+ *    itself. If init returns non-zero, roost closes the host before control
+ *    returns to the event loop: no callback or queued function of that plugin
+ *    runs (what init had made pending, a call or a post_to_gui, is cancelled).
  *  - The roost_host pointer is valid until shutdown returns. The plugin stops
  *    its own threads before it returns from shutdown.
  *  - Before shutdown roost cancels the subscriptions and the pending calls of
@@ -170,6 +174,9 @@ typedef void (*roost_gui_callback)(void* user);
  * The functions of roost, one table per plugin: the host knows who calls from
  * the table it gets, so every function takes it first. roost copies what it
  * gets before the function returns.
+ *
+ * Pass back exactly the roost_host* that init got, never a copy of the table:
+ * roost finds the plugin's state from that address.
  */
 struct roost_host {
     /* sizeof(roost_host) of the roost that made the table. */

@@ -277,8 +277,9 @@ void SessionsWindow::OpenWindow() {
     if (PluginsFirst_) {
         QTRY_VERIFY_WITH_TIMEOUT(Api_->Plugins().IsLoaded(), TIMEOUT_MS);
     }
-    Loader_ =
-        std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(), *Singleton_);
+    Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
+    Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
+                                             *Singleton_, *Natives_);
     Shell_ = std::make_unique<Shell>(*Engine_->rootObjects().first(), *Loader_,
                                      *Api_, SocketPath());
     // One round of events at a time until the list panel is there, so that
@@ -328,6 +329,7 @@ void SessionsWindow::CloseWindow() {
     KeyMatcher_.reset();
     Shell_.reset();
     Loader_.reset();
+    Natives_.reset();
     // The window stops rendering before it is destroyed.
     QuiesceWindows(Engine_ ? Engine_->rootObjects() : QObjectList{});
     Engine_.reset();

@@ -32,10 +32,12 @@ add_library(roost_app STATIC
     window_icon.hpp
     window_log.cpp
     window_log.hpp
+    window_methods.cpp
+    window_methods.hpp
     window_notifications.cpp
     window_notifications.hpp
 )
-target_link_libraries(roost_app PUBLIC roost_qml_api roost_terminal Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(roost_app PUBLIC roost_qml_api roost_sdk_host roost_terminal Qt6::Quick Qt6::QuickControls2)
 
 # The notifier of the platform behind DesktopNotifier (one file makes it): D-Bus
 # on Linux, UNUserNotificationCenter on macOS, none elsewhere. The D-Bus one is a library of its own, so that

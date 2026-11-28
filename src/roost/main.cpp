@@ -28,6 +28,7 @@
 #include "roost/single_session.hpp"
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
+#include "roost/window_methods.hpp"
 #include "roost/window_notifications.hpp"
 
 namespace {
@@ -239,6 +240,10 @@ int main(int argc, char* argv[]) {
     // Declared after the engine, so that they go before it: the panels and
     // the contexts of the loader belong to the engine. The shell goes before
     // the loader. The watcher goes first of all.
+    // The native libraries of the plugins: after the loader goes, which calls
+    // shutdown of each from its destructor. Only the window of the shell has
+    // them, over its `api`, which outlives them.
+    std::optional<roost::sdk_host::NativePlugins> nativePlugins;
     std::optional<roost::PluginLoader> loader;
     std::optional<roost::Shell> shell;
     // The pages of the settings window; goes before the loader too.
@@ -251,6 +256,11 @@ int main(int argc, char* argv[]) {
     // notifier it uses.
     std::unique_ptr<roost::DesktopNotifier> desktopNotifier;
     std::optional<roost::WindowNotifications> windowNotifications;
+    // The window's own methods of the dispatcher (window.get, ...). It takes
+    // them out of the dispatcher when it goes, so a plugin that calls them
+    // while the engine is torn down gets "method not found", whatever the
+    // order of declaration.
+    std::optional<roost::WindowMethods> windowMethods;
     roost::RoostSingleton* roostSingleton = nullptr;
     if (!sessionMode) {
         // Created here, before any QML: the singleton installs the key filter
@@ -275,7 +285,16 @@ int main(int argc, char* argv[]) {
         qobject_cast<QQuickWindow*>(engine.rootObjects().first()));
 
     if (!sessionMode) {
-        loader.emplace(engine, api->Plugins(), *roostSingleton);
+        if (auto* window =
+                qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+            windowMethods.emplace(*api, *window);
+        } else {
+            qWarning(
+                "roost: the root object is not a QQuickWindow, so there is no "
+                "window.* API");
+        }
+        nativePlugins.emplace(*api);
+        loader.emplace(engine, api->Plugins(), *roostSingleton, *nativePlugins);
         shell.emplace(*engine.rootObjects().first(), *loader, *api,
                       roost::protocol::SocketPath(),
                       launcher ? &*launcher : nullptr);
