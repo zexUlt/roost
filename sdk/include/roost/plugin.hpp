@@ -62,6 +62,16 @@
 #ifndef ROOST_PLUGIN_HPP
 #define ROOST_PLUGIN_HPP
 
+// Before any include: with an older standard the errors come from deep inside
+// the standard library headers. roost_add_plugin asks for C++17 itself.
+#if defined(_MSVC_LANG)
+#if _MSVC_LANG < 201703L
+#error "roost/plugin.hpp needs C++17 or newer"
+#endif
+#elif __cplusplus < 201703L
+#error "roost/plugin.hpp needs C++17 or newer"
+#endif
+
 #include <roost/plugin.h>
 
 #include <cstddef>
@@ -76,10 +86,6 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
-
-#if __cplusplus < 201703L
-#error "roost/plugin.hpp needs C++17"
-#endif
 
 namespace roost::sdk {
 
