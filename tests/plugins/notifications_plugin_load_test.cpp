@@ -18,6 +18,7 @@
 #include <QQuickWindow>
 #include <QStringList>
 #include <QTest>
+#include <QWindow>
 #include <QtLogging>
 
 #include <expected>
@@ -154,6 +155,7 @@ private:
     std::unique_ptr<QQuickWindow> Surface_;
     std::unique_ptr<WindowMethods> Methods_;
     std::unique_ptr<sdk_host::NativePlugins> Natives_;
+    std::unique_ptr<QWindow> Other_;
     QStringList Focused_;
 
 private slots:
@@ -167,6 +169,7 @@ private slots:
 
     void cleanup() {
         Natives_.reset();
+        Other_.reset();
         Methods_.reset();
         Surface_.reset();
         Api_.reset();
@@ -211,6 +214,50 @@ private slots:
         QCOMPARE(Focused_.first(), window);
         // Nothing else was said, by the library or about it, in all of this.
         QCOMPARE(WARNINGS, (QStringList{NO_NOTIFICATIONS}));
+        Natives_->Unload(PLUGIN);
+    }
+
+    void ALastFocusedWindowStillShowsAfterTheLibraryIsLoadedAgain() {
+        const ScopedEnv bus(
+            "DBUS_SESSION_BUS_ADDRESS",
+            QByteArray("unix:path=/nonexistent/roost-test-bus"));
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto loaded = Natives_->Load(
+            PLUGIN, QStringLiteral(NOTIFICATIONS_PLUGIN_DIR), Spec());
+        QVERIFY2(loaded.has_value(), qPrintable(Why(loaded)));
+        QTRY_VERIFY_WITH_TIMEOUT(!Focused_.isEmpty(), TIMEOUT_MS);
+
+        // The focus goes elsewhere: this window is the last that had it, and
+        // says nothing more. A listener of the notification keeps the
+        // subscription at roostd across the reload.
+        Other_ = std::make_unique<QWindow>();
+        Other_->resize(100, 100);
+        Other_->show();
+        QVERIFY(QTest::qWaitForWindowExposed(Other_.get()));
+        Other_->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(Other_.get()));
+        QTRY_VERIFY_WITH_TIMEOUT(!Surface_->isActive(), TIMEOUT_MS);
+        QVERIFY(Api_->Dispatch()
+                    .Subscribe("notifications.show", Surface_.get(),
+                               [](const QString&, const QJsonValue&) {})
+                    .has_value());
+
+        Natives_->Unload(PLUGIN);
+        Focused_.clear();
+        const auto again = Natives_->Load(
+            PLUGIN, QStringLiteral(NOTIFICATIONS_PLUGIN_DIR), Spec());
+        QVERIFY2(again.has_value(), qPrintable(Why(again)));
+
+        // The window was and is the last focused one: the notification reaches
+        // its notifier (the new one, which says it has nothing to show it
+        // with), though the window did not say it was focused again.
+        QVERIFY(RunTest());
+        QTRY_COMPARE_WITH_TIMEOUT(WARNINGS, (QStringList{NO_NOTIFICATIONS}),
+                                  TIMEOUT_MS);
+        QVERIFY(Focused_.isEmpty());
         Natives_->Unload(PLUGIN);
     }
 };

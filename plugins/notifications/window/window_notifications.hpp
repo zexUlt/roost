@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 
 // Needed while the SDK is 0.x (roost_add_plugin defines it for the module).
 #ifndef ROOST_SDK_UNSTABLE_API
@@ -69,13 +70,37 @@ namespace roost::notifications {
 // from the thread of the notifier, where it would be refused; a click that is
 // queued when this object is destroyed is dropped by Qt.
 //
+// Reload: the plugin may be unloaded and loaded again in the same process; the
+// last focused window and the "was last when the connection was lost" flag are
+// the owner's FocusMemory, so the new controller has them from the old one.
+//
 // Lifetime: the answers of calls capture a QPointer to this object, so that one
 // that is delivered after it is destroyed (the host is still open) does
 // nothing. The host and the notifier must outlive it.
+// What a window remembers of the choice of the window that shows, apart from
+// the controller: the owner keeps it for as long as the process lives (the
+// library of the plugin, in static storage), so that a controller made anew
+// when the plugin is loaded again goes on from where the old one was. Were it
+// empty, the window that was the last focused would not be so for itself while
+// the others still take it for the last one, and nobody would show anything
+// until it is focused again.
+struct FocusMemory {
+    // The last window that said it was focused; empty before any did.
+    QString LastFocused;
+    // This window was the last focused when the connection was lost: it says
+    // so again when the connection is back, though it has no focus now.
+    bool WasLast = false;
+};
+
 class WindowNotifications : public QObject {
     Q_OBJECT
 
 public:
+    // `memory` outlives the controller; the controller reads and writes it.
+    WindowNotifications(sdk::Host& host, DesktopNotifier& notifier,
+                        QString windowId, FocusMemory& memory,
+                        QObject* parent = nullptr);
+    // With a memory of its own: a controller that is made once.
     WindowNotifications(sdk::Host& host, DesktopNotifier& notifier,
                         QString windowId, QObject* parent = nullptr);
 
@@ -83,12 +108,15 @@ public:
     const QString& WindowId() const { return WindowId_; }
 
     // The last window that said it was focused; empty before any did.
-    const QString& LastFocusedWindow() const { return LastFocused_; }
+    const QString& LastFocusedWindow() const { return Memory_.LastFocused; }
 
     // Whether this window shows the next notification.
-    bool IsLastFocused() const { return LastFocused_ == WindowId_; }
+    bool IsLastFocused() const { return Memory_.LastFocused == WindowId_; }
 
 private:
+    // The subscriptions and the first question, for both constructors.
+    void Start();
+
     struct Target {
         QString Agent;
         QString Session;
@@ -106,15 +134,13 @@ private:
     sdk::Host& Host_;
     DesktopNotifier& Notifier_;
     QString WindowId_;
-    QString LastFocused_;
+    std::unique_ptr<FocusMemory> OwnMemory_;
+    FocusMemory& Memory_;
     bool Focused_ = false;
     bool Connected_ = false;
     // window.changed has said the state: the answer of window.get, which was
     // asked before and is older, is dropped.
     bool StateKnown_ = false;
-    // This window was the last focused when the connection was lost: it says
-    // so again when the connection is back, though it has no focus now.
-    bool WasLast_ = false;
     quint64 NextId_ = 1;
     // What a click on a notification that names a session opens, by the id
     // given to the notifier; the oldest go first once there are too many.

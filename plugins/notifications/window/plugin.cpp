@@ -19,6 +19,7 @@
 namespace {
 
 using roost::notifications::DesktopNotifier;
+using roost::notifications::FocusMemory;
 using roost::notifications::WindowNotifications;
 
 // The id of this window in shell.windowFocused: made once for the process, not
@@ -30,6 +31,14 @@ const QString& WindowId() {
     return WINDOW_ID;
 }
 
+// The choice of the window that shows, kept as the id is: a controller made by
+// the next init goes on from the last focused window the old one knew, as the
+// other windows still count on it (see FocusMemory).
+FocusMemory& Memory() {
+    static FocusMemory memory;
+    return memory;
+}
+
 // What init makes and shutdown deletes: the controller goes before the
 // notifier it uses (the order of the members: the destructor of the class goes
 // from the last to the first). The host is closed before shutdown, so a click
@@ -39,7 +48,7 @@ class NotificationsWindow {
 public:
     explicit NotificationsWindow(roost::sdk::Host& host)
         : Notifier_(roost::notifications::MakeDesktopNotifier()),
-          Controller_(host, *Notifier_, WindowId()) {}
+          Controller_(host, *Notifier_, WindowId(), Memory()) {}
 
 private:
     std::unique_ptr<DesktopNotifier> Notifier_;

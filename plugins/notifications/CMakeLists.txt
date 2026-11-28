@@ -48,14 +48,16 @@ if(TARGET Qt6::DBus)
     set_target_properties(notifications_notifier_linux PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
 endif()
-# The macOS one: Objective-C++ over UserNotifications.
+# The macOS one: Objective-C++ over UserNotifications, with ARC wherever it is
+# compiled (the module has its own copy of it).
+set_source_files_properties(window/desktop_notifier_macos.mm PROPERTIES
+    COMPILE_OPTIONS -fobjc-arc)
 if(APPLE)
     add_library(notifications_notifier_macos STATIC
         window/desktop_notifier_macos.hpp
         window/desktop_notifier_macos.mm
         window/desktop_notifier_make_macos.cpp
     )
-    target_compile_options(notifications_notifier_macos PRIVATE -fobjc-arc)
     target_link_libraries(notifications_notifier_macos PUBLIC
         notifications_window_lib "-framework Foundation" "-framework UserNotifications")
     set_target_properties(notifications_notifier_macos PROPERTIES
@@ -80,25 +82,37 @@ roost_add_plugin(notifications_library ID notifications VERSION 0.1.0
     OUTPUT_DIRECTORY ${ROOST_NOTIFICATIONS_PLUGIN_DIR}
     QT_COMPONENTS ${ROOST_NOTIFICATIONS_QT_COMPONENTS}
     NO_INSTALL)
-# The runtime of UBSan is linked into executables only, so a module with its
+# The module is made of the same sources as the libraries above, compiled for
+# it: the runtime of UBSan is linked into executables only, so a module with its
 # checks has an undefined __ubsan_handle_* and does not load (the sanitizer
-# preset): the code that goes into the module is built without them, as the
-# fixtures of tests/sdk_host are. ASan has no such limit.
-foreach(_target notifications_library notifications_window_lib
-        notifications_notifier_linux notifications_notifier_macos)
-    if(TARGET ${_target})
-        target_compile_options(${_target} PRIVATE -fno-sanitize=undefined)
-    endif()
-endforeach()
-
-# The libraries of the window's side; the one of the platform brings the shared
-# one.
+# preset), and the code that goes into the module is built without them, as the
+# fixtures of tests/sdk_host are. The libraries of the tests stay as they are,
+# with the checks. ASan has no such limit.
+target_compile_options(notifications_library PRIVATE -fno-sanitize=undefined)
+target_include_directories(notifications_library PRIVATE ${PROJECT_SOURCE_DIR}/plugins)
+target_sources(notifications_library PRIVATE
+    window/desktop_notifier.hpp
+    window/notification_ids.cpp
+    window/notification_ids.hpp
+    window/window_notifications.cpp
+    window/window_notifications.hpp
+)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(notifications_library PRIVATE notifications_notifier_linux)
+    target_sources(notifications_library PRIVATE
+        window/desktop_notifier_linux.cpp
+        window/desktop_notifier_linux.hpp
+        window/desktop_notifier_make_linux.cpp
+    )
 elseif(APPLE)
-    target_link_libraries(notifications_library PRIVATE notifications_notifier_macos)
+    target_sources(notifications_library PRIVATE
+        window/desktop_notifier_macos.hpp
+        window/desktop_notifier_macos.mm
+        window/desktop_notifier_make_macos.cpp
+    )
+    target_link_libraries(notifications_library PRIVATE
+        "-framework Foundation" "-framework UserNotifications")
 else()
-    target_link_libraries(notifications_library PRIVATE notifications_window_lib)
+    target_sources(notifications_library PRIVATE window/desktop_notifier_none.cpp)
 endif()
 # The settings page of the plugin (contributes.settings): plain QML, read by
 # the window from the directory of the plugin.

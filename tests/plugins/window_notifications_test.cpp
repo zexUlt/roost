@@ -40,6 +40,7 @@
 #include "sdk_host/host.hpp"
 
 using namespace roost;
+using roost::notifications::FocusMemory;
 using roost::notifications::WindowNotifications;
 using roost::testing::RecordingNotifier;
 using roost::testing::RoostdProcess;
@@ -111,9 +112,9 @@ struct Window {
               })),
           Host(std::make_unique<sdk_host::Host>(*Api, PLUGIN)),
           Sdk(std::make_unique<sdk::Host>(Host->Table())),
-          Notifications(std::make_unique<WindowNotifications>(
-              *Sdk, *Notifier,
-              QUuid::createUuid().toString(QUuid::WithoutBraces))) {
+          Id(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+          Notifications(std::make_unique<WindowNotifications>(*Sdk, *Notifier,
+                                                              Id, Memory)) {
         Surface->resize(200, 100);
         Api->Connect(socket);
     }
@@ -160,6 +161,20 @@ struct Window {
                !Surface->isActive();
     }
 
+    // The plugin is unloaded and loaded again in this process: the controller,
+    // the host and the notifier are new, the id and the memory of the choice
+    // of the window are the library's and stay (plugin.cpp).
+    void Reload() {
+        Notifications.reset();
+        Sdk.reset();
+        Host.reset();
+        Notifier = std::make_unique<RecordingNotifier>();
+        Host = std::make_unique<sdk_host::Host>(*Api, PLUGIN);
+        Sdk = std::make_unique<sdk::Host>(Host->Table());
+        Notifications =
+            std::make_unique<WindowNotifications>(*Sdk, *Notifier, Id, Memory);
+    }
+
     // The titles of what was shown, in order.
     QStringList Titles() const {
         QStringList titles;
@@ -175,6 +190,8 @@ struct Window {
     std::unique_ptr<WindowMethods> Methods;
     std::unique_ptr<sdk_host::Host> Host;
     std::unique_ptr<sdk::Host> Sdk;
+    QString Id;
+    FocusMemory Memory;
     std::unique_ptr<WindowNotifications> Notifications;
     std::unique_ptr<QWindow> Other;
     QPointer<TerminalItem> Terminal;
@@ -394,6 +411,29 @@ private slots:
                                  TIMEOUT_MS);
     }
 
+    void TheLastFocusedWindowStillShowsAfterThePluginIsLoadedAgain() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        // The focus is elsewhere, and this window is the last that had it: no
+        // one will say so again until it is focused. A listener of the event
+        // keeps the subscription at roostd across the reload, so that the
+        // notification below is not published before the new controller is
+        // subscribed.
+        QVERIFY(window->LoseFocus());
+        QVERIFY(window->Api->Dispatch()
+                    .Subscribe("notifications.show", window->Surface.get(),
+                               [](const QString&, const QJsonValue&) {})
+                    .has_value());
+
+        window->Reload();
+        QVERIFY(window->Notifications->IsLastFocused());
+        Reports({Report("l", "working"), Report("l", "blocked", "Again")});
+        QTRY_COMPARE_WITH_TIMEOUT(window->Notifier->Calls.size(), size_t{1},
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Titles(), (QStringList{"Again"}));
+    }
+
     void NothingIsShownForTheSessionThatTheFocusedWindowShows() {
         QVERIFY(Start());
         const auto window = OpenFocused();
@@ -440,6 +480,17 @@ private slots:
     }
 
 private:
+    // An event of the GUI thread's queue, posted now: when it has run, what
+    // was queued before it (a click that the notifier handed over, a callback
+    // of a host that is closed or a controller that is gone) has run too.
+    static bool Barrier(Window& window) {
+        bool reached = false;
+        QMetaObject::invokeMethod(
+            window.Surface.get(), [&reached] { reached = true; },
+            Qt::QueuedConnection);
+        return QTest::qWaitFor([&] { return reached; }, TIMEOUT_MS);
+    }
+
     // The stand-in of the command `sessions.open` of the sessions panel (the
     // click on the real one is sessions_open_test): it records its arguments.
     bool RegisterOpen(Window& window, std::vector<QJsonValue>& opened) {
@@ -534,7 +585,9 @@ private slots:
         // of the controller are refused, and refused at once.
         window->Host->Close();
         window->Notifier->Click(first, "token-closed");
-        QCoreApplication::processEvents();
+        // The click is queued to the GUI thread; the barrier is an event of the
+        // same queue, put after it.
+        QVERIFY(Barrier(*window));
         QVERIFY(window->Activations.empty());
         QVERIFY(opened.empty());
 
@@ -542,7 +595,7 @@ private slots:
         // notifier still emits has nobody to reach.
         window->Notifications.reset();
         window->Notifier->Click(second, "token-gone");
-        QCoreApplication::processEvents();
+        QVERIFY(Barrier(*window));
         QVERIFY(window->Activations.empty());
         QVERIFY(opened.empty());
     }
@@ -564,11 +617,14 @@ private slots:
                     .has_value());
         QVERIFY(Test());
         QTRY_VERIFY_WITH_TIMEOUT(deleted, TIMEOUT_MS);
-        // window.get, asked after the answer the controller waits for, is
-        // answered after it.
-        const QFuture<rpc::Result> barrier = window->Api->Dispatch().Call(
-            "window.get", QJsonValue(), window->Surface.get());
-        QVERIFY(WaitFor(barrier));
+        // The answers of the host come in the order of the calls, from the
+        // queue of its context: a call of the window's own method through the
+        // same host, made now, is answered after the controller's.
+        bool answered = false;
+        QVERIFY(window->Sdk->Call("window.get", {}, [&answered](sdk::Reply) {
+            answered = true;
+        }) != 0);
+        QTRY_VERIFY_WITH_TIMEOUT(answered, TIMEOUT_MS);
         QVERIFY(window->Notifier->Calls.empty());
     }
 };

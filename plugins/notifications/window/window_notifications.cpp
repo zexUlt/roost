@@ -48,7 +48,25 @@ WindowNotifications::WindowNotifications(sdk::Host& host,
     : QObject(parent),
       Host_(host),
       Notifier_(notifier),
-      WindowId_(std::move(windowId)) {
+      WindowId_(std::move(windowId)),
+      OwnMemory_(std::make_unique<FocusMemory>()),
+      Memory_(*OwnMemory_) {
+    Start();
+}
+
+WindowNotifications::WindowNotifications(sdk::Host& host,
+                                         DesktopNotifier& notifier,
+                                         QString windowId, FocusMemory& memory,
+                                         QObject* parent)
+    : QObject(parent),
+      Host_(host),
+      Notifier_(notifier),
+      WindowId_(std::move(windowId)),
+      Memory_(memory) {
+    Start();
+}
+
+void WindowNotifications::Start() {
     // The state of the window now; the events after it are newer.
     Host_.Call("window.get", {},
                [self = QPointer<WindowNotifications>(this)](sdk::Reply answer) {
@@ -65,10 +83,10 @@ WindowNotifications::WindowNotifications(sdk::Host& host,
         OnShow(sdk::qt::ParseJson(event.Payload));
     });
     Focus_ = Host_.Subscribe(FOCUSED_EVENT, [this](const sdk::Event& event) {
-        LastFocused_ = sdk::qt::ParseJson(event.Payload)
-                           .toObject()
-                           .value(QStringLiteral("window"))
-                           .toString();
+        Memory_.LastFocused = sdk::qt::ParseJson(event.Payload)
+                                  .toObject()
+                                  .value(QStringLiteral("window"))
+                                  .toString();
     });
     Changed_ = Host_.Subscribe(CHANGED_EVENT, [this](const sdk::Event& event) {
         const QJsonObject state = sdk::qt::ParseJson(event.Payload).toObject();
@@ -88,14 +106,14 @@ void WindowNotifications::OnWindowState(bool focused, bool connected) {
     const bool wasConnected = std::exchange(Connected_, connected);
     if (!connected) {
         if (wasConnected) {
-            WasLast_ = IsLastFocused();
-            LastFocused_.clear();
+            Memory_.WasLast = IsLastFocused();
+            Memory_.LastFocused.clear();
         }
         // Not connected: the connection says it again when it is back.
         return;
     }
     if (!wasConnected) {
-        const bool wasLast = std::exchange(WasLast_, false);
+        const bool wasLast = std::exchange(Memory_.WasLast, false);
         if (focused || wasLast) {
             PublishFocus();
         }

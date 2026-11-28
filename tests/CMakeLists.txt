@@ -427,6 +427,8 @@ target_compile_definitions(window_notifications_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(window_notifications_test roostd fixture_backend notifications-backend)
+# A click from a thread of its own (the notification center of macOS).
+set_tests_properties(window_notifications_test PROPERTIES LABELS threads)
 
 # The library of the notifications plugin as the window loads it: the real
 # libnotifications through src/sdk_host in a process with no bundle, over the
