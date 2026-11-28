@@ -366,6 +366,17 @@ target_compile_definitions(window_notifications_test PRIVATE
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(window_notifications_test roostd fixture_backend notifications-backend)
 
+# The window's own methods of the dispatcher (window.get, window.changed,
+# window.shownSessions, window.raise) and the local events under them, with
+# windows of the real code over the real roostd and a fixture backend.
+roost_add_qt_test(window_methods_test roost/window_methods_test.cpp
+    roost_app roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Gui
+    Qt6::Qml)
+target_compile_definitions(window_methods_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
+add_dependencies(window_methods_test roostd fixture_backend)
+
 # The runner of the commands of that plugin: the limits, on the real bash.
 roost_add_qt_test(notifications_runner_test plugins/notifications_runner_test.cpp
     notifications_backend_lib roost_test_helpers)

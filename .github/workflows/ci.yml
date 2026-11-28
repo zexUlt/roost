@@ -490,3 +490,24 @@ jobs:
 
       - name: The CI change filter answers its table
         run: tools/ci_changes_test.sh
+
+  sdk-abi:
+    name: sdk-abi
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install abidiff
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends abigail-tools
+
+      - name: ABI gate self-test (only an appended member is silent, the surface covers the header)
+        run: tools/check_sdk_abi.sh self-test
+
+      - name: SDK ABI against the last sdk-v* tag (report only in 0.x)
+        run: tools/check_sdk_abi.sh compare
