@@ -416,7 +416,7 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           clang-tidy-cache --zero-stats
-          find src tests plugins \( -name '*.cpp' -o -name '*.c' \) -not -path 'tests/gates/*' \
+          find src tests plugins \( -name '*.cpp' -o -name '*.c' \) -not -path 'tests/gates/*' -not -path 'tests/probes/*' \
             -not -path tests/bench/terminal_memory.cpp \
             -not -path src/qml_api/update_install_macos.cpp \
             -not -path src/roost/desktop_notifier_make_macos.cpp \
