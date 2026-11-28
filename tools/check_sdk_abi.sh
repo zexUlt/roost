@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The ABI gate of the SDK (design.md §11): abidiff between the library with
 # the public types of roost/plugin.h built from HEAD and from the last sdk-v*
-# tag. Appending a member to a struct is suppressed (sdk/abi/abidiff.suppr).
+# tag. Appending a member to a struct is filtered out of the report (see
+# only_appends).
 # In 0.x a difference is only reported; a script error fails.
 #
 # tests/gates/sdk_abi/ holds one tiny library per case. The self-test proves
@@ -9,7 +10,7 @@
 # is reported, also one made together with an append (a retyped or removed
 # member, a member inserted in the middle, a changed function pointer, a
 # changed exported function). A gate that only reported would also pass a
-# script whose suppression covers everything, and one that only stayed silent
+# script whose filter covers everything, and one that only stayed silent
 # would pass a script that never looks. The self-test also checks that every
 # public struct and roost_plugin_*_fn typedef of roost/plugin.h has its line in
 # sdk/abi/abi_surface.c: a type the surface does not reach is not compared.
@@ -22,7 +23,6 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-suppr=$root/sdk/abi/abidiff.suppr
 fixtures=$root/tests/gates/sdk_abi
 header=$root/sdk/include/roost/plugin.h
 surface=$root/sdk/abi/abi_surface.c
@@ -39,17 +39,57 @@ trap cleanup EXIT
 # 8 incompatible ABI change. Bits 1 and 2 are the script's error.
 abi_error=3
 
+# only_appends <report>: succeeds when the abidiff report holds nothing but
+# members appended to structs. A suppression of libabigail
+# (has_data_member_inserted_at = end) hides the whole type, so a retyped
+# member or a changed function pointer next to an appended member would go
+# unseen; the report is filtered here instead. Every line of the report must
+# be a known header (summaries of changed functions, the path down to a
+# struct: pointed-to types, typedefs, parameters, return type), the size
+# change of the struct, or the insertion of a data member whose offset is not
+# below the old size of that struct. Any other line (a data member change or
+# removal, a type that changed, an added or removed function, a direct
+# change of a function) makes the report a real change.
+only_appends() {
+    awk '
+        { sub(/^ +/, "") }
+        /^$/ { next }
+        /^Functions changes summary: 0 Removed, [0-9]+ Changed, 0 Added function$/ { next }
+        /^Variables changes summary: 0 Removed, [0-9]+ Changed, 0 Added variable$/ { next }
+        /^[0-9]+ functions? with some indirect sub-type changes?:$/ { next }
+        /^\[C\] .function .*. at .* has some indirect sub-type changes:$/ { next }
+        /^return type changed:$/ { next }
+        /^parameter [0-9]+ of type .* has sub-type changes:$/ { next }
+        /^in pointed to type .*:$/ { next }
+        /^in unqualified underlying type .* at .*:$/ { next }
+        /^underlying type .struct [A-Za-z_0-9]+. at .* changed:$/ { old = ""; next }
+        /^type size changed from [0-9]+ to [0-9]+ \(in bits\)$/ { old = $5 + 0; next }
+        /^[0-9]+ data member insertions?:$/ { next }
+        /^.[^,]*., at offset [0-9]+ \(in bits\) at .*$/ {
+            match($0, /at offset [0-9]+/)
+            if (old != "" && substr($0, RSTART + 10, RLENGTH - 10) + 0 >= old) next
+        }
+        { bad = 1; print "not an append: " $0 }
+        END { exit bad }
+    ' "$1"
+}
+
 # diff_libs <base.so> <head.so> <report>: returns the ABI change bits of
-# abidiff, the report is in a file.
+# abidiff, 0 when the report holds only appended members; the report is in a
+# file.
 diff_libs() {
     local status=0
-    abidiff --suppressions "$suppr" "$1" "$2" >"$3" 2>&1 || status=$?
+    abidiff "$1" "$2" >"$3" 2>&1 || status=$?
     if [ $((status & abi_error)) -ne 0 ]; then
         echo "abidiff failed ($status):" >&2
         cat "$3" >&2
         exit 1
     fi
-    return $((status & ~abi_error))
+    status=$((status & ~abi_error))
+    if [ "$status" -ne 0 ] && only_appends "$3" >/dev/null; then
+        status=0
+    fi
+    return "$status"
 }
 
 # build_fixture <case>: prints the path of the library.
@@ -99,8 +139,7 @@ expect() {
     else
         echo "FAIL $1: $3: expected $2, abidiff status $status"
         sed 's/^/    /' "$work/$1.txt"
-        echo "  without the suppression:"
-        abidiff "$base_lib" "$lib" | sed 's/^/    /' || true
+        only_appends "$work/$1.txt" | sed 's/^/  /' || true
         return 1
     fi
 }

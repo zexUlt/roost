@@ -1,9 +1,0 @@
-# Appending a member to a public struct is compatible: the struct_size prefix
-# lets old plugins and old hosts read what they know (docs/design/11-build.md,
-# "Проверки ABI в CI"). The struct grows, and has_data_member_inserted_at
-# does not match a type whose size changed unless has_size_change is yes
-# (libabigail, "Suppression specifications").
-[suppress_type]
-  type_kind = struct
-  has_size_change = yes
-  has_data_member_inserted_at = end
