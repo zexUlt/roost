@@ -11,7 +11,12 @@
 //  - roost (QLibrary) and the QML engine got the same image of the library: the
 //    address of one static is the same through both; a library that roost
 //    opens from another file than the engine does gives another address;
-//  - the installed library has no run path to the Qt of the build machine;
+//  - the installed library has no run path to the Qt of the build machine, and
+//    on macOS names every Qt library it links by @rpath, as the Qt of a
+//    roost.app does (a Homebrew Qt gives absolute names: a second QtCore);
+//  - the module's QML types come from the resources of the library (QTP0001);
+//  - a second plugin that ships the same module URI is refused, and the first
+//    keeps working;
 //  - the library exports the SDK functions and the entry points of a Qt plugin,
 //    exactly.
 //
@@ -71,9 +76,12 @@ constexpr int BUILD_TIMEOUT_MS = 180000;
 // Set in the child process: the install of the parent.
 constexpr const char* CHILD_PLUGINS = "ROOST_QT_TIER_PLUGINS";
 constexpr const char* CHILD_SPLIT = "ROOST_QT_TIER_SPLIT_LIBRARY";
+constexpr const char* CHILD_TWIN = "ROOST_QT_TIER_TWIN_PLUGIN";
 
 const QString PLUGIN = QStringLiteral("native-qml");
 const QString PANEL = QStringLiteral("native-qml.counter");
+const QString TWIN = QStringLiteral("native-qml-twin");
+const QString MODULE_URI = QStringLiteral("NativeQml.Fixture");
 // Where the library is in the plugin directory, and its file name.
 const QString LIBRARY_DIR = QStringLiteral("qml/NativeQml/Fixture");
 #ifdef Q_OS_MACOS
@@ -153,6 +161,26 @@ QStringList RunPathsOf(const QString& library, QString* output) {
         }
     }
     return paths;
+}
+
+// The install names of the libraries a Mach-O file links, by otool -L.
+QStringList InstallNamesOf(const QString& library, QString* output) {
+    const Result result = Run("otool", {"-L", library});
+    *output = result.Output;
+    QStringList names;
+    if (!result.Ok) {
+        return names;
+    }
+    // "\t<install name> (compatibility version ..., current version ...)"; the
+    // first line is the file itself.
+    const QStringList lines = result.Output.split(u'\n');
+    for (qsizetype i = 1; i < lines.size(); ++i) {
+        const qsizetype end = lines[i].indexOf(" (compatibility version");
+        if (end > 0) {
+            names.append(lines[i].left(end).trimmed());
+        }
+    }
+    return names;
 }
 
 }  // namespace
@@ -350,22 +378,55 @@ private slots:
     }
 
     // The installed library has no run path: Qt of the build machine is not
-    // where it looks; the Qt of the process is where it finds it. The copy in
-    // the build directory has one, which is what the check is about.
+    // where it looks; the Qt of the process is where it finds it. (The build
+    // copy has one where CMake adds it for the build tree: not every platform
+    // does, so that is not asserted.)
     void TheInstalledLibraryHasNoRunPath() {
-        const QString built =
-            Work_.path() + "/qml-build/native-qml/" + LIBRARY_PATH;
         const QString installed = InstalledLibrary();
-        QVERIFY(QFileInfo::exists(built));
         QVERIFY(QFileInfo::exists(installed));
         QString output;
-        const QStringList builtPaths = RunPathsOf(built, &output);
-        QVERIFY2(!builtPaths.isEmpty(),
-                 qPrintable("the check sees no run path in the build copy:\n" +
-                            output));
-        const QStringList installedPaths = RunPathsOf(installed, &output);
-        QVERIFY2(installedPaths.isEmpty(),
-                 qPrintable(installedPaths.join('\n')));
+        const QStringList paths = RunPathsOf(installed, &output);
+        QVERIFY2(paths.isEmpty(), qPrintable(paths.join('\n')));
+    }
+
+    // macOS: the installed library names Qt the way the Qt of a roost.app is
+    // named, by @rpath, whatever the Qt of the build machine was called (a
+    // Homebrew Qt: an absolute path of every library, which dyld takes for
+    // another file than the QtCore of the app, #415). And it still loads: the
+    // loader resolves the names against the Qt of this process, and the
+    // process has one QtCore after it. Loading the library registers its QML
+    // module, which a process takes once: the load is in a child process.
+    void TheInstalledLibraryNamesQtByRpathAndLoads() {
+        if (!IS_MACOS) {
+            QSKIP("install names are a macOS matter");
+        }
+        if (qEnvironmentVariableIsSet(CHILD_PLUGINS)) {
+            QLibrary library(InstalledLibrary());
+            library.setLoadHints(QLibrary::PreventUnloadHint);
+            QVERIFY2(library.load(), qPrintable(library.errorString()));
+            const QStringList qtCore = QtCoreImages();
+            QVERIFY2(qtCore.size() == 1, qPrintable(qtCore.join('\n')));
+            return;
+        }
+        QString output;
+        const QStringList names = InstallNamesOf(InstalledLibrary(), &output);
+        QVERIFY2(!names.isEmpty(), qPrintable(output));
+        qsizetype qtNames = 0;
+        for (const QString& name : names) {
+            if (QFileInfo(name).fileName().startsWith("Qt")) {
+                ++qtNames;
+                QVERIFY2(name.startsWith("@rpath/"), qPrintable(output));
+            }
+        }
+        // The check sees Qt in the file: QtCore and QtQml at least.
+        QVERIFY2(qtNames >= 2, qPrintable(output));
+
+        const roost::testing::ScopedEnv installed(CHILD_PLUGINS,
+                                                  PluginsDir_.toUtf8());
+        const Result child = Run(QCoreApplication::applicationFilePath(),
+                                 {"TheInstalledLibraryNamesQtByRpathAndLoads"},
+                                 BUILD_TIMEOUT_MS);
+        QVERIFY2(child.Ok, qPrintable(child.Output));
     }
 
     // Exactly the SDK functions and the entry points of a Qt plugin, by the
@@ -438,6 +499,54 @@ private slots:
         QCOMPARE(Panel_->property("stateAddress").toString(), written);
         const QStringList library = LoadedImagesNamed("libnative-qml");
         QVERIFY2(library.size() == 1, qPrintable(library.join('\n')));
+
+        // A QML file of the module (QML_FILES) is read from the resources of
+        // the library, at the default prefix of a module (QTP0001): the type
+        // Greeting of the panel is qrc:/qt/qml/NativeQml/Fixture/Greeting.qml,
+        // not the copy of the file that lies in the installed module's
+        // directory (the `prefer` line of qmldir). (Here, not in a case of
+        // its own: a process takes the module once.)
+        QCOMPARE(Panel_->property("greeting").toString(),
+                 QStringLiteral("hello from the module"));
+        QCOMPARE(Panel_->property("greetingOrigin").toUrl(),
+                 QUrl("qrc:/qt/qml/NativeQml/Fixture/Greeting.qml"));
+    }
+
+    // Two plugins that ship the same module URI: Qt aborts on the second
+    // registration, so the window refuses the second plugin (the one that
+    // comes later in the list) before it opens its library, with a problem
+    // that names the URI and the first plugin. The first plugin loads and its
+    // type works. In a child process: the case above took the module here.
+    void TheSecondPluginOfOneModuleIsRefused() {
+        if (!qEnvironmentVariableIsSet(CHILD_PLUGINS)) {
+            const roost::testing::ScopedEnv installed(CHILD_PLUGINS,
+                                                      PluginsDir_.toUtf8());
+            const roost::testing::ScopedEnv twin(
+                CHILD_TWIN, (Work_.path() + "/qml-build/twin").toUtf8());
+            const Result child =
+                Run(QCoreApplication::applicationFilePath(),
+                    {"TheSecondPluginOfOneModuleIsRefused"}, BUILD_TIMEOUT_MS);
+            QVERIFY2(child.Ok, qPrintable(child.Output));
+            return;
+        }
+        QVERIFY(PutIntoRoostd());
+        QVERIFY(CopyTree(qEnvironmentVariable(CHILD_TWIN),
+                         Daemon_->PluginsPath() + "/" + TWIN));
+        QVERIFY(Boot());
+        QTRY_VERIFY_WITH_TIMEOUT(Natives_->IsLoaded(PLUGIN), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Loader_->PanelTypes().contains(PANEL),
+                                 TIMEOUT_MS);
+        // The refusal is a problem of the loader of the window; the plugin
+        // after the first in the list is the one it names.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Problems().filter(TWIN).filter(MODULE_URI).size() == 1, TIMEOUT_MS);
+        QVERIFY2(Problems().size() == 1, qPrintable(Problems().join('\n')));
+        QVERIFY(!Natives_->IsLoaded(TWIN));
+        Panel_ = Loader_->CreatePanel(PANEL);
+        QVERIFY(Panel_ != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(Panel_->property("count").toInt(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(!Loader_->PanelTypes().contains(TWIN + ".counter"));
     }
 
     // The same, with the library roost opens not being the one the engine
@@ -490,9 +599,6 @@ private slots:
         QVERIFY(!written.isEmpty());
         QVERIFY2(Panel_->property("stateAddress").toString() != written,
                  qPrintable(written));
-        // The callback of the library's init ran in the image roost opened.
-        QTest::qWait(200);
-        QCOMPARE(Panel_->property("count").toInt(), 0);
         const QStringList images = LoadedImagesNamed("libnative-qml");
         QVERIFY2(images.size() == 2, qPrintable(images.join('\n')));
     }

@@ -64,9 +64,17 @@
 # entry points of a Qt plugin, which RoostSdkQtExports.txt lists, and nothing
 # else.
 #
-# The installed library has no run path: it finds Qt in the process that loads
-# it, the Qt of roost. The copy in the build directory has the run path of the
-# build, for running from there.
+# The installed library has no run path (the target's INSTALL_RPATH is empty
+# and does not take the link path): it finds Qt in the process that loads it,
+# the Qt of roost. The copy in the build directory has the run path of the
+# build, for running from there. A plugin of the C tier that needs a run path of
+# its own (`$ORIGIN` for a library it bundles) sets INSTALL_RPATH on the target
+# after the call.
+#
+# On macOS the install also makes every Qt dependency of the library @rpath, as
+# the official Qt of roost.app names them (RoostSdkQtInstallNames.cmake): a
+# library built against a Homebrew Qt records its absolute paths, and loads a
+# second QtCore in the app.
 include_guard(GLOBAL)
 
 # Where the file of the exports is, whichever way this file was included.
@@ -161,7 +169,14 @@ function(roost_add_plugin target)
         list(REMOVE_DUPLICATES arg_QT_COMPONENTS)
     endif()
     if(arg_QT_COMPONENTS)
-        find_package(Qt6 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
+        # The Qt tier needs the floor of roost itself (CMakeLists.txt of the
+        # project: 6.8; QTP0001 below needs 6.5): an older Qt fails here, with
+        # this message, not in qt_add_qml_module.
+        if(arg_QML_MODULE)
+            find_package(Qt6 6.8 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
+        else()
+            find_package(Qt6 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
+        endif()
         list(TRANSFORM arg_QT_COMPONENTS PREPEND Qt6:: OUTPUT_VARIABLE qt_targets)
         set(qt_version ${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR})
     endif()
@@ -229,10 +244,12 @@ function(roost_add_plugin target)
         OUTPUT_NAME ${arg_ID}
         LIBRARY_OUTPUT_DIRECTORY $<1:${plugin_dir}/${library_subdir}>
         LINK_DEPENDS ${exports_file}
-        # Installed, the library has no run path: qt_add_plugin sets one
-        # for a Qt of the build machine, and so does CMake for the build tree.
+        # Installed, the library has no run path: CMake sets one for the build
+        # tree, and with INSTALL_RPATH_USE_LINK_PATH it would put the
+        # directories of the Qt of the build machine into the installed file.
         # The Qt of the process is the one the library must get.
-        INSTALL_RPATH "")
+        INSTALL_RPATH ""
+        INSTALL_RPATH_USE_LINK_PATH OFF)
 
     # plugin.json: the template with the id, the version and the native key.
     file(READ ${arg_MANIFEST} manifest)
@@ -283,4 +300,13 @@ function(roost_add_plugin target)
     install(TARGETS ${target}
         LIBRARY DESTINATION ${arg_DESTINATION}/${library_subdir}
         COMPONENT ${arg_COMPONENT})
+    if(APPLE AND arg_QT_COMPONENTS)
+        get_property(cmake_dir GLOBAL PROPERTY ROOST_SDK_CMAKE_DIR)
+        # The path of the file at install time, as install(TARGETS) put it
+        # (DESTDIR included).
+        install(CODE "
+            set(LIBRARY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${arg_DESTINATION}/${library_subdir}/lib${arg_ID}${plugin_suffix}\")
+            include(\"${cmake_dir}/RoostSdkQtInstallNames.cmake\")
+            " COMPONENT ${arg_COMPONENT})
+    endif()
 endfunction()
