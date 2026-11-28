@@ -746,6 +746,20 @@ private slots:
                  qPrintable(manifest.error()));
     }
 
+    void WindowIdIsReservedForTheWindow() {
+        const auto refused = ParseManifest(Json(Minimal("window")), DIRECTORY);
+        QVERIFY(!refused);
+        QVERIFY2(refused.error().contains("\"id\" \"window\" is reserved: "
+                                          "the window owns the window.* names"),
+                 qPrintable(refused.error()));
+        for (const char* id : {"window-tools", "windows"}) {
+            const auto manifest =
+                ParseManifest(Json(Minimal(QString::fromUtf8(id))), DIRECTORY);
+            QVERIFY(manifest);
+            QCOMPARE(manifest->Id, QString::fromUtf8(id));
+        }
+    }
+
     void RelativeDirectoryIsRefused() {
         const auto manifest = ParseManifest(Json(Minimal()), "plugins/claude");
         QVERIFY(!manifest);
