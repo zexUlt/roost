@@ -197,6 +197,14 @@ function(roost_check_plugin_links directory)
                 # `-framework Name` unquoted is two items: the flag, then the name.
                 if(_after_framework)
                     set(_after_framework FALSE)
+                    # CMake resolves the name as a target when there is one, and
+                    # the usage requirements of that target reach the plugin:
+                    # it is a link to the target, not to a framework.
+                    if(TARGET "${_lib}")
+                        list(APPEND _violations
+                            "${_target}: links -framework ${_lib}, which is a target")
+                        continue()
+                    endif()
                     if(_lib MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
                         continue()
                     endif()

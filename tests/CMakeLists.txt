@@ -1117,13 +1117,12 @@ if(ROOST_INSTALL_RPATH_TO_QT)
     endif()
 endif()
 roost_add_qt_test(install_layout_test install/install_layout_test.cpp
-    roost_test_lifeline Qt6::Gui)
+    roost_test_lifeline Qt6::Gui RoostSdk::sdk)
 target_compile_definitions(install_layout_test PRIVATE
     CMAKE_COMMAND="${CMAKE_COMMAND}"
     BUILD_DIR="${PROJECT_BINARY_DIR}"
     SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     PROJECT_VERSION_STRING="${PROJECT_VERSION}"
-    SDK_VERSION_STRING="$<TARGET_PROPERTY:RoostSdk::sdk,ROOST_SDK_VERSION>"
     QT_RUN_PATH="${ROOST_TEST_QT_RUN_PATH}"
     CLAUDE_ADAPTER_FILE="$<TARGET_FILE_NAME:claude-adapter>"
     CODEX_ADAPTER_FILE="$<TARGET_FILE_NAME:codex-adapter>"

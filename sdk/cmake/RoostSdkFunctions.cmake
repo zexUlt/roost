@@ -29,16 +29,21 @@
 #
 # OUTPUT_DIRECTORY is where the plugin directory is laid out. A plugin of the
 # tree puts it next to its backend/ and qml/ (${ROOST_PLUGINS_OUTPUT_DIR}/<id>).
-# NO_INSTALL leaves out the install() of that directory: the plugin of the tree
-# installs its files itself, and the library through roost_install_plugin_binary
-# (cmake/Install.cmake), which puts code where the OS wants it (on macOS outside
-# Resources, with a link in the plugin directory).
+# NO_INSTALL installs nothing: neither the library nor plugin.json, which the
+# plugin of the tree puts where it wants (its own install() for the manifest,
+# roost_install_plugin_binary of cmake/Install.cmake for the library, which
+# puts code where the OS wants it: on macOS outside Resources, with a link in
+# the plugin directory).
 #
 # QT_COMPONENTS names the Qt6 components the library uses. They are found
-# (find_package(Qt6 REQUIRED COMPONENTS ...)) and linked as Qt6::<component>;
-# native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are the MAJOR.MINOR of
-# the Qt found, the one roost checks the library against. Without it the
-# library links no Qt, and its source defines ROOST_PLUGIN_QT_VERSION as "".
+# (find_package(Qt6 REQUIRED COMPONENTS ...)) and linked as Qt6::<component>.
+# Qt must be findable by the caller (CMAKE_PREFIX_PATH): find_package(RoostSdk)
+# does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
+# the MAJOR.MINOR of the Qt found, the Qt the library is built with. roost
+# loads the library when that has the same major as the Qt in roost and a minor
+# not higher than it (05-plugins.md). Without QT_COMPONENTS the library links
+# no Qt, plugin.json has no native.qt, and the source defines
+# ROOST_PLUGIN_QT_VERSION as "".
 include_guard(GLOBAL)
 
 # Where the file of the exports is, whichever way this file was included.
@@ -159,7 +164,17 @@ function(roost_add_plugin target)
     string(JSON manifest SET "${manifest}" native "${native}")
     # file(WRITE), not file(GENERATE): a `$<` in a string of the template is
     # text, not a generator expression.
-    file(WRITE ${plugin_dir}/plugin.json "${manifest}\n")
+    # Written only when the content changes, so that a configure that changes
+    # nothing leaves the mtime alone and nothing that depends on it reruns.
+    set(manifest_file ${plugin_dir}/plugin.json)
+    set(manifest_text "${manifest}\n")
+    set(manifest_old "")
+    if(EXISTS ${manifest_file})
+        file(READ ${manifest_file} manifest_old)
+    endif()
+    if(NOT manifest_old STREQUAL manifest_text)
+        file(WRITE ${manifest_file} "${manifest_text}")
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         ${arg_MANIFEST})
 

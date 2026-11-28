@@ -9,7 +9,8 @@
 # NONE), the two with STATIC libraries need a C compiler for plain
 # LINK_LIBRARIES. Each runs the real cmake/PluginGate.cmake on its own plugins/ directory.
 # The SDK (RoostSdk::sdk) and a system framework (-framework <Name>) pass, the
-# window's side of the SDK (roost_sdk_host) does not.
+# window's side of the SDK (roost_sdk_host) does not. The name after
+# `-framework` must not be a target: CMake links the target then.
 # "clean" and the cases that pass must configure; every other case breaks the rule one way and must
 # fail with the target and the culprit named, not with some other error. A
 # gate that only checked rejection would also pass a module that rejects
@@ -69,6 +70,7 @@ check interface_link fail "plugin_a: links roost_core"
 check qml_module pass
 check links_sdk pass
 check links_framework pass
+check links_framework_target fail "plugin_a: links -framework roost_core, which is a target" "design.md §5"
 check links_sdk_host fail "plugin_a: links roost_sdk_host" "design.md §5"
 check genex_internal fail "plugin_a: links" "TARGET_OBJECTS:roost_core" "roost_core is not Qt" \
     "plugin_b: includes"

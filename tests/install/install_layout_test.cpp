@@ -31,6 +31,9 @@
 #include <array>
 #include <optional>
 
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
+
 #include "core/rpc_client.hpp"
 #include "helpers/process_lifeline.hpp"
 
@@ -42,6 +45,15 @@ namespace {
 
 // The sizes of the hicolor theme of the Linux package.
 constexpr std::array<int, 7> ICON_SIZES{16, 32, 48, 64, 128, 256, 512};
+
+// The SDK and the Qt of this build as a manifest writes them: from the macros
+// of roost/plugin.h and of Qt, not from the CMake property that
+// roost_add_plugin reads.
+const QString SDK_VERSION = QStringLiteral("%1.%2")
+                                .arg(ROOST_SDK_VERSION_MAJOR)
+                                .arg(ROOST_SDK_VERSION_MINOR);
+const QString QT_VERSION_MAJOR_MINOR =
+    QStringLiteral("%1.%2").arg(QT_VERSION_MAJOR).arg(QT_VERSION_MINOR);
 
 constexpr int TIMEOUT_MS = 10000;
 constexpr int INSTALL_TIMEOUT_MS = 120000;
@@ -432,12 +444,8 @@ private slots:
         const QJsonObject native = manifest.value("native").toObject();
         QCOMPARE(native.value("library").toString(),
                  QStringLiteral("lib/libnotifications"));
-        QCOMPARE(native.value("sdk").toString(),
-                 QStringLiteral(SDK_VERSION_STRING));
-        QVERIFY2(QRegularExpression(R"(^\d+\.\d+$)")
-                     .match(native.value("qt").toString())
-                     .hasMatch(),
-                 qPrintable(native.value("qt").toString()));
+        QCOMPARE(native.value("sdk").toString(), SDK_VERSION);
+        QCOMPARE(native.value("qt").toString(), QT_VERSION_MAJOR_MINOR);
         QCOMPARE(native.size(), 3);
     }
 

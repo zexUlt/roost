@@ -217,6 +217,22 @@ for path in Contents/Resources/qml/QtCore/qmldir \
     fi
 done
 
+# The native library of notifications: the code in Contents/PlugIns/roost (not
+# in Resources: codesign) and, where native.library of the manifest says, a
+# symlink in the plugin directory that leads to it (cmake/Install.cmake).
+library=libnotifications.dylib
+code=$app/Contents/PlugIns/roost/$library
+link=$app/Contents/Resources/roost-plugins/notifications/lib/$library
+if [ ! -f "$code" ] || [ -L "$code" ]; then
+    fail "Contents/PlugIns/roost/$library is not a file"
+elif [ ! -L "$link" ]; then
+    fail "Contents/Resources/roost-plugins/notifications/lib/$library is not a symlink"
+elif [ ! "$link" -ef "$code" ]; then
+    fail "lib/$library of the notifications plugin does not lead to Contents/PlugIns/roost/$library"
+else
+    echo "ok:   notifications: $library in PlugIns/roost, linked from its plugin directory"
+fi
+
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt; do
     if [ -s "$app/Contents/Resources/licenses/$name" ]; then
         echo "ok:   licenses/$name"
