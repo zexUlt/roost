@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QAbstractItemModel>
+#include <QDir>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QList>
@@ -24,12 +25,15 @@
 
 #include "api/api.hpp"
 #include "helpers/process_lifeline.hpp"
+#include "notifications/window/desktop_notifier.hpp"
+#include "notifications/window/window_notifications.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/terminal_item.hpp"
 #include "roost/key_matcher.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
-#include "roost/window_notifications.hpp"
+#include "roost/window_methods.hpp"
+#include "sdk_host/host.hpp"
 #include "terminal/terminal_session.hpp"
 
 namespace roost::testing {
@@ -144,6 +148,8 @@ public:
     // `claude` polling every POLL_MS.
     bool LinkPlugins() const;
 
+    // The `notifications` plugin of the case, without its native library.
+    bool LinkNotifications(const QDir& plugins) const;
     bool StartDaemon();
 
     // roostd ends the way it does at a SIGTERM.
@@ -171,10 +177,15 @@ public:
     // is, every change of its `selected` is recorded, before any list is in.
     bool WatchSelectedOnLoad();
 
-    // The desktop notifications of the window, as main() makes them, with a
-    // notifier of the test in place of the system's; for a case that runs
-    // after OpenWindow, since the window is focused by then.
-    WindowNotifications& AttachNotifications(DesktopNotifier& notifier);
+    // The desktop notifications of the window, as the library of the
+    // notifications plugin makes them (plugins/notifications/window), with a
+    // notifier of the test in place of the system's: the window's own methods,
+    // the host of the plugin over the API and the controller over it. The
+    // real library is not loaded (LinkPlugins takes `native` out of the
+    // manifest). For a case that runs after OpenWindow, since the window is
+    // focused by then.
+    notifications::WindowNotifications& AttachNotifications(
+        notifications::DesktopNotifier& notifier);
 
     // The window goes, the daemon stays: the shell before the loader, the
     // loader before the engine, which holds the terminal that closes its
@@ -353,7 +364,12 @@ protected:
     // it: the keys of the built-in `shell` plugin (Ctrl+Backslash) are entries
     // of the table, not of a Shortcut.
     std::unique_ptr<KeyMatcher> KeyMatcher_;
-    std::unique_ptr<WindowNotifications> Notifications_;
+    // What AttachNotifications makes, in the order of making: they go in the
+    // opposite one.
+    std::unique_ptr<WindowMethods> WindowMethods_;
+    std::unique_ptr<roost::sdk_host::Host> NotificationsHost_;
+    std::unique_ptr<roost::sdk::Host> NotificationsSdk_;
+    std::unique_ptr<notifications::WindowNotifications> Notifications_;
 
 public:
     // Until the panel has nothing left to write: it writes the document by

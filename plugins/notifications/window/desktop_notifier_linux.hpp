@@ -9,9 +9,9 @@
 
 #include <functional>
 
-#include "roost/desktop_notifier.hpp"
+#include "notifications/window/desktop_notifier.hpp"
 
-namespace roost {
+namespace roost::notifications {
 
 // The icon of the notification: the absolute path of the 128 px PNG of the
 // install layout (cmake/Install.cmake: bin/ next to share/icons/hicolor), if
@@ -35,14 +35,18 @@ QVariantList NotifyArguments(const QString& title, const QString& body,
 // and nothing is shown, here or after.
 //
 // A click on the notification (the action "default") is Activated with the id
-// that Show was given. A closed notification is forgotten (NotificationClosed),
+// that Show was given and the activation token of the notification, if the
+// server sent one. A closed notification is forgotten (NotificationClosed),
 // and so are all of them when the notification service changes its owner (it
 // was restarted: the ids of the old one mean nothing to the new one).
 //
 // On Wayland the server says with ActivationToken which token lets the window
-// ask for the focus; before Activated the token of the clicked notification is
-// the environment variable XDG_ACTIVATION_TOKEN, which Qt uses in the next
-// requestActivate().
+// ask for the focus; it is kept until the click and handed over in Activated.
+// The environment is never touched: window.raise of the window takes the token
+// (src/roost/window_methods.hpp).
+//
+// Thread: the signals of D-Bus are delivered in the thread of this object, the
+// GUI thread, and so is Activated.
 class LinuxDesktopNotifier : public DesktopNotifier {
     Q_OBJECT
 
@@ -81,4 +85,4 @@ private:
     QHash<uint, QString> Tokens_;
 };
 
-}  // namespace roost
+}  // namespace roost::notifications

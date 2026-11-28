@@ -4,7 +4,7 @@
 
 #include <optional>
 
-namespace roost {
+namespace roost::notifications {
 
 // The identifier of a request of the macOS notification center for the
 // notification `id` of the window, issued by the process whose random `token`
@@ -22,4 +22,4 @@ std::optional<QString> ActivatedNotificationId(const QString& identifier,
                                                const QString& userInfoId,
                                                const QString& token);
 
-}  // namespace roost
+}  // namespace roost::notifications
