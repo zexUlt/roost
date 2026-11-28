@@ -114,8 +114,9 @@ private:
                              TIMEOUT_MS)) {
             return false;
         }
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, *Natives_);
         return true;
     }
 
@@ -145,6 +146,7 @@ private:
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
 
 private slots:
@@ -152,6 +154,7 @@ private slots:
 
     void cleanup() {
         Loader_.reset();
+        Natives_.reset();
         Engine_.reset();
         Singleton_ = nullptr;
         Api_.reset();

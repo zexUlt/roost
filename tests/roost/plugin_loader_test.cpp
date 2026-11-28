@@ -286,8 +286,9 @@ private:
         QJSEngine::setObjectOwnership(Shell_, QJSEngine::CppOwnership);
         QSignalSpy connected(Api_.get(), &api::Api::Connected);
         if (!listLoaded) {
+            Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
             Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                     *Singleton_);
+                                                     *Singleton_, *Natives_);
             if (!Loader_->PanelTypes().isEmpty()) {
                 return fail("the check that the loader starts without types");
             }
@@ -309,8 +310,9 @@ private:
                              TIMEOUT_MS)) {
             return fail("the plugin list of the Api");
         }
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_);
+                                                 *Singleton_, *Natives_);
         return true;
     }
 
@@ -388,6 +390,7 @@ private:
     std::unique_ptr<QQmlEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
     QPointer<QObject> Shell_;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     // Set by Boot(false): the changes of Loader_'s types since before Connect.
     std::unique_ptr<QSignalSpy> LoaderTypes_;
@@ -406,6 +409,7 @@ private slots:
         LoaderProblems_.reset();
         LoaderTypes_.reset();
         Loader_.reset();
+        Natives_.reset();
         delete Shell_.data();
         Engine_.reset();
         Singleton_ = nullptr;
