@@ -229,6 +229,20 @@ add_test(NAME sdk_header_needs_unstable_macro
 set_tests_properties(sdk_header_needs_unstable_macro PROPERTIES
     PASS_REGULAR_EXPRESSION "SDK 0.x is unstable, define ROOST_SDK_UNSTABLE_API")
 
+# The loader of native libraries of the window (src/sdk_host): real dlopen of
+# the plugins of tests/sdk_host, built as roost_add_plugin lays them out.
+add_subdirectory(sdk_host)
+roost_add_qt_test(native_library_test sdk_host/native_library_test.cpp
+    roost_sdk_host)
+target_compile_definitions(native_library_test PRIVATE
+    SDK_HOST_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_host")
+add_dependencies(native_library_test
+    sdk_host_fixture_ok sdk_host_fixture_twin sdk_host_fixture_qt68
+    sdk_host_fixture_tiny_info sdk_host_fixture_old_info
+    sdk_host_fixture_bad_encoding sdk_host_fixture_no_query
+    sdk_host_fixture_other_id sdk_host_fixture_other_minor
+    sdk_host_fixture_init_fails sdk_host_fixture_missing_dep)
+
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
 target_link_libraries(fixture_backend PRIVATE roost::compile_options Qt6::Core)
