@@ -248,6 +248,7 @@ linux_probe() {
     if [ -z "$cxx" ]; then
         if command -v clang++-20 >/dev/null; then cxx=clang++-20; else cxx=clang++; fi
     fi
+    local cc=${cxx%++*}${cxx#*++}
     app_qt=$(find "$root/usr/lib" -name 'libQt6Core.so.6' | head -n 1)
     [ -n "$app_qt" ] || { echo "no libQt6Core.so.6 in $root/usr/lib" >&2; return 1; }
     app_lib_dir=$(dirname "$app_qt")
@@ -260,11 +261,11 @@ linux_probe() {
     say ""
 
     mkdir -p "$out/build" "$out/ld"
-    cc -O0 -I "$here" "$here/host.c" -o "$out/build/host" -ldl || return 1
-    cc -O0 -I "$here" "$here/host.c" -o "$out/build/host-needed" -ldl \
+    $cc -O0 -I "$here" "$here/host.c" -o "$out/build/host" -ldl || return 1
+    $cc -O0 -I "$here" "$here/host.c" -o "$out/build/host-needed" -ldl \
         -Wl,--no-as-needed -L"$app_lib_dir" -Wl,-rpath-link,"$app_lib_dir" \
         -Wl,-rpath,"$app_lib_dir" -l:libQt6Core.so.6 || return 1
-    cc -shared -fPIC -O0 "$here/lib.c" -o "$out/build/libplain.so" || return 1
+    $cc -shared -fPIC -O0 "$here/lib.c" -o "$out/build/libplain.so" || return 1
     # As the CI builds: clang, C++23, the Qt of the machine.
     # shellcheck disable=SC2046  # pkg-config prints words
     $cxx -std=c++23 -O2 -fPIC -shared "$here/qtlib.cc" -o "$out/build/libqt.so" \

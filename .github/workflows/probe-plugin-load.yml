@@ -221,7 +221,7 @@ jobs:
           [ -f "$RUNNER_TEMP/probe/table.md" ] && cat "$RUNNER_TEMP/probe/table.md" >>"$GITHUB_STEP_SUMMARY"
           for f in "$RUNNER_TEMP"/probe/cells/*.txt "$RUNNER_TEMP"/probe/ld/*; do
             echo "::group::$(basename "$f")"
-            grep -E 'libQt6Core|dlopen|call|images|preload|error' "$f" | cut -c1-300 | head -n 60
+            { grep -E 'libQt6Core|dlopen|call|images|preload|error' "$f" || true; } | cut -c1-300 | head -n 60
             echo "::endgroup::"
           done
           exit 0
