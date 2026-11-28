@@ -3,7 +3,7 @@
 # it names only libraries of the bundle (@rpath, @executable_path,
 # @loader_path) or of the system, the window links UserNotifications, the QML
 # modules the window and the plugins import are deployed, the licences are in
-# it, the signature verifies, and the bundled window starts the bundled roostd
+# it, the signature verifies (with the hardened runtime and the entitlements), and the bundled window starts the bundled roostd
 # and shows the sessions.
 #
 # With a .dmg as the second argument the image is checked too: it verifies, it
@@ -253,6 +253,42 @@ if verify=$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1); then
 else
     printf '%s\n' "$verify" | sed 's/^/    /'
     fail "codesign does not verify $app"
+fi
+
+# The hardened runtime and the entitlements (packaging/macos/roost.entitlements,
+# docs/design/12-trust.md): the app and each executable of Contents/MacOS (the
+# window, roostd, the adapters: each its own process) carry the runtime flag
+# and exactly the one entitlement, which lets them load a library of another
+# Team ID: the Qt frameworks of the bundle (ad-hoc signed) and a native plugin.
+# Another entitlement (the QML JIT's allow-jit, if a Qt ever needs it) is not
+# given without a run that shows it is needed, so any other key fails here.
+expected_entitlements=com.apple.security.cs.disable-library-validation
+signed=("$app")
+while IFS= read -r -d '' exe; do
+    if file -b "$exe" | grep -q '^Mach-O'; then
+        signed+=("$exe")
+    fi
+done < <(find "$app/Contents/MacOS" -type f -print0)
+hardened=1
+for file in "${signed[@]}"; do
+    rel=${file#"$app"}
+    rel=${rel#/}
+    # In a variable: grep -q ends early, and codesign would die of SIGPIPE
+    # under pipefail.
+    details=$(codesign -dv "$file" 2>&1)
+    if ! grep -q '^CodeDirectory .*flags=0x[0-9a-f]*([^)]*\<runtime\>' <<<"$details"; then
+        fail "${rel:-roost.app} is not signed with the hardened runtime"
+        hardened=0
+    fi
+    keys=$(codesign -d --entitlements :- "$file" 2>/dev/null |
+        plutil -p - 2>/dev/null | sed -n 's/^ *"\(.*\)" => .*/\1/p' | sort)
+    if [ "$keys" != "$expected_entitlements" ]; then
+        fail "${rel:-roost.app} has the entitlements [$(printf '%s' "$keys" | tr '\n' ' ')], expected [$expected_entitlements]"
+        hardened=0
+    fi
+done
+if [ "$hardened" -eq 1 ]; then
+    echo "ok:   hardened runtime and only disable-library-validation on roost.app and $((${#signed[@]} - 1)) executables of Contents/MacOS"
 fi
 
 # ---------------------------------------------------------------------------
