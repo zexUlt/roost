@@ -31,6 +31,9 @@
 #include <array>
 #include <optional>
 
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
+
 #include "core/rpc_client.hpp"
 #include "helpers/process_lifeline.hpp"
 
@@ -42,6 +45,15 @@ namespace {
 
 // The sizes of the hicolor theme of the Linux package.
 constexpr std::array<int, 7> ICON_SIZES{16, 32, 48, 64, 128, 256, 512};
+
+// The SDK and the Qt of this build as a manifest writes them: from the macros
+// of roost/plugin.h and of Qt, not from the CMake property that
+// roost_add_plugin reads.
+const QString SDK_VERSION = QStringLiteral("%1.%2")
+                                .arg(ROOST_SDK_VERSION_MAJOR)
+                                .arg(ROOST_SDK_VERSION_MINOR);
+const QString QT_VERSION_MAJOR_MINOR =
+    QStringLiteral("%1.%2").arg(QT_VERSION_MAJOR).arg(QT_VERSION_MINOR);
 
 constexpr int TIMEOUT_MS = 10000;
 constexpr int INSTALL_TIMEOUT_MS = 120000;
@@ -93,6 +105,15 @@ const QStringList MODULE_RUN_PATH = WithQtRunPath(
                       QStringLiteral("@loader_path/../../Frameworks"),
                       QStringLiteral("@loader_path/../../../../../Frameworks")}
         : QStringList{QStringLiteral("$ORIGIN/../../../../..")});
+// The library of notifications sits one directory below its plugin directory
+// (lib/), as backend/ does: the same depth on Linux, and on macOS the paths for
+// both ways dyld may resolve @loader_path through the symlink.
+const QStringList NOTIFICATIONS_LIBRARY_RUN_PATH = WithQtRunPath(
+    IS_MACOS
+        ? QStringList{QStringLiteral("@executable_path/../Frameworks"),
+                      QStringLiteral("@loader_path/../../Frameworks"),
+                      QStringLiteral("@loader_path/../../../../Frameworks")}
+        : QStringList{QStringLiteral("$ORIGIN/../../../..")});
 
 // A fake `claude` that prints agents.json next to it for `agents`.
 constexpr const char* FAKE_CLAUDE = R"sh(#!/bin/sh
@@ -221,6 +242,7 @@ private:
             plugins + "/codex/backend/" + CODEX_ADAPTER_FILE,
             plugins + "/notifications/plugin.json",
             plugins + "/notifications/backend/" + NOTIFICATIONS_BACKEND_FILE,
+            plugins + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE,
             plugins + "/notifications/qml/NotificationsSettings.qml",
             plugins + "/sessions/plugin.json",
             plugins + "/sessions/qml/SessionsPanel.qml",
@@ -248,6 +270,8 @@ private:
                     NOTIFICATIONS_BACKEND_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
+                QString("roost.app/Contents/PlugIns/roost/") +
+                    NOTIFICATIONS_LIBRARY_FILE,
             });
         } else {
             files.unite({
@@ -367,11 +391,14 @@ private slots:
             PluginsDir() + "/codex/backend/" + CODEX_ADAPTER_FILE;
         const QString notifications = PluginsDir() + "/notifications/backend/" +
                                       NOTIFICATIONS_BACKEND_FILE;
+        const QString library =
+            PluginsDir() + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE;
         const QString module = SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE;
         if (!IS_MACOS) {
             QVERIFY(!QFileInfo(adapter).isSymLink());
             QVERIFY(!QFileInfo(codex).isSymLink());
             QVERIFY(!QFileInfo(notifications).isSymLink());
+            QVERIFY(!QFileInfo(library).isSymLink());
             QVERIFY(!QFileInfo(module).isSymLink());
             return;
         }
@@ -384,6 +411,8 @@ private slots:
             {codex, Path("roost.app/Contents/MacOS/") + CODEX_ADAPTER_FILE},
             {notifications,
              Path("roost.app/Contents/MacOS/") + NOTIFICATIONS_BACKEND_FILE},
+            {library, Path("roost.app/Contents/PlugIns/roost/") +
+                          NOTIFICATIONS_LIBRARY_FILE},
             {module,
              Path("roost.app/Contents/PlugIns/roost/") + SESSIONS_MODULE_FILE},
         };
@@ -397,6 +426,27 @@ private slots:
             QCOMPARE(QFileInfo(link.Path).canonicalFilePath(),
                      QFileInfo(link.Real).canonicalFilePath());
         }
+    }
+
+    // plugin.json of notifications is made by roost_add_plugin from the
+    // template: the library without an extension, the SDK of the build, the Qt
+    // of the build, and what the template says stays.
+    void NotificationsManifestNamesItsLibrary() {
+        const QJsonObject manifest =
+            QJsonDocument::fromJson(
+                ReadAll(PluginsDir() + "/notifications/plugin.json"))
+                .object();
+        QCOMPARE(manifest.value("id").toString(),
+                 QStringLiteral("notifications"));
+        QCOMPARE(manifest.value("api").toString(), QStringLiteral("0"));
+        QVERIFY(manifest.contains("backend"));
+        QVERIFY(manifest.contains("contributes"));
+        const QJsonObject native = manifest.value("native").toObject();
+        QCOMPARE(native.value("library").toString(),
+                 QStringLiteral("lib/libnotifications"));
+        QCOMPARE(native.value("sdk").toString(), SDK_VERSION);
+        QCOMPARE(native.value("qt").toString(), QT_VERSION_MAJOR_MINOR);
+        QCOMPARE(native.size(), 3);
     }
 
     void LicencesAreInstalledWhole() {
@@ -499,6 +549,12 @@ private slots:
                               : PluginsDir() + "/notifications/backend/" +
                                     NOTIFICATIONS_BACKEND_FILE,
                      ADAPTER_RUN_PATH);
+        CheckRunPath(tool,
+                     IS_MACOS ? Path("roost.app/Contents/PlugIns/roost/") +
+                                    NOTIFICATIONS_LIBRARY_FILE
+                              : PluginsDir() + "/notifications/lib/" +
+                                    NOTIFICATIONS_LIBRARY_FILE,
+                     NOTIFICATIONS_LIBRARY_RUN_PATH);
         CheckRunPath(tool,
                      IS_MACOS
                          ? Path("roost.app/Contents/PlugIns/roost/") +
