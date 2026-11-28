@@ -52,8 +52,9 @@ std::expected<BusService::LocalId, rpc::Error> BusService::Subscribe(
                               [this, id] { Drop(id); });
     }
     Locals_.emplace(id, std::move(local));
-    // Without a connection there is no Remote: Resubscribe makes them.
-    if (Up_) {
+    // Without a connection there is no Remote: Resubscribe makes them. None
+    // for a window pattern: roostd has nothing to say of it.
+    if (Up_ && !IsWindowLocal(pattern)) {
         const auto [remote, created] = Remotes_.try_emplace(pattern);
         remote->second.Locals.push_back(id);
         if (created) {
@@ -70,6 +71,36 @@ void BusService::Unsubscribe(LocalId id) {
         return;
     }
     Drop(id);
+}
+
+bool BusService::IsWindowLocal(const QString& nameOrPattern) {
+    return nameOrPattern.startsWith(QStringLiteral("window."));
+}
+
+bool BusService::Emit(const QString& name, const QJsonValue& payload) {
+    if (!CheckThread(*this, "BusService::Emit")) {
+        return false;
+    }
+    if (!IsWindowLocal(name) || !EventBus::IsValidName(name)) {
+        return false;
+    }
+    // Locals_ is ordered by id, which is the order of subscription. A listener
+    // may unsubscribe, itself or another, so look each one up.
+    std::vector<LocalId> listeners;
+    for (const auto& [id, local] : Locals_) {
+        if (EventBus::Matches(local.Pattern, name)) {
+            listeners.push_back(id);
+        }
+    }
+    for (const LocalId id : listeners) {
+        const auto local = Locals_.find(id);
+        if (local == Locals_.end()) {
+            continue;
+        }
+        const std::shared_ptr<const Listener> call = local->second.Call;
+        (*call)(name, payload);
+    }
+    return true;
 }
 
 QFuture<rpc::Result> BusService::Publish(const QString& name,
@@ -92,6 +123,9 @@ void BusService::Resubscribe() {
     // Locals_ is ordered by id, so the listeners of a pattern keep their
     // order.
     for (const auto& [id, local] : Locals_) {
+        if (IsWindowLocal(local.Pattern)) {
+            continue;
+        }
         const auto [remote, created] = Remotes_.try_emplace(local.Pattern);
         remote->second.Locals.push_back(id);
         if (created) {
