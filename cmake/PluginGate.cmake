@@ -2,8 +2,12 @@
 #
 # roost_check_plugin_links(<directory>) fails the configure if a target defined
 # in <directory> or below
-#   - links (LINK_LIBRARIES, INTERFACE_LINK_LIBRARIES) anything but Qt and the
-#     other targets of that tree,
+#   - links (LINK_LIBRARIES, INTERFACE_LINK_LIBRARIES) anything but Qt, the
+#     other targets of that tree, the SDK (RoostSdk::sdk, which resolves to
+#     roost_sdk: the public header of native plugins) and a system framework
+#     (`-framework <Name>`, the macOS libraries a plugin may use as any
+#     third-party one does). src/sdk_host, the window's side of the SDK, is not
+#     the SDK: it stays internal,
 #   - has an include directory (INCLUDE_DIRECTORIES,
 #     INTERFACE_INCLUDE_DIRECTORIES) under ${PROJECT_SOURCE_DIR}/src or above
 #     it (an ancestor makes `#include "src/core/x.hpp"` work), or
@@ -67,8 +71,10 @@ function(_roost_gate_close str start out)
     set(${out} -1 PARENT_SCOPE)
 endfunction()
 
-# Sets <out> to "" if <name> is Qt or a target of the tree (_all, from the
-# caller), else to the reason. An alias stands for the target it names.
+# Sets <out> to "" if <name> is Qt, the SDK or a target of the tree (_all,
+# from the caller), else to the reason. An alias stands for the target it
+# names. The SDK is the target of sdk/ (roost_sdk, RoostSdk::sdk) and its
+# imported form of find_package(RoostSdk).
 function(_roost_gate_target name out)
     set(_name "${name}")
     if(_name MATCHES "^[$]<TARGET_NAME:([^$<>]*)>$")
@@ -84,10 +90,12 @@ function(_roost_gate_target name out)
             set(_name "${_aliased}")
         endif()
     endif()
-    if(_name MATCHES "^(Qt6|Qt)::" OR _name IN_LIST _all)
+    if(_name MATCHES "^(Qt6|Qt)::" OR _name IN_LIST _all
+       OR _name STREQUAL "roost_sdk" OR _name STREQUAL "RoostSdk::sdk")
         set(${out} "" PARENT_SCOPE)
     else()
-        set(${out} "${_name} is not Qt or a target of the plugin tree" PARENT_SCOPE)
+        set(${out} "${_name} is not Qt, the SDK or a target of the plugin tree"
+            PARENT_SCOPE)
     endif()
 endfunction()
 
@@ -104,6 +112,8 @@ function(_roost_gate_value expr mode out)
             set(${out} "a literal path inside a generator expression" PARENT_SCOPE)
         elseif(expr MATCHES "[$]")
             set(${out} "cannot check text around a generator expression" PARENT_SCOPE)
+        elseif(expr MATCHES "^-framework [A-Za-z][A-Za-z0-9_]*$")
+            set(${out} "" PARENT_SCOPE)
         else()
             _roost_gate_target("${expr}" _why)
             set(${out} "${_why}" PARENT_SCOPE)
@@ -182,7 +192,18 @@ function(roost_check_plugin_links directory)
             if(NOT _libs)
                 continue()
             endif()
+            set(_after_framework FALSE)
             foreach(_lib IN LISTS _libs)
+                # `-framework Name` unquoted is two items: the flag, then the name.
+                if(_after_framework)
+                    set(_after_framework FALSE)
+                    if(_lib MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
+                        continue()
+                    endif()
+                elseif(_lib STREQUAL "-framework")
+                    set(_after_framework TRUE)
+                    continue()
+                endif()
                 _roost_gate_value("${_lib}" LINK _why)
                 if(NOT _why STREQUAL "")
                     if(_lib MATCHES "[$]<")
@@ -193,6 +214,9 @@ function(roost_check_plugin_links directory)
                     endif()
                 endif()
             endforeach()
+            if(_after_framework)
+                list(APPEND _violations "${_target}: links -framework with no name")
+            endif()
         endforeach()
 
         foreach(_prop INCLUDE_DIRECTORIES INTERFACE_INCLUDE_DIRECTORIES)

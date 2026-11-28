@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # The plugin link gate (design.md §5): built-in plugins use the public API
-# only, so a target under plugins/ may link Qt and its own targets and may not
-# include from or above src/ nor compile its files. cmake/PluginGate.cmake
-# checks that at configure time.
+# only, so a target under plugins/ may link Qt, the SDK, system frameworks and
+# its own targets and may not include from or above src/ nor compile its files.
+# cmake/PluginGate.cmake checks that at configure time.
 #
 # tests/gates/plugin_links/ holds one tiny CMake project per case. They need
 # no Qt (Qt faked by an imported target); most need no compiler (LANGUAGES
 # NONE), the two with STATIC libraries need a C compiler for plain
 # LINK_LIBRARIES. Each runs the real cmake/PluginGate.cmake on its own plugins/ directory.
-# "clean" must configure; every other case breaks the rule one way and must
+# The SDK (RoostSdk::sdk) and a system framework (-framework <Name>) pass, the
+# window's side of the SDK (roost_sdk_host) does not.
+# "clean" and the cases that pass must configure; every other case breaks the rule one way and must
 # fail with the target and the culprit named, not with some other error. A
 # gate that only checked rejection would also pass a module that rejects
 # everything; the clean case rules that out.
@@ -65,6 +67,9 @@ check includes_src fail "plugin_a: includes" "/src/core" "design.md §5"
 check genex fail "plugin_a: links" "roost_core is not Qt"
 check interface_link fail "plugin_a: links roost_core"
 check qml_module pass
+check links_sdk pass
+check links_framework pass
+check links_sdk_host fail "plugin_a: links roost_sdk_host" "design.md §5"
 check genex_internal fail "plugin_a: links" "TARGET_OBJECTS:roost_core" "roost_core is not Qt" \
     "plugin_b: includes"
 check includes_root fail "plugin_a: includes" "plugin_b: includes" "/src/.."

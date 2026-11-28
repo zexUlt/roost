@@ -89,6 +89,9 @@ private:
     }
 
     // The built-in plugins in the plugin directory of the daemon, by link.
+    // `notifications` carries a native library (roost_add_plugin): the window
+    // opens it before the plugin's QML, so a library that cannot be loaded
+    // fails every run of this test.
     // The plugin `broken` is a copy of plugin.json and the panel of the plugin
     // without something it needs: `sessions` without its QML module, `terminal`
     // with a QML file that does not parse. `badManifest` adds a directory
@@ -114,8 +117,8 @@ private:
             : fault == EFault::BrokenTerminal      ? QStringLiteral("terminal")
                                                    : QString();
         for (const QString& id :
-             {QStringLiteral("claude"), QStringLiteral("terminal"),
-              QStringLiteral("sessions")}) {
+             {QStringLiteral("claude"), QStringLiteral("notifications"),
+              QStringLiteral("terminal"), QStringLiteral("sessions")}) {
             if (id != copied &&
                 !QFile::link(source + "/" + id, plugins + "/" + id)) {
                 return false;
