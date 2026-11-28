@@ -20,6 +20,7 @@
 
 #include "api/plugin_service.hpp"
 #include "qml_api/roost_singleton.hpp"
+#include "sdk_host/native_plugins.hpp"
 
 namespace roost {
 
@@ -71,8 +72,20 @@ namespace roost {
 // the data it was loaded with, and always clears the component cache: it is
 // for the developer mode, where the files of the plugin changed on disk.
 //
+// A plugin with `native.library` gets its library first (05-plugins.md): the
+// loader opens it through sdk_host::NativePlugins and calls init before any
+// panel or settings page is made. A refusal (the library does not answer as the
+// manifest says, or init fails) is a problem of the plugin with no panel name,
+// and nothing of it is in the engine: no QML, no import path, no plugin
+// directory. The libraries of a diff are opened before the import paths are
+// set, the QML is loaded after. The library is closed last: Unload (a
+// removed or changed plugin, Reload, the destructor) first destroys the
+// instances and the context, then cancels the plugin's subscriptions and
+// pending calls, then calls shutdown. The library itself stays in the process.
+//
 // It must be destroyed before the engine: its contexts and components belong
-// to the engine, and deleting them after it is undefined.
+// to the engine, and deleting them after it is undefined. NativePlugins goes
+// after it: the loader calls shutdown from its destructor.
 class PluginLoader : public QObject {
     Q_OBJECT
 
@@ -95,7 +108,8 @@ public:
     };
 
     PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
-                 RoostSingleton& roost, QObject* parent = nullptr);
+                 RoostSingleton& roost, sdk_host::NativePlugins& natives,
+                 QObject* parent = nullptr);
     ~PluginLoader() override;
 
     // The ids of the panel types that can be created, in load order of their
@@ -217,6 +231,8 @@ private:
         QSet<QString> Claimed;
         // Being torn down: CreatePanel skips the plugin.
         bool Unloading = false;
+        // The library was refused: nothing of the plugin is in the engine.
+        bool Refused = false;
     };
 
     struct Declared {
@@ -234,8 +250,17 @@ private:
     // value (the canonical path, as the engine keeps it), never by position.
     // A directory that does not exist is left out; the next call tries again.
     void SetImportPaths(const std::vector<Declared>& declared);
-    std::unique_ptr<Plugin> Load(const Declared& declared);
+    // The plugin with its context and, if it has a library, the library
+    // opened and initialized; Refused if that failed (a problem is recorded).
+    std::unique_ptr<Plugin> Open(const Declared& declared);
+    // The QML of an opened plugin that was not refused: its directory, the
+    // panels, the settings page.
+    void LoadQml(Plugin& plugin);
     void LoadPanel(Plugin& plugin, const QJsonValue& entry);
+    // Opens the native library of the plugin and calls its init, if the
+    // manifest has one. The reason of a refusal, empty if there is none or it
+    // loaded.
+    QString LoadNative(const Plugin& plugin);
     void LoadSettings(Plugin& plugin);
     // Makes an instance of the component for the plugin and records it in
     // Instances; nullptr with the reason in `error`.
@@ -257,6 +282,7 @@ private:
     QQmlEngine& Engine_;
     api::PluginService& Plugins_;
     RoostSingleton& Roost_;
+    sdk_host::NativePlugins& Natives_;
     // In load order.
     std::vector<std::unique_ptr<Plugin>> Loaded_;
     QList<PanelProblem> Problems_;

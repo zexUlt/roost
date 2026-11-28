@@ -24,9 +24,11 @@
 #include "api/api.hpp"
 #include "sdk_host/host.hpp"
 #include "sdk_host/native_library.hpp"
+#include "sdk_host/native_plugins.hpp"
 
 using roost::sdk_host::Host;
 using roost::sdk_host::NativeLibrary;
+using roost::sdk_host::NativePlugins;
 using roost::sdk_host::NativeSpec;
 
 namespace {
@@ -332,6 +334,30 @@ private slots:
         QVERIFY(!linked->Init(host.Table()).has_value());
         linked->Shutdown();
         QVERIFY(!direct->IsInitialized());
+    }
+
+    // A second Load of an id that is loaded is a bug of the caller: it is
+    // refused, and the first stays loaded (no shutdown, no second init), as
+    // its QML may be live.
+    void ASecondLoadOfALoadedIdIsRefusedAndTheFirstStays() {
+        NativePlugins plugins(*Api_);
+        QVERIFY2(plugins.Load("ok", PluginDirectory("ok"), SpecOf("ok")),
+                 "the first load");
+        const int inits = InitCountOf("roost.plugin.ok", "ok");
+
+        QTest::ignoreMessage(QtWarningMsg,
+                             "roost: plugin ok is loaded already");
+        const auto again =
+            plugins.Load("ok", PluginDirectory("ok"), SpecOf("ok"));
+        QVERIFY(!again.has_value());
+        QCOMPARE(again.error(), QStringLiteral("plugin ok: already loaded"));
+        QVERIFY(plugins.IsLoaded("ok"));
+        QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), inits);
+        QVERIFY(!TextsOf("roost.plugin.ok").contains("shutdown ok"));
+
+        plugins.Unload("ok");
+        QVERIFY(!plugins.IsLoaded("ok"));
+        QVERIFY(TextsOf("roost.plugin.ok").contains("shutdown ok"));
     }
 
     void InitThatReturnsNonZeroIsARefusalAndShutdownDoesNothing() {

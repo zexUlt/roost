@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -19,6 +20,9 @@
 
 #include <csignal>
 #include <memory>
+
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
 
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
@@ -28,6 +32,10 @@ using namespace roost;
 namespace {
 
 constexpr int TIMEOUT_MS = 10000;
+// The SDK of this build as the manifest writes it (roost/plugin.h).
+const QString SDK_VERSION = QStringLiteral("%1.%2")
+                                .arg(ROOST_SDK_VERSION_MAJOR)
+                                .arg(ROOST_SDK_VERSION_MINOR);
 // The mode gives up after 20 s (src/roost/main.cpp); and the window starts.
 constexpr int NOT_READY_WAIT_MS = 60000;
 
@@ -85,11 +93,14 @@ private:
     // without something it needs: `sessions` without its QML module, `terminal`
     // with a QML file that does not parse. `badManifest` adds a directory
     // whose plugin.json is not JSON, which roostd reports as a problem.
+    // `refusedNative` adds a plugin whose native library the window refuses
+    // (built with another minor of the SDK than its manifest says).
     enum class EFault {
         None,
         SessionsWithoutModule,
         BrokenTerminal,
-        BadManifest
+        BadManifest,
+        RefusedNative
     };
 
     bool LinkPlugins(EFault fault) const {
@@ -112,6 +123,25 @@ private:
         }
         if (fault == EFault::BadManifest) {
             return WriteFile(plugins + "/garbled/plugin.json", "{ not json");
+        }
+        if (fault == EFault::RefusedNative) {
+            // roostd accepts the manifest (the SDK it names is this one); the
+            // library says it is built with the next minor.
+            const QString suffix =
+#ifdef Q_OS_MACOS
+                QStringLiteral(".dylib");
+#else
+                QStringLiteral(".so");
+#endif
+            return Daemon_->AddQmlPlugin(
+                       "other_minor", {}, {}, "1.0.0",
+                       QJsonObject{{"library", "lib/libother_minor"},
+                                   {"sdk", SDK_VERSION}}) &&
+                   Daemon_->AddNativeLibrary(
+                       "other_minor",
+                       QStringLiteral(SDK_HOST_FIXTURES_DIR "/other_minor/lib/"
+                                                            "libother_minor") +
+                           suffix);
         }
         if (copied.isEmpty()) {
             return true;
@@ -346,6 +376,23 @@ private slots:
                  qPrintable(Errors_));
         // Well under SMOKE_SESSIONS_TIMEOUT (20 s), with room for a loaded
         // machine.
+        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
+        qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
+    }
+
+    // The native library of a plugin is refused: its problem is the reason, as
+    // for a QML panel that does not load.
+    void FailsWhenANativeLibraryIsRefused() {
+        QVERIFY(Prepare(
+            EFault::RefusedNative,
+            ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json"))));
+        QElapsedTimer elapsed;
+        RunWindow(TIMEOUT_MS * 3, elapsed);
+        QCOMPARE(Window_.exitCode(), 1);
+        QVERIFY2(
+            Errors_.contains("roost --smoke-sessions: plugin other_minor") &&
+                Errors_.contains("the library is built with SDK"),
+            qPrintable(Errors_));
         QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
     }
