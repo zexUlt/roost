@@ -1,4 +1,5 @@
 {
   "api": "0",
+  "description": "text with $<1:a generator expression> and ${a_variable}",
   "contributes": {}
 }

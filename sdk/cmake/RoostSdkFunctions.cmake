@@ -6,18 +6,25 @@
 #       SOURCES <file>...
 #       [MANIFEST <plugin.json.in>]   default: plugin.json.in of the source dir
 #       [DESTINATION <dir>]           default: roost-plugins/<id>
-#       [COMPONENT <component>])
+#       [COMPONENT <component>])     default: roost-plugin
 #
 # Builds a native plugin of the C tier and lays it out as roost expects:
 #
 #   ${CMAKE_CURRENT_BINARY_DIR}/<id>/plugin.json
 #   ${CMAKE_CURRENT_BINARY_DIR}/<id>/lib/lib<id>.<ext>
 #
+# <ext> is dylib on macOS and so on Linux, the extension roost adds to
+# native.library (05-plugins.md).
+#
 # <target> is a MODULE library with hidden symbol visibility that exports the
 # symbols of RoostSdkExports.txt and nothing else, and defines ROOST_PLUGIN_ID
 # and ROOST_SDK_UNSTABLE_API. The manifest template is plain JSON; the id, the
 # version and native.library and native.sdk are set here, so that the id is
-# written in CMakeLists.txt only. install() puts the directory at DESTINATION.
+# written in CMakeLists.txt only. install() puts the directory at DESTINATION,
+# in COMPONENT: an out-of-tree plugin leaves it alone and gets `roost-plugin`,
+# never the unnamed component. A plugin that ships inside roost (#434) passes
+# COMPONENT roost, the component of everything else roost installs
+# (cmake/Install.cmake).
 include_guard(GLOBAL)
 
 # Where the file of the exports is, whichever way this file was included.
@@ -71,6 +78,12 @@ function(roost_add_plugin target)
     endif()
     get_target_property(sdk_version RoostSdk::sdk ROOST_SDK_VERSION)
     set(plugin_dir ${CMAKE_CURRENT_BINARY_DIR}/${arg_ID})
+    # CMake names a MODULE library .so on macOS too; roost looks for .dylib.
+    if(APPLE)
+        set(plugin_suffix .dylib)
+    else()
+        set(plugin_suffix .so)
+    endif()
 
     add_library(${target} MODULE ${arg_SOURCES})
     target_link_libraries(${target} PRIVATE RoostSdk::sdk)
@@ -91,6 +104,7 @@ function(roost_add_plugin target)
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
         PREFIX ""
+        SUFFIX ${plugin_suffix}
         OUTPUT_NAME lib${arg_ID}
         LIBRARY_OUTPUT_DIRECTORY $<1:${plugin_dir}/lib>
         LINK_DEPENDS ${exports_file})
@@ -106,13 +120,15 @@ function(roost_add_plugin target)
     string(JSON native SET "${native}" library "\"lib/lib${arg_ID}\"")
     string(JSON native SET "${native}" sdk "\"${sdk_version}\"")
     string(JSON manifest SET "${manifest}" native "${native}")
-    file(GENERATE OUTPUT ${plugin_dir}/plugin.json CONTENT "${manifest}\n")
+    # file(WRITE), not file(GENERATE): a `$<` in a string of the template is
+    # text, not a generator expression.
+    file(WRITE ${plugin_dir}/plugin.json "${manifest}\n")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         ${arg_MANIFEST})
 
-    if(arg_COMPONENT)
-        set(component COMPONENT ${arg_COMPONENT})
+    if(NOT arg_COMPONENT)
+        set(arg_COMPONENT roost-plugin)
     endif()
     install(DIRECTORY ${plugin_dir}/ DESTINATION ${arg_DESTINATION}
-        ${component})
+        COMPONENT ${arg_COMPONENT})
 endfunction()

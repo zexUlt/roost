@@ -1,6 +1,17 @@
 @PACKAGE_INIT@
 
-include("${CMAKE_CURRENT_LIST_DIR}/RoostSdkTargets.cmake")
+# roost_add_plugin reads plugin.json with string(JSON), CMake 3.19.
+if(CMAKE_VERSION VERSION_LESS 3.19)
+    message(FATAL_ERROR
+        "RoostSdk needs CMake 3.19 or newer (string(JSON) in roost_add_plugin), "
+        "this is ${CMAKE_VERSION}.")
+endif()
+
+# add_subdirectory(sdk) already defines the target; find_package after it must
+# not define it a second time.
+if(NOT TARGET RoostSdk::sdk)
+    include("${CMAKE_CURRENT_LIST_DIR}/RoostSdkTargets.cmake")
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/RoostSdkFunctions.cmake")
 
 check_required_components(RoostSdk)

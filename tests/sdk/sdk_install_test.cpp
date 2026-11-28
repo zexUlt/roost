@@ -2,7 +2,8 @@
 // the CMake package and the licence texts and no other file, and the component
 // `roost` gives none of them. A plugin outside the tree (projects/hello, C
 // only) is configured with find_package(RoostSdk) against that prefix and
-// built with the compiler and the generator of this build: the library
+// built with the compiler and the generator of this build (so is a tree that
+// takes the SDK by add_subdirectory): the library
 // exports the three functions of the SDK and nothing else, plugin.json is the
 // template with the id, the version and the native key, and a request for
 // another minor of the SDK fails the configure.
@@ -143,6 +144,47 @@ class SdkInstallTest : public QObject {
         return names;
     }
 
+    // The library as roost looks for it: .dylib on macOS, .so on Linux.
+    static QString LibraryName(const QString& id) {
+        return "lib" + id + (IS_MACOS ? ".dylib" : ".so");
+    }
+
+    // The plugin directory <pluginDir>: its files, the three exports and
+    // plugin.json (the template with id, version and native).
+    void CheckPlugin(const QString& pluginDir, const QString& id,
+                     const QString& version) const {
+        const QSet<QString> found = FilesIn(pluginDir);
+        const QString library = "lib/" + LibraryName(id);
+        const QSet<QString> expected{"plugin.json", library};
+        QVERIFY2(found == expected,
+                 qPrintable("missing: " + Sorted(expected - found) +
+                            "; unexpected: " + Sorted(found - expected)));
+
+        // Only the three functions of the SDK are exported.
+        const QSet<QString> exports = DynamicExports(pluginDir + "/" + library);
+        const QSet<QString> functions{"roost_plugin_query", "roost_plugin_init",
+                                      "roost_plugin_shutdown"};
+        QVERIFY2(exports == functions, qPrintable(Sorted(exports)));
+
+        QFile manifestFile(pluginDir + "/plugin.json");
+        QVERIFY(manifestFile.open(QIODevice::ReadOnly));
+        QJsonParseError error;
+        const QJsonObject manifest =
+            QJsonDocument::fromJson(manifestFile.readAll(), &error).object();
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QCOMPARE(manifest.value("id").toString(), id);
+        QCOMPARE(manifest.value("version").toString(), version);
+        // The rest of the template stays, a `$<` and a ${} in it as text.
+        QCOMPARE(manifest.value("api").toString(), QString("0"));
+        QCOMPARE(manifest.value("description").toString(),
+                 QString("text with $<1:a generator expression> and "
+                         "${a_variable}"));
+        const QJsonObject native = manifest.value("native").toObject();
+        QCOMPARE(native.value("library").toString(), "lib/lib" + id);
+        QCOMPARE(native.value("sdk").toString(), SdkVersion());
+        QCOMPARE(native.size(), 2);
+    }
+
     QTemporaryDir Prefix_;
     QTemporaryDir Work_;
 
@@ -178,10 +220,20 @@ private slots:
             }
         }
         QVERIFY2(leaked.isEmpty(), qPrintable("in roost: " + Sorted(leaked)));
+
+        // Nor does a file of the SDK sit in the unnamed component, which
+        // every install() without COMPONENT lands in.
+        QTemporaryDir unnamed;
+        QVERIFY(unnamed.isValid());
+        const Result none = Install(unnamed.path(), "Unspecified");
+        QVERIFY2(none.Ok, qPrintable(none.Output));
+        QVERIFY2(
+            FilesIn(unnamed.path()).isEmpty(),
+            qPrintable("in Unspecified: " + Sorted(FilesIn(unnamed.path()))));
     }
 
     // A plugin outside the tree: find_package, one roost_add_plugin, build,
-    // and the layout of the plugin directory.
+    // the layout of the plugin directory, plugin.json, and install().
     void HelloBuildsAgainstTheInstalledSdk() {
         const QString buildDir = Work_.path() + "/hello-build";
         const Result configure = Configure(buildDir);
@@ -189,54 +241,103 @@ private slots:
         const Result build =
             Run(CMAKE_COMMAND, {"--build", buildDir}, BUILD_TIMEOUT_MS);
         QVERIFY2(build.Ok, qPrintable(build.Output));
+        CheckPlugin(buildDir + "/hello", "hello", "1.2.3");
 
-        const QString pluginDir = buildDir + "/hello";
-        const QSet<QString> found = FilesIn(pluginDir);
-        // CMake names a MODULE library .so on both systems.
-        const QString library = QStringLiteral("lib/libhello.so");
-        const QSet<QString> expected{"plugin.json", library};
-        QVERIFY2(found == expected,
-                 qPrintable("missing: " + Sorted(expected - found) +
-                            "; unexpected: " + Sorted(found - expected)));
+        // The version file is for a package of a header and CMake code: it
+        // does not look at the pointer size of the project.
+        QFile versionFile(Prefix_.path() +
+                          "/lib/cmake/RoostSdk/RoostSdkConfigVersion.cmake");
+        QVERIFY(versionFile.open(QIODevice::ReadOnly));
+        QVERIFY(!versionFile.readAll().contains("CMAKE_SIZEOF_VOID_P"));
 
-        // Only the three functions of the SDK are exported.
-        const QSet<QString> exports = DynamicExports(pluginDir + "/" + library);
-        const QSet<QString> functions{"roost_plugin_query", "roost_plugin_init",
-                                      "roost_plugin_shutdown"};
-        QVERIFY2(exports == functions, qPrintable(Sorted(exports)));
-
-        QFile manifestFile(pluginDir + "/plugin.json");
-        QVERIFY(manifestFile.open(QIODevice::ReadOnly));
-        QJsonParseError error;
-        const QJsonObject manifest =
-            QJsonDocument::fromJson(manifestFile.readAll(), &error).object();
-        QCOMPARE(error.error, QJsonParseError::NoError);
-        QCOMPARE(manifest.value("id").toString(), QString("hello"));
-        QCOMPARE(manifest.value("version").toString(), QString("1.2.3"));
-        // The rest of the template stays.
-        QCOMPARE(manifest.value("api").toString(), QString("0"));
-        const QJsonObject native = manifest.value("native").toObject();
-        QCOMPARE(native.value("library").toString(), QString("lib/libhello"));
-        QCOMPARE(native.value("sdk").toString(), SdkVersion());
-        QCOMPARE(native.size(), 2);
-    }
-
-    // install() of the plugin directory.
-    void HelloInstallsItsDirectory() {
-        const QString buildDir = Work_.path() + "/hello-install-build";
-        Result step = Configure(buildDir);
-        QVERIFY2(step.Ok, qPrintable(step.Output));
-        step = Run(CMAKE_COMMAND, {"--build", buildDir}, BUILD_TIMEOUT_MS);
-        QVERIFY2(step.Ok, qPrintable(step.Output));
+        // install() of the plugin directory: all of it is in roost-plugin,
+        // none in the unnamed component.
         QTemporaryDir target;
         QVERIFY(target.isValid());
-        step = Run(CMAKE_COMMAND,
-                   {"--install", buildDir, "--prefix", target.path()});
-        QVERIFY2(step.Ok, qPrintable(step.Output));
-        const QSet<QString> expected{"roost-plugins/hello/plugin.json",
-                                     "roost-plugins/hello/lib/libhello.so"};
-        const QSet<QString> found = FilesIn(target.path());
-        QVERIFY2(found == expected, qPrintable(Sorted(found)));
+        const QSet<QString> expected{
+            "roost-plugins/hello/plugin.json",
+            "roost-plugins/hello/lib/" + LibraryName("hello")};
+        for (const QString& component : {QString("roost-plugin"), QString()}) {
+            QStringList arguments{"--install", buildDir, "--prefix",
+                                  target.path()};
+            if (!component.isEmpty()) {
+                arguments << "--component" << component;
+            }
+            const Result install = Run(CMAKE_COMMAND, arguments);
+            QVERIFY2(install.Ok, qPrintable(install.Output));
+            const QSet<QString> found = FilesIn(target.path());
+            QVERIFY2(found == expected, qPrintable(Sorted(found)));
+        }
+        QTemporaryDir unnamed;
+        QVERIFY(unnamed.isValid());
+        const Result none =
+            Run(CMAKE_COMMAND, {"--install", buildDir, "--prefix",
+                                unnamed.path(), "--component", "Unspecified"});
+        QVERIFY2(none.Ok, qPrintable(none.Output));
+        QVERIFY2(FilesIn(unnamed.path()).isEmpty(),
+                 qPrintable(Sorted(FilesIn(unnamed.path()))));
+
+        // COMPONENT names the one install() of the plugin goes to.
+        const Result other = Configure(Work_.path() + "/hello-component",
+                                       {"-DHELLO_COMPONENT=elsewhere"});
+        QVERIFY2(other.Ok, qPrintable(other.Output));
+        const Result otherBuild =
+            Run(CMAKE_COMMAND, {"--build", Work_.path() + "/hello-component"},
+                BUILD_TIMEOUT_MS);
+        QVERIFY2(otherBuild.Ok, qPrintable(otherBuild.Output));
+        QTemporaryDir chosen;
+        QVERIFY(chosen.isValid());
+        const Result chosenInstall =
+            Run(CMAKE_COMMAND,
+                {"--install", Work_.path() + "/hello-component", "--prefix",
+                 chosen.path(), "--component", "roost-plugin"});
+        QVERIFY2(chosenInstall.Ok, qPrintable(chosenInstall.Output));
+        QVERIFY2(FilesIn(chosen.path()).isEmpty(),
+                 qPrintable(Sorted(FilesIn(chosen.path()))));
+        const Result chosenInstall2 =
+            Run(CMAKE_COMMAND,
+                {"--install", Work_.path() + "/hello-component", "--prefix",
+                 chosen.path(), "--component", "elsewhere"});
+        QVERIFY2(chosenInstall2.Ok, qPrintable(chosenInstall2.Output));
+        QCOMPARE(FilesIn(chosen.path()).size(), 2);
+    }
+
+    // The tree that takes the SDK by add_subdirectory(sdk): the same layout,
+    // exports and manifest, and the install of the SDK stays in `sdk`.
+    void InTreeBuildsWithAddSubdirectory() {
+        const QString buildDir = Work_.path() + "/intree-build";
+        const Result configure =
+            Run(CMAKE_COMMAND,
+                {"-S", INTREE_SOURCE_DIR, "-B", buildDir, "-G",
+                 CMAKE_GENERATOR_NAME, "-DCMAKE_C_COMPILER=" C_COMPILER,
+                 "-DCMAKE_MAKE_PROGRAM=" MAKE_PROGRAM,
+                 "-DINTREE_SDK_SOURCE_DIR=" SDK_SOURCE_DIR,
+                 "-DINTREE_SDK_PREFIX=" + Prefix_.path()});
+        QVERIFY2(configure.Ok, qPrintable(configure.Output));
+        const Result build =
+            Run(CMAKE_COMMAND, {"--build", buildDir}, BUILD_TIMEOUT_MS);
+        QVERIFY2(build.Ok, qPrintable(build.Output));
+        CheckPlugin(buildDir + "/intree", "intree", "4.5.6");
+
+        QTemporaryDir target;
+        QVERIFY(target.isValid());
+        const Result install =
+            Run(CMAKE_COMMAND, {"--install", buildDir, "--prefix",
+                                target.path(), "--component", "roost-plugin"});
+        QVERIFY2(install.Ok, qPrintable(install.Output));
+        const QSet<QString> expected{
+            "roost-plugins/intree/plugin.json",
+            "roost-plugins/intree/lib/" + LibraryName("intree")};
+        QVERIFY2(FilesIn(target.path()) == expected,
+                 qPrintable(Sorted(FilesIn(target.path()))));
+        QTemporaryDir sdk;
+        QVERIFY(sdk.isValid());
+        const Result sdkInstall =
+            Run(CMAKE_COMMAND, {"--install", buildDir, "--prefix", sdk.path(),
+                                "--component", "sdk"});
+        QVERIFY2(sdkInstall.Ok, qPrintable(sdkInstall.Output));
+        QVERIFY2(FilesIn(sdk.path()) == ExpectedSdkFiles(),
+                 qPrintable(Sorted(FilesIn(sdk.path()))));
     }
 
     // 0.x: the minor is the ABI, so 0.2 does not match an SDK of 0.1, and the

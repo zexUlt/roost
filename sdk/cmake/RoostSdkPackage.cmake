@@ -19,10 +19,12 @@ install(EXPORT RoostSdkTargets NAMESPACE RoostSdk::
 configure_package_config_file(cmake/RoostSdkConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/RoostSdkConfig.cmake
     INSTALL_DESTINATION ${_roost_sdk_cmake_dir})
-# While the SDK is 0.x its minor is the ABI: 0.1 and 0.2 do not match.
+# While the SDK is 0.x its minor is the ABI: 0.1 and 0.2 do not match. The
+# package is a header and CMake code, so it does not check the pointer size.
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/RoostSdkConfigVersion.cmake
-    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion
+    ARCH_INDEPENDENT)
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/RoostSdkConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/RoostSdkConfigVersion.cmake
