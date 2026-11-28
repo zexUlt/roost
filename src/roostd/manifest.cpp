@@ -17,13 +17,30 @@
 #include "core/key_chord.hpp"
 #include "core/store.hpp"
 
+// Needed while the SDK is 0.x; only the version macros are read.
+#define ROOST_SDK_UNSTABLE_API
+#include <roost/plugin.h>
+
 namespace roost {
+
+bool SdkVersionLoads(int hostMajor, int hostMinor, int declaredMajor,
+                     int declaredMinor) {
+    if (declaredMajor != hostMajor) {
+        return false;
+    }
+    return hostMajor == 0 ? declaredMinor == hostMinor
+                          : declaredMinor <= hostMinor;
+}
 
 namespace {
 
 // A manifest is a few kilobytes; this only keeps a stray file from being read
 // whole.
 constexpr qint64 MAX_MANIFEST_SIZE = 1024 * 1024;
+
+// Extensions of a shared library that "native.library" must leave out.
+const QStringList LIBRARY_EXTENSIONS = {
+    QStringLiteral(".dylib"), QStringLiteral(".so"), QStringLiteral(".dll")};
 
 const QString MANIFEST_FILE = QStringLiteral("plugin.json");
 
@@ -81,22 +98,38 @@ Checked ParseBackend(const QJsonValue& value, PluginManifest& manifest) {
     return {};
 }
 
+// "MAJOR.MINOR" with no sign, patch or leading zeros, or nothing if the text
+// has another shape or a number that does not fit an int.
+std::optional<std::pair<int, int>> ParseMajorMinor(const QString& version) {
+    static const QRegularExpression SHAPE(
+        QStringLiteral("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"));
+    const QRegularExpressionMatch match = SHAPE.match(version);
+    if (!match.hasMatch()) {
+        return std::nullopt;
+    }
+    bool majorFits = false;
+    bool minorFits = false;
+    const int major = match.captured(1).toInt(&majorFits);
+    const int minor = match.captured(2).toInt(&minorFits);
+    if (!majorFits || !minorFits) {
+        return std::nullopt;
+    }
+    return std::pair{major, minor};
+}
+
 // "6.8": major and minor of a Qt, no patch. The module of the plugin is built
 // against one Qt, and Qt keeps binary compatibility inside a major version
 // only for a minor that is not newer than the running one. roostd and the
 // window are one build, so roostd's Qt stands for the window's.
 Checked CheckQtVersion(const QString& version) {
-    static const QRegularExpression SHAPE(
-        QStringLiteral("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"));
-    const QRegularExpressionMatch match = SHAPE.match(version);
-    if (!match.hasMatch()) {
+    const auto parsed = ParseMajorMinor(version);
+    if (!parsed) {
         return Fail(QStringLiteral("\"native.qt\" must be a Qt version such "
                                    "as \"%1.%2\"")
                         .arg(QT_VERSION_MAJOR)
                         .arg(QT_VERSION_MINOR));
     }
-    const int major = match.captured(1).toInt();
-    const int minor = match.captured(2).toInt();
+    const auto [major, minor] = *parsed;
     if (major != QT_VERSION_MAJOR || minor > QT_VERSION_MINOR) {
         return Fail(QStringLiteral("\"native.qt\" is %1, but this roost has "
                                    "Qt %2.%3: a module needs the same major "
@@ -104,6 +137,32 @@ Checked CheckQtVersion(const QString& version) {
                         .arg(version)
                         .arg(QT_VERSION_MAJOR)
                         .arg(QT_VERSION_MINOR));
+    }
+    return {};
+}
+
+// "0.1": major and minor of the SDK the library was built with, against the
+// SDK of this roost. The window's query of the library only confirms this.
+Checked CheckSdkVersion(const QString& version) {
+    const auto parsed = ParseMajorMinor(version);
+    if (!parsed) {
+        return Fail(QStringLiteral("\"native.sdk\" must be an SDK version "
+                                   "such as \"%1.%2\"")
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR));
+    }
+    if (!SdkVersionLoads(ROOST_SDK_VERSION_MAJOR, ROOST_SDK_VERSION_MINOR,
+                         parsed->first, parsed->second)) {
+        return Fail(QStringLiteral("\"native.sdk\" is %1, but this roost has "
+                                   "SDK %2.%3: a library needs the same major "
+                                   "version and %4")
+                        .arg(version)
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR)
+                        .arg(ROOST_SDK_VERSION_MAJOR == 0
+                                 ? QStringLiteral("the same minor, as SDK "
+                                                  "0.x is unstable")
+                                 : QStringLiteral("a minor not newer")));
     }
     return {};
 }
@@ -116,15 +175,6 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
         return Fail(QStringLiteral("\"native\" must be an object"));
     }
     const QJsonObject native = value.toObject();
-    // Refused rather than ignored: a plugin that needs its library would
-    // otherwise load without it and fail later, far from the cause.
-    for (const char* key : {"library", "sdk"}) {
-        if (native.contains(QLatin1String(key))) {
-            return Fail(QStringLiteral("\"native.%1\" is not supported yet: "
-                                       "native libraries come with SDK 0.1")
-                            .arg(QLatin1String(key)));
-        }
-    }
     PluginNative parsed;
     const QJsonValue qt = native.value("qt");
     if (!qt.isUndefined()) {
@@ -145,6 +195,44 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
                                "path inside the plugin directory"));
         }
         parsed.QmlImportPath = path.toString();
+    }
+    // Both or neither: a library of unknown SDK cannot be checked, and an SDK
+    // without a library says nothing the window can use.
+    const QJsonValue library = native.value("library");
+    const QJsonValue sdk = native.value("sdk");
+    if (library.isUndefined() != sdk.isUndefined()) {
+        return Fail(QStringLiteral("\"native.library\" and \"native.sdk\" "
+                                   "come together: \"native.%1\" is missing")
+                        .arg(library.isUndefined() ? QStringLiteral("library")
+                                                   : QStringLiteral("sdk")));
+    }
+    if (!library.isUndefined()) {
+        if (!library.isString()) {
+            return Fail(QStringLiteral("\"native.library\" must be a string"));
+        }
+        const QString libraryPath = library.toString();
+        if (!InsidePlugin(manifest.Directory, libraryPath)) {
+            return Fail(
+                QStringLiteral("\"native.library\" must be a path "
+                               "inside the plugin directory"));
+        }
+        // roost adds the extension of the platform (05-plugins.md).
+        for (const QString& extension : LIBRARY_EXTENSIONS) {
+            if (libraryPath.endsWith(extension, Qt::CaseInsensitive)) {
+                return Fail(
+                    QStringLiteral("\"native.library\" must be given without "
+                                   "the extension %1: roost adds it")
+                        .arg(extension));
+            }
+        }
+        if (!sdk.isString()) {
+            return Fail(QStringLiteral("\"native.sdk\" must be a string"));
+        }
+        if (auto checked = CheckSdkVersion(sdk.toString()); !checked) {
+            return checked;
+        }
+        parsed.Library = library.toString();
+        parsed.Sdk = sdk.toString();
     }
     manifest.Native = std::move(parsed);
     return {};
