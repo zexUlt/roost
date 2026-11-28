@@ -4,11 +4,18 @@
 // plugin reaches roost.plugin.<id>.
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QList>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QtLogging>
+
+#include <dlfcn.h>
+
+#include <optional>
+#include <utility>
 
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
@@ -200,8 +207,121 @@ private slots:
         QVERIFY(library->Init(host.Table()).has_value());
         const auto second = library->Init(host.Table());
         QVERIFY(!second.has_value());
-        QCOMPARE(second.error(), QStringLiteral("init was already called"));
+        QCOMPARE(second.error(),
+                 QStringLiteral("plugin ok: init is live in this library "
+                                "already, shutdown ends it"));
         library->Shutdown();
+    }
+
+    void TheStateOfInitBelongsToTheImageNotTheHandle() {
+        auto first = OpenFixture("ok");
+        auto second = OpenFixture("ok");
+        QVERIFY2(first.has_value(), qPrintable(Why(first)));
+        QVERIFY2(second.has_value(), qPrintable(Why(second)));
+        QCOMPARE(&first->Info(), &second->Info());
+        PluginHost host("ok");
+        QVERIFY(first->Init(host.Table()).has_value());
+        const int count = InitCountOf("roost.plugin.ok", "ok");
+        QVERIFY(second->IsInitialized());
+        QVERIFY(first->OwnsLiveInit());
+        QVERIFY(!second->OwnsLiveInit());
+
+        // The second init is refused and does not run init: the context of
+        // the first stays what the plugin made.
+        const auto refused = second->Init(host.Table());
+        QVERIFY(!refused.has_value());
+        QVERIFY(refused.error().startsWith(QStringLiteral("plugin ok: ")));
+        QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count);
+        QCOMPARE(TextsOf("roost.plugin.ok").size(), 1);
+
+        // Shutdown through either handle ends it once, with the context of
+        // the first init.
+        second->Shutdown();
+        first->Shutdown();
+        QVERIFY(!first->IsInitialized());
+        QCOMPARE(TextsOf("roost.plugin.ok"),
+                 (QStringList{QStringLiteral("init ok #%1").arg(count),
+                              QStringLiteral("shutdown ok")}));
+        // Then init runs again, through the other handle.
+        QVERIFY(second->Init(host.Table()).has_value());
+        QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count + 1);
+        second->Shutdown();
+    }
+
+    void AMovedHandleCarriesTheInitAndTheMovedFromOneIsEmpty() {
+        PluginHost host("ok");
+        auto opened = OpenFixture("ok");
+        QVERIFY2(opened.has_value(), qPrintable(Why(opened)));
+        std::optional<NativeLibrary> from;
+        from.emplace(std::move(*opened));
+        QVERIFY(from->Init(host.Table()).has_value());
+
+        QVERIFY(from->OwnsLiveInit());
+        NativeLibrary to = std::move(*from);
+        // The duty to shut down moved with the init.
+        QVERIFY(to.OwnsLiveInit());
+        QVERIFY(!from->OwnsLiveInit());
+        // `from` is empty: it is not initialized, refuses init, and its
+        // destruction while init is live is not the death of the handle that
+        // called init (the live one is `to`).
+        QVERIFY(!from->IsInitialized());
+        QVERIFY(!from->Init(host.Table()).has_value());
+        from->Shutdown();
+        from.reset();
+        QVERIFY(to.IsInitialized());
+
+        // Move assignment carries it too.
+        auto twin = OpenFixture("twin");
+        QVERIFY2(twin.has_value(), qPrintable(Why(twin)));
+        NativeLibrary assigned = std::move(*twin);
+        assigned = std::move(to);
+        QCOMPARE(QString::fromUtf8(assigned.Info().id), QStringLiteral("ok"));
+        QVERIFY(assigned.IsInitialized());
+        QVERIFY(assigned.OwnsLiveInit());
+        QVERIFY(
+            !to.OwnsLiveInit());  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+        // The handle `to` was moved from and `twin` holds nothing live.
+        QVERIFY(
+            !to.IsInitialized());  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+        assigned.Shutdown();
+        QVERIFY(!assigned.IsInitialized());
+        QCOMPARE(
+            TextsOf("roost.plugin.ok").count(QStringLiteral("shutdown ok")), 1);
+    }
+
+    void ALibraryIsLoadedWithTheLocalScopeAndAllSymbolsResolved() {
+        auto library = OpenFixture("ok");
+        QVERIFY2(library.has_value(), qPrintable(Why(library)));
+        // The exports of the plugin are not visible to the rest of the
+        // process: a second plugin with the same names binds to its own.
+        QVERIFY(dlsym(RTLD_DEFAULT, "roost_plugin_query") == nullptr);
+        QVERIFY(dlsym(RTLD_DEFAULT, "roost_plugin_init") == nullptr);
+        const auto hints = library->LoadHints();
+        QVERIFY(!hints.testFlag(QLibrary::ExportExternalSymbolsHint));
+        QVERIFY(hints.testFlag(QLibrary::ResolveAllSymbolsHint));
+        QVERIFY(hints.testFlag(QLibrary::PreventUnloadHint));
+    }
+
+    void ASymlinkToALibraryIsTheSameImage() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString directory = temporary.filePath(QStringLiteral("linked"));
+        QVERIFY(QDir().mkpath(directory + QStringLiteral("/lib")));
+        QVERIFY(QFile::link(CanonicalPath("ok"),
+                            directory + QStringLiteral("/lib/libok") + SUFFIX));
+
+        auto direct = OpenFixture("ok");
+        auto linked = NativeLibrary::Open("ok", directory, SpecOf("ok"));
+        QVERIFY2(direct.has_value(), qPrintable(Why(direct)));
+        QVERIFY2(linked.has_value(), qPrintable(Why(linked)));
+        QCOMPARE(&linked->Info(), &direct->Info());
+
+        PluginHost host("ok");
+        QVERIFY(direct->Init(host.Table()).has_value());
+        QVERIFY(linked->IsInitialized());
+        QVERIFY(!linked->Init(host.Table()).has_value());
+        linked->Shutdown();
+        QVERIFY(!direct->IsInitialized());
     }
 
     void InitThatReturnsNonZeroIsARefusalAndShutdownDoesNothing() {
@@ -210,7 +330,8 @@ private slots:
         PluginHost host("init_fails");
         const auto init = library->Init(host.Table());
         QVERIFY(!init.has_value());
-        QCOMPARE(init.error(), QStringLiteral("init returned 3"));
+        QCOMPARE(init.error(),
+                 QStringLiteral("plugin init_fails: init returned 3"));
         QVERIFY(!library->IsInitialized());
         library->Shutdown();
         // The plugin logged in init; its shutdown, which would log too, did not
@@ -241,6 +362,12 @@ private slots:
                    "\"somebody_else\", the manifest says "
                    "\"other_id\"")
             << QStringList{};
+        QTest::newRow("no id")
+            << "no_id" << "lib/libno_id" << SDK << none
+            << QStringLiteral(
+                   "plugin no_id: the library gives no id, the "
+                   "manifest says \"no_id\"")
+            << QStringList{};
         QTest::newRow("another minor of the SDK")
             << "other_minor" << "lib/libother_minor" << SDK << none
             << QStringLiteral(
@@ -250,13 +377,32 @@ private slots:
                    .arg(ROOST_SDK_VERSION_MINOR + 1)
                    .arg(SDK)
             << QStringList{};
-        QTest::newRow("the manifest names another SDK")
+        const QString sdkRule =
+            QStringLiteral("the same major version and %1")
+                .arg(ROOST_SDK_VERSION_MAJOR == 0
+                         ? "the same minor, as SDK 0.x is unstable"
+                         : "a minor not newer");
+        QTest::newRow("the manifest names another SDK than this window")
             << "ok" << "lib/libok" << QStringLiteral("0.9") << none
             << QStringLiteral(
-                   "plugin ok: the library is built with SDK "
-                   "%1, the manifest says 0.9")
-                   .arg(SDK)
+                   "plugin ok: native.sdk \"0.9\" does not load in this "
+                   "roost with SDK %1: a library needs %2")
+                   .arg(SDK, sdkRule)
             << QStringList{};
+        QTest::newRow("the manifest names another major of the SDK")
+            << "ok" << "lib/libok" << QStringLiteral("7.0") << none
+            << QStringLiteral(
+                   "plugin ok: native.sdk \"7.0\" does not load in this "
+                   "roost with SDK %1: a library needs %2")
+                   .arg(SDK, sdkRule)
+            << QStringList{};
+        QTest::newRow("a library with an undefined symbol")
+            << "undefined_symbol" << "lib/libundefined_symbol" << SDK << none
+            << none
+            << QStringList{QStringLiteral("plugin undefined_symbol: cannot "
+                                          "load %1: ")
+                               .arg(CanonicalPath("undefined_symbol")),
+                           QStringLiteral("sdk_host_undefined_function")};
         QTest::newRow("a Qt the manifest does not name")
             << "qt68" << "lib/libqt68" << SDK << none
             << QStringLiteral(
@@ -350,7 +496,8 @@ private slots:
         }
         // The refusal of the dlopen has the text of the loader after the
         // path.
-        if (id == "missing_dep" || id == "no_query") {
+        if (id == "missing_dep" || id == "no_query" ||
+            id == "undefined_symbol") {
             QVERIFY(opened.error().size() > parts.first().size());
         }
     }

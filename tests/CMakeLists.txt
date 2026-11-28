@@ -241,7 +241,8 @@ add_dependencies(native_library_test
     sdk_host_fixture_tiny_info sdk_host_fixture_old_info
     sdk_host_fixture_bad_encoding sdk_host_fixture_no_query
     sdk_host_fixture_other_id sdk_host_fixture_other_minor
-    sdk_host_fixture_init_fails sdk_host_fixture_missing_dep)
+    sdk_host_fixture_init_fails sdk_host_fixture_missing_dep
+    sdk_host_fixture_undefined_symbol sdk_host_fixture_no_id)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)

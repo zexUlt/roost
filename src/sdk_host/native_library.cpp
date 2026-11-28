@@ -19,8 +19,20 @@ struct LibraryImage {
     roost_plugin_query_fn Query = nullptr;
     roost_plugin_init_fn Init = nullptr;
     roost_plugin_shutdown_fn Shutdown = nullptr;
+    // The state of init: one live init at most. Owner is the handle that
+    // called it (it follows a move), null if that handle is gone without
+    // Shutdown.
+    bool Initialized = false;
+    void* Context = nullptr;
+    const NativeLibrary* Owner = nullptr;
 
-    explicit LibraryImage(const QString& path) : Library(path) {}
+    explicit LibraryImage(const QString& path) : Library(path) {
+        // Local scope (no ExportExternalSymbolsHint: two plugins may export the
+        // same names), every symbol resolved at load so an undefined one is a
+        // refusal there, and never unloaded.
+        Library.setLoadHints(QLibrary::ResolveAllSymbolsHint |
+                             QLibrary::PreventUnloadHint);
+    }
 };
 
 namespace {
@@ -56,6 +68,18 @@ QString InsidePlugin(const QString& directory, const QString& path) {
     return resolved;
 }
 
+// Whether a library built with the declared SDK loads in this window's SDK:
+// the rule of SdkVersionLoads of roostd (src/roostd/manifest.cpp), which the
+// window does not link.
+bool SdkLoads(uint32_t declaredMajor, uint32_t declaredMinor) {
+    if (declaredMajor != ROOST_SDK_VERSION_MAJOR) {
+        return false;
+    }
+    return ROOST_SDK_VERSION_MAJOR == 0
+               ? declaredMinor == ROOST_SDK_VERSION_MINOR
+               : declaredMinor <= ROOST_SDK_VERSION_MINOR;
+}
+
 // "MAJOR.MINOR" as roostd checked it.
 std::optional<std::pair<uint32_t, uint32_t>> ParseSdk(const QString& version) {
     static const QRegularExpression SHAPE(
@@ -87,6 +111,18 @@ std::expected<NativeLibrary, QString> NativeLibrary::Open(
     if (!declaredSdk) {
         return fail(QStringLiteral("native.sdk \"%1\" is not an SDK version")
                         .arg(spec.Sdk));
+    }
+    if (!SdkLoads(declaredSdk->first, declaredSdk->second)) {
+        return fail(QStringLiteral("native.sdk \"%1\" does not load in this "
+                                   "roost with SDK %2.%3: a library needs the "
+                                   "same major version and %4")
+                        .arg(spec.Sdk)
+                        .arg(ROOST_SDK_VERSION_MAJOR)
+                        .arg(ROOST_SDK_VERSION_MINOR)
+                        .arg(ROOST_SDK_VERSION_MAJOR == 0
+                                 ? QStringLiteral("the same minor, as SDK 0.x "
+                                                  "is unstable")
+                                 : QStringLiteral("a minor not newer")));
     }
     const QString file = path + QLatin1String(LIBRARY_SUFFIX);
     const QString canonical = QFileInfo(file).canonicalFilePath();
@@ -138,12 +174,15 @@ std::expected<NativeLibrary, QString> NativeLibrary::Open(
                                    "too small for the id")
                         .arg(info->struct_size));
     }
-    if (info->id == nullptr || QString::fromUtf8(info->id) != pluginId) {
+    if (info->id == nullptr) {
+        return fail(QStringLiteral("the library gives no id, the manifest says "
+                                   "\"%1\"")
+                        .arg(pluginId));
+    }
+    if (QString::fromUtf8(info->id) != pluginId) {
         return fail(QStringLiteral("the library says its id is \"%1\", the "
                                    "manifest says \"%2\"")
-                        .arg(info->id != nullptr ? QString::fromUtf8(info->id)
-                                                 : QString(),
-                             pluginId));
+                        .arg(QString::fromUtf8(info->id), pluginId));
     }
     if (info->sdk_major != declaredSdk->first ||
         info->sdk_minor != declaredSdk->second) {
@@ -176,26 +215,84 @@ std::expected<NativeLibrary, QString> NativeLibrary::Open(
     return NativeLibrary(image, *info);
 }
 
+NativeLibrary::NativeLibrary(NativeLibrary&& other) noexcept
+    : Image_(std::exchange(other.Image_, nullptr)),
+      Info_(std::exchange(other.Info_, nullptr)) {
+    if (Image_ != nullptr && Image_->Owner == &other) {
+        Image_->Owner = this;
+    }
+}
+
+NativeLibrary& NativeLibrary::operator=(NativeLibrary&& other) noexcept {
+    if (this != &other) {
+        CheckNotLive();
+        Image_ = std::exchange(other.Image_, nullptr);
+        Info_ = std::exchange(other.Info_, nullptr);
+        if (Image_ != nullptr && Image_->Owner == &other) {
+            Image_->Owner = this;
+        }
+    }
+    return *this;
+}
+
+NativeLibrary::~NativeLibrary() { CheckNotLive(); }
+
+void NativeLibrary::CheckNotLive() const {
+    if (OwnsLiveInit()) {
+        // The plugin keeps the roost_host it was given; nobody will tell it
+        // that it is gone. The image stays initialized so that no second init
+        // runs over it.
+        Image_->Owner = nullptr;
+        qWarning(
+            "plugin %s: the handle that called init is destroyed before "
+            "Shutdown",
+            Info_->id);
+        Q_ASSERT(false);
+    }
+}
+
+bool NativeLibrary::OwnsLiveInit() const {
+    return Image_ != nullptr && Image_->Owner == this;
+}
+
+bool NativeLibrary::IsInitialized() const {
+    return Image_ != nullptr && Image_->Initialized;
+}
+
+QLibrary::LoadHints NativeLibrary::LoadHints() const {
+    return Image_->Library.loadHints();
+}
+
 std::expected<void, QString> NativeLibrary::Init(const roost_host& host) {
-    if (Initialized_) {
-        return std::unexpected(QStringLiteral("init was already called"));
+    if (Image_ == nullptr) {
+        return std::unexpected(QStringLiteral("init on an empty handle"));
+    }
+    const QString prefix =
+        QStringLiteral("plugin %1: ").arg(QString::fromUtf8(Info_->id));
+    if (Image_->Initialized) {
+        return std::unexpected(
+            prefix + QStringLiteral("init is live in this library already, "
+                                    "shutdown ends it"));
     }
     void* context = nullptr;
     const int32_t status = Image_->Init(&host, &context);
     if (status != 0) {
-        return std::unexpected(QStringLiteral("init returned %1").arg(status));
+        return std::unexpected(prefix +
+                               QStringLiteral("init returned %1").arg(status));
     }
-    Context_ = context;
-    Initialized_ = true;
+    Image_->Context = context;
+    Image_->Initialized = true;
+    Image_->Owner = this;
     return {};
 }
 
 void NativeLibrary::Shutdown() {
-    if (!Initialized_) {
+    if (!IsInitialized()) {
         return;
     }
-    Initialized_ = false;
-    Image_->Shutdown(std::exchange(Context_, nullptr));
+    Image_->Initialized = false;
+    Image_->Owner = nullptr;
+    Image_->Shutdown(std::exchange(Image_->Context, nullptr));
 }
 
 }  // namespace roost::sdk_host
