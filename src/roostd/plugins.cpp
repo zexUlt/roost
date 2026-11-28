@@ -151,6 +151,12 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
                         native.insert(QStringLiteral("qmlImportPath"),
                                       plugin.Native->QmlImportPath);
                     }
+                    if (!plugin.Native->Library.isEmpty()) {
+                        native.insert(QStringLiteral("library"),
+                                      plugin.Native->Library);
+                        native.insert(QStringLiteral("sdk"),
+                                      plugin.Native->Sdk);
+                    }
                     entry.insert(QStringLiteral("native"), native);
                 }
                 loaded.append(entry);

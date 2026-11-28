@@ -14,7 +14,8 @@ add_library(roostd_lib STATIC
     warm_pool.cpp
 )
 
-target_link_libraries(roostd_lib PUBLIC roost_core Qt6::Network)
+# RoostSdk::sdk: manifest.cpp reads ROOST_SDK_VERSION_* from the header.
+target_link_libraries(roostd_lib PUBLIC roost_core Qt6::Network RoostSdk::sdk)
 
 qt_add_executable(roostd
     main.cpp
