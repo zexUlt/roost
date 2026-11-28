@@ -13,6 +13,9 @@ name: Probe plugin load
 #
 # The .app and the AppImages are those of the last green run of package.yml on
 # trunk (artifacts of 7 days): the jobs download them with the token of the run.
+# The job `package run` needs a green package.yml run on trunk within that
+# retention (7 days), else it fails with "no green run" and the jobs that
+# need it do not start.
 on:
   pull_request:
     paths:
@@ -30,6 +33,8 @@ concurrency:
 
 env:
   QT_VERSION: 6.12.0
+  # Another Qt version for the cells of a second Qt with another install name.
+  QT_ALT_VERSION: 6.8.3
 
 defaults:
   run:
@@ -86,10 +91,23 @@ jobs:
           version: ${{ env.QT_VERSION }}
           cache: true
 
+      # Not the Qt of the build: set-env off, so QT_ROOT_DIR stays the first.
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_ALT_VERSION }}
+          dir: ${{ runner.temp }}/qt-alt
+          set-env: false
+          cache: true
+
       - name: Probe
         env:
           PROBE_RISKY: "1"
-        run: tests/probes/plugin_load/run.sh "$RUNNER_TEMP/probe"
+        run: |
+          core=$(find "$RUNNER_TEMP/qt-alt" -type d -name QtCore.framework -path '*/lib/*' | head -n 1)
+          [ -n "$core" ] || { echo "::error::no QtCore.framework of Qt $QT_ALT_VERSION"; exit 1; }
+          export QT_ALT_ROOT_DIR=$(dirname "$(dirname "$core")")
+          echo "Qt $QT_ALT_VERSION: $QT_ALT_ROOT_DIR"
+          tests/probes/plugin_load/run.sh "$RUNNER_TEMP/probe"
 
       - name: The table
         if: always()

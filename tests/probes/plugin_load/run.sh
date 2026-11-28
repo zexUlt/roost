@@ -15,6 +15,7 @@
 # somebody's Mac.
 #   env: QT_ROOT_DIR   the Qt of the build (the directory with lib/QtCore.framework)
 #        PROBE_RISKY   1 to run the risky cells
+#        QT_ALT_ROOT_DIR  another version of Qt (optional): its cells are added
 #
 # Linux: a Qt library built against the distro's Qt 6 loaded into a host that
 # has the libQt6Core of the AppImage; what the highest GLIBCXX_ of a library
@@ -37,7 +38,8 @@ say() { printf '%s\n' "$*" | tee -a "$table"; }
 
 # run_cell <output file> <command>...: the command with a time limit of 30 s,
 # by pid (the shell of a runner has no timeout). Sets cell_rc to the exit
-# status, or "hung".
+# status, or "hung". A screenshot of a hung cell is taken only when $CI is set:
+# on somebody's Mac the probe does not look at the screen.
 cell_rc=
 run_cell() {
     local file=$1 pid
@@ -50,7 +52,7 @@ run_cell() {
     done
     if kill -0 "$pid" 2>/dev/null; then
         # A dialog of Gatekeeper that waits for a click looks like this.
-        if [ "$(uname -s)" = Darwin ]; then
+        if [ "$(uname -s)" = Darwin ] && [ -n "${CI:-}" ]; then
             screencapture -x "$out/shots/$(basename "$file" .txt).png" 2>/dev/null
         fi
         kill -9 "$pid" 2>/dev/null
@@ -65,9 +67,13 @@ run_cell() {
 # shorten <text>: the paths of this run by name, one line, at most 170 chars.
 qt_a_real=
 qt_b_real=
+qt_c_real=
+qt_d_real=
 shorten() {
     local text
     text=$(printf '%s' "$1" | tr '\n|' '  ')
+    [ -n "$qt_d_real" ] && text=${text//$qt_d_real/<qtD>/lib}
+    [ -n "$qt_c_real" ] && text=${text//$qt_c_real/<qtC>/lib}
     [ -n "$qt_b_real" ] && text=${text//$qt_b_real/<qtB>/lib}
     [ -n "$qt_a_real" ] && text=${text//$qt_a_real/<qtA>/lib}
     text=${text//$out/<out>}
@@ -86,7 +92,7 @@ reason() {
 
 # outcome <rc> <output file>: what the cell saw, in a line.
 outcome() {
-    local rc=$1 file=$2 call images
+    local rc=$1 file=$2 call images host_qt
     if [ "$rc" = hung ]; then
         echo "hung: no exit in 30 s (a dialog? screenshot in the artifact)"
         return
@@ -95,8 +101,9 @@ outcome() {
         echo "process killed by SIG$(kill -l $((rc - 128))): $(reason "$(grep -v '^$' "$file" | head -n 3)")"
     elif grep -q '^dlopen: ok' "$file"; then
         call=$(sed -n 's/^call: //p' "$file")
+        host_qt=$(sed -n 's/^host Qt: //p' "$file")
         images=$(grep '^images(' "$file" | tail -n 1 | sed 's/^images([^)]*): //')
-        echo "loads; call=\"$(shorten "$call")\"; QtCore images: $(shorten "$images")"
+        echo "loads; ${host_qt:+host Qt $host_qt; }call=\"$(shorten "$call")\"; QtCore images: $(shorten "$images")"
     elif grep -q '^dlopen: error' "$file"; then
         echo "dlopen error: $(reason "$(sed -n 's/^dlopen: error //p' "$file")")"
     else
@@ -110,6 +117,25 @@ cell() {
     shift 3
     run_cell "$out/cells/$name.txt" "$@"
     say "| $host | $lib | $(outcome "$cell_rc" "$out/cells/$name.txt") |"
+}
+
+# die <text>: a probe that did not build what it says it builds is broken, not
+# a result.
+die() {
+    echo "probe error: $*" >&2
+    exit 1
+}
+
+# rpaths <mach-o>: the LC_RPATH paths, one per line.
+rpaths() {
+    otool -l "$1" | awk '/cmd LC_RPATH/ { f = 1 } f && $1 == "path" { print $2; f = 0 }'
+}
+
+# expect_rpath <mach-o> <path or empty>: exactly that LC_RPATH, or none.
+expect_rpath() {
+    local got
+    got=$(rpaths "$1")
+    [ "$got" = "$2" ] || die "$1: LC_RPATH is [$got], expected [$2]"
 }
 
 skipped() {
@@ -168,6 +194,28 @@ PLIST
     ditto "$qt_lib/QtCore.framework" "$out/qtB/lib/QtCore.framework" || return 1
     qt_b_real=$(realpath "$out/qtB/lib")
 
+    # A second Qt whose QtCore has another install name, an absolute one as
+    # Homebrew's: dyld takes images with different install names for
+    # different libraries. Qt C is the same Qt (same version); Qt D is
+    # another version (QT_ALT_ROOT_DIR, optional), once with an absolute
+    # install name and once with the install name of the installers.
+    mkdir -p "$out/qtC/lib"
+    ditto "$qt_lib/QtCore.framework" "$out/qtC/lib/QtCore.framework" || return 1
+    qt_c_real=$(realpath "$out/qtC/lib")
+    install_name_tool -id "$qt_c_real/QtCore.framework/Versions/A/QtCore" \
+        "$qt_c_real/QtCore.framework/Versions/A/QtCore" || return 1
+    codesign --force --sign - "$qt_c_real/QtCore.framework" 2>&1 | grep -v 'replacing existing' || true
+    local alt_lib=
+    if [ -n "${QT_ALT_ROOT_DIR:-}" ]; then
+        alt_lib=$QT_ALT_ROOT_DIR/lib
+        mkdir -p "$out/qtD/lib"
+        ditto "$alt_lib/QtCore.framework" "$out/qtD/lib/QtCore.framework" || return 1
+        qt_d_real=$(realpath "$out/qtD/lib")
+        install_name_tool -id "$qt_d_real/QtCore.framework/Versions/A/QtCore" \
+            "$qt_d_real/QtCore.framework/Versions/A/QtCore" || return 1
+        codesign --force --sign - "$qt_d_real/QtCore.framework" 2>&1 | grep -v 'replacing existing' || true
+    fi
+
     # Hosts: unsigned builds first, signed per variant below.
     mkdir -p "$out/build"
     cc -O0 -I "$here" "$here/host.c" -o "$out/build/host" || return 1
@@ -191,6 +239,23 @@ PLIST
     clang++ "${qtflags[@]}" "$here/qtlib.cc" -o "$libs/qt-rpath-qtA.dylib" \
         -Wl,-rpath,"$qt_lib" || return 1
     clang++ "${qtflags[@]}" "$here/qtlib.cc" -o "$libs/qt-no-rpath.dylib" || return 1
+    # Linked against Qt C: the library asks for QtCore by the absolute name.
+    clang++ -std=c++23 -O0 -shared -F "$qt_c_real" -framework QtCore "$here/qtlib.cc" \
+        -o "$libs/qt-other-name.dylib" || return 1
+    if [ -n "$alt_lib" ]; then
+        clang++ -std=c++23 -O0 -shared -F "$qt_d_real" -framework QtCore "$here/qtlib.cc" \
+            -o "$libs/qt-other-version-other-name.dylib" || return 1
+        clang++ -std=c++23 -O0 -shared -F "$alt_lib" -framework QtCore "$here/qtlib.cc" \
+            -o "$libs/qt-other-version-same-name.dylib" -Wl,-rpath,"$alt_lib" || return 1
+    fi
+
+    # The libraries must be what their cells say they are.
+    expect_rpath "$libs/qt-rpath-qtB.dylib" "$out/qtB/lib"
+    expect_rpath "$libs/qt-rpath-qtA.dylib" "$qt_lib"
+    expect_rpath "$libs/qt-no-rpath.dylib" ""
+    expect_rpath "$libs/qt-other-name.dylib" ""
+    otool -L "$libs/qt-other-name.dylib" | grep -q "$qt_c_real/QtCore.framework/Versions/A/QtCore" ||
+        die "qt-other-name.dylib does not ask for the absolute install name of Qt C"
 
     say "Signatures of the libraries (codesign -dvv):"
     for name in plain-linker plain-adhoc plain-unsigned qt-no-rpath; do
@@ -214,8 +279,16 @@ PLIST
         mkdir -p "$host_dir"
         cp "$out/build/host" "$out/build/qthost" "$host_dir/"
         # shellcheck disable=SC2086  # the flags are words
-        codesign --force --sign - $flags "$host_dir/host" "$host_dir/qthost" 2>&1 |
-            grep -v 'replacing existing' || true
+        codesign --force --sign - $flags "$host_dir/host" "$host_dir/qthost" ||
+            die "codesign of the hosts of $label failed"
+        for sign_check in "$host_dir/host" "$host_dir/qthost"; do
+            case $flags in
+                *runtime*) codesign -dvv "$sign_check" 2>&1 | grep -q 'flags=.*runtime' ||
+                    die "$sign_check: no runtime in the flags of the signature" ;;
+                *) codesign -dvv "$sign_check" 2>&1 | grep -q 'flags=.*runtime' &&
+                    die "$sign_check: runtime where none was asked for" ;;
+            esac
+        done
         say "<!-- $label: $(codesign -dvv "$host_dir/host" 2>&1 | grep 'flags=') -->"
 
         cell "$label" "ad hoc, linker-signed" "$label-plain-linker" "$host_dir/host" "$libs/plain-linker.dylib"
@@ -230,6 +303,11 @@ PLIST
         cell "$label" "Qt lib, LC_RPATH to a second Qt (QLibrary, host has QtCore)" "$label-qt-rpath-qtB" "$host_dir/qthost" "$libs/qt-rpath-qtB.dylib"
         cell "$label" "Qt lib, LC_RPATH to the host's Qt (QLibrary)" "$label-qt-rpath-qtA" "$host_dir/qthost" "$libs/qt-rpath-qtA.dylib"
         cell "$label" "Qt lib, no LC_RPATH (QLibrary, host has QtCore)" "$label-qt-no-rpath" "$host_dir/qthost" "$libs/qt-no-rpath.dylib"
+        cell "$label" "Qt lib linked to a Qt copy with an absolute install name (same version)" "$label-qt-other-name" "$host_dir/qthost" "$libs/qt-other-name.dylib"
+        if [ -n "$alt_lib" ]; then
+            cell "$label" "Qt lib linked to another Qt version, absolute install name" "$label-qt-other-version-other-name" "$host_dir/qthost" "$libs/qt-other-version-other-name.dylib"
+            cell "$label" "Qt lib linked to another Qt version, install name of the installers, LC_RPATH to it" "$label-qt-other-version-same-name" "$host_dir/qthost" "$libs/qt-other-version-same-name.dylib"
+        fi
     done
 }
 
@@ -306,7 +384,7 @@ linux_probe() {
             best=$max
             best_file=$file
         fi
-    done < <(find "$root/usr" -type f \( -name 'roost*' -o -name 'claude-adapter' -o -name '*.so*' \) -not -name 'libQt6*')
+    done < <(find "$root/usr" -type f \( -name 'roost*' -o -name 'claude-adapter' -o -name '*.so*' \))
     say "- the highest GLIBCXX the AppImage's own binaries and libraries need: ${best:-none} (${best_file#"$root"/})"
     say "- the highest GLIBCXX of the AppImage's libQt6Core: $(max_version "$app_qt" GLIBCXX), of the roost and roostd binaries: $(max_version "$root/usr/bin/roost" GLIBCXX), $(max_version "$root/usr/bin/roostd" GLIBCXX)"
 }
