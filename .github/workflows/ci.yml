@@ -185,10 +185,12 @@ jobs:
         if: env.NEEDED == 'true'
         run: ccache --show-stats
 
-      # The frame budget (tests/bench/frame_budget_test.cpp) and the SDK call
-      # bench (tests/bench/sdk_call_bench_test.cpp) are timings on real
-      # hardware: a shared runner is about twice as slow and noisy, so here
-      # they only print their numbers.
+      # The frame budget (tests/bench/frame_budget_test.cpp) is a timing on
+      # real hardware: a shared runner is about twice as slow and noisy, so
+      # here it only prints its numbers. The SDK call bench
+      # (tests/bench/sdk_call_bench_test.cpp) prints by default too; in the
+      # release job it is left out of this step and runs on its own below,
+      # with its output.
       #
       # A pull request of test sources only runs the tests of those files;
       # anything the script cannot map (a file of no test, a library) runs
@@ -206,13 +208,33 @@ jobs:
               echo "Cannot select tests: the whole suite runs"
             fi
           fi
+          if [ "${{ matrix.preset }}" = release ]; then
+            args+=(-E '^sdk_call_bench_test$')
+            # A selection of the bench alone is empty now.
+            args+=(--no-tests=ignore)
+          fi
           ctest --preset ${{ matrix.preset }} "${args[@]}"
         env:
           ROOST_FRAME_BUDGET: report
-          ROOST_SDK_BENCH: report
           TESTS_ONLY: ${{ needs.changes.outputs.tests_only }}
           TESTS_FILES: ${{ needs.changes.outputs.tests_files }}
           EVENT: ${{ github.event_name }}
+
+      # The numbers of the SDK call bench: GUI-thread CPU time per round trip
+      # of host->call against Roost.call. The lines go to the summary of the
+      # run. Always the whole bench: it takes seconds, and a pull request that
+      # touches the SDK or the host wants the numbers whatever it selected.
+      - name: SDK call bench
+        if: env.NEEDED == 'true' && matrix.preset == 'release'
+        run: |
+          set -o pipefail
+          ctest --preset release -R '^sdk_call_bench_test$' -V | tee sdk_call_bench.log
+          {
+            echo "### SDK call bench (${{ matrix.label || matrix.preset }}, ${{ runner.os }} ${{ runner.arch }})"
+            echo '```'
+            grep -o 'sdk call bench.*' sdk_call_bench.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Qt is linked dynamically
         if: env.NEEDED == 'true'

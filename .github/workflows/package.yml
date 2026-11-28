@@ -222,7 +222,6 @@ jobs:
         run: ctest --preset release
         env:
           ROOST_FRAME_BUDGET: report
-          ROOST_SDK_BENCH: report
 
       - name: Package
         run: tools/package_macos.sh build/release "$RUNNER_TEMP/package"
@@ -360,7 +359,6 @@ jobs:
         run: ctest --preset ${{ env.PRESET }}
         env:
           ROOST_FRAME_BUDGET: report
-          ROOST_SDK_BENCH: report
 
       - name: Package
         run: tools/package_linux.sh build/${{ env.PRESET }} build/package

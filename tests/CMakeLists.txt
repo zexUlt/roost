@@ -144,9 +144,9 @@ set_tests_properties(frame_budget_test PROPERTIES
 # per round trip of host->call (a plugin on the C++ wrapper, loaded as roost
 # loads one) against Roost.call from QML. The plugin is laid out as
 # roost_add_plugin does, under the binary directory of this one; the manifest
-# is the one of the fixtures of tests/sdk_host. The budgets are a timing check:
-# never beside other tests under ctest -j, and ROOST_SDK_BENCH=report (as
-# ROOST_FRAME_BUDGET) only prints on a shared CI runner.
+# is the one of the fixtures of tests/sdk_host. A timing: never beside other
+# tests under ctest -j. It prints the numbers and asserts nothing unless
+# ROOST_SDK_BENCH=check (a release build on a quiet machine).
 find_package(Threads REQUIRED)
 roost_add_plugin(sdk_bench_plugin ID sdk_bench VERSION 0.1.0
     SOURCES bench/sdk_call_bench_plugin.cpp helpers/thread_cpu.cpp
