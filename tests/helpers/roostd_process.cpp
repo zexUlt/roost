@@ -57,8 +57,9 @@ bool RoostdProcess::AddFixturePlugin(const QString& id,
         return false;
     }
     QJsonArray commands;
-    for (const char* command : {"fixture.echo", "fixture.pid", "fixture.crash",
-                                "fixture.hang", "fixture.notify"}) {
+    for (const char* command :
+         {"fixture.echo", "fixture.pid", "fixture.crash", "fixture.hang",
+          "fixture.notify", "fixture.received"}) {
         commands.append(QJsonObject{{"id", command}, {"title", command}});
     }
     const QJsonObject manifest{

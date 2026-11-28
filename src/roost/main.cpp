@@ -28,6 +28,7 @@
 #include "roost/single_session.hpp"
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
+#include "roost/window_methods.hpp"
 #include "roost/window_notifications.hpp"
 
 namespace {
@@ -239,6 +240,9 @@ int main(int argc, char* argv[]) {
     // Declared after the engine, so that they go before it: the panels and
     // the contexts of the loader belong to the engine. The shell goes before
     // the loader. The watcher goes first of all.
+    // The window's own methods of the dispatcher (window.get, ...); declared
+    // before the loader, so that it outlives the plugins that call them.
+    std::optional<roost::WindowMethods> windowMethods;
     std::optional<roost::PluginLoader> loader;
     std::optional<roost::Shell> shell;
     // The pages of the settings window; goes before the loader too.
@@ -275,6 +279,10 @@ int main(int argc, char* argv[]) {
         qobject_cast<QQuickWindow*>(engine.rootObjects().first()));
 
     if (!sessionMode) {
+        if (auto* window =
+                qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+            windowMethods.emplace(*api, *window);
+        }
         loader.emplace(engine, api->Plugins(), *roostSingleton);
         shell.emplace(*engine.rootObjects().first(), *loader, *api,
                       roost::protocol::SocketPath(),

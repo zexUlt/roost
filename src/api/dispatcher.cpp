@@ -245,6 +245,11 @@ void Dispatcher::RegisterBuiltins(CommandService& commands,
                     "bus.publish takes {name, payload}: a dot-separated "
                     "event name and any JSON value")));
             }
+            if (BusService::IsWindowLocal(name.toString())) {
+                return rpc::Ready(InvalidParams(QStringLiteral(
+                    "bus.publish: the events under window. are the "
+                    "window's own and cannot be published")));
+            }
             return Bus_.Publish(name.toString(),
                                 params.value(QStringLiteral("payload")));
         });
