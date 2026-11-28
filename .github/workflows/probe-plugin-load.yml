@@ -56,7 +56,7 @@ jobs:
             names=$(gh api "repos/$REPO/actions/runs/$id/artifacts" \
               --jq '[.artifacts[] | select(.expired | not) | .name] | sort | join(" ")')
             case " $names " in
-              *" roost-aarch64.AppImage "*" roost-macos-dmg "*" roost-x86_64.AppImage "*)
+              *roost-aarch64.AppImage*roost-macos-dmg*roost-x86_64.AppImage*)
                 sha=$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha)
                 echo "package.yml run $id on $sha"
                 {
