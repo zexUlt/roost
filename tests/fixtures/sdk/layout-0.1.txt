@@ -1,0 +1,29 @@
+ROOST_SDK_VERSION_MAJOR value=0
+ROOST_SDK_VERSION_MINOR value=1
+ROOST_ENCODING_JSON value=1
+ROOST_LOG_DEBUG value=0
+ROOST_LOG_INFO value=1
+ROOST_LOG_WARNING value=2
+ROOST_LOG_ERROR value=3
+roost_plugin_info size=40 align=8
+roost_plugin_info.struct_size offset=0 size=4
+roost_plugin_info.sdk_major offset=4 size=4
+roost_plugin_info.sdk_minor offset=8 size=4
+roost_plugin_info.id offset=16 size=8
+roost_plugin_info.qt_version offset=24 size=8
+roost_plugin_info.encoding offset=32 size=4
+roost_plugin_info.reserved offset=36 size=4
+roost_error size=32 align=8
+roost_error.code offset=0 size=4
+roost_error.message offset=8 size=8
+roost_error.data offset=16 size=8
+roost_error.data_size offset=24 size=8
+roost_host size=56 align=8
+roost_host.struct_size offset=0 size=4
+roost_host.sdk_minor offset=4 size=4
+roost_host.call offset=8 size=8
+roost_host.subscribe offset=16 size=8
+roost_host.unsubscribe offset=24 size=8
+roost_host.publish offset=32 size=8
+roost_host.post_to_gui offset=40 size=8
+roost_host.log offset=48 size=8

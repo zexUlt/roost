@@ -244,7 +244,7 @@ jobs:
 
       - name: C++
         run: |
-          files=$(find src tests plugins -name '*.cpp' -o -name '*.hpp' | sort)
+          files=$(find src tests plugins sdk -name '*.cpp' -o -name '*.hpp' -o -name '*.c' -o -name '*.h' | sort)
           clang-format --dry-run --Werror $files
 
       - name: QML
@@ -416,11 +416,12 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           clang-tidy-cache --zero-stats
-          find src tests plugins -name '*.cpp' -not -path 'tests/gates/*' \
+          find src tests plugins \( -name '*.cpp' -o -name '*.c' \) -not -path 'tests/gates/*' -not -path 'tests/probes/*' \
             -not -path tests/bench/terminal_memory.cpp \
             -not -path src/qml_api/update_install_macos.cpp \
             -not -path src/roost/desktop_notifier_make_macos.cpp \
             -not -path tests/roost/mac_notifier_test.cpp \
+            -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do
               sum=$(printf '%s' "$file" | md5sum | cut -c 1-8)
