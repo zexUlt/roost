@@ -176,8 +176,9 @@ private:
                              TIMEOUT_MS)) {
             return fail("the plugin list of the Api");
         }
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_, Natives_);
+                                                 *Singleton_, *Natives_);
         if (withShell) {
             Shell_ =
                 std::make_unique<Shell>(*Engine_->rootObjects().first(),
@@ -267,7 +268,7 @@ private:
     Probe Probe_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
-    roost::sdk_host::NativePlugins Natives_;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
     std::unique_ptr<PluginWatcher> Watcher_;
@@ -288,6 +289,7 @@ private slots:
         Watcher_.reset();
         Shell_.reset();
         Loader_.reset();
+        Natives_.reset();
         // The window stops rendering before it is destroyed.
         roost::testing::QuiesceWindows(Engine_ ? Engine_->rootObjects()
                                                : QObjectList{});

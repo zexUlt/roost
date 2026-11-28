@@ -76,6 +76,9 @@ roost_add_plugin(sdk_host_fixture_other_minor ID other_minor VERSION 1.0.0
 roost_add_plugin(sdk_host_fixture_static_init ID static_init VERSION 1.0.0
     SOURCES fixtures/static_init.c MANIFEST ${manifest}
     COMPONENT ${fixture_component})
+roost_add_plugin(sdk_host_fixture_closing ID closing VERSION 1.0.0
+    SOURCES fixtures/closing.c MANIFEST ${manifest}
+    COMPONENT ${fixture_component})
 roost_add_plugin(sdk_host_fixture_init_fails ID init_fails VERSION 1.0.0
     SOURCES fixtures/init_fails.c MANIFEST ${manifest}
     COMPONENT ${fixture_component})

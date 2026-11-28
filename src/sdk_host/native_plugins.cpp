@@ -6,7 +6,7 @@
 
 namespace roost::sdk_host {
 
-NativePlugins::NativePlugins() = default;
+NativePlugins::NativePlugins(api::Api& api) : Api_(api) {}
 
 NativePlugins::~NativePlugins() {
     // A handle must not go with a live init (NativeLibrary).
@@ -30,7 +30,7 @@ std::expected<void, QString> NativePlugins::Load(const QString& pluginId,
     if (!library) {
         return std::unexpected(library.error());
     }
-    auto host = std::make_unique<PluginHost>(pluginId);
+    auto host = std::make_unique<Host>(Api_, pluginId);
     if (auto initialized = library->Init(host->Table()); !initialized) {
         return std::unexpected(initialized.error());
     }
@@ -48,7 +48,7 @@ void NativePlugins::Unload(const QString& pluginId) {
     // a call back into this class from the plugin finds nothing.
     Entry entry = std::move(found->second);
     Plugins_.erase(found);
-    entry.Host->Close();
+    entry.Table->Close();
     entry.Library.Shutdown();
 }
 

@@ -189,8 +189,9 @@ private:
             qWarning("%s", qPrintable(window.errorString()));
             return false;
         }
+        Natives_ = std::make_unique<sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_, Natives_);
+                                                 *Singleton_, *Natives_);
         // Direct: the item is alive in the slot, as it is when the plugin's
         // QML goes.
         connect(
@@ -237,6 +238,7 @@ private slots:
         // Before the engine, as documented; the Api outlives the engine.
         Shell_.reset();
         Loader_.reset();
+        Natives_.reset();
         Window_.reset();
         Engine_.reset();
         Singleton_ = nullptr;
@@ -254,7 +256,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
         QVERIFY2(Loader_->Problems().isEmpty(),
                  qPrintable(ProblemsOf(Loader_->Problems())));
-        QVERIFY(Natives_.IsLoaded("ok"));
+        QVERIFY(Natives_->IsLoaded("ok"));
         QCOMPARE(EVENTS, QStringList{"init ok #1"});
         QCOMPARE(Panel()->property("pluginId").toString(), QString("ok"));
     }
@@ -299,7 +301,7 @@ private slots:
                                       }),
                  qPrintable(Engine_->importPathList().join('\n')));
         QVERIFY(Loader_->PanelTypes().isEmpty());
-        QVERIFY(!Natives_.IsLoaded("other_minor"));
+        QVERIFY(!Natives_->IsLoaded("other_minor"));
         const auto problems = Loader_->Problems();
         const auto panel = std::ranges::find_if(
             problems,
@@ -318,7 +320,7 @@ private slots:
         QVERIFY(Boot("ok." + PANEL_NAME));
         QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
         QCOMPARE(Loader_->PanelTypes(), QStringList{"ok." + PANEL_NAME});
-        QVERIFY(!Natives_.IsLoaded("init_fails"));
+        QVERIFY(!Natives_->IsLoaded("init_fails"));
         QCOMPARE(Loader_->Problems().size(), 1);
         QCOMPARE(Loader_->Problems().first().Plugin, QString("init_fails"));
         QVERIFY(Loader_->Problems().first().Panel.isEmpty());
@@ -345,7 +347,7 @@ private slots:
         Loader_->Reload("ok");
         QCOMPARE(EVENTS, (QStringList{"init ok #1", "panel destroyed ok",
                                       "shutdown ok", "init ok #2"}));
-        QVERIFY(Natives_.IsLoaded("ok"));
+        QVERIFY(Natives_->IsLoaded("ok"));
         QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
     }
 
@@ -371,7 +373,7 @@ private slots:
                 .arg(ROOST_SDK_VERSION_MINOR + 1)
                 .arg(SDK);
         QCOMPARE(problem.Message, reason);
-        QVERIFY(!Natives_.IsLoaded("other_minor"));
+        QVERIFY(!Natives_->IsLoaded("other_minor"));
         QVERIFY(!Loader_->CreatePanel("other_minor." + PANEL_NAME));
         // What the user sees: the problem strip of the window.
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -413,7 +415,7 @@ private slots:
         QVERIFY(Boot("static_init." + PANEL_NAME));
         QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
         QVERIFY(QFile::exists(file));
-        QVERIFY(Natives_.IsLoaded("static_init"));
+        QVERIFY(Natives_->IsLoaded("static_init"));
     }
 
     // A change of the manifest unloads the plugin: its panel goes first, then
@@ -433,7 +435,7 @@ private slots:
                          "init ok #2"}),
             TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
-        QVERIFY(Natives_.IsLoaded("ok"));
+        QVERIFY(Natives_->IsLoaded("ok"));
     }
 
     // At exit the loader is destroyed, and the plugin is shut down after its
@@ -448,7 +450,28 @@ private slots:
         Loader_.reset();
         QCOMPARE(EVENTS, (QStringList{"init ok #1", "panel destroyed ok",
                                       "shutdown ok"}));
-        QVERIFY(!Natives_.IsLoaded("ok"));
+        QVERIFY(!Natives_->IsLoaded("ok"));
+    }
+
+    // The host is closed before shutdown: what the plugin asks for in shutdown
+    // (a subscription, a call, a queued function) is refused, and no callback
+    // of it runs. The barrier is an answer of roostd to a call made after
+    // shutdown, on the connection that would carry the answer of the call of
+    // the plugin.
+    void TheHostIsClosedBeforeShutdown() {
+        QVERIFY(AddPlugin("closing"));
+        QVERIFY(Boot("closing." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
+        QCOMPARE(EVENTS, QStringList{"init closing"});
+
+        Shell_.reset();
+        Loader_.reset();
+        auto barrier =
+            Api_->Dispatch().Call("plugins.list", QJsonValue(), Api_.get());
+        QTRY_VERIFY_WITH_TIMEOUT(barrier.isFinished(), TIMEOUT_MS);
+        QCOMPARE(EVENTS,
+                 (QStringList{"init closing", "panel destroyed closing",
+                              "shutdown closing subscribe=0 call=0 post=-1"}));
     }
 
 private:
@@ -458,7 +481,7 @@ private:
     RoostSingleton* Singleton_ = nullptr;
     std::unique_ptr<QQuickWindow> Window_;
     // Before the loader: it goes after it.
-    sdk_host::NativePlugins Natives_;
+    std::unique_ptr<sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
 };

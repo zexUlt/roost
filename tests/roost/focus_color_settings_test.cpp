@@ -91,7 +91,7 @@ struct FocusWindow {
     std::unique_ptr<api::Api> Api = std::make_unique<api::Api>();
     std::unique_ptr<QQmlEngine> Engine = std::make_unique<QQmlEngine>();
     RoostSingleton* Singleton = nullptr;
-    roost::sdk_host::NativePlugins Natives;
+    roost::sdk_host::NativePlugins Natives{*Api};
     std::unique_ptr<PluginLoader> Loader;
     std::unique_ptr<QObject> Object;
     // Counts the documents that the settings window has taken (the property

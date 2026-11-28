@@ -152,8 +152,9 @@ private:
         if (Engine_->rootObjects().isEmpty()) {
             return false;
         }
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_, Natives_);
+                                                 *Singleton_, *Natives_);
         Shell_ = std::make_unique<Shell>(*Engine_->rootObjects().first(),
                                          *Loader_, *Api_, socket);
         return true;
@@ -276,7 +277,7 @@ private:
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
-    roost::sdk_host::NativePlugins Natives_;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
     QString Socket_;
@@ -291,6 +292,7 @@ private slots:
         // The shell before the loader, the loader before the engine.
         Shell_.reset();
         Loader_.reset();
+        Natives_.reset();
         // The window stops rendering before it is destroyed.
         roost::testing::QuiesceWindows(Engine_ ? Engine_->rootObjects()
                                                : QObjectList{});
@@ -796,8 +798,9 @@ private slots:
             Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
         QVERIFY(Singleton_ != nullptr);
         Singleton_->setApi(*Api_);
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_, Natives_);
+                                                 *Singleton_, *Natives_);
         QObject bareRoot;
         Shell_ = std::make_unique<Shell>(bareRoot, *Loader_, *Api_,
                                          Daemon_->SocketPath());

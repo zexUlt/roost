@@ -241,8 +241,9 @@ int main(int argc, char* argv[]) {
     // the contexts of the loader belong to the engine. The shell goes before
     // the loader. The watcher goes first of all.
     // The native libraries of the plugins: after the loader goes, which calls
-    // shutdown of each from its destructor.
-    roost::sdk_host::NativePlugins nativePlugins;
+    // shutdown of each from its destructor. Only the window of the shell has
+    // them, over its `api`, which outlives them.
+    std::optional<roost::sdk_host::NativePlugins> nativePlugins;
     std::optional<roost::PluginLoader> loader;
     std::optional<roost::Shell> shell;
     // The pages of the settings window; goes before the loader too.
@@ -292,7 +293,8 @@ int main(int argc, char* argv[]) {
                 "roost: the root object is not a QQuickWindow, so there is no "
                 "window.* API");
         }
-        loader.emplace(engine, api->Plugins(), *roostSingleton, nativePlugins);
+        nativePlugins.emplace(*api);
+        loader.emplace(engine, api->Plugins(), *roostSingleton, *nativePlugins);
         shell.emplace(*engine.rootObjects().first(), *loader, *api,
                       roost::protocol::SocketPath(),
                       launcher ? &*launcher : nullptr);

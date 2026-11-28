@@ -4,7 +4,7 @@
 add_library(roost_sdk_host STATIC
     native_library.cpp
     native_plugins.cpp
-    plugin_host.cpp
+    host.cpp
 )
 
 target_link_libraries(roost_sdk_host PUBLIC roost_api RoostSdk::sdk Qt6::Core)

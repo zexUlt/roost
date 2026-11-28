@@ -136,8 +136,9 @@ private:
             qWarning("%s", qPrintable(window.errorString()));
             return false;
         }
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
-                                                 *Singleton_, Natives_);
+                                                 *Singleton_, *Natives_);
         Shell_ = std::make_unique<Shell>(*Window_, *Loader_, *Api_,
                                          Daemon_->SocketPath());
         Api_->Connect(Daemon_->SocketPath());
@@ -169,6 +170,7 @@ private slots:
         // Before the engine, as documented; the Api outlives the engine.
         Shell_.reset();
         Loader_.reset();
+        Natives_.reset();
         Window_.reset();
         Engine_.reset();
         Singleton_ = nullptr;
@@ -222,7 +224,7 @@ private:
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
     std::unique_ptr<QQuickWindow> Window_;
-    roost::sdk_host::NativePlugins Natives_;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
     std::unique_ptr<Shell> Shell_;
 };
