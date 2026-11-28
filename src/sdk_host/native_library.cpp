@@ -263,7 +263,7 @@ QLibrary::LoadHints NativeLibrary::LoadHints() const {
     return Image_->Library.loadHints();
 }
 
-std::expected<void, QString> NativeLibrary::Init(const roost_host& host) {
+std::expected<void, QString> NativeLibrary::Init(Host& host) {
     if (Image_ == nullptr) {
         return std::unexpected(QStringLiteral("init on an empty handle"));
     }
@@ -275,8 +275,13 @@ std::expected<void, QString> NativeLibrary::Init(const roost_host& host) {
                                     "shutdown ends it"));
     }
     void* context = nullptr;
-    const int32_t status = Image_->Init(&host, &context);
+    const int32_t status = Image_->Init(&host.Table(), &context);
     if (status != 0) {
+        // What init asked of the host before it failed (a call, a function for
+        // post_to_gui) is cancelled with its user pointers, which the plugin
+        // has freed: no callback of this plugin runs, and shutdown is not
+        // called.
+        host.Close();
         return std::unexpected(prefix +
                                QStringLiteral("init returned %1").arg(status));
     }

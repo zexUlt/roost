@@ -9,6 +9,8 @@
 
 #include <expected>
 
+#include "sdk_host/host.hpp"
+
 namespace roost::sdk_host {
 
 // The loaded image of a library, owned by the process registry.
@@ -73,8 +75,10 @@ public:
     // Calls init with the table of the plugin, which stays valid until
     // Shutdown has returned. A refusal is an error with the id of the plugin:
     // init is live already in this image, or returned nonzero (then the plugin
-    // has cleaned up after itself and Shutdown does nothing).
-    std::expected<void, QString> Init(const roost_host& host);
+    // has cleaned up after itself, Shutdown does nothing, and the host is
+    // closed before this returns: nothing the failed init left pending, a
+    // call or a queued function, runs in the event loop that comes next).
+    std::expected<void, QString> Init(Host& host);
 
     // Calls shutdown if init is live in the image. The library stays loaded.
     void Shutdown();

@@ -148,7 +148,7 @@ private slots:
         QCOMPARE(host.Table().struct_size, sizeof(roost_host));
         QCOMPARE(host.Table().sdk_minor, uint32_t{ROOST_SDK_VERSION_MINOR});
 
-        const auto init = library->Init(host.Table());
+        const auto init = library->Init(host);
         QVERIFY2(init.has_value(), qPrintable(Why(init)));
         QVERIFY(library->IsInitialized());
         const int count = InitCountOf("roost.plugin.ok", "ok");
@@ -174,8 +174,8 @@ private slots:
 
         Host firstHost(*Api_, "ok");
         Host secondHost(*Api_, "twin");
-        QVERIFY(first->Init(firstHost.Table()).has_value());
-        QVERIFY(second->Init(secondHost.Table()).has_value());
+        QVERIFY(first->Init(firstHost).has_value());
+        QVERIFY(second->Init(secondHost).has_value());
         // Each plugin asks its own query for its id and logs to its own table:
         // with the symbols of one bound to the other, an id would be wrong.
         QVERIFY(InitCountOf("roost.plugin.ok", "ok") >= 1);
@@ -194,7 +194,7 @@ private slots:
         auto first = OpenFixture("ok");
         QVERIFY2(first.has_value(), qPrintable(Why(first)));
         Host host(*Api_, "ok");
-        QVERIFY(first->Init(host.Table()).has_value());
+        QVERIFY(first->Init(host).has_value());
         const int count = InitCountOf("roost.plugin.ok", "ok");
         first->Shutdown();
 
@@ -203,11 +203,11 @@ private slots:
         // The same image: the answer of query is the same storage, and the
         // counter of the library goes on.
         QCOMPARE(&again->Info(), &first->Info());
-        QVERIFY(again->Init(host.Table()).has_value());
+        QVERIFY(again->Init(host).has_value());
         QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count + 1);
         again->Shutdown();
         // The handle that was shut down can start again too.
-        QVERIFY(first->Init(host.Table()).has_value());
+        QVERIFY(first->Init(host).has_value());
         QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count + 2);
         first->Shutdown();
     }
@@ -216,8 +216,8 @@ private slots:
         auto library = OpenFixture("ok");
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
         Host host(*Api_, "ok");
-        QVERIFY(library->Init(host.Table()).has_value());
-        const auto second = library->Init(host.Table());
+        QVERIFY(library->Init(host).has_value());
+        const auto second = library->Init(host);
         QVERIFY(!second.has_value());
         QCOMPARE(second.error(),
                  QStringLiteral("plugin ok: init is live in this library "
@@ -232,7 +232,7 @@ private slots:
         QVERIFY2(second.has_value(), qPrintable(Why(second)));
         QCOMPARE(&first->Info(), &second->Info());
         Host host(*Api_, "ok");
-        QVERIFY(first->Init(host.Table()).has_value());
+        QVERIFY(first->Init(host).has_value());
         const int count = InitCountOf("roost.plugin.ok", "ok");
         QVERIFY(second->IsInitialized());
         QVERIFY(first->OwnsLiveInit());
@@ -240,7 +240,7 @@ private slots:
 
         // The second init is refused and does not run init: the context of
         // the first stays what the plugin made.
-        const auto refused = second->Init(host.Table());
+        const auto refused = second->Init(host);
         QVERIFY(!refused.has_value());
         QVERIFY(refused.error().startsWith(QStringLiteral("plugin ok: ")));
         QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count);
@@ -255,7 +255,7 @@ private slots:
                  (QStringList{QStringLiteral("init ok #%1").arg(count),
                               QStringLiteral("shutdown ok")}));
         // Then init runs again, through the other handle.
-        QVERIFY(second->Init(host.Table()).has_value());
+        QVERIFY(second->Init(host).has_value());
         QCOMPARE(InitCountOf("roost.plugin.ok", "ok"), count + 1);
         second->Shutdown();
     }
@@ -266,7 +266,7 @@ private slots:
         QVERIFY2(opened.has_value(), qPrintable(Why(opened)));
         std::optional<NativeLibrary> from;
         from.emplace(std::move(*opened));
-        QVERIFY(from->Init(host.Table()).has_value());
+        QVERIFY(from->Init(host).has_value());
 
         QVERIFY(from->OwnsLiveInit());
         NativeLibrary to = std::move(*from);
@@ -277,7 +277,7 @@ private slots:
         // destruction while init is live is not the death of the handle that
         // called init (the live one is `to`).
         QVERIFY(!from->IsInitialized());
-        QVERIFY(!from->Init(host.Table()).has_value());
+        QVERIFY(!from->Init(host).has_value());
         from->Shutdown();
         from.reset();
         QVERIFY(to.IsInitialized());
@@ -329,9 +329,9 @@ private slots:
         QCOMPARE(&linked->Info(), &direct->Info());
 
         Host host(*Api_, "ok");
-        QVERIFY(direct->Init(host.Table()).has_value());
+        QVERIFY(direct->Init(host).has_value());
         QVERIFY(linked->IsInitialized());
-        QVERIFY(!linked->Init(host.Table()).has_value());
+        QVERIFY(!linked->Init(host).has_value());
         linked->Shutdown();
         QVERIFY(!direct->IsInitialized());
     }
@@ -364,7 +364,7 @@ private slots:
         auto library = OpenFixture("init_fails");
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
         Host host(*Api_, "init_fails");
-        const auto init = library->Init(host.Table());
+        const auto init = library->Init(host);
         QVERIFY(!init.has_value());
         QCOMPARE(init.error(),
                  QStringLiteral("plugin init_fails: init returned 3"));
