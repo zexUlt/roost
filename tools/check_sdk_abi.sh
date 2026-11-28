@@ -57,7 +57,10 @@ only_appends() {
         /^Functions changes summary: 0 Removed, [0-9]+ Changed, 0 Added function$/ { next }
         /^Variables changes summary: 0 Removed, [0-9]+ Changed, 0 Added variable$/ { next }
         /^[0-9]+ functions? with some indirect sub-type changes?:$/ { next }
-        /^\[C\] .function .*. at .* has some indirect sub-type changes:$/ { next }
+        /^\[C\] .function .*. at .* has some indirect sub-type changes:$/ {
+            if (blocks && !ins) empty = 1
+            blocks++; ins = 0; next
+        }
         /^return type changed:$/ { next }
         /^parameter [0-9]+ of type .* has sub-type changes:$/ { next }
         /^in pointed to type .*:$/ { next }
@@ -67,10 +70,16 @@ only_appends() {
         /^[0-9]+ data member insertions?:$/ { next }
         /^.[^,]*., at offset [0-9]+ \(in bits\) at .*$/ {
             match($0, /at offset [0-9]+/)
-            if (old != "" && substr($0, RSTART + 10, RLENGTH - 10) + 0 >= old) next
+            if (old != "" && substr($0, RSTART + 10, RLENGTH - 10) + 0 >= old) { ins = 1; next }
         }
         { bad = 1; print "not an append: " $0 }
-        END { exit bad }
+        # A changed function must show an appended member: abidiff may print a
+        # function with no detail under it (void** to void*), and that is not
+        # an append.
+        END {
+            if (!blocks || !ins || empty) { bad = 1; print "not an append: a change with no appended member" }
+            exit bad
+        }
     ' "$1"
 }
 
