@@ -16,19 +16,16 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
-#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTest>
 
-#include <algorithm>
 #include <memory>
 
 #define ROOST_SDK_UNSTABLE_API
@@ -36,7 +33,9 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
+#include "helpers/program_run.hpp"
 #include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
@@ -53,33 +52,20 @@ namespace {
 
 constexpr int BUILD_TIMEOUT_MS = 180000;
 
+const QString NEWER_QT =
+    QStringLiteral("%1.%2").arg(QT_VERSION_MAJOR).arg(QT_VERSION_MINOR + 1);
+const QString OTHER_MAJOR_SDK =
+    QStringLiteral("%1.0").arg(ROOST_SDK_VERSION_MAJOR + 1);
+const QString NEWER_MINOR_SDK = QStringLiteral("%1.%2")
+                                    .arg(ROOST_SDK_VERSION_MAJOR)
+                                    .arg(ROOST_SDK_VERSION_MINOR + 1);
+
 const QString SDK = QStringLiteral("%1.%2")
                         .arg(ROOST_SDK_VERSION_MAJOR)
                         .arg(ROOST_SDK_VERSION_MINOR);
 
-struct Result {
-    bool Ok = false;
-    QString Output;
-};
-
-// Runs a program to the end; Output is what it printed, errors included.
-Result Run(const QString& program, const QStringList& arguments,
-           int timeoutMs = BUILD_TIMEOUT_MS) {
-    QProcess process;
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(program, arguments);
-    Result result;
-    if (!process.waitForFinished(timeoutMs)) {
-        process.kill();
-        process.waitForFinished();
-        result.Output = "timed out\n" + QString::fromUtf8(process.readAll());
-        return result;
-    }
-    result.Output = QString::fromUtf8(process.readAll());
-    result.Ok =
-        process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
-    return result;
-}
+using roost::testing::Result;
+using roost::testing::Run;
 
 bool CopyTree(const QString& from, const QString& to) {
     QDirIterator files(from, QDir::Files, QDirIterator::Subdirectories);
@@ -206,29 +192,70 @@ private slots:
         QVERIFY(Work_.isValid());
         QVERIFY(Sdk_.isValid());
         QVERIFY(Plugins_.isValid());
-        const Result sdk =
-            Run(CMAKE_COMMAND, {"--install", BUILD_DIR, "--prefix", Sdk_.path(),
-                                "--component", "sdk"});
+        const Result sdk = Run(CMAKE_COMMAND,
+                               {"--install", BUILD_DIR, "--prefix", Sdk_.path(),
+                                "--component", "sdk"},
+                               BUILD_TIMEOUT_MS);
         QVERIFY2(sdk.Ok, qPrintable(sdk.Output));
-        // The compiler, the generator and the make program of this build; the
-        // Qt prefix is not needed, the fixtures do not link Qt. A Qt newer
-        // than this one is the next minor.
+        // The compilers, the generator, the make program and the build type of
+        // this build; the Qt prefix is not needed, the fixtures do not link
+        // Qt. The SDK is found at the prefix of the install and nowhere else:
+        // no package registry, no CMAKE_PREFIX_PATH from the environment.
         const QString buildDir = Work_.path() + "/fixtures-build";
+        QStringList arguments{"-S",
+                              FIXTURES_SOURCE_DIR,
+                              "-B",
+                              buildDir,
+                              "-G",
+                              CMAKE_GENERATOR_NAME,
+                              "-DCMAKE_C_COMPILER=" C_COMPILER,
+                              "-DCMAKE_CXX_COMPILER=" CXX_COMPILER,
+                              "-DCMAKE_MAKE_PROGRAM=" MAKE_PROGRAM,
+                              "-DCMAKE_PREFIX_PATH=" + Sdk_.path(),
+                              "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
+                              "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
+                              "-DFIXTURES_OTHER_MAJOR_SDK=" + OTHER_MAJOR_SDK,
+                              "-DFIXTURES_NEWER_MINOR_SDK=" + NEWER_MINOR_SDK,
+                              "-DFIXTURES_NEWER_QT=" + NEWER_QT};
+        for (const auto& [name, value] :
+             {std::pair<const char*, const char*>{"CMAKE_BUILD_TYPE",
+                                                  BUILD_TYPE},
+              {"CMAKE_OSX_ARCHITECTURES", OSX_ARCHITECTURES},
+              {"CMAKE_OSX_DEPLOYMENT_TARGET", OSX_DEPLOYMENT_TARGET}}) {
+            if (qstrlen(value) != 0) {
+                arguments.append(QStringLiteral("-D%1=%2").arg(
+                    QLatin1String(name), QLatin1String(value)));
+            }
+        }
+        const roost::testing::ScopedEnv noPrefixPath("CMAKE_PREFIX_PATH",
+                                                     std::nullopt);
         const Result configure =
-            Run(CMAKE_COMMAND,
-                {"-S", FIXTURES_SOURCE_DIR, "-B", buildDir, "-G",
-                 CMAKE_GENERATOR_NAME, "-DCMAKE_C_COMPILER=" C_COMPILER,
-                 "-DCMAKE_MAKE_PROGRAM=" MAKE_PROGRAM,
-                 "-DCMAKE_PREFIX_PATH=" + Sdk_.path(),
-                 QStringLiteral("-DFIXTURES_NEWER_QT=%1.%2")
-                     .arg(QT_VERSION_MAJOR)
-                     .arg(QT_VERSION_MINOR + 1)});
+            Run(CMAKE_COMMAND, arguments, BUILD_TIMEOUT_MS);
         QVERIFY2(configure.Ok, qPrintable(configure.Output));
-        const Result build = Run(CMAKE_COMMAND, {"--build", buildDir});
+        // find_package took the install, not the build tree or a registry.
+        QFile cache(buildDir + "/CMakeCache.txt");
+        QVERIFY(cache.open(QIODevice::ReadOnly));
+        QString found;
+        for (const QString& line :
+             QString::fromUtf8(cache.readAll()).split(u'\n')) {
+            if (line.startsWith("RoostSdk_DIR:")) {
+                found = line.section(u'=', 1);
+            }
+        }
+        const QString prefix = QFileInfo(Sdk_.path()).canonicalFilePath();
+        QVERIFY2(
+            !found.isEmpty() &&
+                QFileInfo(found).canonicalFilePath().startsWith(prefix + u'/'),
+            qPrintable("RoostSdk_DIR is \"" + found + "\", not under " +
+                       prefix));
+        const Result build =
+            Run(CMAKE_COMMAND, {"--build", buildDir}, BUILD_TIMEOUT_MS);
         QVERIFY2(build.Ok, qPrintable(build.Output));
-        const Result install = Run(
-            CMAKE_COMMAND, {"--install", buildDir, "--prefix", Plugins_.path(),
-                            "--component", "roost-plugin"});
+        const Result install =
+            Run(CMAKE_COMMAND,
+                {"--install", buildDir, "--prefix", Plugins_.path(),
+                 "--component", "roost-plugin"},
+                BUILD_TIMEOUT_MS);
         QVERIFY2(install.Ok, qPrintable(install.Output));
     }
 
@@ -247,24 +274,32 @@ private slots:
     }
 
     // The library of a plugin built out of the tree is opened, its init ran
-    // (its document is the one it wrote) and nothing is a problem.
+    // (its document is the one it wrote) and nothing is a problem. native-ok
+    // is C on roost/plugin.h, native-cpp is C++ on roost/plugin.hpp.
+    void ABuiltPluginLoadsAndItsInitRuns_data() {
+        QTest::addColumn<QString>("id");
+        QTest::newRow("C") << "native-ok";
+        QTest::newRow("C++") << "native-cpp";
+    }
+
     void ABuiltPluginLoadsAndItsInitRuns() {
+        QFETCH(QString, id);
         QVERIFY(Daemon_->IsValid());
-        QVERIFY(PutIntoRoostd({"native-ok"}));
+        QVERIFY(PutIntoRoostd({id}));
         QVERIFY(Boot());
-        QTRY_VERIFY_WITH_TIMEOUT(Natives_->IsLoaded("native-ok"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Natives_->IsLoaded(id), TIMEOUT_MS);
         QVERIFY2(DaemonProblems().isEmpty(),
                  qPrintable(DaemonProblems().join('\n')));
         QVERIFY(Loader_->Problems().isEmpty());
-        QCOMPARE(ListedIds(), QStringList{"native-ok"});
+        QCOMPARE(ListedIds(), QStringList{id});
 
         // The document arrives as an event of the store: warm it, then it is
         // there whether init ran before the read or after.
-        const auto read = Api_->Store().Get("native-ok");
+        const auto read = Api_->Store().Get(id);
         Q_UNUSED(read)
         QTRY_VERIFY_WITH_TIMEOUT(
             Api_->Store()
-                    .Cached("native-ok")
+                    .Cached(id)
                     .value_or(QJsonObject{})
                     .value("initialized") == QJsonValue(true),
             TIMEOUT_MS);
@@ -279,30 +314,29 @@ private slots:
         const QStringList broken{"native-lies", "native-nosym"};
         QVERIFY(PutIntoRoostd(QStringList{"native-ok"} + refused + broken));
         QVERIFY(Boot());
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Natives_->IsLoaded("native-ok") &&
-                !LoaderProblemOf("native-lies").isEmpty() &&
-                !LoaderProblemOf("native-nosym").isEmpty(),
-            TIMEOUT_MS);
+        // Each wait names what is missing.
+        QTRY_VERIFY2_WITH_TIMEOUT(Natives_->IsLoaded("native-ok"),
+                                  "native-ok is not loaded", TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(!LoaderProblemOf("native-lies").isEmpty(),
+                                  "no loader problem of native-lies",
+                                  TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(!LoaderProblemOf("native-nosym").isEmpty(),
+                                  "no loader problem of native-nosym",
+                                  TIMEOUT_MS);
 
         // roostd: the manifest.
         const QString qt =
             QStringLiteral("%1.%2").arg(QT_VERSION_MAJOR).arg(QT_VERSION_MINOR);
-        const QString newerQt = QStringLiteral("%1.%2")
-                                    .arg(QT_VERSION_MAJOR)
-                                    .arg(QT_VERSION_MINOR + 1);
         const QString major = DaemonProblemOf("native-major");
-        QVERIFY2(major.contains("\"native.sdk\" is 1.0") &&
+        QVERIFY2(major.contains("\"native.sdk\" is " + OTHER_MAJOR_SDK) &&
                      major.contains("SDK " + SDK),
                  qPrintable(DaemonProblems().join('\n')));
         const QString minor = DaemonProblemOf("native-minor");
-        QVERIFY2(minor.contains(QString("\"native.sdk\" is %1.%2")
-                                    .arg(ROOST_SDK_VERSION_MAJOR)
-                                    .arg(ROOST_SDK_VERSION_MINOR + 1)) &&
+        QVERIFY2(minor.contains("\"native.sdk\" is " + NEWER_MINOR_SDK) &&
                      minor.contains("SDK " + SDK),
                  qPrintable(DaemonProblems().join('\n')));
         const QString qtProblem = DaemonProblemOf("native-qt");
-        QVERIFY2(qtProblem.contains("\"native.qt\" is " + newerQt) &&
+        QVERIFY2(qtProblem.contains("\"native.qt\" is " + NEWER_QT) &&
                      qtProblem.contains("Qt " + qt),
                  qPrintable(DaemonProblems().join('\n')));
         QCOMPARE(DaemonProblems().size(), 3);
@@ -331,12 +365,20 @@ private slots:
             QVERIFY2(!Natives_->IsLoaded(id), qPrintable(id));
         }
         QCOMPARE(Loader_->Problems().size(), 2);
-        // What the user sees: the problem strip of the window.
-        QTRY_VERIFY_WITH_TIMEOUT(Window_->property("problems")
-                                     .toStringList()
-                                     .contains("plugin native-lies: " +
-                                               LoaderProblemOf("native-lies")),
-                                 TIMEOUT_MS);
+        // What the user sees: the problem strip of the window has the
+        // refusals of roostd and the problems of the loader, each as text.
+        const QStringList expected{
+            major, minor, qtProblem,
+            "plugin native-lies: " + LoaderProblemOf("native-lies"),
+            "plugin native-nosym: " + LoaderProblemOf("native-nosym")};
+        for (const QString& line : expected) {
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                Window_->property("problems").toStringList().contains(line),
+                qPrintable(
+                    "the window does not show: " + line + "\nit shows:\n" +
+                    Window_->property("problems").toStringList().join('\n')),
+                TIMEOUT_MS);
+        }
     }
 
 private:
