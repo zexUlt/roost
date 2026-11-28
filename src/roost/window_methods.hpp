@@ -14,8 +14,9 @@
 namespace roost {
 
 // Runs `fn` with the environment variable XDG_ACTIVATION_TOKEN set to `token`,
-// and unsets it afterwards: on Wayland Qt takes the token of the next
-// requestActivate() from it. An empty token leaves the environment alone.
+// and puts back what it was (unset, if it was unset) afterwards: on Wayland Qt
+// takes the token of the next requestActivate() from it. An empty token leaves
+// the environment alone. GUI thread only.
 void WithActivationToken(const QString& token, const std::function<void()>& fn);
 
 // The facts of the main window that a native plugin needs and the dispatcher
@@ -35,19 +36,28 @@ void WithActivationToken(const QString& token, const std::function<void()>& fn);
 //
 // shownSessions: the sessions of the visible terminals of the window, in the
 // order of the item tree, each once. A terminal that is not visible, or whose
-// parent is not, shows nothing.
+// parent is not, shows nothing; nor does any terminal while the window itself
+// is hidden or minimized. A window that another one covers, or that is on
+// another desktop, still shows its sessions: Qt does not say that.
 //
 // raise: raise() and requestActivate() on the main window. A non-empty
 // `activationToken` is XDG_ACTIVATION_TOKEN for that requestActivate only
 // (WithActivationToken); one that is not a string is InvalidParams.
 //
-// The methods stay in the dispatcher: use the object for as long as the Api
-// can be called. GUI thread only. The api and the window must outlive it.
+// The methods are taken out of the dispatcher when the object is destroyed:
+// after that the calls are MethodNotFound, and the object may go before or
+// after the engine of the plugins. GUI thread only. The api must outlive it.
 class WindowMethods : public QObject {
     Q_OBJECT
 
 public:
-    WindowMethods(api::Api& api, QQuickWindow& main, QObject* parent = nullptr);
+    // What requestActivate() of raise does; a seam of the tests, which watch
+    // the environment inside the call.
+    using Activator = std::function<void(QQuickWindow&)>;
+
+    WindowMethods(api::Api& api, QQuickWindow& main, Activator activate = {},
+                  QObject* parent = nullptr);
+    ~WindowMethods() override;
 
 private:
     struct State {
@@ -57,7 +67,8 @@ private:
     };
 
     State Current() const;
-    // Says window.changed if the state is not the one said last.
+    // Says window.changed if the state is not the one said last. A change that
+    // comes while a listener of window.changed runs is said after it returns.
     void Refresh();
     QJsonValue Get() const;
     QJsonValue ShownSessions() const;
@@ -65,7 +76,10 @@ private:
 
     api::Api& Api_;
     QPointer<QQuickWindow> Main_;
+    Activator Activate_;
+    QStringList Registered_;
     State Said_;
+    bool Saying_ = false;
 };
 
 }  // namespace roost

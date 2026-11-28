@@ -276,6 +276,13 @@ bool Dispatcher::Register(const QString& method, rpc::Handler handler) {
            Handlers_.try_emplace(method, std::move(handler)).second;
 }
 
+bool Dispatcher::Unregister(const QString& method) {
+    if (!CheckThread(*this, "Dispatcher::Unregister")) {
+        return false;
+    }
+    return Handlers_.erase(method) > 0;
+}
+
 QStringList Dispatcher::Methods() const {
     if (!CheckThread(*this, "Dispatcher::Methods")) {
         return {};

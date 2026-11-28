@@ -62,6 +62,11 @@ public:
     // is reserved by JSON-RPC (starts with "rpc.").
     [[nodiscard]] bool Register(const QString& method, rpc::Handler handler);
 
+    // Removes a method that Register added, for an owner that goes before the
+    // Dispatcher: the calls that follow are MethodNotFound. False if there is
+    // no such method.
+    bool Unregister(const QString& method);
+
     // The names of the methods, sorted.
     QStringList Methods() const;
 

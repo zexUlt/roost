@@ -57,11 +57,13 @@ struct Heard {
 // socket), the methods of the window over a Quick window, and what its
 // listeners hear.
 struct Window {
-    explicit Window(const QString& socket = {})
+    explicit Window(const QString& socket = {},
+                    WindowMethods::Activator activate = {})
         : Api(std::make_unique<api::Api>()),
           Surface(std::make_unique<QQuickWindow>()) {
         Surface->resize(200, 100);
-        Methods = std::make_unique<WindowMethods>(*Api, *Surface);
+        Methods = std::make_unique<WindowMethods>(*Api, *Surface,
+                                                  std::move(activate));
         if (!socket.isEmpty()) {
             Api->Connect(socket);
         }
@@ -114,6 +116,12 @@ struct Window {
             return std::unexpected(rpc::Error{.Message = "timed out"});
         }
         return future.result();
+    }
+
+    // Shows the window, without the focus.
+    bool Show() {
+        Surface->show();
+        return QTest::qWaitForWindowExposed(Surface.get());
     }
 
     // Shows the window and gives it the focus.
@@ -430,7 +438,21 @@ private slots:
         QVERIFY(window.Listen("test.after"));
         QTRY_VERIFY_WITH_TIMEOUT(window.Api->IsConnected(), TIMEOUT_MS);
 
+        // The barrier: roostd answers this publish after every request that the
+        // window sent before it on the same connection, the subscriptions
+        // among them. Roostd that was asked of a window pattern has it by then,
+        // and says what is published next to it.
+        const auto barrier = [&] {
+            const QFuture<rpc::Result> ready =
+                window.Api->Bus().Publish("test.ready", QJsonValue());
+            QVERIFY(WaitFor(ready));
+            QVERIFY2(ready.result(), qPrintable(Why(ready.result())));
+        };
         const auto publishTwice = [&](int round) {
+            barrier();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
             const rpc::Result first = ClientCall(
                 "bus.publish",
                 QJsonObject{{"name", "window.fromRoostd"}, {"payload", round}});
@@ -491,6 +513,7 @@ private slots:
 
     void TheSessionsOfTheVisibleTerminalsAreListed() {
         Window window;
+        QVERIFY(window.Show());
         QQuickItem* const root = window.Surface->contentItem();
         QCOMPARE(window.Call("window.shownSessions").value(),
                  QJsonValue(Sessions({})));
@@ -572,6 +595,122 @@ private slots:
             QCOMPARE(inside, "before");
             QCOMPARE(qgetenv(TOKEN_VARIABLE), "before");
         }
+        {
+            // A token over one that was set: the old value comes back.
+            const ScopedEnv set(TOKEN_VARIABLE, QByteArray("before"));
+            QByteArray inside;
+            WithActivationToken("abc",
+                                [&] { inside = qgetenv(TOKEN_VARIABLE); });
+            QCOMPARE(inside, "abc");
+            QVERIFY(qEnvironmentVariableIsSet(TOKEN_VARIABLE));
+            QCOMPARE(qgetenv(TOKEN_VARIABLE), "before");
+        }
+    }
+
+    void RaiseGivesTheActivationTheTokenOfTheCall() {
+        const ScopedEnv unset(TOKEN_VARIABLE, std::nullopt);
+        QList<QByteArray> seen;
+        QList<bool> wasSet;
+        const QQuickWindow* activated = nullptr;
+        Window window({}, [&](QQuickWindow& target) {
+            activated = &target;
+            seen.append(qgetenv(TOKEN_VARIABLE));
+            wasSet.append(qEnvironmentVariableIsSet(TOKEN_VARIABLE));
+        });
+
+        const rpc::Result withToken =
+            window.Call("window.raise", QJsonObject{{"activationToken", "t1"}});
+        QVERIFY2(withToken, qPrintable(Why(withToken)));
+        QCOMPARE(activated, window.Surface.get());
+        // Without one the activation sees no variable.
+        const rpc::Result without = window.Call("window.raise");
+        QVERIFY2(without, qPrintable(Why(without)));
+        QCOMPARE(seen, (QList<QByteArray>{"t1", ""}));
+        QCOMPARE(wasSet, (QList<bool>{true, false}));
+        QVERIFY(!qEnvironmentVariableIsSet(TOKEN_VARIABLE));
+    }
+
+    void TheMethodsLeaveTheDispatcherWithTheObject() {
+        Window window;
+        const QStringList names{"window.get", "window.shownSessions",
+                                "window.raise"};
+        for (const QString& name : names) {
+            QVERIFY(window.Api->Dispatch().Methods().contains(name));
+        }
+
+        // What a plugin that calls while the window goes down gets: an
+        // answer, not a call of a destroyed object.
+        window.Methods.reset();
+        for (const QString& name : names) {
+            QVERIFY(!window.Api->Dispatch().Methods().contains(name));
+            const rpc::Result answer = window.Call(name);
+            QVERIFY(!answer);
+            QCOMPARE(answer.error().Code,
+                     static_cast<int>(rpc::EErrorCode::MethodNotFound));
+        }
+
+        // The names are free again.
+        window.Methods =
+            std::make_unique<WindowMethods>(*window.Api, *window.Surface);
+        QCOMPARE(Get(window), State(false, false));
+    }
+
+    void AChangeMadeInsideAListenerIsSaidAfterItReturns() {
+        Window window;
+        QStringList trace;
+        bool changed = false;
+        QVERIFY(
+            window.Api->Dispatch()
+                .Subscribe(
+                    "window.changed", window.Surface.get(),
+                    [&](const QString& /*name*/, const QJsonValue& payload) {
+                        const bool focused =
+                            payload.toObject().value("focused").toBool();
+                        trace.append(QStringLiteral("in:%1").arg(focused));
+                        if (focused && !std::exchange(changed, true)) {
+                            // The window closes, and the focus with it:
+                            // the next change comes while this listener
+                            // still runs.
+                            window.Surface->destroy();
+                            QCOMPARE(QGuiApplication::focusWindow(),
+                                     static_cast<QWindow*>(nullptr));
+                            emit qGuiApp->focusWindowChanged(nullptr);
+                        }
+                        trace.append(QStringLiteral("out:%1").arg(focused));
+                    })
+                .has_value());
+        QVERIFY(window.Listen("window.changed"));
+
+        // Not Focus(): the window is destroyed once it has the focus, which
+        // showing it gives it.
+        window.Surface->show();
+        QTRY_COMPARE_WITH_TIMEOUT(window.Changes().size(), 2, TIMEOUT_MS);
+        QCOMPARE(window.Changes(),
+                 (QList<QJsonObject>{State(true, false), State(false, false)}));
+        QCOMPARE(trace, (QStringList{"in:1", "out:1", "in:0", "out:0"}));
+    }
+
+    void ASessionIsNotShownWhileTheWindowIsHiddenOrMinimized() {
+        Window window;
+        QVERIFY(window.Show());
+        window.Terminal(window.Surface->contentItem(), "claude", "a");
+        const QJsonValue shown = Sessions({Ref("claude", "a")});
+        const QJsonValue none = Sessions({});
+        QCOMPARE(window.Call("window.shownSessions").value(), shown);
+
+        window.Surface->showMinimized();
+        QTRY_COMPARE_WITH_TIMEOUT(window.Surface->visibility(),
+                                  QWindow::Minimized, TIMEOUT_MS);
+        QCOMPARE(window.Call("window.shownSessions").value(), none);
+
+        window.Surface->showNormal();
+        QTRY_COMPARE_WITH_TIMEOUT(window.Surface->visibility(),
+                                  QWindow::Windowed, TIMEOUT_MS);
+        QCOMPARE(window.Call("window.shownSessions").value(), shown);
+
+        window.Surface->hide();
+        QVERIFY(!window.Surface->isVisible());
+        QCOMPARE(window.Call("window.shownSessions").value(), none);
     }
 
     void PublishingAnEventOfTheWindowIsInvalidParams() {

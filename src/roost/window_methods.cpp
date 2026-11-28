@@ -4,7 +4,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQuickItem>
+#include <QScopeGuard>
 #include <QSet>
+#include <QStringList>
 #include <QtLogging>
 
 #include <expected>
@@ -28,6 +30,8 @@ rpc::Result InvalidParams(const QString& message) {
 // its panel from (roost/shell.cpp, OpeningOf): its `session` is the SessionRef
 // the panel is linked to; an item that is not visible shows nothing, and
 // neither do its children.
+// TODO #435: this is a copy of ShowsSession of window_notifications.cpp; the
+// notifications move to the window methods there.
 void CollectSessions(const QQuickItem& item, QJsonArray& sessions,
                      QSet<QString>& seen) {
     if (!item.isVisible()) {
@@ -57,34 +61,61 @@ void WithActivationToken(const QString& token,
         fn();
         return;
     }
+    // The environment is the process's and not thread-safe; this runs in the
+    // GUI thread and only for the span of `fn`, which is why qputenv is safe
+    // here.
+    const bool wasSet = qEnvironmentVariableIsSet(ACTIVATION_TOKEN_VARIABLE);
+    const QByteArray before = qgetenv(ACTIVATION_TOKEN_VARIABLE);
+    const auto restore = qScopeGuard([&] {
+        if (wasSet) {
+            qputenv(ACTIVATION_TOKEN_VARIABLE, before);
+        } else {
+            qunsetenv(ACTIVATION_TOKEN_VARIABLE);
+        }
+    });
     qputenv(ACTIVATION_TOKEN_VARIABLE, token.toUtf8());
     fn();
-    qunsetenv(ACTIVATION_TOKEN_VARIABLE);
 }
 
-WindowMethods::WindowMethods(api::Api& api, QQuickWindow& main, QObject* parent)
-    : QObject(parent), Api_(api), Main_(&main), Said_(Current()) {
+WindowMethods::WindowMethods(api::Api& api, QQuickWindow& main,
+                             Activator activate, QObject* parent)
+    : QObject(parent),
+      Api_(api),
+      Main_(&main),
+      Activate_(activate
+                    ? std::move(activate)
+                    : [](QQuickWindow& window) { window.requestActivate(); }),
+      Said_(Current()) {
     api::Dispatcher& dispatch = Api_.Dispatch();
-    const bool getting = dispatch.Register(
-        QStringLiteral("window.get"),
+    const auto add = [&](const QString& method, rpc::Handler handler) {
+        if (dispatch.Register(method, std::move(handler))) {
+            Registered_.append(method);
+        } else {
+            qWarning(
+                "roost: %s is already registered, the window does not "
+                "answer it",
+                qUtf8Printable(method));
+        }
+    };
+    add(QStringLiteral("window.get"),
         [this](const rpc::Call& /*call*/) { return rpc::Ready(Get()); });
-    const bool listing =
-        dispatch.Register(QStringLiteral("window.shownSessions"),
-                          [this](const rpc::Call& /*call*/) {
-                              return rpc::Ready(ShownSessions());
-                          });
-    const bool raising = dispatch.Register(
-        QStringLiteral("window.raise"), [this](const rpc::Call& call) {
-            return rpc::Ready(Raise(call.Params));
+    add(QStringLiteral("window.shownSessions"),
+        [this](const rpc::Call& /*call*/) {
+            return rpc::Ready(ShownSessions());
         });
-    Q_ASSERT(getting && listing && raising);
-    Q_UNUSED(getting)
-    Q_UNUSED(listing)
-    Q_UNUSED(raising)
+    add(QStringLiteral("window.raise"), [this](const rpc::Call& call) {
+        return rpc::Ready(Raise(call.Params));
+    });
     connect(qGuiApp, &QGuiApplication::focusWindowChanged, this,
             &WindowMethods::Refresh);
     connect(&Api_, &api::Api::Connected, this, &WindowMethods::Refresh);
     connect(&Api_, &api::Api::Disconnected, this, &WindowMethods::Refresh);
+}
+
+WindowMethods::~WindowMethods() {
+    for (const QString& method : Registered_) {
+        Api_.Dispatch().Unregister(method);
+    }
 }
 
 WindowMethods::State WindowMethods::Current() const {
@@ -102,7 +133,15 @@ void WindowMethods::Refresh() {
     if (now == Said_) {
         return;
     }
+    if (Saying_) {
+        // Called from a listener of window.changed: say it when that returns.
+        QMetaObject::invokeMethod(this, &WindowMethods::Refresh,
+                                  Qt::QueuedConnection);
+        return;
+    }
     Said_ = now;
+    Saying_ = true;
+    const auto done = qScopeGuard([this] { Saying_ = false; });
     const bool said = Api_.Bus().Emit(
         QStringLiteral("window.changed"),
         QJsonObject{{QStringLiteral("focused"), now.Focused},
@@ -126,7 +165,9 @@ QJsonValue WindowMethods::ShownSessions() const {
     }
     QJsonArray sessions;
     QSet<QString> seen;
-    if (Main_ != nullptr) {
+    // A hidden or minimized window shows nothing, whatever its items say.
+    if (Main_ != nullptr && Main_->isVisible() &&
+        Main_->visibility() != QWindow::Minimized) {
         CollectSessions(*Main_->contentItem(), sessions, seen);
     }
     return QJsonObject{{QStringLiteral("sessions"), sessions}};
@@ -145,8 +186,7 @@ rpc::Result WindowMethods::Raise(const QJsonValue& params) {
     }
     if (Main_ != nullptr) {
         Main_->raise();
-        WithActivationToken(token.toString(),
-                            [this] { Main_->requestActivate(); });
+        WithActivationToken(token.toString(), [this] { Activate_(*Main_); });
     }
     return QJsonValue(QJsonValue::Null);
 }
