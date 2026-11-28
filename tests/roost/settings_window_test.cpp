@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <memory>
 
 #include "api/api.hpp"
@@ -2085,6 +2086,465 @@ private slots:
                  .first()
                  ->isVisible(),
             TIMEOUT_MS);
+    }
+
+    // The window of the test gets this size, as a user dragging its edge
+    // does; the layout follows at the polish of the next frame. A size below
+    // the least one is for the window system to refuse (the offscreen one
+    // does not), so the tests ask for sizes from the least one up.
+    static void ResizeWindow(const SettingsWindow& window, const QSize& size) {
+        window.Window()->resize(size);
+        QTRY_COMPARE_WITH_TIMEOUT(window.Window()->size(), size, TIMEOUT_MS);
+    }
+
+    // The rows of the keys are made and the least width has their share (the
+    // table comes after the window is shown).
+    static void WaitForLeastSize(const SettingsWindow& window) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window.Find("keysPage")->property("leastWidth").toInt() > 0 &&
+                MinimumWidth(window) >
+                    window.Find("keysPage")->property("leastWidth").toInt(),
+            TIMEOUT_MS);
+    }
+
+    static int MinimumWidth(const SettingsWindow& window) {
+        return window.Window()->minimumWidth();
+    }
+
+    static int MinimumHeight(const SettingsWindow& window) {
+        return window.Window()->minimumHeight();
+    }
+
+    // The rectangle of an item in the page of the keys.
+    static QRectF InPage(const SettingsWindow& window, QQuickItem* item) {
+        return item->mapRectToItem(window.Find("keysPage"),
+                                   QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // The x, in the page of the keys, of the leftmost key of a row.
+    static qreal FirstKeyX(const SettingsWindow& window, QQuickItem* row) {
+        qreal first = std::numeric_limits<qreal>::max();
+        for (QQuickItem* key : FindAll(row, "keymapKey")) {
+            first = std::min(first, InPage(window, key).x());
+        }
+        return first;
+    }
+
+    // The rows have the same columns: the first key and "Add key" stand at the
+    // same x in all of them, whatever their keys and whether Reset is shown.
+    // `changed` of the rows is as the test made it.
+    static bool RowsAreInColumns(const SettingsWindow& window) {
+        const QList<QQuickItem*> rows = window.FindAll("keymapRow");
+        if (rows.size() < 2) {
+            return false;
+        }
+        const auto keyed = std::ranges::find_if(rows, [](QQuickItem* row) {
+            return !FindAll(row, "keymapKey").isEmpty();
+        });
+        if (keyed == rows.end()) {
+            return false;
+        }
+        const qreal key = FirstKeyX(window, *keyed);
+        const qreal add =
+            InPage(window, FindAll(rows.first(), "addKeyButton").first()).x();
+        return std::ranges::all_of(rows, [&](QQuickItem* row) {
+            // A row without a key has no first one.
+            return (FindAll(row, "keymapKey").isEmpty() ||
+                    qFuzzyCompare(FirstKeyX(window, row) + 1, key + 1)) &&
+                   qFuzzyCompare(
+                       InPage(window, FindAll(row, "addKeyButton").first())
+                               .x() +
+                           1,
+                       add + 1);
+        });
+    }
+
+    // The keys of the commands are in columns: the title of one width, the
+    // keys from its end, the buttons at the right. A row with Reset (the file
+    // gives HELLO a key) and a row without it (OTHER) are in the same
+    // columns, at two widths of the window.
+    void TheKeysRowsHaveTheSameColumns() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->FindAll("keymapRow").size() == 2,
+                                 TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        // HELLO shows Reset, OTHER does not.
+        QVERIFY(ButtonOf(*window, HELLO, "resetKeysButton")->isVisible());
+        QVERIFY(!ButtonOf(*window, OTHER, "resetKeysButton")->isVisible());
+
+        for (const int width : {MinimumWidth(*window), 900}) {
+            ResizeWindow(*window, QSize(width, 560));
+            QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
+            // The keys start after the title column, which is no wider than
+            // it was made, and the buttons end at the right of the page.
+            const QRectF title =
+                InPage(*window,
+                       FindAll(KeyRow(*window, HELLO), "keymapTitle").first());
+            QVERIFY(FirstKeyX(*window, KeyRow(*window, HELLO)) >=
+                    title.right());
+        }
+
+        // OTHER has no key left and shows Reset: the same columns still.
+        Click(*window,
+              [&] { return RemoveButtonOf(*window, OTHER, "Ctrl+Alt+O"); });
+        QTRY_VERIFY_WITH_TIMEOUT(KeysOf(*window, OTHER).isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ButtonOf(*window, OTHER, "resetKeysButton") != nullptr &&
+                ButtonOf(*window, OTHER, "resetKeysButton")->isVisible(),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
+    }
+
+    // The place of Reset is kept, and what is not shown is not there: no
+    // click, no Tab, no announcement.
+    void ResetThatIsNotShownTakesNoInput() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        // The table is in: before it a row is made of the plugins alone.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->FindAll("keymapRow").size() == 2 &&
+                ButtonOf(*window, OTHER, "resetKeysButton") != nullptr,
+            TIMEOUT_MS);
+        QQuickItem* reset = ButtonOf(*window, OTHER, "resetKeysButton");
+        QVERIFY(!reset->isVisible());
+        // The room is kept: the slot of the button is as wide as the shown one.
+        const QList<QQuickItem*> places =
+            FindAll(KeyRow(*window, OTHER), "resetKeysSlot");
+        const QList<QQuickItem*> shownPlaces =
+            FindAll(KeyRow(*window, HELLO), "resetKeysSlot");
+        QVERIFY(places.size() == 1 && shownPlaces.size() == 1);
+        QVERIFY(places.first()->isVisible());
+        QVERIFY(places.first()->width() > 0);
+        QCOMPARE(places.first()->width(), shownPlaces.first()->width());
+        QCOMPARE(places.first()->width(),
+                 ButtonOf(*window, HELLO, "resetKeysButton")->width());
+        // Tab from the "Add key" of the row does not stop on it.
+        QQuickItem* add = ButtonOf(*window, OTHER, "addKeyButton");
+        QVERIFY(add != nullptr);
+        add->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(Focused(*window), add);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        // The page has nothing after the last row: the keyboard goes round to
+        // the list of the categories, to its current row, not to the Reset.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr &&
+                Focused(*window)->objectName() == "categoryItem" &&
+                Focused(*window)->property("highlighted").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(Focused(*window) != reset);
+        // A click where it is does nothing: no write starts. The barrier is
+        // a real key written after it; the file then is the barrier alone.
+        QSignalSpy writing(window->Object.get(), SIGNAL(keysWritingChanged()));
+        QTest::mouseClick(
+            window->Window(), Qt::LeftButton, Qt::NoModifier,
+            places.first()
+                ->mapToScene(QPointF(places.first()->width() / 2,
+                                     places.first()->height() / 2))
+                .toPoint());
+        QVERIFY(writing.isEmpty());
+        QVERIFY(!KeysWriting(*window));
+        KeymapEdited_ = true;
+        NothingBeforeTheBarrierWasWritten(*window);
+    }
+
+    // A key chip is not cut and does not go under a button: at the least
+    // width of the window, in a row with a long key of the user's and Reset,
+    // the × of the chip and "Add key" do not meet, and the × takes the click.
+    void AKeyChipDoesNotGoUnderTheButtonsAtTheLeastWidth() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        // HELLO has a long key of the user's, and a command with a long name
+        // takes Ctrl+Alt+O from OTHER, whose row then says who holds it (a
+        // note wider than a key column).
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QByteArray(
+                R"([{"key": "Ctrl+Alt+Shift+Backspace", "command": "settings-fixture.hello"},)"
+                R"( {"key": "Ctrl+Alt+O", "command": "long-holder.run"}])"
+                "\n")));
+        QVERIFY(
+            WriteFile(Daemon_->PluginsPath() + "/long-holder/plugin.json",
+                      R"({"id": "long-holder", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [{"id": "long-holder.run",
+                    "title": "A command whose title is longer than a key"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            KeysOf(*window, HELLO),
+            (QStringList{"Ctrl+Alt+J", "Ctrl+Alt+Shift+Backspace"}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HeldNotes(*window, OTHER).size() == 1 &&
+                                     HeldNotes(*window, OTHER)
+                                         .first()
+                                         .startsWith("Ctrl+Alt+O is held by"),
+                                 TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        ResizeWindow(*window,
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ButtonOf(*window, HELLO, "resetKeysButton") != nullptr &&
+                ButtonOf(*window, HELLO, "resetKeysButton")->isVisible(),
+            TIMEOUT_MS);
+        // Nothing of the row overlaps another thing of it: the chips, the
+        // buttons and the title, in the order they are laid out.
+        const auto nothingMeets = [&] {
+            QQuickItem* row = KeyRow(*window, HELLO);
+            QList<QRectF> rects;
+            for (const char* name :
+                 {"keymapTitle", "keymapKey", "keymapSource", "removeKeyButton",
+                  "addKeyButton", "resetKeysButton"}) {
+                for (QQuickItem* item : FindAll(row, name)) {
+                    if (item->isVisible() && item->width() > 0) {
+                        rects.append(InPage(*window, item));
+                    }
+                }
+            }
+            for (qsizetype a = 0; a < rects.size(); ++a) {
+                for (qsizetype b = a + 1; b < rects.size(); ++b) {
+                    if (rects.at(a).intersects(rects.at(b))) {
+                        return false;
+                    }
+                }
+            }
+            return rects.size() >= 7;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(nothingMeets(), TIMEOUT_MS);
+        QQuickItem* remove =
+            RemoveButtonOf(*window, HELLO, "Ctrl+Alt+Shift+Backspace");
+        QQuickItem* add = ButtonOf(*window, HELLO, "addKeyButton");
+        QVERIFY(remove != nullptr && add != nullptr);
+        QVERIFY(!InPage(*window, remove).intersects(InPage(*window, add)));
+        // The chip is inside the keys column: its × ends before "Add key".
+        QVERIFY(InPage(*window, remove).right() <= InPage(*window, add).left());
+        // The buttons keep the width they ask for: the room is not found by
+        // shrinking them.
+        QVERIFY(add->width() >= add->implicitWidth());
+        QQuickItem* reset = ButtonOf(*window, HELLO, "resetKeysButton");
+        QQuickItem* slot =
+            FindAll(KeyRow(*window, HELLO), "resetKeysSlot").first();
+        QVERIFY(reset->width() >= reset->implicitWidth());
+        QVERIFY(slot->width() >= slot->implicitWidth());
+
+        // The note of OTHER is wider than its keys column, and wraps inside
+        // it: it does not run under "Add key".
+        const QList<QQuickItem*> notes =
+            FindAll(KeyRow(*window, OTHER), "keymapHeld");
+        QVERIFY(notes.size() == 1);
+        QQuickItem* note = notes.first();
+        QQuickItem* otherAdd = ButtonOf(*window, OTHER, "addKeyButton");
+        QVERIFY(otherAdd != nullptr);
+        // The scene is the one the test means: the note does not fit on a line.
+        QVERIFY(note->implicitWidth() > note->parentItem()->width());
+        QTRY_VERIFY_WITH_TIMEOUT(note->width() <= note->parentItem()->width() &&
+                                     note->property("lineCount").toInt() > 1,
+                                 TIMEOUT_MS);
+        QVERIFY(!InPage(*window, note).intersects(InPage(*window, otherAdd)));
+        QVERIFY(InPage(*window, note).right() <=
+                InPage(*window, otherAdd).left());
+
+        Click(*window, [&] {
+            return RemoveButtonOf(*window, HELLO, "Ctrl+Alt+Shift+Backspace");
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+    }
+
+    // A key of the user's that is wider than every chip raises the least
+    // width of the window, and the chip is not under the buttons at it.
+    void TheLeastWidthFollowsAKeyAddedLater() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        const int before = MinimumWidth(*window);
+
+        // A long key, made as the user makes it: in the dialog of "Add key".
+        QVERIFY(OpenCapture(*window, OTHER));
+        QTest::keyClick(window->Window(), Qt::Key_Backspace,
+                        CTRL | Qt::AltModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            KeysOf(*window, OTHER),
+            (QStringList{"Ctrl+Alt+O", "Ctrl+Alt+Shift+Backspace"}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > before, TIMEOUT_MS);
+
+        ResizeWindow(*window,
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            RemoveButtonOf(*window, OTHER, "Ctrl+Alt+Shift+Backspace") !=
+                    nullptr &&
+                ButtonOf(*window, OTHER, "addKeyButton") != nullptr,
+            TIMEOUT_MS);
+        const auto chipIsClear = [&] {
+            QQuickItem* remove =
+                RemoveButtonOf(*window, OTHER, "Ctrl+Alt+Shift+Backspace");
+            QQuickItem* add = ButtonOf(*window, OTHER, "addKeyButton");
+            QQuickItem* reset = ButtonOf(*window, OTHER, "resetKeysButton");
+            return remove != nullptr && add != nullptr && reset != nullptr &&
+                   add->width() >= add->implicitWidth() &&
+                   reset->width() >= reset->implicitWidth() &&
+                   InPage(*window, remove).right() <=
+                       InPage(*window, add).left() &&
+                   InPage(*window, add).right() <=
+                       InPage(*window, reset).left();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(chipIsClear(), TIMEOUT_MS);
+    }
+
+    // The window is no smaller than its layout: it has a least size, and a
+    // window made smaller than that (the default one is) is brought up to it.
+    // At the least size no name of a category is cut and the page is in sight.
+    void TheWindowHasALeastSizeThatShowsTheCategoriesAndThePage() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(MinimumWidth(*window) > 0);
+        QVERIFY(MinimumHeight(*window) > 0);
+        WaitForLeastSize(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Window()->width() >= MinimumWidth(*window) &&
+                window->Window()->height() >= MinimumHeight(*window),
+            TIMEOUT_MS);
+        // The page asks for its title and a row of a form, whatever the list
+        // of the categories asks for, and the window is no smaller than the
+        // larger of the two, with the margins.
+        QQuickItem* themeBox = window->Find("themeBox");
+        QVERIFY(themeBox != nullptr);
+        const qreal pageLeast =
+            window->Object->property("pageLeastHeight").toReal();
+        QVERIFY(pageLeast > themeBox->implicitHeight());
+        const qreal contentMargin =
+            window->Object->property("contentMargin").toReal();
+        QVERIFY(MinimumHeight(*window) >= pageLeast + 2 * contentMargin);
+        QQuickItem* categories = window->Find("categoryList");
+        QVERIFY(categories != nullptr);
+        QVERIFY(MinimumHeight(*window) >=
+                categories->implicitHeight() + 2 * contentMargin);
+        ResizeWindow(*window,
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+        const QStringList keys{"appearance", "keys", "updates",
+                               "plugin:" + FIXTURE};
+        for (const QString& key : keys) {
+            Choose(*window, key);
+            QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("categoryItem").size(),
+                                      static_cast<qsizetype>(keys.size()),
+                                      TIMEOUT_MS);
+            for (QQuickItem* row : window->FindAll("categoryItem")) {
+                auto* text = row->property("contentItem").value<QQuickItem*>();
+                QVERIFY(text != nullptr);
+                QTRY_VERIFY_WITH_TIMEOUT(text->width() > 0, TIMEOUT_MS);
+                QVERIFY2(!text->property("truncated").toBool(),
+                         qPrintable(row->property("text").toString()));
+            }
+            // The page of the category is shown, with a width, inside the
+            // window.
+            const QString page = key == "appearance" ? "appearancePage"
+                                 : key == "keys"     ? "keysPage"
+                                 : key == "updates"  ? "updatesPage"
+                                                     : "pluginSettings";
+            QQuickItem* shown = nullptr;
+            for (QQuickItem* candidate : window->FindAll(page)) {
+                if (candidate->isVisible()) {
+                    shown = candidate;
+                }
+            }
+            QVERIFY2(shown != nullptr, qPrintable(page));
+            const auto inWindow = [&] {
+                const QRectF at = shown->mapRectToScene(
+                    QRectF(0, 0, shown->width(), shown->height()));
+                return shown->width() > 0 && at.left() >= 0 &&
+                       at.right() <= window->Window()->width();
+            };
+            QTRY_VERIFY2_WITH_TIMEOUT(inWindow(), qPrintable(page), TIMEOUT_MS);
+            // The page is in sight vertically too, with a height, and its
+            // first control is in the part that shows.
+            QQuickItem* scroll = window->Find("settingsScroll");
+            QVERIFY(scroll != nullptr);
+            const auto areaOf = [&] {
+                return scroll->mapRectToScene(
+                    QRectF(0, 0, scroll->width(), scroll->height()));
+            };
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                areaOf().height() > 0 && areaOf().top() >= 0 &&
+                    areaOf().bottom() <= window->Window()->height(),
+                qPrintable(page), TIMEOUT_MS);
+            const QString first = key == "appearance" ? "themeBox"
+                                  : key == "keys"     ? "openKeymapButton"
+                                  : key == "updates"  ? "updatesCheckSwitch"
+                                                      : "fixtureField";
+            QQuickItem* control = window->Find(first);
+            QVERIFY2(control != nullptr, qPrintable(first));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    const QRectF at = control->mapRectToScene(
+                        QRectF(0, 0, control->width(), control->height()));
+                    return control->height() > 0 &&
+                           at.top() >= areaOf().top() &&
+                           at.bottom() <= areaOf().bottom();
+                }(),
+                qPrintable(first), TIMEOUT_MS);
+            // The least size does not change with the page that is shown.
+            QCOMPARE(window->Window()->size(),
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+        }
+    }
+
+    // A page of a plugin that declares a least width keeps it; one that
+    // declares nothing (the fixture's) does not raise the least size.
+    void APluginPageKeepsItsLeastWidthAndASilentOneAsksForNone() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddPlugin(*Daemon_, "wide-fixture", "qml/Settings.qml",
+                          {{"qml/Settings.qml", R"(
+import QtQuick
+import QtQuick.Layouts
+Item {
+    property string pluginId
+    implicitHeight: 20
+    Layout.minimumWidth: 1200
+}
+)"}}));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("wide-fixture"), TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        Choose(*window, "plugin:wide-fixture");
+        QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > 1200, TIMEOUT_MS);
+        Choose(*window, "plugin:" + FIXTURE);
+        QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) < 1200, TIMEOUT_MS);
+    }
+
+    // The least size follows the font of the window.
+    void TheLeastSizeGrowsWithTheFontOfTheWindow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_VERIFY_WITH_TIMEOUT(window->FindAll("keymapRow").size() == 2,
+                                 TIMEOUT_MS);
+        const int before = MinimumWidth(*window);
+        Choose(*window, "appearance");
+        QVERIFY(window->Edit("uiSizeField", "24"));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Document().value("uiFontSize"),
+                                  QJsonValue(24), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > before, TIMEOUT_MS);
     }
 
     // Escape leaves the dialog and writes nothing: the file is as it was and
