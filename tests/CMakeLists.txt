@@ -157,6 +157,47 @@ target_compile_definitions(warm_pool_test PRIVATE FAKE_TUI_PATH="$<TARGET_FILE:f
 add_dependencies(warm_pool_test fake_tui)
 roost_add_qt_test(manifest_test roostd/manifest_test.cpp roostd_lib roost_test_helpers)
 
+# The C ABI of the SDK (sdk/include/roost/plugin.h). layout.c and the sample
+# plugin are C11 and -Werror on their own terms, not under roost::compile_options.
+add_executable(sdk_layout sdk/layout.c)
+target_link_libraries(sdk_layout PRIVATE RoostSdk::sdk)
+target_compile_options(sdk_layout PRIVATE -Wall -Wextra -Werror -pedantic)
+set_target_properties(sdk_layout PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+# Loaded the way roost loads a plugin; hidden visibility, so that only what
+# ROOST_PLUGIN exports can be found.
+add_library(sdk_sample_plugin MODULE sdk/sample_plugin.c)
+target_link_libraries(sdk_sample_plugin PRIVATE RoostSdk::sdk)
+target_compile_options(sdk_sample_plugin PRIVATE -Wall -Wextra -Werror -pedantic)
+set_target_properties(sdk_sample_plugin PROPERTIES C_STANDARD 11
+    C_STANDARD_REQUIRED ON C_EXTENSIONS OFF C_VISIBILITY_PRESET hidden
+    PREFIX "")
+roost_add_qt_test(sdk_layout_test sdk/sdk_layout_test.cpp RoostSdk::sdk)
+target_compile_definitions(sdk_layout_test PRIVATE
+    LAYOUT_PROGRAM_PATH="$<TARGET_FILE:sdk_layout>"
+    SAMPLE_PLUGIN_PATH="$<TARGET_FILE:sdk_sample_plugin>"
+    LAYOUT_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sdk/layout-0.1.txt")
+add_dependencies(sdk_layout_test sdk_layout sdk_sample_plugin)
+# The header as C++17 and C++23 under the warnings of the project and -Werror.
+foreach(_std 17 23)
+    add_library(sdk_header_cxx${_std} OBJECT sdk/header_cpp.cpp)
+    target_link_libraries(sdk_header_cxx${_std} PRIVATE
+        roost::compile_options RoostSdk::sdk)
+    set_target_properties(sdk_header_cxx${_std} PROPERTIES
+        CXX_STANDARD ${_std} CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_compile_options(sdk_header_cxx${_std} PRIVATE -Werror)
+    add_dependencies(sdk_layout_test sdk_header_cxx${_std})
+endforeach()
+# Without ROOST_SDK_UNSTABLE_API the header does not compile. The test passes
+# when the compiler prints the #error of the header: with a regular expression
+# set ctest ignores the exit code, and WILL_FAIL would invert the match, so a
+# build that fails for another reason (a wrong path) fails the test.
+add_test(NAME sdk_header_needs_unstable_macro
+    COMMAND ${CMAKE_C_COMPILER} -std=c11 -fsyntax-only
+        -I${PROJECT_SOURCE_DIR}/sdk/include ${CMAKE_CURRENT_SOURCE_DIR}/sdk/no_macro.c)
+set_tests_properties(sdk_header_needs_unstable_macro PROPERTIES
+    PASS_REGULAR_EXPRESSION "SDK 0.x is unstable, define ROOST_SDK_UNSTABLE_API")
+
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
 target_link_libraries(fixture_backend PRIVATE roost::compile_options Qt6::Core)

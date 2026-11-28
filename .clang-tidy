@@ -40,7 +40,7 @@ Checks: >
 
 WarningsAsErrors: 'readability-identifier-naming'
 
-HeaderFilterRegex: '.*/(src|tests|plugins)/.*'
+HeaderFilterRegex: '.*/(src|tests|plugins|sdk)/.*'
 
 CheckOptions:
   - key: readability-identifier-naming.NamespaceCase
