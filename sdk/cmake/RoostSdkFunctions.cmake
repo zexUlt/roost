@@ -44,9 +44,10 @@ function(roost_sdk_write_exports target out_var)
         list(JOIN lines "\n" content)
         set(file ${CMAKE_CURRENT_BINARY_DIR}/${target}.exports)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        list(TRANSFORM lines APPEND ";")
-        list(JOIN lines "\n    " symbols)
-        set(content "{\n  global:\n    ${symbols}\n  local:\n    *;\n};")
+        # The `;` goes into the glue: appended to an element it would only
+        # split the CMake list again.
+        list(JOIN lines ";\n    " symbols)
+        set(content "{\n  global:\n    ${symbols};\n  local:\n    *;\n};")
         set(file ${CMAKE_CURRENT_BINARY_DIR}/${target}.map)
     else()
         message(FATAL_ERROR
