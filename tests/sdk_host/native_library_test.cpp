@@ -14,18 +14,20 @@
 
 #include <dlfcn.h>
 
+#include <memory>
 #include <optional>
 #include <utility>
 
 #define ROOST_SDK_UNSTABLE_API
 #include <roost/plugin.h>
 
+#include "api/api.hpp"
+#include "sdk_host/host.hpp"
 #include "sdk_host/native_library.hpp"
-#include "sdk_host/plugin_host.hpp"
 
+using roost::sdk_host::Host;
 using roost::sdk_host::NativeLibrary;
 using roost::sdk_host::NativeSpec;
-using roost::sdk_host::PluginHost;
 
 namespace {
 
@@ -113,10 +115,18 @@ int InitCountOf(const QString& category, const QString& id) {
 class NativeLibraryTest : public QObject {
     Q_OBJECT
 
+    std::unique_ptr<roost::api::Api> Api_;
+
 private slots:
     void initTestCase() { PREVIOUS_HANDLER = qInstallMessageHandler(Capture); }
     void cleanupTestCase() { qInstallMessageHandler(PREVIOUS_HANDLER); }
-    void init() { LINES.clear(); }
+    void init() {
+        LINES.clear();
+        // Not connected: these cases use only the table of the host that
+        // log and the handshake need.
+        Api_ = std::make_unique<roost::api::Api>();
+    }
+    void cleanup() { Api_.reset(); }
 
     void OpenAnswersTheQueryOfTheLibrary() {
         auto library = OpenFixture("ok");
@@ -132,7 +142,7 @@ private slots:
     void InitAndShutdownLogToTheCategoryOfThePlugin() {
         auto library = OpenFixture("ok");
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         QCOMPARE(host.Table().struct_size, sizeof(roost_host));
         QCOMPARE(host.Table().sdk_minor, uint32_t{ROOST_SDK_VERSION_MINOR});
 
@@ -160,8 +170,8 @@ private slots:
         QCOMPARE(QString::fromUtf8(second->Info().id), QStringLiteral("twin"));
         QVERIFY(&first->Info() != &second->Info());
 
-        PluginHost firstHost("ok");
-        PluginHost secondHost("twin");
+        Host firstHost(*Api_, "ok");
+        Host secondHost(*Api_, "twin");
         QVERIFY(first->Init(firstHost.Table()).has_value());
         QVERIFY(second->Init(secondHost.Table()).has_value());
         // Each plugin asks its own query for its id and logs to its own table:
@@ -181,7 +191,7 @@ private slots:
     void OpenAgainAfterShutdownCallsInitOnTheSameImage() {
         auto first = OpenFixture("ok");
         QVERIFY2(first.has_value(), qPrintable(Why(first)));
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         QVERIFY(first->Init(host.Table()).has_value());
         const int count = InitCountOf("roost.plugin.ok", "ok");
         first->Shutdown();
@@ -203,7 +213,7 @@ private slots:
     void InitTwiceInARowIsRefused() {
         auto library = OpenFixture("ok");
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         QVERIFY(library->Init(host.Table()).has_value());
         const auto second = library->Init(host.Table());
         QVERIFY(!second.has_value());
@@ -219,7 +229,7 @@ private slots:
         QVERIFY2(first.has_value(), qPrintable(Why(first)));
         QVERIFY2(second.has_value(), qPrintable(Why(second)));
         QCOMPARE(&first->Info(), &second->Info());
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         QVERIFY(first->Init(host.Table()).has_value());
         const int count = InitCountOf("roost.plugin.ok", "ok");
         QVERIFY(second->IsInitialized());
@@ -249,7 +259,7 @@ private slots:
     }
 
     void AMovedHandleCarriesTheInitAndTheMovedFromOneIsEmpty() {
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         auto opened = OpenFixture("ok");
         QVERIFY2(opened.has_value(), qPrintable(Why(opened)));
         std::optional<NativeLibrary> from;
@@ -316,7 +326,7 @@ private slots:
         QVERIFY2(linked.has_value(), qPrintable(Why(linked)));
         QCOMPARE(&linked->Info(), &direct->Info());
 
-        PluginHost host("ok");
+        Host host(*Api_, "ok");
         QVERIFY(direct->Init(host.Table()).has_value());
         QVERIFY(linked->IsInitialized());
         QVERIFY(!linked->Init(host.Table()).has_value());
@@ -327,7 +337,7 @@ private slots:
     void InitThatReturnsNonZeroIsARefusalAndShutdownDoesNothing() {
         auto library = OpenFixture("init_fails");
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
-        PluginHost host("init_fails");
+        Host host(*Api_, "init_fails");
         const auto init = library->Init(host.Table());
         QVERIFY(!init.has_value());
         QCOMPARE(init.error(),
@@ -518,31 +528,8 @@ private slots:
         QVERIFY2(library.has_value(), qPrintable(Why(library)));
     }
 
-    void FunctionsOfTheHostThatAreNotWiredAnswerNotImplemented() {
-        PluginHost host("stub");
-        const roost_host& table = host.Table();
-        QVERIFY(ROOST_HAS_FIELD(&table, roost_host, log));
-
-        QCOMPARE(
-            table.call(&table, "sessions.list", nullptr, 0, nullptr, nullptr),
-            uint64_t{0});
-        QCOMPARE(table.subscribe(&table, "*", nullptr, nullptr), uint64_t{0});
-        table.unsubscribe(&table, 1);
-        QVERIFY(table.publish(&table, "name", nullptr, 0) != 0);
-        QVERIFY(table.post_to_gui(&table, nullptr, nullptr) != 0);
-        QCOMPARE(TextsOf("roost.plugin.stub"),
-                 (QStringList{"call is not implemented yet",
-                              "subscribe is not implemented yet",
-                              "unsubscribe is not implemented yet",
-                              "publish is not implemented yet",
-                              "post_to_gui is not implemented yet"}));
-        for (const LogLine& line : LINES) {
-            QCOMPARE(line.Type, QtWarningMsg);
-        }
-    }
-
     void LogMapsLevelsAndTakesTheLengthOfTheMessage() {
-        PluginHost host("levels");
+        Host host(*Api_, "levels");
         const roost_host& table = host.Table();
         // Not NUL-terminated at the size.
         table.log(&table, ROOST_LOG_INFO, "kept-and-dropped", 4);

@@ -244,6 +244,17 @@ add_dependencies(native_library_test
     sdk_host_fixture_init_fails sdk_host_fixture_missing_dep
     sdk_host_fixture_undefined_symbol sdk_host_fixture_no_id)
 
+# The roost_host table of a plugin over the API of a window (src/sdk_host/
+# host.hpp): the real roostd with a fixture backend, windows of the real code
+# and the lifetime rules of sdk/include/roost/plugin.h, called as C calls them.
+roost_add_qt_test(host_calls_test sdk_host/host_calls_test.cpp
+    roost_sdk_host roost_app roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Gui Qt6::Qml)
+target_compile_definitions(host_calls_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
+add_dependencies(host_calls_test roostd fixture_backend)
+
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
 target_link_libraries(fixture_backend PRIVATE roost::compile_options Qt6::Core)
@@ -1002,6 +1013,7 @@ set_tests_properties(
     api_keymap_test
     api_thread_check_test
     api_unavailable_test
+    host_calls_test
     roost_calls_test
     roost_call_owner_test
     plugin_loader_test
