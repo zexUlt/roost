@@ -27,6 +27,7 @@ add_library(roost_test_helpers STATIC
     helpers/refusing_server.cpp
     helpers/roostd_process.cpp
     helpers/scoped_env.cpp
+    helpers/thread_cpu.cpp
     helpers/window_teardown.cpp
 )
 target_include_directories(roost_test_helpers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -47,7 +48,7 @@ target_link_libraries(roost_test_terminal_helpers PUBLIC
 add_library(roost_test_sessions_window STATIC helpers/sessions_window.cpp)
 target_link_libraries(roost_test_sessions_window PUBLIC
     roost_test_helpers roost_app roost_shell roost_qml_api roost_api
-    Qt6::Qml Qt6::Quick)
+    notifications_window_lib Qt6::Qml Qt6::Quick)
 target_compile_definitions(roost_test_sessions_window PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
@@ -136,6 +137,37 @@ set_tests_properties(frame_budget_test PROPERTIES
     ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QSG_RENDER_LOOP=threaded"
     TIMEOUT 120
     # The budget is a timing check: never beside other tests under ctest -j.
+    RUN_SERIAL TRUE
+)
+
+# The benchmark that fixes the encoding of SDK 0.x: the GUI thread's CPU time
+# per round trip of host->call (a plugin on the C++ wrapper, loaded as roost
+# loads one) against Roost.call from QML. The plugin is laid out as
+# roost_add_plugin does, under the binary directory of this one; the manifest
+# is the one of the fixtures of tests/sdk_host. A timing: never beside other
+# tests under ctest -j. It prints the numbers and asserts nothing unless
+# ROOST_SDK_BENCH=check (a release build on a quiet machine).
+find_package(Threads REQUIRED)
+roost_add_plugin(sdk_bench_plugin ID sdk_bench VERSION 0.1.0
+    SOURCES bench/sdk_call_bench_plugin.cpp helpers/thread_cpu.cpp
+    MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/sdk_host/fixtures/plugin.json.in
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/sdk_bench_plugin
+    QT_COMPONENTS Core
+    NO_INSTALL)
+target_include_directories(sdk_bench_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# -fno-sanitize=undefined: a module cannot load the runtime of UBSan (see
+# tests/sdk_host/CMakeLists.txt).
+target_link_libraries(sdk_bench_plugin PRIVATE roost::compile_options
+    Threads::Threads)
+target_compile_options(sdk_bench_plugin PRIVATE -Werror -fno-sanitize=undefined)
+roost_add_qt_test(sdk_call_bench_test bench/sdk_call_bench_test.cpp
+    roost_sdk_host roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml)
+target_compile_definitions(sdk_call_bench_test PRIVATE
+    SDK_BENCH_PLUGIN_DIR="${CMAKE_CURRENT_BINARY_DIR}/sdk_bench_plugin")
+add_dependencies(sdk_call_bench_test sdk_bench_plugin)
+set_tests_properties(sdk_call_bench_test PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT}"
+    TIMEOUT 300
     RUN_SERIAL TRUE
 )
 
@@ -395,37 +427,65 @@ target_compile_definitions(notifications_test PRIVATE
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(notifications_test roostd fixture_backend notifications-backend)
 
-# The Linux notifier of the window (D-Bus, org.freedesktop.Notifications): what
-# needs no session bus (its own private bus, if dbus-daemon is installed).
-# Built where Qt6::DBus is.
-if(TARGET roost_notifier_linux)
-    roost_add_qt_test(linux_notifier_test roost/linux_notifier_test.cpp
-        roost_notifier_linux)
+# The Linux notifier of the notifications plugin (D-Bus,
+# org.freedesktop.Notifications): what needs no session bus (its own private
+# bus, if dbus-daemon is installed). Built where Qt6::DBus is.
+if(TARGET notifications_notifier_linux)
+    roost_add_qt_test(linux_notifier_test plugins/linux_notifier_test.cpp
+        notifications_notifier_linux)
 endif()
 
 # The identifiers of the macOS notification requests: plain functions, built
 # and tested everywhere.
-roost_add_qt_test(notification_ids_test roost/notification_ids_test.cpp
-    roost_app)
+roost_add_qt_test(notification_ids_test plugins/notification_ids_test.cpp
+    notifications_window_lib)
 
-# The macOS notifier of the window (UNUserNotificationCenter): what it does
-# outside an application bundle. The notification itself needs roost.app and the
-# user's permission: by hand.
-if(TARGET roost_notifier_macos)
-    roost_add_qt_test(mac_notifier_test roost/mac_notifier_test.cpp
-        roost_notifier_macos)
+# The macOS notifier of the notifications plugin (UNUserNotificationCenter):
+# what it does outside an application bundle. The notification itself needs
+# roost.app and the user's permission: by hand.
+if(TARGET notifications_notifier_macos)
+    roost_add_qt_test(mac_notifier_test plugins/mac_notifier_test.cpp
+        notifications_notifier_macos)
 endif()
 
 # The windows' side of the desktop notifications: the real roostd, the real
 # notifications plugin and a fixture agent, with windows of the real controller
-# and a notifier that records.
-roost_add_qt_test(window_notifications_test roost/window_notifications_test.cpp
-    roost_app roost_qml_api roost_test_helpers Qt6::Gui)
+# (over the host of the plugin and the window's own methods) and a notifier that
+# records.
+roost_add_qt_test(window_notifications_test plugins/window_notifications_test.cpp
+    notifications_window_lib roost_app roost_qml_api roost_test_helpers Qt6::Gui)
 target_compile_definitions(window_notifications_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(window_notifications_test roostd fixture_backend notifications-backend)
+# A click from a thread of its own (the notification center of macOS).
+set_tests_properties(window_notifications_test PROPERTIES LABELS threads)
+
+# The library of the notifications plugin as the window loads it: the real
+# libnotifications through src/sdk_host in a process with no bundle, over the
+# real roostd and backend.
+roost_add_qt_test(notifications_plugin_load_test plugins/notifications_plugin_load_test.cpp
+    roost_app roost_qml_api roost_test_helpers Qt6::Gui)
+target_compile_definitions(notifications_plugin_load_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
+add_dependencies(notifications_plugin_load_test roostd notifications-backend
+    notifications_library)
+
+# The core keeps no notification code: the executable has none of the symbols
+# of the notifier or of the controller (they are in the library of the plugin,
+# the control that the check does find them).
+set(ROOST_NOTIFIER_SYMBOLS
+    "DesktopNotifier|WindowNotifications|NotificationIdentifier|ActivatedNotificationId")
+add_test(NAME roost_has_no_notifier_code
+    COMMAND ${CMAKE_COMMAND}
+        -DBINARY=$<TARGET_FILE:roost> -DPATTERN=${ROOST_NOTIFIER_SYMBOLS}
+        -DEXPECT=absent -P ${CMAKE_CURRENT_SOURCE_DIR}/sdk/check_symbols.cmake)
+add_test(NAME notifications_library_has_notifier_code
+    COMMAND ${CMAKE_COMMAND}
+        -DBINARY=$<TARGET_FILE:notifications_library> -DPATTERN=${ROOST_NOTIFIER_SYMBOLS}
+        -DEXPECT=present -P ${CMAKE_CURRENT_SOURCE_DIR}/sdk/check_symbols.cmake)
 
 # The window's own methods of the dispatcher (window.get, window.changed,
 # window.shownSessions, window.raise) and the local events under them, with

@@ -201,8 +201,10 @@ for size in 16 32 48 64 128 256 512; do
         fail "usr/share/icons/hicolor/${size}x${size}/apps/roost.png is missing"
 done
 
-# The window shows desktop notifications over D-Bus with QtDBus; libdbus-1
-# under it is a library of every desktop (packaging/linux/system-libraries.txt).
+# The library of the notifications plugin shows desktop notifications over
+# D-Bus with QtDBus (the window does not link it; --library of package_linux.sh
+# brings it); libdbus-1 under it is a library of every desktop
+# (packaging/linux/system-libraries.txt).
 if [ -e "$appdir/usr/lib/libQt6DBus.so.6" ]; then
     ok "libQt6DBus.so.6 is in the AppImage (the desktop notifications)"
 else

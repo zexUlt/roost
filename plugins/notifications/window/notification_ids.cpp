@@ -1,6 +1,6 @@
-#include "roost/notification_ids.hpp"
+#include "notifications/window/notification_ids.hpp"
 
-namespace roost {
+namespace roost::notifications {
 
 namespace {
 
@@ -30,4 +30,4 @@ std::optional<QString> ActivatedNotificationId(const QString& identifier,
     return id;
 }
 
-}  // namespace roost
+}  // namespace roost::notifications

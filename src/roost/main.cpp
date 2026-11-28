@@ -19,7 +19,6 @@
 #include "qml_api/terminal_item.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/daemon_launcher.hpp"
-#include "roost/desktop_notifier.hpp"
 #include "roost/key_matcher.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/plugin_watcher.hpp"
@@ -29,7 +28,6 @@
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
 #include "roost/window_methods.hpp"
-#include "roost/window_notifications.hpp"
 
 namespace {
 
@@ -252,10 +250,6 @@ int main(int argc, char* argv[]) {
     // The key presses of the window against the keymap table (design.md §16);
     // it uses the services of `api`, which outlives it.
     std::optional<roost::KeyMatcher> keyMatcher;
-    // The desktop notifications of the window; the controller goes before the
-    // notifier it uses.
-    std::unique_ptr<roost::DesktopNotifier> desktopNotifier;
-    std::optional<roost::WindowNotifications> windowNotifications;
     // The window's own methods of the dispatcher (window.get, ...). It takes
     // them out of the dispatcher when it goes, so a plugin that calls them
     // while the engine is torn down gets "method not found", whatever the
@@ -304,11 +298,6 @@ int main(int argc, char* argv[]) {
         }
         if (parser.isSet(devOption)) {
             watcher.emplace(*loader);
-        }
-        if (auto* window =
-                qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
-            desktopNotifier = roost::MakeDesktopNotifier();
-            windowNotifications.emplace(*api, *desktopNotifier, *window);
         }
     }
 

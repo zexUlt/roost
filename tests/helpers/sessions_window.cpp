@@ -110,8 +110,12 @@ bool SessionsWindow::ListWithout(const QStringList& gone) const {
            agents.commit();
 }
 
-// The plugins directory of the case: every built plugin but `claude` (and,
-// when WithoutTerminal_, `terminal`) linked; and `claude` as the built
+// The plugins directory of the case: every built plugin but `claude`,
+// `notifications` (and, when WithoutTerminal_, `terminal`) linked;
+// `notifications` as the built manifest without `native`, so that the real
+// notifier is never loaded by a window of these cases (a case that wants the
+// notifications attaches the controller with a notifier of its own,
+// AttachNotifications); and `claude` as the built
 // manifest whose adapter is a script that runs the built one with a short
 // --poll-ms. With the default of 3 s every change of the fake claude's list
 // would cost a poll interval.
@@ -124,6 +128,7 @@ bool SessionsWindow::LinkPlugins() const {
     for (const QString& id :
          builtPlugins.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (id == QStringLiteral("claude") ||
+            id == QStringLiteral("notifications") ||
             (id == QStringLiteral("terminal") && WithoutTerminal_)) {
             continue;
         }
@@ -132,6 +137,9 @@ bool SessionsWindow::LinkPlugins() const {
             !QFile::link(builtPlugins.filePath(id), plugins.filePath(id))) {
             return false;
         }
+    }
+    if (!LinkNotifications(plugins)) {
+        return false;
     }
     const QDir claude(plugins.filePath("claude"));
     const QString adapter =
@@ -189,6 +197,33 @@ bool SessionsWindow::LinkPlugins() const {
                                  QFile::ExeOwner) &&
            json.open(QIODevice::WriteOnly) &&
            json.write(manifestJson) == manifestJson.size();
+}
+
+// `notifications`: its backend and QML linked from the built plugin, and the
+// built manifest without the `native` key.
+bool SessionsWindow::LinkNotifications(const QDir& plugins) const {
+    const QDir built(QStringLiteral(ROOST_PLUGINS_DIR "/notifications"));
+    const QDir notifications(plugins.filePath("notifications"));
+    QFile manifestFile(built.filePath("plugin.json"));
+    if (!notifications.mkpath(".") || !manifestFile.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    for (const QString& part :
+         {QStringLiteral("backend"), QStringLiteral("qml")}) {
+        if (!notifications.exists(part) &&
+            !QFile::link(built.filePath(part), notifications.filePath(part))) {
+            return false;
+        }
+    }
+    QJsonObject manifest =
+        QJsonDocument::fromJson(manifestFile.readAll()).object();
+    if (!manifest.contains("native")) {
+        return false;
+    }
+    manifest.remove("native");
+    QSaveFile json(notifications.filePath("plugin.json"));
+    return json.open(QIODevice::WriteOnly) &&
+           json.write(QJsonDocument(manifest).toJson()) >= 0 && json.commit();
 }
 
 bool SessionsWindow::StartDaemon() {
@@ -313,10 +348,16 @@ bool SessionsWindow::WatchSelectedOnLoad() {
     return panel != nullptr;
 }
 
-WindowNotifications& SessionsWindow::AttachNotifications(
-    DesktopNotifier& notifier) {
-    Notifications_ =
-        std::make_unique<WindowNotifications>(*Api_, notifier, *Window());
+notifications::WindowNotifications& SessionsWindow::AttachNotifications(
+    notifications::DesktopNotifier& notifier) {
+    WindowMethods_ = std::make_unique<WindowMethods>(*Api_, *Window());
+    NotificationsHost_ =
+        std::make_unique<roost::sdk_host::Host>(*Api_, "notifications");
+    NotificationsSdk_ =
+        std::make_unique<roost::sdk::Host>(NotificationsHost_->Table());
+    Notifications_ = std::make_unique<notifications::WindowNotifications>(
+        *NotificationsSdk_, notifier,
+        QStringLiteral("sessions-window-notifications"));
     return *Notifications_;
 }
 
@@ -325,6 +366,9 @@ WindowNotifications& SessionsWindow::AttachNotifications(
 // session through the API.
 void SessionsWindow::CloseWindow() {
     Notifications_.reset();
+    NotificationsSdk_.reset();
+    NotificationsHost_.reset();
+    WindowMethods_.reset();
     SelectedSpy_.reset();
     KeyMatcher_.reset();
     Shell_.reset();
