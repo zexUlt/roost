@@ -910,6 +910,11 @@ ApplicationWindow {
     title: "Settings"
     width: 640
     height: 560
+    // The window is no smaller than its layout: no category is cut and the
+    // page is not lost. The layout adds the margins of the window and of the
+    // card, which are anchors and not part of it.
+    minimumWidth: content.Layout.minimumWidth + 2 * root.contentMargin
+    minimumHeight: content.Layout.minimumHeight + 2 * root.contentMargin
     visible: false
     // A window of its own, not a sheet of the main one.
     transientParent: null
@@ -1039,6 +1044,10 @@ ApplicationWindow {
     // What the ring of a focused control takes outside of it: the gap and the
     // ring (docs/design/18-style.md). The scroll area leaves it free.
     readonly property int ringSpace: 2 + Roost.theme.cursorRingWidth
+    // The height of a row of the list of categories.
+    readonly property real categoryRowHeight: 34
+    // The room between the edge of the window and the layout of the card.
+    readonly property real contentMargin: Roost.theme.windowMargin + Roost.theme.panelPadding
 
     component SectionTitle: Label {
         font: Roost.theme.titleFont
@@ -1142,9 +1151,18 @@ ApplicationWindow {
         border.color: Roost.theme.line
     }
 
+    // The width of the longest name of a category, in the font of its row.
+    FontMetrics {
+        id: categoryMetrics
+
+        font: Roost.theme.rowFont
+    }
+
     RowLayout {
+        id: content
+
         anchors.fill: parent
-        anchors.margins: Roost.theme.windowMargin + Roost.theme.panelPadding
+        anchors.margins: root.contentMargin
         spacing: 12
 
         // The categories: Up and Down choose one and the page follows at
@@ -1153,7 +1171,14 @@ ApplicationWindow {
             id: categoryList
 
             objectName: "categoryList"
+            // The longest name and the padding of its row; the list shows
+            // every category.
+            Layout.minimumWidth: {
+                void categoryMetrics.font;
+                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, categoryMetrics.advanceWidth(c.title)), 0)) + 24;
+            }
             Layout.preferredWidth: 150
+            Layout.minimumHeight: root.categories.length * root.categoryRowHeight
             Layout.fillHeight: true
             focus: true
             activeFocusOnTab: true
@@ -1185,7 +1210,7 @@ ApplicationWindow {
 
                 objectName: "categoryItem"
                 width: ListView.view.width
-                implicitHeight: 34
+                implicitHeight: root.categoryRowHeight
                 leftPadding: 12
                 rightPadding: 12
                 focusPolicy: Qt.NoFocus
@@ -1227,6 +1252,12 @@ ApplicationWindow {
             id: scroll
 
             objectName: "settingsScroll"
+            // The least width of a page, with the room of the ring at both
+            // sides: the one of the page shown, and no less than the Keys
+            // rows need, so that the window does not grow when Keys is chosen.
+            Layout.minimumWidth: Math.max(pages.Layout.minimumWidth, keysPage.leastWidth) + 2 * root.ringSpace + leftPadding + rightPadding
+            // The page scrolls: the height of the list gives the window's.
+            Layout.minimumHeight: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
@@ -1245,6 +1276,8 @@ ApplicationWindow {
             // A page that is not chosen is not visible, so it takes no room
             // and no key.
             ColumnLayout {
+                id: pages
+
                 x: root.ringSpace
                 width: parent.width - 2 * root.ringSpace
                 spacing: 8
@@ -1760,6 +1793,9 @@ ApplicationWindow {
                             }
 
                             Layout.fillWidth: true
+                            // A page that declares a least width keeps it; one that
+                            // declares nothing asks for none.
+                            Layout.minimumWidth: page ? Math.max(0, page.Layout.minimumWidth) : 0
                             implicitHeight: page ? page.implicitHeight : 0
                             onPageChanged: attach()
                             Component.onCompleted: attach()
@@ -1774,6 +1810,34 @@ ApplicationWindow {
                 }
 
                 ColumnLayout {
+                    id: keysPage
+
+                    // The widest key chip (its text, the mark of the user and
+                    // the ×) of all the rows: the keys column of each row is
+                    // no narrower, so that its columns are the same in every
+                    // row and no chip is cut or goes under a button. The rows
+                    // are counted to read them again when they are made anew.
+                    readonly property real chipMinimum: {
+                        void keysPage.rowsMade;
+                        let widest = 0;
+                        for (let at = 0; at < keyRepeater.count; ++at) {
+                            const row = keyRepeater.itemAt(at);
+                            widest = Math.max(widest, row ? row.chipMinimum : 0);
+                        }
+                        return widest;
+                    }
+                    // The least width of a row: its columns and their spaces.
+                    readonly property real leastWidth: {
+                        void keysPage.rowsMade;
+                        let widest = 0;
+                        for (let at = 0; at < keyRepeater.count; ++at) {
+                            const row = keyRepeater.itemAt(at);
+                            widest = Math.max(widest, row ? row.leastWidth : 0);
+                        }
+                        return widest;
+                    }
+                    property int rowsMade: 0
+
                     objectName: "keysPage"
                     Layout.fillWidth: true
                     visible: root.shownKey === "keys"
@@ -1829,6 +1893,8 @@ ApplicationWindow {
                         id: keyRepeater
 
                         model: root.keyRows
+                        onItemAdded: ++keysPage.rowsMade
+                        onItemRemoved: ++keysPage.rowsMade
 
                         delegate: RowLayout {
                             id: keyRow
@@ -1850,12 +1916,32 @@ ApplicationWindow {
                                 return addButton;
                             }
 
+                            // The widest chip of the row.
+                            readonly property real chipMinimum: {
+                                let widest = 0;
+                                for (let at = 0; at < chips.count; ++at) {
+                                    const chip = chips.itemAt(at);
+                                    widest = Math.max(widest, chip ? chip.implicitWidth : 0);
+                                }
+                                return widest;
+                            }
+
+                            // The least width of the row: the title, the keys, Add key
+                            // and the place of Reset, with the spaces between them.
+                            readonly property real leastWidth: titleColumn.Layout.minimumWidth + keysFlow.Layout.minimumWidth + addButton.implicitWidth + resetSlot.implicitWidth + 3 * spacing
+
                             objectName: "keymapRow"
                             Layout.fillWidth: true
                             spacing: 12
 
+                            // The same three columns in every row: the title of one
+                            // width, the keys from its end, the buttons at the right.
                             ColumnLayout {
+                                id: titleColumn
+
                                 Layout.preferredWidth: 180
+                                Layout.minimumWidth: 180
+                                Layout.fillWidth: false
                                 Layout.alignment: Qt.AlignTop
                                 spacing: 0
 
@@ -1877,7 +1963,10 @@ ApplicationWindow {
                             }
 
                             Flow {
+                                id: keysFlow
+
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: keysPage.chipMinimum
                                 Layout.alignment: Qt.AlignTop
                                 spacing: 8
 
@@ -1950,13 +2039,27 @@ ApplicationWindow {
                                 onClicked: root.addKey(keyRow.modelData)
                             }
 
-                            ResetButton {
-                                objectName: "resetKeysButton"
+                            // The place of Reset is kept while it is not shown, so that
+                            // Add key stands at the same x in every row. What is not
+                            // visible takes no click and no Tab and is not announced.
+                            Item {
+                                id: resetSlot
+
+                                objectName: "resetKeysSlot"
                                 Layout.alignment: Qt.AlignTop
-                                visible: keyRow.modelData.changed
-                                enabled: !root.keysWriting
-                                Accessible.name: "Reset the keys of " + keyRow.modelData.title
-                                onClicked: root.resetKeys(keyRow.modelData)
+                                implicitWidth: resetKeysButton.implicitWidth
+                                implicitHeight: resetKeysButton.implicitHeight
+
+                                ResetButton {
+                                    id: resetKeysButton
+
+                                    objectName: "resetKeysButton"
+                                    width: parent.width
+                                    visible: keyRow.modelData.changed
+                                    enabled: !root.keysWriting
+                                    Accessible.name: "Reset the keys of " + keyRow.modelData.title
+                                    onClicked: root.resetKeys(keyRow.modelData)
+                                }
                             }
                         }
                     }
