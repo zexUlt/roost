@@ -1,6 +1,6 @@
 /* A plugin whose query answers with one field broken: INFO_TINY, INFO_OLD,
- * INFO_NO_ID and INFO_ENCODING come from the CMake target. Written by hand, as ROOST_PLUGIN
- * fills the struct in the way the SDK says. */
+ * INFO_NO_ID and INFO_ENCODING come from the CMake target. Written by hand, as
+ * ROOST_PLUGIN fills the struct in the way the SDK says. */
 #define ROOST_PLUGIN_QT_VERSION ""
 #include <roost/plugin.h>
 
