@@ -44,8 +44,11 @@ class BusService : public QObject {
 
 public:
     using LocalId = std::uint64_t;
+    // `payload` is a QJsonValue to a listener that only reads it; one that
+    // wants the text (the SDK host) asks rpc::Value::Text, which has it for
+    // the event that roostd sent.
     using Listener =
-        std::function<void(const QString& name, const QJsonValue& payload)>;
+        std::function<void(const QString& name, const rpc::Value& payload)>;
 
     // Events queued for a subscription whose bus.subscribe answer has not
     // come yet; the most that is kept.
@@ -79,7 +82,7 @@ public:
     // order they subscribed, with no request to roostd, connected or not. A
     // listener that subscribes meanwhile does not hear it. False, and nothing
     // said, if the name is not a valid event name under `window.`.
-    bool Emit(const QString& name, const QJsonValue& payload);
+    bool Emit(const QString& name, const rpc::Value& payload);
 
     // bus.publish; roostd's answer or error. The future finishes in the IO
     // thread, so attach a continuation with a context.
@@ -103,10 +106,11 @@ private:
     struct Parked {
         qint64 Subscription = 0;
         QString Name;
-        QJsonValue Payload;
+        rpc::Value Payload;
     };
 
-    void OnNotified(const QString& method, const QJsonValue& params);
+    void OnNotified(const QString& method, const QJsonValue& params,
+                    const QByteArray& frame);
     void OnSubscribed(const QString& pattern, const rpc::Result& answer);
     // Asks roostd for the pattern, whose Remote is already in place.
     void Ask(const QString& pattern);
@@ -114,7 +118,7 @@ private:
     // subscriptions with it. The local listeners stay, silent.
     void OnDisconnected();
     void Deliver(const QString& pattern, const QString& name,
-                 const QJsonValue& payload);
+                 const rpc::Value& payload);
     void Forget(LocalId id);
     void Drop(LocalId id);
     void SendUnsubscribe(qint64 subscription);

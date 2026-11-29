@@ -18,11 +18,43 @@
 # started running, as the window does, and kills that roostd and the fake
 # attach by pid at the end.
 #
-# Usage: tools/check_bundle.sh <roost.app> [<roost.dmg>]
+# The window of that smoke lists every library it loads (DYLD_PRINT_LIBRARIES):
+# QtCore is one image and it is the bundle's, and the built-in native library of
+# notifications is loaded from the bundle. With --native-qml <plugin dir> (the
+# native-qml of tools/package_native_fixtures.sh, built against the Qt of this
+# machine, installed as an author ships it) the plugin is put into the plugins
+# of the config as well: the window loads its library and the library writes its
+# document, and still no second QtCore is loaded (#415: a library whose Qt
+# install name is not @rpath would bring the Qt of this machine with it).
+#
+# Usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--native-qml <plugin dir>]
 set -uo pipefail
 
-app=${1:?usage: tools/check_bundle.sh <roost.app> [<roost.dmg>]}
-dmg=${2:-}
+usage="usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--native-qml <plugin dir>]"
+app=${1:?$usage}
+shift
+dmg=
+native_qml=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --native-qml)
+            native_qml=${2:?$usage}
+            shift
+            ;;
+        *)
+            if [ -n "$dmg" ]; then
+                echo "$usage" >&2
+                exit 2
+            fi
+            dmg=$1
+            ;;
+    esac
+    shift
+done
+if [ -n "$native_qml" ] && [ ! -f "$native_qml/plugin.json" ]; then
+    echo "FAIL: $native_qml is not a plugin directory (no plugin.json)"
+    exit 1
+fi
 if [ ! -d "$app/Contents" ]; then
     echo "FAIL: $app is not an application bundle"
     exit 1
@@ -424,8 +456,15 @@ cp "$root/tests/fixtures/claude_agents.json" "$work/bin/agents.json"
 # the window attaches to it.
 printf '%s' '{"version":1,"view":{"opened":"claude/bg-0a1b2c3d"}}' \
     >"$work/config/sessions.json"
+if [ -n "$native_qml" ]; then
+    mkdir -p "$work/config/plugins"
+    cp -R "$native_qml" "$work/config/plugins/native-qml"
+fi
 
+# DYLD_PRINT_LIBRARIES works on the hardened window because of
+# disable-library-validation in its entitlements.
 env -i \
+    DYLD_PRINT_LIBRARIES=1 \
     HOME="$work/home" \
     TMPDIR="$work/" \
     PATH="$work/bin:/usr/bin:/bin" \
@@ -437,6 +476,7 @@ env -i \
     "$app/Contents/MacOS/roost" --smoke-sessions \
     >"$work/window.out" 2>&1 </dev/null &
 window_pid=$!
+window_pid_seen=$window_pid  # window_pid is cleared when the window ends
 
 # The mode gives up by itself after 20 s; the loop is for a window that hangs.
 status=
@@ -463,6 +503,47 @@ elif [ "$status" -ne 0 ]; then
     sed 's/^/    /' "$work/window.out"
 else
     echo "ok:   roost --smoke-sessions"
+fi
+
+# The libraries the window loaded, by dyld: one `dyld[<pid>]: <path>` line each.
+# A check that saw no QtCore of the bundle saw nothing. Only the lines of the
+# window's own pid: roostd and the adapters inherit the variable and print too.
+loaded_by_window=$(sed -n "s/^dyld\\[$window_pid_seen\\]: //p" "$work/window.out")
+window_qt=$(printf '%s\n' "$loaded_by_window" | grep -E '/Qt[A-Za-z0-9]*(\.framework/| |$)|libQt' || true)
+outside=$(printf '%s\n' "$window_qt" | grep -vF "$app/" | grep -v '^$' || true)
+core_images=$(printf '%s\n' "$window_qt" | grep -cE '/QtCore$' || true)
+if [ -n "$outside" ]; then
+    fail "the window loaded Qt from outside the bundle:"
+    printf '%s\n' "$outside" | sed 's/^/    /'
+elif [ "$core_images" -ne 1 ] || ! printf '%s\n' "$window_qt" | grep -F "$app/" | grep -qE '/QtCore$'; then
+    fail "the window loaded $core_images images of QtCore, expected one, the bundle's"
+    printf '%s\n' "$window_qt" | grep -E '/QtCore$' | sed 's/^/    /'
+else
+    echo "ok:   the window loaded one QtCore, the bundle's, and no Qt from outside it"
+fi
+# The built-in native library: the window opened it from the bundle.
+if printf '%s\n' "$loaded_by_window" | grep -F "$app/" | grep -qE '/libnotifications\.dylib$'; then
+    echo "ok:   the window loaded libnotifications from the bundle"
+else
+    fail "the window did not load libnotifications from the bundle"
+fi
+if [ -n "$native_qml" ]; then
+    if printf '%s\n' "$loaded_by_window" | grep -qE "/config/plugins/native-qml/.*/libnative-qml\.dylib\$"; then
+        echo "ok:   the window loaded the library of native-qml"
+    else
+        fail "the window did not load the library of native-qml"
+    fi
+    # roostd writes the store file when the library's init has called store.set;
+    # it outlives the window, so it may come a moment after the window's exit.
+    for _ in $(seq 1 100); do
+        grep -q stateAddress "$work/config/native-qml.json" 2>/dev/null && break
+        sleep 0.2
+    done
+    if grep -q stateAddress "$work/config/native-qml.json" 2>/dev/null; then
+        echo "ok:   native-qml: its init wrote native-qml.json"
+    else
+        fail "native-qml.json did not appear in 20 s: the library did not run its init"
+    fi
 fi
 
 if [ -z "$roostd_pid" ] || ! kill -0 "$roostd_pid" 2>/dev/null; then

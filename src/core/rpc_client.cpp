@@ -193,10 +193,12 @@ void RpcClient::Read() {
         const QJsonDocument document =
             QJsonDocument::fromJson(frame->Body, &error);
         if (document.isObject()) {
-            Dispatch(document.object());
+            // The body stays beside the value (a share of the buffer, not a
+            // copy), for the consumer that wants the text of the result.
+            Dispatch(document.object(), frame->Body);
         } else if (document.isArray()) {
             for (const QJsonValue& message : document.array()) {
-                Dispatch(message);
+                Dispatch(message, QByteArray());
             }
         } else {
             Lose(QStringLiteral("roostd sent a message that is not JSON-RPC"));
@@ -208,7 +210,7 @@ void RpcClient::Read() {
     }
 }
 
-void RpcClient::Dispatch(const QJsonValue& value) {
+void RpcClient::Dispatch(const QJsonValue& value, const QByteArray& frame) {
     if (State_ != EState::Connected) {
         return;
     }
@@ -218,7 +220,8 @@ void RpcClient::Dispatch(const QJsonValue& value) {
         // roostd sends notifications only; a request from it has no taker.
         if (!message.contains(QStringLiteral("id"))) {
             emit NotificationReceived(method.toString(),
-                                      message.value(QStringLiteral("params")));
+                                      message.value(QStringLiteral("params")),
+                                      frame);
         }
         return;
     }
@@ -292,7 +295,9 @@ void RpcClient::Dispatch(const QJsonValue& value) {
             return;
         }
     }
-    Settle(promise, result.isUndefined() ? QJsonValue() : result);
+    const QJsonValue answer = result.isUndefined() ? QJsonValue() : result;
+    Settle(promise, frame.isEmpty() ? rpc::Value(answer)
+                                    : rpc::Value::OfResult(answer, frame));
 }
 
 void RpcClient::Lose(const QString& reason, const QJsonValue& data) {

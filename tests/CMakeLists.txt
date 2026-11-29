@@ -23,6 +23,7 @@ target_link_libraries(roost_test_lifeline PUBLIC roost::compile_options Qt6::Cor
 # Shared by several tests.
 add_library(roost_test_helpers STATIC
     helpers/detached_daemons.cpp
+    helpers/loaded_images.cpp
     helpers/program_run.cpp
     helpers/refusing_server.cpp
     helpers/roostd_process.cpp
@@ -83,6 +84,7 @@ roost_add_qt_test(appimage_install_test core/appimage_install_test.cpp)
 # The environment of what an AppImage starts: pure functions.
 roost_add_qt_test(appimage_environment_test core/appimage_environment_test.cpp)
 roost_add_qt_test(rpc_test core/rpc_test.cpp)
+roost_add_qt_test(rpc_value_text_test core/rpc_value_text_test.cpp)
 roost_add_qt_test(rpc_client_peer_pid_test core/rpc_client_peer_pid_test.cpp
     roost_test_helpers)
 roost_add_qt_test(key_chord_test core/key_chord_test.cpp)
@@ -290,6 +292,78 @@ target_compile_definitions(sdk_out_of_tree_test PRIVATE
 add_dependencies(sdk_out_of_tree_test roostd)
 set_tests_properties(sdk_out_of_tree_test PROPERTIES
     LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+# The Qt tier: a native plugin whose library is also the plugin of its QML
+# module (tests/sdk/projects/qml), built against the installed SDK and the Qt of
+# this build, loaded by the real roostd and the window's loader; one QtCore and
+# one image of the library in the process. The install of `sdk` writes
+# install_manifest_sdk.txt into the build directory, as the tests above.
+roost_add_qt_test(sdk_qt_tier_test sdk/sdk_qt_tier_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(sdk_qt_tier_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sdk/projects/qml"
+    CHECK_EXPORTS_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/sdk/check_library_exports.cmake"
+    QT6_DIR="${Qt6_DIR}"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(sdk_qt_tier_test roostd)
+set_tests_properties(sdk_qt_tier_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+
+# The sample samples/session-stats, a native plugin of the Qt tier built outside
+# the tree against the installed SDK and the Qt of this build: the real roostd
+# with the fixture backend as the agent, the window's loader, the panel's counts.
+roost_add_qt_test(session_stats_sample_test sdk/session_stats_sample_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(session_stats_sample_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    SAMPLE_SOURCE_DIR="${PROJECT_SOURCE_DIR}/samples/session-stats"
+    QT6_DIR="${Qt6_DIR}"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(session_stats_sample_test roostd fixture_backend)
+set_tests_properties(session_stats_sample_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+
+# The template templates/plugin-native, as installed in `sdk`: a copy of it with
+# another id (CMakeLists.txt only) built against the installed SDK and the Qt of
+# this build, loaded by the real roostd, its panel opened in the window.
+roost_add_qt_test(plugin_native_template_test sdk/plugin_native_template_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugin_native_template_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    QT6_DIR="${Qt6_DIR}"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(plugin_native_template_test roostd)
+set_tests_properties(plugin_native_template_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+
 # roost/plugin.hpp at C++14 gives its own #error and stops there (-Wfatal-errors:
 # nothing from inside the header), same method as below.
 add_test(NAME sdk_header_hpp_needs_cxx17
@@ -344,6 +418,12 @@ target_compile_definitions(host_calls_test PRIVATE
 add_dependencies(host_calls_test roostd fixture_backend
     sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
     sdk_host_fixture_cpp_throws_after_call sdk_host_fixture_init_pending)
+
+# What the plugin is handed as the text of a result or an event: the frame's
+# own bytes for roostd, the serialization for the window; a scripted roostd.
+roost_add_qt_test(host_frame_text_test sdk_host/host_frame_text_test.cpp
+    roost_sdk_host roost_app roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Gui Qt6::Qml)
 
 # A plugin backend that misbehaves on request.
 qt_add_executable(fixture_backend helpers/fixture_backend.cpp)
@@ -1146,6 +1226,7 @@ set_tests_properties(
     api_thread_check_test
     api_unavailable_test
     host_calls_test
+    host_frame_text_test
     roost_calls_test
     roost_call_owner_test
     plugin_loader_test

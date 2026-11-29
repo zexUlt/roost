@@ -32,7 +32,11 @@ public:
     // (NativeLibrary::Open) and calls its init with the table of a Host.
     // An id that is loaded already is refused (the loaded one stays): a second
     // Load without Unload is a bug of the caller. The error is a message for
-    // the user, and nothing of the plugin stays loaded.
+    // the user, and nothing of the plugin stays loaded. A plugin whose qmldir
+    // (next to the library) names a QML module URI that another plugin of this
+    // process shipped is refused before its library is opened: Qt aborts the
+    // process on a second registration of a module. The URI stays taken after
+    // Unload, as Qt keeps the registration until exit.
     std::expected<void, QString> Load(const QString& pluginId,
                                       const QString& directory,
                                       const NativeSpec& spec);

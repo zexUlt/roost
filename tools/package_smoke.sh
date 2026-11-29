@@ -18,6 +18,19 @@
 #   - `claude-adapter`, killed by pid with no window around, comes back;
 #   - a second window `--smoke-sessions` connects to the same roostd pid;
 #   - the licence texts are in the package.
+# With --native <dir> (the directory of a native plugin, plugin.json and lib/:
+# native-ok of tools/package_native_fixtures.sh) the plugin is put into
+# $ROOST_CONFIG/plugins of the isolated config, which is always on the search
+# path, and the first window must load it: --smoke-sessions passes (it fails on
+# any plugin problem) and <config>/native-ok.json, the document its init
+# writes, appears (roostd outlives the window, so it is waited for). On macOS
+# two runs more, each with a config of its own and the plugin changed:
+#   - with com.apple.quarantine on its files: it must load; only loading is
+#     checked, no refusal is matched (#415, #466);
+#   - with its signature removed: it loads (a runner that does not enforce
+#     signatures, #415), or it is refused with a message and the window ends
+#     with a status of its own, not by a signal or a hang.
+# What each run did is printed as `note:`.
 # With --launch-services (macOS) the window is also started once through
 # LaunchServices, `open -n` with the environment passed by `open --env`: roostd
 # must start from the app and outlive the window as it does in a direct run.
@@ -40,21 +53,36 @@
 # Every failure is reported before the script ends; the exit code is 1 if
 # there was one.
 #
-# Usage: tools/package_smoke.sh <roost.dmg | roost-<arch>.AppImage> [--launch-services]
+# Usage: tools/package_smoke.sh <roost.dmg | roost-<arch>.AppImage> [--launch-services] [--native <plugin dir>]
 set -uo pipefail
 
-usage="usage: tools/package_smoke.sh <roost.dmg | roost-<arch>.AppImage> [--launch-services]
+usage="usage: tools/package_smoke.sh <roost.dmg | roost-<arch>.AppImage> [--launch-services] [--native <plugin dir>]
 the platform of the windows: ROOST_SMOKE_QPA=offscreen (default) | cocoa | xcb"
 package=${1:?$usage}
+shift
 launch_services=0
-case ${2:-} in
-    "") ;;
-    --launch-services) launch_services=1 ;;
-    *)
-        echo "$usage" >&2
-        exit 2
-        ;;
-esac
+native=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --launch-services) launch_services=1 ;;
+        --native)
+            native=${2:?$usage}
+            shift
+            ;;
+        *)
+            echo "$usage" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+if [ -n "$native" ]; then
+    if [ ! -f "$native/plugin.json" ]; then
+        echo "FAIL: $native is not a plugin directory (no plugin.json)"
+        exit 1
+    fi
+    native=$(cd "$native" && pwd -P)
+fi
 qpa=${ROOST_SMOKE_QPA:-offscreen}
 case $qpa in
     offscreen | cocoa | xcb) ;;
@@ -118,6 +146,7 @@ window_pid=
 helper_pid=
 extra_roostd_pid=
 extra_work=
+variant_dirs=()
 
 detach_dmg() {
     if [ -n "$mnt" ]; then
@@ -171,6 +200,19 @@ cleanup() {
             esac
         done <"$dir/bin/attach.all"
     done
+    # The runs of the native plugin with another signature: the roostd each
+    # window started, and the fake attach.
+    for dir in ${variant_dirs[@]+"${variant_dirs[@]}"}; do
+        pid=$(lock_pid "$dir")
+        [ -n "$pid" ] && kill_tree "$pid"
+        [ -s "$dir/bin/attach.all" ] || continue
+        while read -r pid; do
+            case $pid in
+                '' | *[!0-9]*) ;;
+                *) kill "$pid" 2>/dev/null ;;
+            esac
+        done <"$dir/bin/attach.all"
+    done
     detach_dmg
     # The FUSE mount of the AppImage goes away with the last process that
     # runs from it: wait for it to go, a failure to go is a failure.
@@ -184,7 +226,7 @@ cleanup() {
             failed=1
         fi
     fi
-    for dir in "$work" "$extra_work"; do
+    for dir in "$work" "$extra_work" ${variant_dirs[@]+"${variant_dirs[@]}"}; do
         [ -n "$dir" ] && rm -rf "$dir"
     done
     # A failure found here counts as much as one found before: the exit status
@@ -245,6 +287,8 @@ window_env() {
 # window_extra <dir> <name>
 window_extra() {
     if [ "$kind" = macos ]; then
+        # Works on the hardened window because of disable-library-validation
+        # in its entitlements.
         printf '%s\n' "DYLD_PRINT_LIBRARIES=1"
     else
         printf '%s\n' "LD_DEBUG=libs" "LD_DEBUG_OUTPUT=$1/$2.ld"
@@ -339,6 +383,27 @@ show_tail() {
     tail -n 30 "$1" 2>/dev/null | sed 's/^/    /'
 }
 
+# put_native <config dir>: the native plugin, a copy, into the plugins of the
+# config (<ROOST_CONFIG>/plugins is always searched). No attribute and no
+# signature of the original is changed: cp -R does not copy extended attributes.
+put_native() {
+    mkdir -p "$1/plugins"
+    cp -R "$native" "$1/plugins/native-ok"
+}
+
+# wait_native_document <config dir>: the document native-ok writes in its init
+# is in the store file of its plugin id, for at most 20 s.
+wait_native_document() {
+    local _
+    for _ in $(seq 1 100); do
+        if grep -q initialized "$1/native-ok.json" 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
 # ---------------------------------------------------------------------------
 # Unpack: the .app out of the image into a directory of its own, or the
 # AppImage as it is.
@@ -346,6 +411,9 @@ show_tail() {
 work=$(mktemp -d "${TMPDIR:-/tmp}/roost-smoke.XXXXXX") || exit 1
 work=$(cd "$work" && pwd -P)
 make_env "$work"
+if [ -n "$native" ]; then
+    put_native "$work/config"
+fi
 
 if [ "$kind" = macos ]; then
     mnt=$(mktemp -d "${TMPDIR:-/tmp}/roost-dmg.XXXXXX") || exit 1
@@ -443,6 +511,14 @@ else
     ok "roost --smoke-sessions"
 fi
 check_window_qt "the window" win1 "$work/window.out"
+if [ -n "$native" ]; then
+    if wait_native_document "$work/config"; then
+        ok "the native plugin native-ok loaded: its init wrote $work/config/native-ok.json"
+    else
+        fail "native-ok.json did not appear in 20 s: the window did not load the native plugin"
+        show_tail "$work/window.out"
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # After the window: roostd and the attach.
@@ -636,6 +712,81 @@ if [ -n "$attach" ]; then
         fail "the attach $attach is gone at the end of the run"
         show_tail "$work/run/roostd.log"
     fi
+fi
+
+# ---------------------------------------------------------------------------
+# The native plugin with an attribute or a signature that a user's copy may
+# have (macOS): each in a config and a roostd of its own, as the first window.
+
+# native_variant <label> <what to do to the files of the plugin> [<ERE the
+# message of a refusal has to match>]. <what to do> is a function of the
+# directory of the plugin; its outcome is a `note:`. Without the third
+# argument only "loads" passes: a refusal is not accepted for that variant.
+native_variant() {
+    local label=$1 prepare=$2 refusal=${3:-} dir plugin status out loaded=0
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/roost-native.XXXXXX") || exit 1
+    dir=$(cd "$dir" && pwd -P)
+    variant_dirs+=("$dir")
+    make_env "$dir"
+    put_native "$dir/config"
+    plugin=$dir/config/plugins/native-ok
+    if ! "$prepare" "$plugin"; then
+        fail "native-ok, $label: could not prepare the plugin"
+        return
+    fi
+    run_window "$dir" "$dir/window.out" "native-$label"
+    wait_window
+    status=$window_status
+    out=$dir/window.out
+    if [ -z "$status" ]; then
+        fail "native-ok, $label: roost --smoke-sessions did not end in 2 minutes"
+        show_tail "$out"
+        return
+    fi
+    if [ "$status" -eq 0 ] && wait_native_document "$dir/config"; then
+        loaded=1
+    fi
+    if [ "$loaded" -eq 1 ]; then
+        echo "note: native-ok, $label: loaded (the window exited with 0, the document is in the store)"
+        ok "native-ok, $label: loads"
+    elif [ "$status" -gt 128 ]; then
+        fail "native-ok, $label: the window died of a signal ($status)"
+        note_crash "$status"
+        show_tail "$out"
+    elif [ -n "$refusal" ] && [ "$status" -ne 0 ] && grep -E 'plugin native-ok: cannot load' "$out" | grep -qE -- "$refusal"; then
+        echo "note: native-ok, $label: refused, the window ended with $status:"
+        grep 'plugin native-ok' "$out" | head -n 3 | sed 's/^/      /'
+        ok "native-ok, $label: refused by dlopen with a message that matches $refusal"
+    else
+        fail "native-ok, $label: did not load${refusal:+ and was not refused by dlopen with a message that matches $refusal} (window exit $status)"
+        show_tail "$out"
+    fi
+}
+
+# The quarantine a browser puts on a download; ditto and the Finder carry it to
+# the copy a user drags.
+# shellcheck disable=SC2329  # called by name from native_variant
+quarantine_native() {
+    local file value
+    value="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
+    while IFS= read -r -d '' file; do
+        xattr -w com.apple.quarantine "$value" "$file" || return 1
+    done < <(find "$1" -type f -print0)
+    xattr -l "$1/lib/libnative-ok.dylib" | grep -q com.apple.quarantine
+}
+
+# shellcheck disable=SC2329  # called by name from native_variant
+unsign_native() {
+    codesign --remove-signature "$1/lib/libnative-ok.dylib" &&
+        ! codesign -v "$1/lib/libnative-ok.dylib" 2>/dev/null
+}
+
+if [ "$kind" = macos ] && [ -n "$native" ]; then
+    # The quarantine alone is not refused by anything roost prints: only
+    # "loads" passes. A library without a signature is refused, if at all, by
+    # dyld: the message of dlopen in "plugin native-ok: cannot load ...".
+    native_variant "com.apple.quarantine" quarantine_native
+    native_variant "no signature" unsign_native 'code signature|not valid for use in process'
 fi
 
 # ---------------------------------------------------------------------------
