@@ -21,6 +21,8 @@
 #include <memory>
 #include <optional>
 
+class QMimeData;
+
 namespace roost {
 
 // Shows one TerminalSession. It holds no logic of its own: the drawing is the
@@ -117,6 +119,10 @@ public:
     // bracketed paste markers if the terminal asked for them. Nothing is
     // emitted for an empty text or without a session.
     Q_INVOKABLE void paste(const QString& text);
+    // Pastes what the system clipboard holds: copied files as their paths,
+    // else the text, else, for an image, the Ctrl+V key (the program reads
+    // the image itself). Nothing for an empty clipboard.
+    Q_INVOKABLE void pasteClipboard();
 
     QVariant sessionRef() const;
     void setSessionRef(const QVariant& ref);
@@ -169,6 +175,8 @@ protected:
 
 private:
     void handleKey(QKeyEvent* event, EKeyAction action);
+    // Pastes the contents of a clipboard; an image only if `allowImage`.
+    void pasteFrom(const QMimeData* data, bool allowImage);
     // Whether the program tracks the mouse now.
     bool mouseTracked() const;
     using SelectionStep = std::function<std::expected<void, QString>(

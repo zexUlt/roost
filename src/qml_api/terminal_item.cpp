@@ -9,11 +9,13 @@
 #include <QJSValue>
 #include <QKeyEvent>
 #include <QLoggingCategory>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QSGRectangleNode>
 #include <QStyleHints>
+#include <QUrl>
 #include <QWheelEvent>
 #include <QtLogging>
 
@@ -25,6 +27,21 @@
 namespace roost {
 
 namespace {
+
+// A path as the shell reads it back as one word: the characters it treats
+// specially get a backslash, as Ghostty does for a file that is pasted.
+QString shellEscape(const QString& path) {
+    static const QString SPECIAL = QStringLiteral("\\ ()[]{}<>\"'`!#$&;|*?\t");
+    QString escaped;
+    escaped.reserve(path.size());
+    for (const QChar c : path) {
+        if (SPECIAL.contains(c)) {
+            escaped.append(u'\\');
+        }
+        escaped.append(c);
+    }
+    return escaped;
+}
 
 // What the window logs about its terminal, to debug a switch of sessions: ids
 // and agent names, statuses and the order of events. Never terminal output,
@@ -406,6 +423,15 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
         event->accept();
         return;
     }
+    if (IsPasteShortcut(event->key(), event->modifiers(), nativeKey,
+                        KeyOptions_)) {
+        // As the copy key: taken, never sent on, and the release too.
+        if (action != EKeyAction::Release) {
+            pasteClipboard();
+        }
+        event->accept();
+        return;
+    }
     if (!KeyEncoder_) {
         return;
     }
@@ -486,6 +512,50 @@ void TerminalItem::paste(const QString& text) {
     if (!bytes->isEmpty()) {
         scrollToBottom();
         emit input(*bytes);
+    }
+}
+
+void TerminalItem::pasteClipboard() {
+    pasteFrom(QGuiApplication::clipboard()->mimeData(QClipboard::Clipboard),
+              true);
+}
+
+void TerminalItem::pasteFrom(const QMimeData* data, bool allowImage) {
+    if (!Session_ || data == nullptr) {
+        return;
+    }
+    // Copied files come first, as in Ghostty and iTerm2: Finder puts the
+    // names of the files on the clipboard as text too, and the path is what
+    // the program can use.
+    QStringList paths;
+    for (const QUrl& url : data->urls()) {
+        if (url.isLocalFile()) {
+            paths.append(shellEscape(url.toLocalFile()));
+        }
+    }
+    if (!paths.isEmpty()) {
+        paste(paths.join(u' '));
+        return;
+    }
+    if (data->hasText()) {
+        if (const QString text = data->text(); !text.isEmpty()) {
+            paste(text);
+            return;
+        }
+    }
+    if (allowImage && data->hasImage()) {
+        // An image is not text. The programs that take one (Claude Code,
+        // Codex) read the clipboard themselves when they get Ctrl+V, so they
+        // get the key, encoded as the terminal's modes say.
+        const Qt::KeyboardModifiers control = KeyOptions_.SwapControlAndMeta
+                                                  ? Qt::MetaModifier
+                                                  : Qt::ControlModifier;
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_V, control,
+                        QStringLiteral("\x16"));
+        handleKey(&press, EKeyAction::Press);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_V, control,
+                          QStringLiteral("\x16"));
+        handleKey(&release, EKeyAction::Release);
     }
 }
 
@@ -589,6 +659,13 @@ void TerminalItem::mousePressEvent(QMouseEvent* event) {
     }
     if (event->button() == Qt::LeftButton) {
         startSelection(event);
+    } else if (event->button() == Qt::MiddleButton &&
+               QGuiApplication::clipboard()->supportsSelection()) {
+        // The selection clipboard (Linux, where the finished selection goes,
+        // see finishSelection) pastes on the middle button; macOS has none.
+        pasteFrom(QGuiApplication::clipboard()->mimeData(QClipboard::Selection),
+                  false);
+        event->accept();
     } else {
         event->ignore();
     }

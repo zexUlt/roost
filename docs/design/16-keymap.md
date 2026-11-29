@@ -72,6 +72,7 @@
 | `shell.settings` | `Cmd+,`, только `mac` | `Main.qml`: окно настроек (05-plugins.md); необязательные `args` — `{category: "appearance"\|"keys"\|"updates"}` или `{plugin: "<id>"}` открывают его на этой категории, без `args` окно открывается на последней выбранной |
 | `shell.about` | нет | `Main.qml`: окно «About roost» (05-plugins.md); ещё пунктом меню roost (macOS) и кнопкой «About…» панели инструментов (Linux) |
 | `terminal.copy` | `Ctrl+Shift+C`, `mac`: `Cmd+C`, `when` `terminal.view` | `TerminalPanel.qml`: копирует выделение терминала |
+| `terminal.paste` | `Ctrl+Shift+V`, `mac`: `Cmd+V`, `when` `terminal.view` | `TerminalPanel.qml`: вставляет системный буфер в терминал (03-terminal.md, «Вставка»): файлы путями, текст (в скобках, если программа просила), картинку клавишей Ctrl+V |
 | `terminal.fontBigger` | `Ctrl+Shift+=`, `mac`: `Cmd+=` и `Cmd+Shift+=` (вторая запись вклада: люди жмут `Cmd++`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер шрифта терминала на 1 больше, не выше 72 |
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |
@@ -95,7 +96,7 @@
 - Запись плагина `shell` без обработчика в окне клавишу не забирает: `KeyMatcher` пропускает нажатие дальше, а не шлёт команду в `roostd` за -32003 (у `terminal.copy` это путь `IsCopyShortcut`). Признак — источник записи `shell`; запись пользователя с командой `shell` под этот признак не подпадает.
 - Копирование: `IsCopyShortcut` (`src/terminal/qt_key_mapping.hpp`) остаётся запасным путём в `TerminalItem` на тех же клавишах всякий раз, когда запись таблицы нажатие не забрала: таблицы нет (демон не отвечает), обработчика `terminal.copy` в окне нет или клавишу занял пользователь (`null` для `terminal.copy` её не снимает).
 - Клавиши таблицы не срабатывают, пока фокус в `Popup` или `Dialog` (клавиши принадлежат диалогу) и пока идёт сборка IME; кодом это не меняется.
-- Вставки в таблице пока нет: у терминала нет клавиши вставки, команда `terminal.paste` появится с ней.
+- Вставка: `IsPasteShortcut` (`src/terminal/qt_key_mapping.hpp`) — запасной путь `TerminalItem` на клавишах `terminal.paste` на тех же условиях, что у копирования.
 - Команды `layout.*` действуют на панель в фокусе, иначе на последнюю бывшую в фокусе, то же делает контекстное меню панели (`06-panels.md`, «Правка раскладки»); клавиш по умолчанию нет, их задаёт `keymap.json`.
 
 ## Палитра

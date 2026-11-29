@@ -241,11 +241,16 @@ std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
     return event;
 }
 
-bool IsCopyShortcut(int key, Qt::KeyboardModifiers modifiers,
-                    std::optional<quint32> nativeKey,
-                    const QtKeyOptions& options) {
+namespace {
+
+// The platform's shortcut of a clipboard action: the letter with Command on
+// macOS (Qt's Control there), with Ctrl+Shift elsewhere.
+bool IsClipboardShortcut(Qt::Key letter, int key,
+                         Qt::KeyboardModifiers modifiers,
+                         std::optional<quint32> nativeKey,
+                         const QtKeyOptions& options) {
     const EKey physical = PhysicalKey(options.NativeKeys, nativeKey);
-    if (BindingKey(key, modifiers, physical, NonLatinLayout()) != Qt::Key_C) {
+    if (BindingKey(key, modifiers, physical, NonLatinLayout()) != letter) {
         return false;
     }
     // The keypad flag rides on some keys on macOS and means nothing here.
@@ -253,6 +258,20 @@ bool IsCopyShortcut(int key, Qt::KeyboardModifiers modifiers,
     return options.SwapControlAndMeta
                ? modifiers == Qt::ControlModifier
                : modifiers == (Qt::ControlModifier | Qt::ShiftModifier);
+}
+
+}  // namespace
+
+bool IsCopyShortcut(int key, Qt::KeyboardModifiers modifiers,
+                    std::optional<quint32> nativeKey,
+                    const QtKeyOptions& options) {
+    return IsClipboardShortcut(Qt::Key_C, key, modifiers, nativeKey, options);
+}
+
+bool IsPasteShortcut(int key, Qt::KeyboardModifiers modifiers,
+                     std::optional<quint32> nativeKey,
+                     const QtKeyOptions& options) {
+    return IsClipboardShortcut(Qt::Key_V, key, modifiers, nativeKey, options);
 }
 
 KeyMods MapQtModifiers(Qt::KeyboardModifiers modifiers,
