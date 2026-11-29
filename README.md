@@ -106,8 +106,8 @@ archive) or read `samples/session-stats/`.
   sandbox: install only plugins you trust (`docs/design/12-trust.md`).
 - On a Mac with SIP a native plugin downloaded through a browser carries the
   quarantine on its files (a browser puts it there) and is refused; after
-  `xattr -dr com.apple.quarantine <plugin dir>` it loads. A library without a signature is
-  refused too: `roost_add_plugin` signs ad hoc at install, so `codesign -s -
+  `xattr -dr com.apple.quarantine <plugin dir>` it loads. A library without a
+  signature is refused too: the linker signs it ad hoc, so `codesign -s -
   <library>` is needed only after editing the library by hand.
 
 Details: `docs/design/05-plugins.md`, section "Нативные плагины" (in Russian).
