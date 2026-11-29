@@ -461,6 +461,8 @@ if [ -n "$native_qml" ]; then
     cp -R "$native_qml" "$work/config/plugins/native-qml"
 fi
 
+# DYLD_PRINT_LIBRARIES works on the hardened window because of
+# disable-library-validation in its entitlements.
 env -i \
     DYLD_PRINT_LIBRARIES=1 \
     HOME="$work/home" \
@@ -474,6 +476,7 @@ env -i \
     "$app/Contents/MacOS/roost" --smoke-sessions \
     >"$work/window.out" 2>&1 </dev/null &
 window_pid=$!
+window_pid_seen=$window_pid  # window_pid is cleared when the window ends
 
 # The mode gives up by itself after 20 s; the loop is for a window that hangs.
 status=
@@ -503,8 +506,9 @@ else
 fi
 
 # The libraries the window loaded, by dyld: one `dyld[<pid>]: <path>` line each.
-# A check that saw no QtCore of the bundle saw nothing.
-loaded_by_window=$(sed -n 's/^dyld\[[0-9]*\]: //p' "$work/window.out")
+# A check that saw no QtCore of the bundle saw nothing. Only the lines of the
+# window's own pid: roostd and the adapters inherit the variable and print too.
+loaded_by_window=$(sed -n "s/^dyld\\[$window_pid_seen\\]: //p" "$work/window.out")
 window_qt=$(printf '%s\n' "$loaded_by_window" | grep -E '/Qt[A-Za-z0-9]*(\.framework/| |$)|libQt' || true)
 outside=$(printf '%s\n' "$window_qt" | grep -vF "$app/" | grep -v '^$' || true)
 core_images=$(printf '%s\n' "$window_qt" | grep -cE '/QtCore$' || true)

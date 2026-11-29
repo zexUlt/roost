@@ -287,6 +287,8 @@ window_env() {
 # window_extra <dir> <name>
 window_extra() {
     if [ "$kind" = macos ]; then
+        # Works on the hardened window because of disable-library-validation
+        # in its entitlements.
         printf '%s\n' "DYLD_PRINT_LIBRARIES=1"
     else
         printf '%s\n' "LD_DEBUG=libs" "LD_DEBUG_OUTPUT=$1/$2.ld"
@@ -716,11 +718,12 @@ fi
 # The native plugin with an attribute or a signature that a user's copy may
 # have (macOS): each in a config and a roostd of its own, as the first window.
 
-# native_variant <label> <what to do to the files of the plugin> <what the
-# outcome has to name when the plugin is refused>. <what to do> is a function
-# of the directory of the plugin; its outcome is a `note:`.
+# native_variant <label> <what to do to the files of the plugin> [<ERE the
+# message of a refusal has to match>]. <what to do> is a function of the
+# directory of the plugin; its outcome is a `note:`. Without the third
+# argument only "loads" passes: a refusal is not accepted for that variant.
 native_variant() {
-    local label=$1 prepare=$2 refusal=$3 dir plugin status out loaded=0
+    local label=$1 prepare=$2 refusal=${3:-} dir plugin status out loaded=0
     dir=$(mktemp -d "${TMPDIR:-/tmp}/roost-native.XXXXXX") || exit 1
     dir=$(cd "$dir" && pwd -P)
     variant_dirs+=("$dir")
@@ -750,12 +753,12 @@ native_variant() {
         fail "native-ok, $label: the window died of a signal ($status)"
         note_crash "$status"
         show_tail "$out"
-    elif [ "$status" -ne 0 ] && grep -q 'plugin native-ok' "$out" && grep -qF -- "$refusal" "$out"; then
+    elif [ -n "$refusal" ] && [ "$status" -ne 0 ] && grep -E 'plugin native-ok: cannot load' "$out" | grep -qE -- "$refusal"; then
         echo "note: native-ok, $label: refused, the window ended with $status:"
         grep 'plugin native-ok' "$out" | head -n 3 | sed 's/^/      /'
-        ok "native-ok, $label: refused with a message that names $refusal"
+        ok "native-ok, $label: refused by dlopen with a message that matches $refusal"
     else
-        fail "native-ok, $label: neither loaded nor refused with a message naming $refusal (window exit $status)"
+        fail "native-ok, $label: did not load${refusal:+ and was not refused by dlopen with a message that matches $refusal} (window exit $status)"
         show_tail "$out"
     fi
 }
@@ -779,8 +782,11 @@ unsign_native() {
 }
 
 if [ "$kind" = macos ] && [ -n "$native" ]; then
-    native_variant "com.apple.quarantine" quarantine_native 'xattr -d'
-    native_variant "no signature" unsign_native 'plugin native-ok'
+    # The quarantine alone is not refused by anything roost prints: only
+    # "loads" passes. A library without a signature is refused, if at all, by
+    # dyld: the message of dlopen in "plugin native-ok: cannot load ...".
+    native_variant "com.apple.quarantine" quarantine_native
+    native_variant "no signature" unsign_native 'code signature|not valid for use in process'
 fi
 
 # ---------------------------------------------------------------------------

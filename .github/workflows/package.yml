@@ -279,7 +279,7 @@ jobs:
           name: roost-native-macos
           path: ${{ runner.temp }}/native/native-ok
           if-no-files-found: error
-          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
+          retention-days: 7
 
   # The AppImage, on the machine of its arch: x86_64 on ubuntu-24.04, aarch64
   # on ubuntu-24.04-arm. Set up as the Linux jobs of ci.yml (same Qt, zig,
@@ -422,7 +422,7 @@ jobs:
           name: roost-native-${{ matrix.arch }}
           path: ${{ runner.temp }}/native/native-ok
           if-no-files-found: error
-          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
+          retention-days: 7
 
   # The SDK archive (tools/package_sdk.sh): the standalone sdk/ project, no Qt
   # and no zig. Built into plugins the way an author does it: extracted, and
