@@ -77,7 +77,7 @@ bool BusService::IsWindowLocal(const QString& nameOrPattern) {
     return nameOrPattern.startsWith(QStringLiteral("window."));
 }
 
-bool BusService::Emit(const QString& name, const QJsonValue& payload) {
+bool BusService::Emit(const QString& name, const rpc::Value& payload) {
     if (!CheckThread(*this, "BusService::Emit")) {
         return false;
     }
@@ -145,7 +145,8 @@ void BusService::Ask(const QString& pattern) {
         });
 }
 
-void BusService::OnNotified(const QString& method, const QJsonValue& params) {
+void BusService::OnNotified(const QString& method, const QJsonValue& params,
+                            const QByteArray& frame) {
     if (method != QStringLiteral("bus.event")) {
         return;
     }
@@ -157,10 +158,14 @@ void BusService::OnNotified(const QString& method, const QJsonValue& params) {
         qWarning("bus.event without a subscription or a name");
         return;
     }
-    QJsonValue payload = object.value(QStringLiteral("payload"));
-    if (payload.isUndefined()) {
-        payload = QJsonValue();
+    QJsonValue value = object.value(QStringLiteral("payload"));
+    if (value.isUndefined()) {
+        value = QJsonValue();
     }
+    // The frame goes along with the payload, as a share of its buffer.
+    const rpc::Value payload = frame.isEmpty()
+                                   ? rpc::Value(value)
+                                   : rpc::Value::OfEventPayload(value, frame);
     const auto route = Routes_.find(*subscription);
     if (route != Routes_.end()) {
         Deliver(route->second, name.toString(), payload);
@@ -232,7 +237,7 @@ void BusService::OnDisconnected() {
 }
 
 void BusService::Deliver(const QString& pattern, const QString& name,
-                         const QJsonValue& payload) {
+                         const rpc::Value& payload) {
     const auto remote = Remotes_.find(pattern);
     if (remote == Remotes_.end()) {
         return;

@@ -5,11 +5,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(native_qml LANGUAGES CXX)
 
-# roost/plugin.hpp needs C++17; the author asks for it, as for any C++ project.
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 find_package(RoostSdk 0.1 REQUIRED)
 
 # counter.hpp and counter.cpp are the C++ of the module (the type Counter);

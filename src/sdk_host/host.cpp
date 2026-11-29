@@ -12,6 +12,7 @@
 #include <QtLogging>
 
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "core/rpc.hpp"
@@ -27,6 +28,19 @@ QByteArray ToText(const QJsonValue& value) {
     QByteArray text =
         QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
     return text.sliced(1, text.size() - 2);
+}
+
+// The text of a value that came from roostd is the frame's own, a slice of it;
+// the value of any other origin is serialized. Either way the bytes live as
+// long as `value` (and the QByteArray that is filled for the second case)
+// does, which is the callback that the caller makes.
+std::string_view TextOf(const rpc::Value& value, QByteArray& serialized) {
+    if (const std::optional<QByteArrayView> frameText = value.Text()) {
+        return {frameText->data(), static_cast<std::size_t>(frameText->size())};
+    }
+    serialized = ToText(value);
+    return {serialized.constData(),
+            static_cast<std::size_t>(serialized.size())};
 }
 
 // The payload of the C side as a value: (NULL, 0) and any other empty payload
@@ -61,9 +75,11 @@ std::expected<QJsonValue, rpc::Error> FromPayload(const char* payload,
 void Answer(roost_call_callback callback, void* user,
             const rpc::Result& result) {
     if (result) {
-        const QByteArray text = ToText(*result);
-        callback(user, text.constData(), static_cast<std::size_t>(text.size()),
-                 nullptr);
+        // The bytes of `result`, or of `serialized`, live until the callback
+        // returns: the Result is the caller's, and holds the frame.
+        QByteArray serialized;
+        const std::string_view text = TextOf(*result, serialized);
+        callback(user, text.data(), text.size(), nullptr);
         return;
     }
     const rpc::Error& failure = result.error();
@@ -144,11 +160,12 @@ struct HostCallbacks {
         }
         const auto id = self.Api_.Dispatch().Subscribe(
             QString::fromUtf8(pattern), context,
-            [cb, user](const QString& name, const QJsonValue& payload) {
+            [cb, user](const QString& name, const rpc::Value& payload) {
                 const QByteArray nameText = name.toUtf8();
-                const QByteArray text = ToText(payload);
-                cb(user, nameText.constData(), text.constData(),
-                   static_cast<std::size_t>(text.size()));
+                // `payload` is the bus's own until the listener returns.
+                QByteArray serialized;
+                const std::string_view text = TextOf(payload, serialized);
+                cb(user, nameText.constData(), text.data(), text.size());
             });
         if (!id) {
             self.Warn(QStringLiteral("subscribe %1: %2")

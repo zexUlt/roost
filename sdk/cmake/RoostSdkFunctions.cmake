@@ -22,7 +22,8 @@
 #
 # <target> is a MODULE library with hidden symbol visibility that exports the
 # symbols of RoostSdkExports.txt and nothing else, and defines ROOST_PLUGIN_ID
-# and ROOST_SDK_UNSTABLE_API. The manifest template is plain JSON; the id, the
+# and ROOST_SDK_UNSTABLE_API; in a project with C++ enabled it asks for C++17
+# (cxx_std_17), which roost/plugin.hpp needs. The manifest template is plain JSON; the id, the
 # version and native.library and native.sdk are set here, so that the id is
 # written in CMakeLists.txt only. install() puts the directory at DESTINATION,
 # in COMPONENT: an out-of-tree plugin leaves it alone and gets `roost-plugin`,
@@ -214,6 +215,12 @@ function(roost_add_plugin target)
         add_library(${target} MODULE ${arg_SOURCES})
     endif()
     target_link_libraries(${target} PRIVATE RoostSdk::sdk)
+    # roost/plugin.hpp needs C++17. Asked only where C++ is enabled: a project
+    # of LANGUAGES C must keep configuring, so not on RoostSdk::sdk either.
+    get_property(enabled_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+    if(CXX IN_LIST enabled_languages)
+        target_compile_features(${target} PRIVATE cxx_std_17)
+    endif()
     target_compile_definitions(${target} PRIVATE
         ROOST_PLUGIN_ID="${arg_ID}" ROOST_SDK_UNSTABLE_API)
     if(arg_QT_COMPONENTS)

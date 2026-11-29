@@ -125,7 +125,9 @@ signals:
     // handles itself), such as bus.event, in the order received. No order
     // against the futures: an event may be heard before the answer that
     // preceded it on the socket.
-    void Notified(const QString& method, const QJsonValue& params);
+    // `frame` as in RpcClient::NotificationReceived.
+    void Notified(const QString& method, const QJsonValue& params,
+                  const QByteArray& frame);
     // The connection was lost, after the pending futures have failed.
     void Disconnected(const QString& reason);
 
