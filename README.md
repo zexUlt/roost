@@ -105,8 +105,8 @@ archive) or read `samples/session-stats/`.
 - A native plugin runs in the process of the window with your rights and no
   sandbox: install only plugins you trust (`docs/design/12-trust.md`).
 - On a Mac with SIP a native plugin downloaded through a browser carries the
-  quarantine on its files (a browser puts it there) and is refused; remove it with
-  `xattr -dr com.apple.quarantine <plugin dir>`. A library without a signature is
+  quarantine on its files (a browser puts it there) and is refused; after
+  `xattr -dr com.apple.quarantine <plugin dir>` it loads. A library without a signature is
   refused too: `roost_add_plugin` signs ad hoc at install, so `codesign -s -
   <library>` is needed only after editing the library by hand.
 
