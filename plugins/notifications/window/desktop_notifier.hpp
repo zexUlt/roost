@@ -5,7 +5,7 @@
 
 #include <memory>
 
-namespace roost {
+namespace roost::notifications {
 
 // What the window needs of the operating system to show a notification: the
 // seam between WindowNotifications, which decides whether and what to show,
@@ -14,8 +14,11 @@ namespace roost {
 // on macOS, nothing elsewhere. Tests install their own through the same
 // interface.
 //
-// GUI thread only. `id` is the window's own name of a notification: the
-// implementation gives it back in Activated and does not interpret it.
+// GUI thread only: Show is called there and Activated is emitted there (an
+// implementation whose system calls back on another thread hands the click to
+// the GUI thread before it emits). `id` is the window's own name of a
+// notification: the implementation gives it back in Activated and does not
+// interpret it.
 class DesktopNotifier : public QObject {
     Q_OBJECT
 
@@ -29,10 +32,14 @@ public:
 
 signals:
     // The user clicked the notification `id` (its default action).
-    void Activated(const QString& id);
+    // `activationToken` is the token the system gave that click for asking the
+    // window manager for the focus (the XDG activation token on Wayland); empty
+    // when there is none. It is only passed on: the implementation does not
+    // touch the environment.
+    void Activated(const QString& id, const QString& activationToken);
 };
 
 // The notifier of this platform.
 std::unique_ptr<DesktopNotifier> MakeDesktopNotifier();
 
-}  // namespace roost
+}  // namespace roost::notifications

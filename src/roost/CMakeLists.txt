@@ -7,7 +7,6 @@ add_library(roost_app STATIC
     controls_style.hpp
     daemon_launcher.cpp
     daemon_launcher.hpp
-    desktop_notifier.hpp
     key_matcher.cpp
     key_matcher.hpp
     layout_commands.cpp
@@ -16,8 +15,6 @@ add_library(roost_app STATIC
     layout_model.hpp
     login_environment.cpp
     login_environment.hpp
-    notification_ids.cpp
-    notification_ids.hpp
     plugin_loader.cpp
     plugin_loader.hpp
     plugin_watcher.cpp
@@ -34,37 +31,8 @@ add_library(roost_app STATIC
     window_log.hpp
     window_methods.cpp
     window_methods.hpp
-    window_notifications.cpp
-    window_notifications.hpp
 )
 target_link_libraries(roost_app PUBLIC roost_qml_api roost_sdk_host roost_terminal Qt6::Quick Qt6::QuickControls2)
-
-# The notifier of the platform behind DesktopNotifier (one file makes it): D-Bus
-# on Linux, UNUserNotificationCenter on macOS, none elsewhere. The D-Bus one is a library of its own, so that
-# QtDBus is linked only by what uses it: the executable on Linux, and the test
-# of the class wherever Qt6::DBus is found (a development machine too).
-if(TARGET Qt6::DBus)
-    add_library(roost_notifier_linux STATIC
-        desktop_notifier_linux.cpp
-        desktop_notifier_linux.hpp
-        desktop_notifier_make_linux.cpp
-    )
-    target_link_libraries(roost_notifier_linux PUBLIC roost_app Qt6::DBus)
-endif()
-# The macOS one: Objective-C++ over UserNotifications, a library of its own for
-# the same reason (its test links it without the executable).
-if(APPLE)
-    add_library(roost_notifier_macos STATIC
-        desktop_notifier_macos.hpp
-        desktop_notifier_macos.mm
-        desktop_notifier_make_macos.cpp
-    )
-    target_compile_options(roost_notifier_macos PRIVATE -fobjc-arc)
-    target_link_libraries(roost_notifier_macos PUBLIC roost_app
-        "-framework Foundation" "-framework UserNotifications")
-elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(roost_app PRIVATE desktop_notifier_none.cpp)
-endif()
 
 # The icon of the window: the PNGs of the Linux package, so that there is one
 # set of files to replace (tools/make_icons.sh). PNG, not SVG: no image plugin.
@@ -110,12 +78,6 @@ qt_add_executable(roost
 target_link_libraries(roost PRIVATE roost_core roost_app
     roost_shell roost_shellplugin roost_qml_apiplugin
     Qt6::Gui Qt6::Qml Qt6::Quick)
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(roost PRIVATE roost_notifier_linux)
-elseif(APPLE)
-    target_link_libraries(roost PRIVATE roost_notifier_macos)
-endif()
 
 # Not a bundle in the build tree: build/<preset>/bin/roost stays a plain
 # executable. cmake/Install.cmake assembles roost.app at install time.

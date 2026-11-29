@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The macOS bundle stands on its own (docs/design/11-build.md): every Mach-O in
 # it names only libraries of the bundle (@rpath, @executable_path,
-# @loader_path) or of the system, the window links UserNotifications, the QML
+# @loader_path) or of the system, the notifications library links
+# UserNotifications and the window does not, the QML
 # modules the window and the plugins import are deployed, the licences are in
 # it, the signature verifies (with the hardened runtime and the entitlements),
 # and the bundled window starts the bundled roostd and shows the sessions.
@@ -184,16 +185,6 @@ while IFS= read -r file; do
 done <<<"$macho"
 echo "ok:   $count Mach-O files name only the bundle and the system"
 
-# The desktop notifications (src/roost/desktop_notifier_macos.mm) need
-# UserNotifications in the window; a build that drops the notifier for the
-# none one would still pass every check above.
-roost_libs=$(otool -L "$app/Contents/MacOS/roost")
-if grep -q '/System/Library/Frameworks/UserNotifications.framework/' <<<"$roost_libs"; then
-    echo "ok:   roost links UserNotifications"
-else
-    fail "Contents/MacOS/roost does not link UserNotifications"
-fi
-
 # ---------------------------------------------------------------------------
 # What the window and the plugins import, and the licences. Fusion is the
 # Controls style of the window (roost::SelectControlsStyle) and Basic its base;
@@ -231,6 +222,22 @@ elif [ ! "$link" -ef "$code" ]; then
     fail "lib/$library of the notifications plugin does not lead to Contents/PlugIns/roost/$library"
 else
     echo "ok:   notifications: $library in PlugIns/roost, linked from its plugin directory"
+fi
+
+# The desktop notifications (plugins/notifications/window/desktop_notifier_macos.mm)
+# are the code of that library: it links UserNotifications, and the window does
+# not (a build that moves the notifier back into the core, or drops it for the
+# none one, would still pass every check above).
+user_notifications='/System/Library/Frameworks/UserNotifications.framework/'
+if [ -f "$code" ] && grep -q "$user_notifications" <(otool -L "$code"); then
+    echo "ok:   $library links UserNotifications"
+else
+    fail "Contents/PlugIns/roost/$library does not link UserNotifications"
+fi
+if grep -q "$user_notifications" <(otool -L "$app/Contents/MacOS/roost"); then
+    fail "Contents/MacOS/roost links UserNotifications: the notifier is the code of the plugin"
+else
+    echo "ok:   roost does not link UserNotifications"
 fi
 
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt; do

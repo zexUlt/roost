@@ -7,9 +7,9 @@
 #include <QSignalSpy>
 #include <QTest>
 
-#include "roost/desktop_notifier_macos.hpp"
+#include "notifications/window/desktop_notifier_macos.hpp"
 
-using namespace roost;
+using namespace roost::notifications;
 
 class MacNotifierTest : public QObject {
     Q_OBJECT

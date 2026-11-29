@@ -22,9 +22,9 @@
 #include <memory>
 #include <vector>
 
-#include "roost/desktop_notifier_linux.hpp"
+#include "notifications/window/desktop_notifier_linux.hpp"
 
-using namespace roost;
+using namespace roost::notifications;
 
 // The cases of the private bus need dbus-daemon; where it is not installed they
 // are skipped, not failed.
@@ -314,16 +314,16 @@ private slots:
         QCOMPARE(activated.at(0).at(0).toString(), "w2");
     }
 
-    void TheActivationTokenOfOurNotificationIsSetForTheActivationOnly() {
+    void ActivatedCarriesTheTokenAndTheEnvironmentIsNeverSet() {
         START_BUS();
         LinuxDesktopNotifier notifier([this] { return ClientBus(); });
         QTest::failOnWarning();
-        // What the environment holds when the window is asked to take the
-        // focus, which is the slot that Activated calls.
+        // What Activated says, and what the environment holds while it does:
+        // the token goes in the signal, not in the environment.
         QStringList seen;
         QObject::connect(&notifier, &DesktopNotifier::Activated, this,
-                         [&seen](const QString& id) {
-                             seen << id + "=" +
+                         [&seen](const QString& id, const QString& token) {
+                             seen << id + "=" + token + "/" +
                                          qEnvironmentVariable(TOKEN_VARIABLE);
                          });
         const uint first = ShowOne(notifier, "w1");
@@ -331,15 +331,15 @@ private slots:
         // A token of another notification is not ours.
         emit Fake_->ActivationToken(first + 50, "foreign");
         emit Fake_->ActionInvoked(first, "default");
-        QTRY_COMPARE_WITH_TIMEOUT(seen, (QStringList{"w1="}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(seen, (QStringList{"w1=/"}), TIMEOUT_MS);
 
         const uint second = ShowOne(notifier, "w2");
         QVERIFY(second != 0);
         emit Fake_->ActivationToken(second, "token-2");
         emit Fake_->ActionInvoked(second, "default");
-        QTRY_COMPARE_WITH_TIMEOUT(seen, (QStringList{"w1=", "w2=token-2"}),
+        QTRY_COMPARE_WITH_TIMEOUT(seen, (QStringList{"w1=/", "w2=token-2/"}),
                                   TIMEOUT_MS);
-        // Not left for the next window that asks for the focus.
+        // Never set, not even for a moment.
         QVERIFY(!qEnvironmentVariableIsSet(TOKEN_VARIABLE));
     }
 
