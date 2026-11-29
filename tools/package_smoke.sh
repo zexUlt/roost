@@ -25,8 +25,9 @@
 # any plugin problem) and <config>/native-ok.json, the document its init
 # writes, appears (roostd outlives the window, so it is waited for). On macOS
 # two runs more, each with a config of its own and the plugin changed:
-#   - with com.apple.quarantine on its files: it must load; only loading is
-#     checked, no refusal is matched (#415, #466);
+#   - with com.apple.quarantine on its files: it must load (on the runner,
+#     SIP off; on a Mac with SIP dyld refuses it); only loading is checked,
+#     no refusal is matched (#415, #466);
 #   - with its signature removed: it loads (a runner that does not enforce
 #     signatures, #415), or it is refused with a message and the window ends
 #     with a status of its own, not by a signal or a hang.
@@ -782,9 +783,11 @@ unsign_native() {
 }
 
 if [ "$kind" = macos ] && [ -n "$native" ]; then
-    # The quarantine alone is not refused by anything roost prints: only
-    # "loads" passes. A library without a signature is refused, if at all, by
-    # dyld: the message of dlopen in "plugin native-ok: cannot load ...".
+    # The quarantine alone is not refused by anything roost prints on the
+    # runner, which has SIP off: only "loads" passes. On a Mac with SIP dyld
+    # refuses it ("library load disallowed by system policy"), as it does a
+    # library without a signature ("missing code signature"); the message of
+    # dlopen is in "plugin native-ok: cannot load ...".
     native_variant "com.apple.quarantine" quarantine_native
     native_variant "no signature" unsign_native 'code signature|not valid for use in process'
 fi

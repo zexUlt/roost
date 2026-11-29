@@ -104,6 +104,11 @@ archive) or read `samples/session-stats/`.
   the SDK are the tags `sdk-v*`.
 - A native plugin runs in the process of the window with your rights and no
   sandbox: install only plugins you trust (`docs/design/12-trust.md`).
+- On a Mac with SIP a native plugin downloaded through a browser carries the
+  quarantine on its files (a browser puts it there) and is refused; after
+  `xattr -dr com.apple.quarantine <plugin dir>` it loads. A library without a
+  signature is refused too: the linker signs it ad hoc, so `codesign -s -
+  <library>` is needed only after editing the library by hand.
 
 Details: `docs/design/05-plugins.md`, section "Нативные плагины" (in Russian).
 
