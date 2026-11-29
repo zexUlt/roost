@@ -105,28 +105,12 @@ roost_add_plugin(sdk_host_fixture_cpp_throws_after_call
     COMPONENT ${fixture_component})
 target_compile_definitions(sdk_host_fixture_cpp_throws_after_call PRIVATE
     CPP_THROWS_AFTER_CALL)
-# Where the shared runtime of the sanitizers lives, when UBSan is on.
-set(ROOST_UBSAN_SHARED_RUNTIME OFF)
-if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[a-z,]*undefined")
-    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-resource-dir
-        OUTPUT_VARIABLE _resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
-    set(ROOST_CLANG_RT_DIR ${_resource_dir}/lib/linux)
-    set(ROOST_UBSAN_SHARED_RUNTIME ON)
-endif()
 foreach(_cpp sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
         sdk_host_fixture_cpp_throws_after_call)
     target_link_libraries(${_cpp} PRIVATE roost::compile_options
         Threads::Threads)
-    if(ROOST_UBSAN_SHARED_RUNTIME)
-        # The runtime of UBSan is linked into executables only, so a module
-        # with its checks has an undefined __ubsan_handle_*. It links the
-        # shared runtime itself (the flags of the preset name ASan too, and
-        # the executables already carry that one).
-        target_link_options(${_cpp} PRIVATE -fno-sanitize=address
-            -fsanitize=undefined -shared-libsan
-            "LINKER:-rpath,${ROOST_CLANG_RT_DIR}")
-    endif()
     target_compile_options(${_cpp} PRIVATE -Werror)
+    roost_enable_ubsan_in_module(${_cpp})
 endforeach()
 
 # The dependency lives in a directory of its own and the plugin gets no rpath
