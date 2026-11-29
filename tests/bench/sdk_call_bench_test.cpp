@@ -54,11 +54,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QtGlobal>
@@ -79,7 +82,9 @@
 #include <roost/plugin.h>
 
 #include "api/api.hpp"
+#include "core/frame.hpp"
 #include "core/rpc.hpp"
+#include "core/version.hpp"
 #include "helpers/thread_cpu.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "sdk_host/host.hpp"
@@ -119,6 +124,7 @@ QtObject {
     id: root
     property var owner: QtObject {}
     property string method
+    property var params
     property int warmup
     property int total
     property int done
@@ -127,8 +133,9 @@ QtObject {
         return Roost.bus.subscribe("window.bench.qml", owner,
             function (name, payload) { probe.EndEvent() })
     }
-    function start(name, warmupTrips, measuredTrips) {
+    function start(name, paramsText, warmupTrips, measuredTrips) {
         method = name
+        params = paramsText === "" ? undefined : JSON.parse(paramsText)
         warmup = warmupTrips
         total = warmupTrips + measuredTrips
         done = 0
@@ -140,7 +147,7 @@ QtObject {
             return
         }
         var t0 = probe.CpuNs()
-        Roost.call(method, undefined, function (error, result) {
+        Roost.call(method, params, function (error, result) {
             probe.Sample(t0, done >= warmup)
             done++
             step()
@@ -228,6 +235,69 @@ rpc::Value EventAsReceived(const QJsonObject& payload) {
                  R"("session.stateChanged","payload":)" +
                      Compact(payload) + R"(,"subscription":1}})");
 }
+
+// A roostd that is not one, for the case that needs the window's own
+// StoreService (a warm store.get is answered from its cache): it answers hello,
+// bus.subscribe and store.get (the document, as a frame, in the order and
+// the compact text of roostd), and counts the store.get it was asked.
+class StoreDaemon : public QObject {
+public:
+    StoreDaemon(const QString& path, QByteArray document)
+        : Document_(std::move(document)) {
+        connect(&Server_, &QLocalServer::newConnection, this, [this] {
+            Socket_ = Server_.nextPendingConnection();
+            connect(Socket_, &QLocalSocket::readyRead, this, [this] {
+                Decoder_.Feed(Socket_->readAll());
+                while (const auto frame = Decoder_.Next()) {
+                    OnRequest(QJsonDocument::fromJson(frame->Body).object());
+                }
+            });
+        });
+        Listening_ = Server_.listen(path);
+    }
+
+    bool Listening() const { return Listening_; }
+    int StoreGets() const { return StoreGets_; }
+
+private:
+    void Reply(const QJsonValue& id, const QByteArray& result) {
+        const QByteArray idText = QJsonDocument(QJsonArray{id})
+                                      .toJson(QJsonDocument::Compact)
+                                      .sliced(1)
+                                      .chopped(1);
+        Socket_->write(
+            *EncodeFrame(EFrameKind::Rpc, R"({"id":)" + idText +
+                                              R"(,"jsonrpc":"2.0","result":)" +
+                                              result + "}"));
+    }
+
+    void OnRequest(const QJsonObject& request) {
+        const QString method = request.value("method").toString();
+        const QJsonValue id = request.value("id");
+        if (method == "hello") {
+            Reply(
+                id,
+                Compact({{"roostd", QString::fromStdString(VersionString())}}));
+        } else if (method == "bus.subscribe") {
+            Reply(id, Compact({{"subscription", ++Subscribed_}}));
+        } else if (method == "store.get") {
+            // Others than the plugin of the case may be read by the window's
+            // own services when it connects.
+            if (request.value("params").toObject().value("plugin") == "bench") {
+                ++StoreGets_;
+            }
+            Reply(id, Document_);
+        }
+    }
+
+    QLocalServer Server_;
+    QLocalSocket* Socket_ = nullptr;
+    FrameDecoder Decoder_;
+    QByteArray Document_;
+    bool Listening_ = false;
+    int Subscribed_ = 0;
+    int StoreGets_ = 0;
+};
 
 const char* const STATES[] = {"idle", "working", "needs-input", "done"};
 
@@ -410,14 +480,21 @@ private:
         return Wait([this] { return Report_.has_value(); });
     }
 
+    // Every trip was answered by a method of the bench, once. (A case that
+    // goes through the window's own services counts its answers elsewhere.)
+    bool ServedAll(int servedBefore, int trips) const {
+        return !CountServed_ || Served_ - servedBefore == trips;
+    }
+
     // Path (a) and (b): the plugin calls `method` itself.
-    Path PluginCalls(const char* method, bool parse) {
-        return [this, method, parse](int warmup, int count,
-                                     std::vector<std::int64_t>& samples) {
+    Path PluginCalls(const char* method, bool parse, const QString& params) {
+        return [this, method, parse, params](
+                   int warmup, int count, std::vector<std::int64_t>& samples) {
             Report_.reset();
             const int servedBefore = Served_;
             if (!Api_->Bus().Emit("window.bench.start",
                                   QJsonObject{{"method", method},
+                                              {"params", params},
                                               {"parse", parse},
                                               {"warmup", warmup},
                                               {"count", count}}) ||
@@ -427,7 +504,7 @@ private:
             const std::vector<std::int64_t> block =
                 Numbers(Report_->value("samples").toArray());
             if (block.size() != static_cast<std::size_t>(count) ||
-                Served_ - servedBefore != warmup + count) {
+                !ServedAll(servedBefore, warmup + count)) {
                 return false;
             }
             samples.insert(samples.end(), block.begin(), block.end());
@@ -436,17 +513,18 @@ private:
     }
 
     // Path (c): Roost.call from QML.
-    Path QmlCalls(const char* method) {
-        return [this, method](int warmup, int count,
-                              std::vector<std::int64_t>& samples) {
+    Path QmlCalls(const char* method, const QString& params) {
+        return [this, method, params](int warmup, int count,
+                                      std::vector<std::int64_t>& samples) {
             Probe_.Samples.clear();
             Probe_.Finished = false;
             const int servedBefore = Served_;
-            Invoke("start", {QJSValue(QString::fromLatin1(method)),
-                             QJSValue(warmup), QJSValue(count)});
+            Invoke("start",
+                   {QJSValue(QString::fromLatin1(method)), QJSValue(params),
+                    QJSValue(warmup), QJSValue(count)});
             if (!Wait([this] { return Probe_.Finished; }) ||
                 Probe_.Samples.size() != static_cast<std::size_t>(count) ||
-                Served_ - servedBefore != warmup + count) {
+                !ServedAll(servedBefore, warmup + count)) {
                 return false;
             }
             samples.insert(samples.end(), Probe_.Samples.begin(),
@@ -576,12 +654,12 @@ private:
         }
     }
 
-    void MeasureCall(const char* what, const char* method,
-                     const Checks& checks) {
+    void MeasureCall(const char* what, const char* method, const Checks& checks,
+                     const QString& params = QString()) {
         std::array<Stats, 3> stats;
-        const Path parsed = PluginCalls(method, true);
-        const Path raw = PluginCalls(method, false);
-        const Path qml = QmlCalls(method);
+        const Path parsed = PluginCalls(method, true, params);
+        const Path raw = PluginCalls(method, false, params);
+        const Path qml = QmlCalls(method, params);
         const bool measured = Interleaved(parsed, raw, qml, stats);
         QVERIFY(measured);
         Print(what, "(a) host->call, parsed by the plugin", stats[0]);
@@ -599,6 +677,9 @@ private:
     QEventLoop Loop_;
     std::optional<QJsonObject> Report_;
     int Served_ = 0;
+    bool CountServed_ = true;
+    std::unique_ptr<QTemporaryDir> Dir_;
+    std::unique_ptr<StoreDaemon> Daemon_;
 
 private slots:
     void initTestCase() {
@@ -622,6 +703,8 @@ private slots:
         Library_.reset();
         Host_.reset();
         Api_.reset();
+        Daemon_.reset();
+        Dir_.reset();
     }
 
     // The sizes are what the issue says they are.
@@ -646,8 +729,8 @@ private slots:
         Print("event", "(a) subscribe, parsed by the plugin", stats[0]);
         Print("event", "(b) subscribe, not parsed", stats[1]);
         Print("event", "(c) Roost.bus.subscribe from QML", stats[2]);
-        // The plugin parses the 200 bytes itself: about 0.8 us that Roost.bus
-        // does not pay, whatever the host does.
+        // The plugin parses the 200 bytes itself, which Roost.bus does not
+        // pay whatever the host does: (a) minus (b) shows what it comes to.
         Judge("event", stats[0], stats[2], {.BudgetUs = EVENT_BUDGET_US});
     }
 
@@ -671,6 +754,34 @@ private slots:
     // No budget in the issue for the document: the numbers only.
     void AStoreDocumentOf64Kilobytes() {
         MeasureCall("store document 64 KB", "bench.store64k", {});
+    }
+
+    // store.get through the window's own StoreService, over a scripted roostd,
+    // after the document is warm: the answer comes from the cache, a value the
+    // window made itself (no frame), so the host serializes it as before
+    // (05-plugins.md). Numbers only; the cold answer is the case above, which
+    // has the frame of roostd.
+    void AWarmStoreGetOfTheDocumentOf64Kilobytes() {
+        Dir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Dir_->isValid());
+        const QString socket = Dir_->filePath(QStringLiteral("bench.sock"));
+        Daemon_ =
+            std::make_unique<StoreDaemon>(socket, Compact(StoreDocument()));
+        QVERIFY(Daemon_->Listening());
+        Api_->Connect(socket);
+        QVERIFY(QTest::qWaitFor([this] { return Api_->IsConnected(); }, 10000));
+        // The first read goes to roostd and warms the cache.
+        static_cast<void>(Api_->Store().Get(QStringLiteral("bench")));
+        QVERIFY(QTest::qWaitFor(
+            [this] { return Api_->Store().IsWarm(QStringLiteral("bench")); },
+            10000));
+        QCOMPARE(Daemon_->StoreGets(), 1);
+        CountServed_ = false;
+        MeasureCall("warm store.get 64 KB", "store.get", {},
+                    QStringLiteral(R"({"plugin":"bench"})"));
+        CountServed_ = true;
+        // Not one trip went to roostd: all were answered from the cache.
+        QCOMPARE(Daemon_->StoreGets(), 1);
     }
 };
 

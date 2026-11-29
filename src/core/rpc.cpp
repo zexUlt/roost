@@ -15,9 +15,14 @@ namespace {
 
 const QString VERSION = QStringLiteral("2.0");
 
-// The scanner of Value::Text. The text was parsed by Qt before it got here, so
-// it is valid JSON; what is checked is only what the walk itself needs, and a
-// walk that finds anything else gives up (the caller serializes the value).
+// The scanner of Value::Text. The frame was parsed by Qt before it got here,
+// but that does not make it strict JSON (Qt 6.12 also takes `1.`, `.5` and a
+// raw control character in a string), so the walk trusts nothing it does not
+// need and gives up on anything else (the caller serializes the value). What
+// holds is where the frames come from: roostd writes them with
+// toJson(Compact) (src/roostd/server.cpp), so the slice found here is the
+// same bytes that ToText would give for the value. A sender that is not
+// roostd is not a source of frames for Value.
 
 const char* SkipSpace(const char* at, const char* end) {
     while (at < end &&

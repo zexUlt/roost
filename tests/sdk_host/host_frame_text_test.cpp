@@ -150,14 +150,20 @@ private:
 const QByteArray RESULT_VALUE =
     R"({ "z" : 1.0 ,"a":[ 1 , 2 ] , "s":"\u00e9" })";
 const QByteArray EVENT_PAYLOAD = R"({ "b" : 1.0 , "a":[ true,null ] })";
+// The result of sessions.list, which goes through SessionService::Refresh on
+// its way (the answer must keep its frame there).
+const QByteArray SESSIONS_VALUE =
+    R"({ "unavailable" : [ ] , "sessions" : [ { "state" : "idle" , )"
+    R"("id" : "s1" , "agent" : "claude" , "startedAt" : 1.0 } ] })";
 const QByteArray PATCH_PARAMS = R"({"plugin":"fixture","patch":{"n":1}})";
 const QByteArray LOCAL_PAYLOAD = R"({"a":[1,2],"b":1})";
 
 // The response, with the result before the id.
-QByteArray ResponseFrame(const QByteArray& id) {
+QByteArray ResponseFrame(const QByteArray& id,
+                         const QByteArray& value = RESULT_VALUE) {
     return R"({ "jsonrpc" : "2.0",
  "result" : )" +
-           RESULT_VALUE + R"( , "id" : )" + id + " }";
+           value + R"( , "id" : )" + id + " }";
 }
 
 QByteArray EventFrame(int subscription) {
@@ -236,6 +242,23 @@ private slots:
         QVERIFY(Answered(answer));
         QVERIFY(!answer.Failed);
         QCOMPARE(answer.Result, RESULT_VALUE);
+    }
+
+    void AListOfSessionsIsTheTextOfItsFrameThroughTheService() {
+        QVERIFY(Open());
+        Answer answer;
+        // The Api asked for the list itself when it connected; the call of
+        // the plugin is the last of the requests that wait.
+        QTRY_VERIFY_WITH_TIMEOUT(Daemon_->Waiting("sessions.list") == 1,
+                                 TIMEOUT_MS);
+        QVERIFY(Call("sessions.list", {}, answer));
+        QTRY_VERIFY_WITH_TIMEOUT(Daemon_->Waiting("sessions.list") == 2,
+                                 TIMEOUT_MS);
+        Daemon_->Send(
+            ResponseFrame(Daemon_->IdOf("sessions.list", 1), SESSIONS_VALUE));
+        QVERIFY(Answered(answer));
+        QVERIFY(!answer.Failed);
+        QCOMPARE(answer.Result, SESSIONS_VALUE);
     }
 
     void AnEventOfRoostdIsTheTextOfItsFrame() {

@@ -21,6 +21,10 @@ using roost::rpc::Value;
 
 namespace {
 
+template <class TValue>
+concept CSwapsWithAJsonValue =
+    requires(TValue value, QJsonValue other) { value.swap(other); };
+
 struct TextRow {
     const char* Name;
     QByteArray Frame;
@@ -83,6 +87,21 @@ std::vector<FrameRow> UnsureRows() {
          "{\"id\":1,\"x\\u0079\":0,\"result\":1}"},
         {"a batch", R"([{"id":1,"result":1}])"},
         {"not an object", "7"},
+    };
+}
+
+// The frames of bus.event in which the payload is not told.
+std::vector<FrameRow> UnsureEventRows() {
+    return {
+        {"params twice",
+         R"({"params":{"payload":1},"method":"bus.event","params":{"payload":2}})"},
+        {"payload twice", R"({"params":{"payload":1,"name":"x","payload":2}})"},
+        {"an escaped key inside params",
+         "{\"params\":{\"na\\u006de\":\"x\",\"payload\":1}}"},
+        {"payload with an escape in its key",
+         "{\"params\":{\"pay\\u006coad\":1}}"},
+        {"an escaped params", "{\"par\\u0061ms\":{\"payload\":1}}"},
+        {"params is not an object", R"({"params":[1],"method":"bus.event"})"},
     };
 }
 
@@ -181,6 +200,29 @@ private slots:
     void NothingWhenTheWalkCannotBeSure() {
         QFETCH(QByteArray, frame);
         QVERIFY(!ResultText(frame));
+    }
+
+    void NothingWhenTheEventCannotBeSure_data() {
+        QTest::addColumn<QByteArray>("frame");
+        for (const FrameRow& row : UnsureEventRows()) {
+            QTest::newRow(row.Name) << row.Frame;
+        }
+    }
+
+    void NothingWhenTheEventCannotBeSure() {
+        QFETCH(QByteArray, frame);
+        QVERIFY(!PayloadText(frame));
+    }
+
+    void AssigningAPlainValueDropsTheFrame() {
+        Value value = Value::OfResult(1, QByteArrayLiteral("{\"result\":1}"));
+        QVERIFY(value.Text());
+        value = QJsonValue(2);
+        QVERIFY(!value.Text());
+        QCOMPARE(value.toInt(), 2);
+        // swap(QJsonValue&) would leave the frame under another value.
+        static_assert(!CSwapsWithAJsonValue<Value>);
+        static_assert(CSwapsWithAJsonValue<QJsonValue>);
     }
 
     void NoPayloadNoText() {

@@ -5,11 +5,12 @@
 // drives it with events of the window (window.bench.*) and reads the numbers
 // from its one call, bench.report.
 //
-//   window.bench.start   {method, parse, warmup, count}: `warmup + count`
-//                        calls of `method`, one after the other (the next goes
-//                        out from the callback of the last), each timed from
-//                        before Host::Call to the end of its callback, with
-//                        the parse of the result when `parse` is set.
+//   window.bench.start   {method, params?, parse, warmup, count}: `warmup +
+//                        count` calls of `method` with `params` (JSON text),
+//                        one after the other (the next goes out from the
+//                        callback of the last), each timed from before
+//                        Host::Call to the end of its callback, with the parse
+//                        of the result when `parse` is set.
 //   window.bench.parse   an event to parse: the clock is read at the end of
 //   window.bench.raw     its callback, and the test pairs it with its own read
 //                        before it said the event (one clock for both: the
@@ -79,6 +80,7 @@ private:
     void Start(const Event& event) {
         const QJsonObject run = ParseJson(event.Payload).toObject();
         Method_ = run.value("method").toString().toStdString();
+        Params_ = run.value("params").toString().toStdString();
         ParseResult_ = run.value("parse").toBool();
         Warmup_ = run.value("warmup").toInt();
         Total_ = Warmup_ + run.value("count").toInt();
@@ -100,7 +102,7 @@ private:
         }
         const std::int64_t start = ThreadCpuNs();
         const std::uint64_t id =
-            Host_.Call(Method_, {}, [this, start](Reply reply) {
+            Host_.Call(Method_, Params_, [this, start](Reply reply) {
                 if (ParseResult_ && reply.Ok) {
                     Sink_ += static_cast<std::size_t>(
                         ParseJson(reply.Result).toObject().size());
@@ -129,6 +131,7 @@ private:
     Subscription Raw_;
     Subscription Report_;
     std::string Method_;
+    std::string Params_;
     bool ParseResult_ = false;
     int Warmup_ = 0;
     int Total_ = 0;

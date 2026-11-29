@@ -1145,6 +1145,7 @@ set_tests_properties(
     api_thread_check_test
     api_unavailable_test
     host_calls_test
+    host_frame_text_test
     roost_calls_test
     roost_call_owner_test
     plugin_loader_test
