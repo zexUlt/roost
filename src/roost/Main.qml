@@ -421,27 +421,6 @@ ApplicationWindow {
             }
         }
 
-        LayoutView {
-            id: layoutView
-
-            objectName: "layoutView"
-            // The margin of the window: the room of the cards and of the ring.
-            Layout.margins: Roost.theme.windowMargin
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumWidth: layoutView.minimumWidth
-            Layout.minimumHeight: layoutView.minimumHeight
-            tree: root.layoutTree
-            listTypes: root.listPanelTypes
-            onSlotCreated: slot => root.slotCreated(slot)
-            onSplitResized: (path, sizes) => root.splitResized(path, sizes)
-            onTabChosen: (path, index) => root.tabChosen(path, index)
-            panelTypes: root.panelTypes
-            panelsWithInputs: root.panelsWithInputs
-            canUndo: root.canUndo
-            onLayoutEdit: (action, args) => root.layoutEdit(action, args)
-        }
-
         // A newer release is out: an offer, not a problem (design/17-updates.md).
         Rectangle {
             objectName: "updateStrip"
@@ -512,6 +491,27 @@ ApplicationWindow {
                     onClicked: Roost.updates.dismiss()
                 }
             }
+        }
+
+        LayoutView {
+            id: layoutView
+
+            objectName: "layoutView"
+            // The margin of the window: the room of the cards and of the ring.
+            Layout.margins: Roost.theme.windowMargin
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: layoutView.minimumWidth
+            Layout.minimumHeight: layoutView.minimumHeight
+            tree: root.layoutTree
+            listTypes: root.listPanelTypes
+            onSlotCreated: slot => root.slotCreated(slot)
+            onSplitResized: (path, sizes) => root.splitResized(path, sizes)
+            onTabChosen: (path, index) => root.tabChosen(path, index)
+            panelTypes: root.panelTypes
+            panelsWithInputs: root.panelsWithInputs
+            canUndo: root.canUndo
+            onLayoutEdit: (action, args) => root.layoutEdit(action, args)
         }
 
         Rectangle {

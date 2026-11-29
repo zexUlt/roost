@@ -11,6 +11,9 @@
 | [agterm](https://github.com/umputun/agterm) | `c32ebec` | 2026-11-15 | ближайший по UX: сайдбар сессий, хуки статуса |
 | [herdr](https://github.com/herdrdev/herdr) | `ee5bfb5` | 2026-10-29 | плагины, детект состояний, libghostty-vt в Rust |
 | [codex](https://github.com/openai/codex) | `ee344ca` | 2026-11-15 | только `codex-rs/app-server/README.md` |
+| [ghostty](https://github.com/ghostty-org/ghostty) (вставка, macOS) | `0d43d59` | 2026-11-29 | только `macos/.../NSPasteboard+Extension.swift`, `Ghostty.Shell.swift`, `src/Surface.zig` (03-terminal.md, «Ввод», абзац «Вставка») |
+| [iTerm2](https://github.com/gnachman/iTerm2) | `67396d1` | 2026-11-29 | только вставка файла и картинки (03-terminal.md, «Ввод», абзац «Вставка») |
+| [codex](https://github.com/openai/codex) (вставка) | `8b2a4a4` | 2026-11-29 | только `codex-rs/tui/src/keymap.rs`, `clipboard_paste.rs` (03-terminal.md, «Ввод», абзац «Вставка») |
 | [qtbase](https://github.com/qt/qtbase) | `d8133df` | 2026-11-15 | только платформа `offscreen` |
 | [qtdeclarative](https://github.com/qt/qtdeclarative) | `aa3b2a9` | 2026-11-15 | только выбор бэкенда и цикла рендера |
 
