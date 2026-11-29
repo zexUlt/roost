@@ -318,6 +318,52 @@ add_dependencies(sdk_qt_tier_test roostd)
 set_tests_properties(sdk_qt_tier_test PROPERTIES
     LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
 
+# The sample samples/session-stats, a native plugin of the Qt tier built outside
+# the tree against the installed SDK and the Qt of this build: the real roostd
+# with the fixture backend as the agent, the window's loader, the panel's counts.
+roost_add_qt_test(session_stats_sample_test sdk/session_stats_sample_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(session_stats_sample_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    SAMPLE_SOURCE_DIR="${PROJECT_SOURCE_DIR}/samples/session-stats"
+    QT6_DIR="${Qt6_DIR}"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(session_stats_sample_test roostd fixture_backend)
+set_tests_properties(session_stats_sample_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+
+# The template templates/plugin-native, as installed in `sdk`: a copy of it with
+# another id (CMakeLists.txt only) built against the installed SDK and the Qt of
+# this build, loaded by the real roostd, its panel opened in the window.
+roost_add_qt_test(plugin_native_template_test sdk/plugin_native_template_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugin_native_template_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    CMAKE_COMMAND="${CMAKE_COMMAND}"
+    BUILD_DIR="${PROJECT_BINARY_DIR}"
+    QT6_DIR="${Qt6_DIR}"
+    CMAKE_GENERATOR_NAME="${CMAKE_GENERATOR}"
+    C_COMPILER="${CMAKE_C_COMPILER}"
+    CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}"
+    BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    OSX_ARCHITECTURES="${CMAKE_OSX_ARCHITECTURES}"
+    OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET}")
+add_dependencies(plugin_native_template_test roostd)
+set_tests_properties(plugin_native_template_test PROPERTIES
+    LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+
 # roost/plugin.hpp at C++14 gives its own #error and stops there (-Wfatal-errors:
 # nothing from inside the header), same method as below.
 add_test(NAME sdk_header_hpp_needs_cxx17

@@ -83,7 +83,15 @@ QSet<QString> ExpectedSdkFiles() {
             "lib/cmake/RoostSdk/RoostSdkQtExports.txt",
             "lib/cmake/RoostSdk/RoostSdkQtInstallNames.cmake",
             "share/doc/roost-sdk/LICENSE",
-            "share/doc/roost-sdk/NOTICE"};
+            "share/doc/roost-sdk/NOTICE",
+            "share/roost-sdk/templates/plugin-native/CMakeLists.txt",
+            "share/roost-sdk/templates/plugin-native/README.en.md",
+            "share/roost-sdk/templates/plugin-native/README.md",
+            "share/roost-sdk/templates/plugin-native/plugin.json.in",
+            "share/roost-sdk/templates/plugin-native/qml/HelloPanel.qml",
+            "share/roost-sdk/templates/plugin-native/src/hello.cpp",
+            "share/roost-sdk/templates/plugin-native/src/hello.hpp",
+            "share/roost-sdk/templates/plugin-native/src/plugin.cpp"};
 }
 
 }  // namespace
