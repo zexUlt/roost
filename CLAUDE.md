@@ -31,7 +31,7 @@
 ## Стек
 
 - C++23, **только clang** (17+; на macOS — Apple clang из Xcode). Один компилятор — один набор диагностик.
-- Qt 6, только модули под LGPLv3: Core, Gui, Qml, Quick, Quick Controls, Network, Test. Линковка динамическая. Модули только под GPL не подключать — список в `docs/design/10-licenses.md`.
+- Qt 6, только модули под LGPLv3: Core, Gui, Qml, Quick, Quick Controls, Network, DBus (на Linux обязателен с M8: уведомления `org.freedesktop.Notifications`), Test. Линковка динамическая. Модули только под GPL не подключать — список в `docs/design/10-licenses.md`.
 - libghostty-vt — из исходников через CMake `FetchContent` на теге `vt-1.0.1`. Нужен Zig ≥ 0.17.0.
 - Сборка только через пресеты: `cmake --preset dev`, `ctest --preset dev`. Пресеты: `dev`, `asan-ubsan`, `tsan`, `release`; санитайзеры гоняются в CI. TSan гоняется только ночью: `nightly-tsan.yml`, пресет `tsan-qt` с Qt под TSan, тесты с меткой `threads`; правила — `.claude/rules/threads.md`.
 - Форматирование — `.clang-format` (google, 4 пробела) для C++, `qmlformat` для QML. Нейминг — `.clang-tidy`, `readability-identifier-naming`.

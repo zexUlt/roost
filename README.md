@@ -83,6 +83,28 @@ To replace a built-in plugin, list its id in `{"plugins": {"disabled": ["session
 of `settings.json`, put yours under another id in `plugins/` and restart `roostd`.
 To undo it, remove the id from that list and restart `roostd`.
 
+## Plugins and the SDK
+
+A plugin is a directory with `plugin.json`, QML and, optionally, a backend
+process; start from `templates/plugin-qml/`. A plugin that needs native code gets
+the SDK: the C header `roost/plugin.h`, the C++ wrapper `roost/plugin.hpp` and a
+CMake package (`find_package(RoostSdk)`, `roost_add_plugin`). Each release carries
+the SDK as `roost-sdk-<version>.tar.gz`; unpack it and pass the directory as
+`CMAKE_PREFIX_PATH`. Start from `templates/plugin-native/` (it is also inside the
+archive) or read `samples/session-stats/`.
+
+- The library calls the same methods as QML (`host->call` by name, a bus
+  subscription, `store`), from the GUI thread; its own QML types go into a
+  regular QML module built with the same Qt major as `roost` and a minor not
+  newer than the Qt in `roost`.
+- The SDK is 0.x and unstable: the header needs `ROOST_SDK_UNSTABLE_API`, and
+  `roostd` loads only a plugin built with the same minor of the SDK. Releases of
+  the SDK are the tags `sdk-v*`.
+- A native plugin runs in the process of the window with your rights and no
+  sandbox: install only plugins you trust (`docs/design/12-trust.md`).
+
+Details: `docs/design/05-plugins.md`, section "Нативные плагины" (in Russian).
+
 ## Logs
 
 In the directory of the socket: `roostd.log` (previous run `roostd.log.1`),
