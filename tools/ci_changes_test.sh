@@ -131,6 +131,28 @@ echo 'int main() { return 1; }' > "$repo/src/a.cpp"
 git_ commit -q -am src
 expect_base "a test source and a source" "$base" true
 
+# The push form: BEFORE is the trunk head before the push. expect_push is
+# expect_base with --push, and the push never narrows the tests.
+expect_push() {
+    local got want
+    want=$(printf 'code=%s\ntests_only=false\ntests_files=' "$3")
+    got=$(cd "$repo" && "$classify" --push "$2" 2>/dev/null)
+    [ "$got" = "$want" ] || fail "$1" "$want" "$got"
+}
+git_ checkout -q docs-only
+expect_push "push of documentation only" "$base" false
+git_ checkout -q tests-only
+expect_push "push of a test source never narrows" "$base" true
+git_ checkout -q -b push-docs "$base"
+echo 'notes again' >> "$repo/docs/notes.md"
+git_ commit -q -am docs-push
+expect_push "push of docs on the pushed head" "$base" false
+expect_push "push, BEFORE is all zeros" 0000000000000000000000000000000000000000 true
+expect_push "push, BEFORE is not in the checkout" 1234567890123456789012345678901234567890 true
+expect_push "push, BEFORE is empty" "" true
+expect_push "push, BEFORE is not a hash" no-such-ref true
+expect_push "push, BEFORE is HEAD itself (nothing changed)" "$(git_ rev-parse HEAD)" false
+
 for bad in "" no-such-ref; do
     if (cd "$repo" && "$classify" "$bad" >/dev/null 2>&1); then
         fail "BASE '$bad'" "exit status 1" "exit status 0"

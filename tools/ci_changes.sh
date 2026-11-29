@@ -21,8 +21,16 @@
 # thought about, is a full run. tools/ci_select_tests.sh maps the files to
 # ctest tests after configure.
 #
-# Usage: tools/ci_changes.sh BASE   the change from BASE to HEAD
-#        tools/ci_changes.sh        the changed paths on stdin, one per line
+# A push to trunk is classified like a pull request, by what it brought in:
+# BEFORE is the trunk head before the push. A BEFORE that is all zeros (a new
+# branch) or not in the checkout (a forced push) cannot be diffed, and a
+# diff that fails is no answer either: all of them are a full run. A push
+# never narrows the tests (tests_only=false, no tests_files): trunk runs the
+# whole suite, so a wrong selection shows there.
+#
+# Usage: tools/ci_changes.sh BASE         the change from BASE to HEAD
+#        tools/ci_changes.sh --push BEFORE  the same for a push to trunk
+#        tools/ci_changes.sh              the changed paths on stdin, one per line
 set -uo pipefail
 
 classify() {
@@ -52,6 +60,27 @@ classify() {
 
 if [ $# -eq 0 ]; then
     classify
+    exit 0
+fi
+
+if [ "$1" = --push ]; then
+    # A full run: a path no rule skips, as for an event that is not a push.
+    everything() { echo .github/everything | classify; }
+    before=${2:-}
+    if [[ ! "$before" =~ ^[0-9a-fA-F]+$ ]] || [[ "$before" =~ ^0+$ ]] ||
+        ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+        echo "ci_changes: push BEFORE '$before' is not a commit here: everything" >&2
+        everything
+        exit 0
+    fi
+    if ! changed=$(git diff --name-only --no-renames "$before"...HEAD 2>/dev/null); then
+        echo "ci_changes: git diff $before...HEAD failed: everything" >&2
+        everything
+        exit 0
+    fi
+    printf '%s\n' "$changed" >&2
+    printf '%s\n' "$changed" | classify |
+        sed -e 's/^tests_only=.*/tests_only=false/' -e 's/^tests_files=.*/tests_files=/'
     exit 0
 fi
 

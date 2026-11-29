@@ -28,11 +28,13 @@ jobs:
   # to documentation only does not. A job that is not needed skips rather
   # than the workflow filtering by path: the jobs below are required checks,
   # a workflow that never runs leaves them missing and the pull request
-  # unmergeable, and a skipped job counts as passed. Pushes to trunk run
-  # everything. A pull request that changes test sources only (tests_only)
-  # still builds everything, but the test step runs the tests of those files
-  # (tools/ci_select_tests.sh); a push to trunk runs the whole suite, so a
-  # wrong selection shows there. If this job fails, the answer is unknown and every job runs:
+  # unmergeable, and a skipped job counts as passed. A push to trunk is
+  # classified by what it brought in (before..HEAD), like a pull request; a
+  # push whose before cannot be diffed runs everything. A pull request that
+  # changes test sources only (tests_only) still builds everything, but the
+  # test step runs the tests of those files (tools/ci_select_tests.sh); a push
+  # to trunk never narrows and runs the whole suite, so a wrong selection
+  # shows there. If this job fails, the answer is unknown and every job runs:
   # the conditions below test for != 'false', and !cancelled() keeps the
   # jobs from skipping on a failed dependency.
   changes:
