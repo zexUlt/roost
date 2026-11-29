@@ -302,13 +302,13 @@ private:
     void ClickItem(QQuickItem* item) {
         QVERIFY(item != nullptr);
         // The layout gives the strip and the button their places after the
-        // strip is shown, over more than one polish: until the strip is below
+        // strip is shown, over more than one polish: until the strip is above
         // the layout, the point may be another item's.
         const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
         QVERIFY(layout != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
             layout->height() > 0 &&
-                Strip()->y() >= layout->y() + layout->height() &&
+                Strip()->y() + Strip()->height() <= layout->y() &&
                 item->width() > 0 && item->height() > 0 &&
                 QRectF(QPointF(0, 0), QSizeF(Window()->size()))
                     .contains(item->mapToScene(
@@ -657,17 +657,42 @@ private slots:
                  RELEASE_PAGE);
         // An offer, not a problem: the strip of problems stays away.
         QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
-        // Just below the layout, above the problems.
-        const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
-        QVERIFY(layout != nullptr);
-        QCOMPARE(Strip()->parentItem(), layout->parentItem());
-        QTRY_VERIFY_WITH_TIMEOUT(Strip()->y() >= layout->y() + layout->height(),
-                                 TIMEOUT_MS);
         // The way the check asks.
         const QByteArray head = Server_->FirstRequest();
         QVERIFY(head.startsWith("GET /releases/latest "));
         QVERIFY(head.toLower().contains("user-agent: roost/"));
         QVERIFY(head.toLower().contains("accept: application/vnd.github+json"));
+    }
+
+    // The strip is at the top of the window: above the layout, and below the
+    // strip of the connection when both are shown (a lost roostd is more
+    // urgent than an offer).
+    void TheStripIsAboveTheLayoutAndBelowTheConnectionBanner() {
+        Serve(200, Release("v9.9.9"));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
+        const auto* banner = Root()->findChild<QQuickItem*>("connectionBanner");
+        QVERIFY(layout != nullptr && banner != nullptr);
+        QCOMPARE(Strip()->parentItem(), layout->parentItem());
+        QCOMPARE(banner->parentItem(), layout->parentItem());
+        // The roostd connection is up: the banner is away.
+        QTRY_VERIFY_WITH_TIMEOUT(!banner->isVisible(), TIMEOUT_MS);
+        // The layout gives the strip its place over more than one polish.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            layout->height() > 0 && Strip()->height() > 0 &&
+                Strip()->y() + Strip()->height() <= layout->y(),
+            TIMEOUT_MS);
+        // A lost connection shows the banner, and it stays first.
+        Root()->setProperty("connection", "refused");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            banner->isVisible() && banner->height() > 0 && StripShown() &&
+                banner->y() + banner->height() <= Strip()->y() &&
+                Strip()->y() + Strip()->height() <= layout->y(),
+            TIMEOUT_MS);
     }
 
     // The offer waits for the user: its text is in `attention` (derived, no
