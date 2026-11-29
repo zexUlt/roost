@@ -22,6 +22,10 @@ project(RoostSdk
     LANGUAGES NONE
 )
 
+# The version for tools/package_sdk.sh, the name of the archive: a file of
+# the build tree, the contract between this project and the script.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/roost-sdk-version.txt "${PROJECT_VERSION}\n")
+
 add_library(roost_sdk INTERFACE)
 add_library(RoostSdk::sdk ALIAS roost_sdk)
 target_include_directories(roost_sdk INTERFACE
