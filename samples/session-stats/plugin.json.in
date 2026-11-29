@@ -1,0 +1,8 @@
+{
+  "api": "0",
+  "contributes": {
+    "panels": [
+      { "id": "stats", "qml": "qml/StatsPanel.qml", "inputs": {}, "outputs": {} }
+    ]
+  }
+}
