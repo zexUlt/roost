@@ -385,6 +385,7 @@ show_tail() {
 # config (<ROOST_CONFIG>/plugins is always searched). No attribute and no
 # signature of the original is changed: cp -R does not copy extended attributes.
 put_native() {
+    return 0 # BREAK
     mkdir -p "$1/plugins"
     cp -R "$native" "$1/plugins/native-ok"
 }
