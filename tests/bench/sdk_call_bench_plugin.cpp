@@ -28,7 +28,6 @@
 #include <QJsonObject>
 #include <QJsonValue>
 
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -51,8 +50,6 @@ using roost::testing::ThreadCpuNs;
 class BenchPlugin {
 public:
     explicit BenchPlugin(Host& host) : Host_(host) {
-        volatile int ubProof = INT_MAX;  // TEMPORARY: UB proof
-        ubProof = ubProof + 1;
         Start_ = Host_.Subscribe("window.bench.start",
                                  [this](const Event& event) { Start(event); });
         Parse_ = Host_.Subscribe("window.bench.parse", [this](const Event& e) {

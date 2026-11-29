@@ -9,7 +9,6 @@
 #define ROOST_PLUGIN_QT_VERSION ""
 #include <roost/plugin.hpp>
 
-#include <climits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -54,8 +53,6 @@ class CppOk {
 public:
     explicit CppOk(Host& host) : Host_(host) {
         Host_.Log(ELogLevel::Info, "init");
-        volatile int ubProof = INT_MAX;  // TEMPORARY: UB proof
-        ubProof = ubProof + 1;
 
         // An event in, an event out: subscribe and publish.
         Echo_ = Host_.Subscribe("cppok.in", [this](const Event& event) {
