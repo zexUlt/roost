@@ -1,0 +1,6 @@
+# What the library of a plugin with a QML module exports on top of
+# RoostSdkExports.txt: the entry points Qt looks for in the plugin of a QML
+# module (the macro Q_PLUGIN_METADATA of the generated plugin class). roost_add_plugin
+# adds them to the list of exports for QML_MODULE, and for nothing else.
+qt_plugin_instance
+qt_plugin_query_metadata_v2

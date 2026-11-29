@@ -80,6 +80,8 @@ QSet<QString> ExpectedSdkFiles() {
             "lib/cmake/RoostSdk/RoostSdkTargets.cmake",
             "lib/cmake/RoostSdk/RoostSdkFunctions.cmake",
             "lib/cmake/RoostSdk/RoostSdkExports.txt",
+            "lib/cmake/RoostSdk/RoostSdkQtExports.txt",
+            "lib/cmake/RoostSdk/RoostSdkQtInstallNames.cmake",
             "share/doc/roost-sdk/LICENSE",
             "share/doc/roost-sdk/NOTICE"};
 }
