@@ -299,16 +299,27 @@ private:
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
     }
 
+    // The right edge of the text of the strip, in the window.
+    qreal StripTextRightEdge() {
+        const auto* text = Strip()->findChild<QQuickItem*>("updateText");
+        return text == nullptr
+                   ? 1e9
+                   : text->mapToScene(QPointF(text->width(), 0)).x();
+    }
+
     void ClickItem(QQuickItem* item) {
         QVERIFY(item != nullptr);
         // The layout gives the strip and the button their places after the
-        // strip is shown, over more than one polish: until the strip is above
-        // the layout, the point may be another item's.
+        // strip is shown, over more than one polish: until the strip has its
+        // width and the row has put the button after the text, the point may
+        // be another item's.
         const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
         QVERIFY(layout != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
             layout->height() > 0 &&
                 Strip()->y() + Strip()->height() <= layout->y() &&
+                Strip()->width() >= Window()->width() &&
+                StripTextRightEdge() <= item->mapToScene(QPointF(0, 0)).x() &&
                 item->width() > 0 && item->height() > 0 &&
                 QRectF(QPointF(0, 0), QSizeF(Window()->size()))
                     .contains(item->mapToScene(
