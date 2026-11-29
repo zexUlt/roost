@@ -782,9 +782,11 @@ unsign_native() {
 }
 
 if [ "$kind" = macos ] && [ -n "$native" ]; then
-    # The quarantine alone is not refused by anything roost prints: only
-    # "loads" passes. A library without a signature is refused, if at all, by
-    # dyld: the message of dlopen in "plugin native-ok: cannot load ...".
+    # The quarantine alone is not refused by anything roost prints on the
+    # runner, which has SIP off: only "loads" passes. On a Mac with SIP dyld
+    # refuses it ("library load disallowed by system policy"), as it does a
+    # library without a signature ("missing code signature"); the message of
+    # dlopen is in "plugin native-ok: cannot load ...".
     native_variant "com.apple.quarantine" quarantine_native
     native_variant "no signature" unsign_native 'code signature|not valid for use in process'
 fi
