@@ -160,7 +160,7 @@ jobs:
   # Qt, zig and caches are those of the macOS release job of ci.yml.
   macos:
     name: macos
-    needs: changes
+    needs: [changes, sdk]
     if: needs.changes.outputs.needed == 'true'
     runs-on: macos-15
     steps:
@@ -243,17 +243,41 @@ jobs:
             exit 1
           fi
 
+      # The native fixtures, built the way a plugin author builds: from the SDK
+      # archive of the `sdk` job, against this Qt (native-qml). native-ok goes
+      # to the smoke of the .dmg; native-qml is loaded by the bundle check
+      # here, where a second Qt would be the one of this machine.
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-sdk
+          path: ${{ runner.temp }}/sdk-archive
+
+      - name: Build the native fixtures from the SDK archive
+        run: |
+          archives=("$RUNNER_TEMP"/sdk-archive/roost-sdk-*.tar.gz)
+          [ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ] || { echo "::error::expected one SDK archive"; exit 1; }
+          tools/package_native_fixtures.sh "${archives[0]}" "$RUNNER_TEMP/native" --qml
+
       - name: Check the bundle and the .dmg
         run: |
           dmgs=("$RUNNER_TEMP"/package/*.dmg)
           [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
-          tools/check_bundle.sh "$RUNNER_TEMP/package/stage/roost.app" "${dmgs[0]}"
+          tools/check_bundle.sh "$RUNNER_TEMP/package/stage/roost.app" "${dmgs[0]}" \
+            --native-qml "$RUNNER_TEMP/native/native-qml"
 
       - name: Upload the .dmg
         uses: actions/upload-artifact@v4
         with:
           name: roost-macos-dmg
           path: ${{ runner.temp }}/package/*.dmg
+          if-no-files-found: error
+          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
+
+      - name: Upload the native fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: roost-native-macos
+          path: ${{ runner.temp }}/native/native-ok
           if-no-files-found: error
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
 
@@ -265,7 +289,7 @@ jobs:
   # else. The Qt, zig and clang versions are those of ci.yml.
   linux:
     name: linux (${{ matrix.arch }})
-    needs: changes
+    needs: [changes, sdk]
     if: needs.changes.outputs.needed == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -371,11 +395,32 @@ jobs:
           command -v objdump >/dev/null || { sudo apt-get update && sudo apt-get install -y binutils; }
           tools/check_appimage.sh build/package/roost-${{ matrix.arch }}.AppImage
 
+      # The native fixture the smoke loads into the AppImage: built from the SDK
+      # archive of the `sdk` job, on the machine of this arch.
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-sdk
+          path: ${{ runner.temp }}/sdk-archive
+
+      - name: Build the native fixture from the SDK archive
+        run: |
+          archives=("$RUNNER_TEMP"/sdk-archive/roost-sdk-*.tar.gz)
+          [ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ] || { echo "::error::expected one SDK archive"; exit 1; }
+          tools/package_native_fixtures.sh "${archives[0]}" "$RUNNER_TEMP/native"
+
       - name: Upload the AppImage
         uses: actions/upload-artifact@v4
         with:
           name: roost-${{ matrix.arch }}.AppImage
           path: build/package/roost-${{ matrix.arch }}.AppImage
+          if-no-files-found: error
+          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
+
+      - name: Upload the native fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: roost-native-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native/native-ok
           if-no-files-found: error
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true') && 90 || 7 }}
 
@@ -457,6 +502,11 @@ jobs:
           name: roost-macos-dmg
           path: ${{ runner.temp }}/dmg
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-native-macos
+          path: ${{ runner.temp }}/native-ok
+
       - name: No Qt on this machine
         run: |
           found=0
@@ -481,7 +531,7 @@ jobs:
         run: |
           dmgs=("$RUNNER_TEMP"/dmg/*.dmg)
           [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
-          tools/package_smoke.sh "${dmgs[0]}" --launch-services
+          tools/package_smoke.sh "${dmgs[0]}" --launch-services --native "$RUNNER_TEMP/native-ok"
         env:
           # The runner has a logged-in GUI session: the windows run on the
           # platform plugin of a user's Mac, not offscreen.
@@ -545,6 +595,11 @@ jobs:
           name: roost-${{ matrix.arch }}.AppImage
           path: ${{ runner.temp }}/appimage
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-native-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native-ok
+
       - name: No Qt on this machine
         run: |
           found=0
@@ -564,7 +619,8 @@ jobs:
       - name: Smoke the AppImage
         run: |
           chmod +x "$RUNNER_TEMP/appimage/roost-${{ matrix.arch }}.AppImage"
-          xvfb-run -a tools/package_smoke.sh "$RUNNER_TEMP/appimage/roost-${{ matrix.arch }}.AppImage"
+          xvfb-run -a tools/package_smoke.sh "$RUNNER_TEMP/appimage/roost-${{ matrix.arch }}.AppImage" \
+            --native "$RUNNER_TEMP/native-ok"
         env:
           ROOST_SMOKE_QPA: xcb
 
