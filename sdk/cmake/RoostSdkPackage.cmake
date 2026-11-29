@@ -36,8 +36,12 @@ install(FILES
     DESTINATION ${_roost_sdk_cmake_dir} COMPONENT sdk)
 
 # The template of a native plugin, as it lies in the tree.
+# Build trees and the junk of the OS stay out of the archive.
 install(DIRECTORY ../templates/plugin-native DESTINATION share/roost-sdk/templates
-    COMPONENT sdk)
+    COMPONENT sdk
+    PATTERN build EXCLUDE
+    PATTERN "build-*" EXCLUDE
+    PATTERN .DS_Store EXCLUDE)
 
 install(FILES ../LICENSE ../NOTICE
     DESTINATION share/doc/roost-sdk COMPONENT sdk)

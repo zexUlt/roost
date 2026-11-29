@@ -57,7 +57,10 @@ const QString PANEL = COPY_ID + ".hello";
 // Where the template is in the installed SDK.
 const QString TEMPLATE_IN_SDK =
     QStringLiteral("share/roost-sdk/templates/plugin-native");
-const QString MODULE_DIR = QStringLiteral("qml/NativeTemplate");
+// The URI of the QML module of the copy, not the one the template has; the
+// module directory follows it.
+const QString COPY_URI = QStringLiteral("MyNativeNotes");
+const QString MODULE_DIR = "qml/" + COPY_URI;
 
 using roost::testing::Result;
 using roost::testing::Run;
@@ -74,6 +77,11 @@ bool CopyTree(const QString& from, const QString& to) {
         }
     }
     return true;
+}
+
+// The prefix of the Qt of this build: Qt6_DIR is <prefix>/lib/cmake/Qt6.
+QString QtPrefix() {
+    return QDir::cleanPath(QStringLiteral(QT6_DIR "/../../.."));
 }
 
 QByteArray ReadFile(const QString& path) {
@@ -178,8 +186,9 @@ private:
     QTemporaryDir Sdk_;
     // The install of the copy: roost-plugins/<COPY_ID>.
     QTemporaryDir Plugins_;
-    // The old id, read from the template.
+    // The old id and the old module URI, read from the template.
     QString TemplateId_;
+    QString TemplateUri_;
 
 private slots:
     void initTestCase() {
@@ -209,32 +218,52 @@ private slots:
         text.replace(match.captured(0), "set(PLUGIN_ID " + COPY_ID + ")");
         QVERIFY(WriteFile(cmakeLists, text.toUtf8()));
 
-        // Nothing else in the copy names the old id.
+        // The module URI, as README says: in CMakeLists.txt (QML_MODULE) and
+        // in the import of HelloPanel.qml.
+        const QRegularExpression moduleUri(
+            QStringLiteral(R"(QML_MODULE ([A-Za-z][A-Za-z0-9_.]*))"));
+        const QRegularExpressionMatch uriMatch = moduleUri.match(text);
+        QVERIFY2(uriMatch.hasMatch(), "the template has no QML_MODULE <URI>");
+        TemplateUri_ = uriMatch.captured(1);
+        QVERIFY(TemplateUri_ != COPY_URI);
+        text.replace(uriMatch.captured(0), "QML_MODULE " + COPY_URI);
+        QVERIFY(WriteFile(cmakeLists, text.toUtf8()));
+        const QString panelFile = copy + "/qml/HelloPanel.qml";
+        QString panel = QString::fromUtf8(ReadFile(panelFile));
+        const QString oldImport = "import " + TemplateUri_ + "\n";
+        QCOMPARE(panel.count(oldImport), 1);
+        panel.replace(oldImport, "import " + COPY_URI + "\n");
+        QVERIFY(WriteFile(panelFile, panel.toUtf8()));
+
+        // Nothing else in the copy names the old id; the old URI is named
+        // nowhere but the READMEs, which say where it is.
         QDirIterator files(copy, QDir::Files, QDirIterator::Subdirectories);
         QStringList named;
         while (files.hasNext()) {
             const QString path = files.next();
-            if (ReadFile(path).contains(TemplateId_.toUtf8())) {
+            const QByteArray content = ReadFile(path);
+            if (content.contains(TemplateId_.toUtf8())) {
+                named.append(path);
+            }
+            if (!QFileInfo(path).fileName().startsWith("README") &&
+                content.contains(TemplateUri_.toUtf8())) {
                 named.append(path);
             }
         }
-        QVERIFY2(named.isEmpty(), qPrintable("the id of the template is in " +
-                                             named.join(", ")));
+        QVERIFY2(named.isEmpty(),
+                 qPrintable("the id or the URI of the template is in " +
+                            named.join(", ")));
 
         const QString buildDir = Work_.path() + "/build";
-        QStringList arguments{"-S",
-                              copy,
-                              "-B",
-                              buildDir,
-                              "-G",
-                              CMAKE_GENERATOR_NAME,
-                              "-DCMAKE_C_COMPILER=" C_COMPILER,
-                              "-DCMAKE_CXX_COMPILER=" CXX_COMPILER,
-                              "-DCMAKE_MAKE_PROGRAM=" MAKE_PROGRAM,
-                              "-DCMAKE_PREFIX_PATH=" + Sdk_.path(),
-                              "-DQt6_DIR=" QT6_DIR,
-                              "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
-                              "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"};
+        QStringList arguments{
+            "-S", copy, "-B", buildDir, "-G", CMAKE_GENERATOR_NAME,
+            "-DCMAKE_C_COMPILER=" C_COMPILER,
+            "-DCMAKE_CXX_COMPILER=" CXX_COMPILER,
+            "-DCMAKE_MAKE_PROGRAM=" MAKE_PROGRAM,
+            // As README step 3: the SDK and the Qt.
+            "-DCMAKE_PREFIX_PATH=" + Sdk_.path() + ";" + QtPrefix(),
+            "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
+            "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"};
         for (const auto& [name, value] :
              {std::pair<const char*, const char*>{"CMAKE_BUILD_TYPE",
                                                   BUILD_TYPE},

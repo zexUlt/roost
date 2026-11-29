@@ -1,7 +1,7 @@
 # The template of a native plugin of the Qt tier: a library on roost/plugin.hpp
 # that is also the plugin of a QML module with a C++ type, and a QML panel.
 # Build it against an installed SDK and the Qt of the roost you run:
-#   cmake -S . -B build -DCMAKE_PREFIX_PATH="<sdk>;<Qt>"
+#   cmake -S . -B build "-DCMAKE_PREFIX_PATH=<sdk>;<Qt>"
 cmake_minimum_required(VERSION 3.25)
 project(plugin_native LANGUAGES CXX)
 
