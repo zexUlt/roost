@@ -85,6 +85,13 @@ bool IsCopyShortcut(int key, Qt::KeyboardModifiers modifiers,
                     std::optional<quint32> nativeKey,
                     const QtKeyOptions& options);
 
+// The same for paste: Command+V on macOS, Ctrl+Shift+V elsewhere. Plain
+// Ctrl+V stays the key the program gets (quoted insert, or the image paste
+// of Claude Code and Codex).
+bool IsPasteShortcut(int key, Qt::KeyboardModifiers modifiers,
+                     std::optional<quint32> nativeKey,
+                     const QtKeyOptions& options);
+
 // The modifiers of a mouse event, with the platform's names for Control and
 // Meta as in MapQtKey. Shift, Control and Alt are what the mouse protocols
 // carry; Super is set for completeness.

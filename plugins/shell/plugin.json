@@ -10,6 +10,7 @@
       { "id": "shell.settings", "title": "Open the settings" },
       { "id": "shell.about", "title": "About roost" },
       { "id": "terminal.copy", "title": "Copy the selection of the terminal" },
+      { "id": "terminal.paste", "title": "Paste into the terminal" },
       { "id": "layout.splitRight", "title": "Split the panel to the right" },
       { "id": "layout.splitDown", "title": "Split the panel down" },
       { "id": "layout.intoTabs", "title": "Move the panel into tabs" },
@@ -33,7 +34,8 @@
       { "command": "shell.reportBug", "mac": "Cmd+Shift+B" },
       { "command": "shell.palette", "key": "Ctrl+Shift+P", "mac": "Cmd+Shift+P" },
       { "command": "shell.settings", "mac": "Cmd+," },
-      { "command": "terminal.copy", "key": "Ctrl+Shift+C", "mac": "Cmd+C", "when": "terminal.view" }
+      { "command": "terminal.copy", "key": "Ctrl+Shift+C", "mac": "Cmd+C", "when": "terminal.view" },
+      { "command": "terminal.paste", "key": "Ctrl+Shift+V", "mac": "Cmd+V", "when": "terminal.view" }
     ]
   }
 }
