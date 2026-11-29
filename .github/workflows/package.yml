@@ -258,15 +258,6 @@ jobs:
           [ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ] || { echo "::error::expected one SDK archive"; exit 1; }
           tools/package_native_fixtures.sh "${archives[0]}" "$RUNNER_TEMP/native" --qml
 
-      - name: BREAK second QtCore
-        run: |
-          lib=$(echo "$RUNNER_TEMP"/native/native-qml/qml/NativeQml/Fixture/libnative-qml.dylib)
-          otool -L "$lib"
-          install_name_tool -change @rpath/QtCore.framework/Versions/A/QtCore \
-            "$QT_ROOT_DIR/lib/QtCore.framework/Versions/A/QtCore" "$lib"
-          codesign -f -s - "$lib"
-          otool -L "$lib"
-
       - name: Check the bundle and the .dmg
         run: |
           dmgs=("$RUNNER_TEMP"/package/*.dmg)
