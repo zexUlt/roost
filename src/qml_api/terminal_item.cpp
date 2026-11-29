@@ -29,18 +29,30 @@ namespace roost {
 namespace {
 
 // A path as the shell reads it back as one word: the characters it treats
-// specially get a backslash, as Ghostty does for a file that is pasted.
+// specially get a backslash, as Ghostty does for a file that is pasted (a
+// `~` too where the path starts with one: a relative name would expand).
+// A backslash cannot make a control character safe: LF is Enter when the
+// program does not take bracketed paste, ETX is Ctrl+C. Such a path is not
+// pasted at all, see hasControlCharacter.
 QString shellEscape(const QString& path) {
-    static const QString SPECIAL = QStringLiteral("\\ ()[]{}<>\"'`!#$&;|*?\t");
+    static const QString SPECIAL = QStringLiteral("\\ ()[]{}<>\"'`!#$&;|*?");
     QString escaped;
     escaped.reserve(path.size());
     for (const QChar c : path) {
-        if (SPECIAL.contains(c)) {
+        if (SPECIAL.contains(c) || (c == u'~' && escaped.isEmpty())) {
             escaped.append(u'\\');
         }
         escaped.append(c);
     }
     return escaped;
+}
+
+// A control character (C0 or DEL) in a name: the terminal would take it for a
+// key, not for a letter of the name.
+bool hasControlCharacter(const QString& text) {
+    return std::ranges::any_of(text, [](const QChar c) {
+        return c.unicode() < 0x20 || c.unicode() == 0x7f;
+    });
 }
 
 // What the window logs about its terminal, to debug a switch of sessions: ids
@@ -425,8 +437,9 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
     }
     if (IsPasteShortcut(event->key(), event->modifiers(), nativeKey,
                         KeyOptions_)) {
-        // As the copy key: taken, never sent on, and the release too.
-        if (action != EKeyAction::Release) {
+        // As the copy key: taken, never sent on, and the release too. A held
+        // key pastes once, as it runs a command of the table once.
+        if (action == EKeyAction::Press) {
             pasteClipboard();
         }
         event->accept();
@@ -530,7 +543,13 @@ void TerminalItem::pasteFrom(const QMimeData* data, bool allowImage) {
     QStringList paths;
     for (const QUrl& url : data->urls()) {
         if (url.isLocalFile()) {
-            paths.append(shellEscape(url.toLocalFile()));
+            const QString path = url.toLocalFile();
+            if (hasControlCharacter(path)) {
+                // Not even the other files: the paste is what the user
+                // meant, and half of it is not.
+                return;
+            }
+            paths.append(shellEscape(path));
         }
     }
     if (!paths.isEmpty()) {
@@ -660,11 +679,18 @@ void TerminalItem::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         startSelection(event);
     } else if (event->button() == Qt::MiddleButton &&
-               QGuiApplication::clipboard()->supportsSelection()) {
+               (SelectionForTest_ != nullptr ||
+                QGuiApplication::clipboard()->supportsSelection())) {
         // The selection clipboard (Linux, where the finished selection goes,
         // see finishSelection) pastes on the middle button; macOS has none.
-        pasteFrom(QGuiApplication::clipboard()->mimeData(QClipboard::Selection),
-                  false);
+        // The press is ours, so is what follows of the button: the program
+        // gets neither the motions nor the release of a press it never saw.
+        MiddlePasted_ = true;
+        pasteFrom(
+            SelectionForTest_ != nullptr
+                ? SelectionForTest_
+                : QGuiApplication::clipboard()->mimeData(QClipboard::Selection),
+            false);
         event->accept();
     } else {
         event->ignore();
@@ -673,6 +699,11 @@ void TerminalItem::mousePressEvent(QMouseEvent* event) {
 
 void TerminalItem::mouseReleaseEvent(QMouseEvent* event) {
     LastPointer_ = event->position();
+    if (MiddlePasted_ && event->button() == Qt::MiddleButton) {
+        MiddlePasted_ = false;
+        event->accept();
+        return;
+    }
     // A press that began a selection ends it, and is not reported, as it
     // never was.
     if (Selecting_ && event->button() == Qt::LeftButton) {
@@ -686,6 +717,10 @@ void TerminalItem::mouseReleaseEvent(QMouseEvent* event) {
 
 void TerminalItem::mouseMoveEvent(QMouseEvent* event) {
     LastPointer_ = event->position();
+    if (MiddlePasted_ && event->buttons().testFlag(Qt::MiddleButton)) {
+        event->accept();
+        return;
+    }
     if (Selecting_ && event->buttons().testFlag(Qt::LeftButton)) {
         dragSelection(event);
         return;
@@ -695,7 +730,10 @@ void TerminalItem::mouseMoveEvent(QMouseEvent* event) {
                     event->position(), event->buttons(), event->modifiers()));
 }
 
-void TerminalItem::mouseUngrabEvent() { endDrag(); }
+void TerminalItem::mouseUngrabEvent() {
+    MiddlePasted_ = false;
+    endDrag();
+}
 
 void TerminalItem::endDrag() {
     Selecting_ = false;

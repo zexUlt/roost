@@ -12,16 +12,20 @@
 #include "terminal/terminal_session.hpp"
 
 #include <QClipboard>
+#include <QDir>
 #include <QGuiApplication>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMimeData>
+#include <QProcess>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
 
 #include <memory>
+#include <vector>
 
 using roost::TerminalItem;
 using roost::TerminalSession;
@@ -58,6 +62,8 @@ constexpr Qt::KeyboardModifier CONTROL_KEY = Qt::ControlModifier;
 #endif
 
 const QString KEPT = QStringLiteral("kept");
+// The longest wait for a state that never comes in a passing run.
+constexpr int TIMEOUT_MS = 10000;
 
 }  // namespace
 
@@ -89,6 +95,23 @@ private:
     }
 
     bool PressPaste() { return Press(Qt::Key_V, PASTE_MODIFIERS, "\x16"); }
+
+    // What `printf '%s\n' <pasted>` prints in a real sh, one word a line.
+    static QByteArray PrintedBySh(const QByteArray& pasted) {
+        QProcess sh;
+        // Run in an empty directory: an unescaped `*` would list its files.
+        QTemporaryDir empty;
+        if (!empty.isValid()) {
+            return "no temporary directory";
+        }
+        sh.setWorkingDirectory(empty.path());
+        sh.start("/bin/sh", {"-c", QStringLiteral("printf '%s\\n' ") +
+                                       QString::fromUtf8(pasted)});
+        if (!sh.waitForFinished(TIMEOUT_MS)) {
+            return "sh did not finish";
+        }
+        return sh.readAllStandardOutput();
+    }
 
     static QByteArray Last(const QSignalSpy& spy) {
         return spy.last().at(0).toByteArray();
@@ -239,9 +262,109 @@ private slots:
         QCOMPARE(input.count(), 0);
     }
 
+    // A held key sends repeats: one paste, as the table's key runs its
+    // command once (KeyMatcher).
+    void AHeldPasteKeyPastesOnce() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        QGuiApplication::clipboard()->setText("text");
+        QVERIFY(PressPaste());
+        QCOMPARE(input.count(), 1);
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            QKeyEvent event(QEvent::KeyPress, Qt::Key_V, PASTE_MODIFIERS,
+                            "\x16", true);
+            event.setAccepted(false);
+            QCoreApplication::sendEvent(&Window_, &event);
+            QVERIFY(event.isAccepted());
+        }
+        QCOMPARE(input.count(), 1);
+    }
+
+    // A name that holds a control character is not pasted, with the other
+    // files and the text that came with it: without bracketed paste LF is
+    // Enter and the rest of the name would run, ETX is Ctrl+C.
+    void AFileWithAControlCharacterInItsNamePastesNothing_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("lf") << QStringLiteral("/tmp/x\nreboot");
+        QTest::newRow("cr") << QStringLiteral("/tmp/x\rreboot");
+        QTest::newRow("etx") << QStringLiteral("/tmp/x\x03y");
+        QTest::newRow("esc") << QStringLiteral("/tmp/x\x1b[201~y");
+        QTest::newRow("tab") << QStringLiteral("/tmp/x\ty");
+        QTest::newRow("del") << QStringLiteral("/tmp/x\x7fy");
+    }
+
+    void AFileWithAControlCharacterInItsNamePastesNothing() {
+        QFETCH(QString, name);
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        for (const bool bracketed : {false, true}) {
+            Write(*Session_, bracketed ? "\x1b[?2004h" : "\x1b[?2004l");
+            CopyFiles({QUrl::fromLocalFile("/tmp/fine.txt"),
+                       QUrl::fromLocalFile(name)},
+                      "fine.txt\nx");
+            QVERIFY(PressPaste());
+            QCOMPARE(input.count(), 0);
+        }
+    }
+
+    // What the shell reads back is the file name, one word, whatever it has:
+    // the pasted bytes go through a real sh.
+    void ThePastedPathIsOneWordForTheShell_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("plain") << QStringLiteral("/tmp/plain.txt");
+        QTest::newRow("space") << QStringLiteral("/tmp/a b  c");
+        QTest::newRow("dollar") << QStringLiteral("/tmp/$HOME ${PATH} $(id)");
+        QTest::newRow("backquote") << QStringLiteral("/tmp/`id`");
+        QTest::newRow("dquote") << QStringLiteral("/tmp/say \"hi\"");
+        QTest::newRow("squote") << QStringLiteral("/tmp/it's");
+        QTest::newRow("semicolon") << QStringLiteral("/tmp/a; reboot");
+        QTest::newRow("ampersand") << QStringLiteral("/tmp/a & b && c");
+        QTest::newRow("pipe") << QStringLiteral("/tmp/a | b || c");
+        QTest::newRow("star") << QStringLiteral("/*");
+        QTest::newRow("question") << QStringLiteral("/tm?/a?");
+        QTest::newRow("bang") << QStringLiteral("/tmp/a!b !!");
+        QTest::newRow("hash") << QStringLiteral("/tmp/a #b");
+        QTest::newRow("brackets") << QStringLiteral("/tmp/[a] {b,c} (d) <e>");
+        QTest::newRow("backslash") << QStringLiteral("/tmp/a\\b\\ c");
+        QTest::newRow("tilde_inside") << QStringLiteral("/tmp/~root");
+        // Not what a file URL gives (an absolute path), but what a relative
+        // name does if it comes: `~` at the start is the home directory.
+        QTest::newRow("tilde_start") << QStringLiteral("~root/x");
+        QTest::newRow("tilde_alone") << QStringLiteral("~");
+        QTest::newRow("unicode") << QStringLiteral("/tmp/файл ё.txt");
+    }
+
+    void ThePastedPathIsOneWordForTheShell() {
+        QFETCH(QString, name);
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        CopyFiles({QUrl::fromLocalFile(name)}, "names");
+        QVERIFY(PressPaste());
+        QCOMPARE(input.count(), 1);
+        // The macOS clipboard hands names back decomposed (NFD): the same
+        // letters, so compare them composed.
+        QCOMPARE(QString::fromUtf8(PrintedBySh(Last(input)))
+                     .normalized(QString::NormalizationForm_C),
+                 name.normalized(QString::NormalizationForm_C) + "\n");
+    }
+
+    void SeveralPastedPathsAreSeveralWordsForTheShell() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        CopyFiles(
+            {QUrl::fromLocalFile("/tmp/a b"), QUrl::fromLocalFile("/tmp/$x;y")},
+            "names");
+        QVERIFY(PressPaste());
+        QCOMPARE(PrintedBySh(Last(input)), QByteArray("/tmp/a b\n/tmp/$x;y\n"));
+    }
+
     // The selection clipboard exists on X11 and Wayland only.
     void TheMiddleButtonPastesTheSelectionClipboard() {
         if (!QGuiApplication::clipboard()->supportsSelection()) {
+            // The platform plugin `offscreen` (every CI job) and macOS have no
+            // selection clipboard, so this case runs only on X11 and Wayland:
+            // by a person on Linux. The case below runs the same button path
+            // on a stand-in for the selection.
             QSKIP("this platform has no selection clipboard");
         }
         Show(NewSession());
@@ -252,6 +375,52 @@ private slots:
         QTest::mouseClick(&Window_, Qt::MiddleButton, {}, QPoint(5, 5));
         QCOMPARE(input.count(), 1);
         QCOMPARE(Last(input), QByteArray("selected"));
+    }
+
+    // The press of the middle button with Shift is the terminal's even when
+    // the program tracks the mouse; the program never saw the press, so it
+    // gets no motion of that button and no release either. Real mouse events;
+    // the selection comes from a stand-in, as no CI platform has one.
+    void AShiftMiddleClickUnderMouseTrackingPastesAndReportsNothingMore() {
+        Show(NewSession());
+        // Button-event tracking (drags are reported), SGR format.
+        Write(*Session_, "\x1b[?1002h\x1b[?1006h");
+        QMimeData selection;
+        selection.setText("selected");
+        Item_->setSelectionClipboardForTest(&selection);
+        QSignalSpy input(Item_, &TerminalItem::input);
+        const QPoint from(5, 5);
+
+        QTest::mousePress(&Window_, Qt::MiddleButton, Qt::ShiftModifier, from);
+        QCOMPARE(input.count(), 1);
+        QCOMPARE(Last(input), QByteArray("selected"));
+        QTest::mouseMove(&Window_, from + QPoint(12, 3));
+        QTest::mouseRelease(&Window_, Qt::MiddleButton, Qt::ShiftModifier,
+                            from + QPoint(12, 3));
+        QCOMPARE(input.count(), 1);
+
+        // Barrier: a plain click is reported, and is the next thing that
+        // leaves; nothing of the middle button came before it.
+        QTest::mouseClick(&Window_, Qt::LeftButton, {}, from);
+        QCOMPARE(input.count(), 3);
+        QCOMPARE(input.at(1).at(0).toByteArray(), QByteArray("\x1b[<0;1;1M"));
+        QCOMPARE(input.at(2).at(0).toByteArray(), QByteArray("\x1b[<0;1;1m"));
+    }
+
+    // Without Shift the program tracks the mouse and owns the button: it gets
+    // the press and the release, and nothing is pasted.
+    void AMiddleClickUnderMouseTrackingBelongsToTheProgram() {
+        Show(NewSession());
+        Write(*Session_, "\x1b[?1000h\x1b[?1006h");
+        QMimeData selection;
+        selection.setText("selected");
+        Item_->setSelectionClipboardForTest(&selection);
+        QSignalSpy input(Item_, &TerminalItem::input);
+
+        QTest::mouseClick(&Window_, Qt::MiddleButton, {}, QPoint(5, 5));
+        QCOMPARE(input.count(), 2);
+        QCOMPARE(input.at(0).at(0).toByteArray(), QByteArray("\x1b[<1;1;1M"));
+        QCOMPARE(input.at(1).at(0).toByteArray(), QByteArray("\x1b[<1;1;1m"));
     }
 
 private:

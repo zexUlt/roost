@@ -14,6 +14,7 @@
 #include <QMimeData>
 #include <QQmlExtensionPlugin>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QTest>
 #include <QUrl>
 
@@ -81,6 +82,16 @@ private:
         Settle();
     }
 
+    // A user keymap.json, there before the daemon starts.
+    bool WriteKeymap(const QByteArray& json) {
+        if (!QDir().mkpath(Dir_->filePath("config"))) {
+            return false;
+        }
+        QSaveFile file(Dir_->filePath("config/keymap.json"));
+        return file.open(QIODevice::WriteOnly) && file.write(json) >= 0 &&
+               file.commit();
+    }
+
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
@@ -111,6 +122,24 @@ private slots:
         QVERIFY(Api_->Commands().HasLocal("terminal.paste"));
         QGuiApplication::clipboard()->setText("world");
         Press(Qt::Key_V, PASTE_MODIFIERS);
+        QTRY_VERIFY2_WITH_TIMEOUT(ScreenNow().contains(Typed("world")),
+                                  qPrintable(ScreenNow().right(300)),
+                                  TIMEOUT_MS);
+    }
+
+    // The table's path apart from the item's own fallback (IsPasteShortcut,
+    // which is only the manifest's key): a key the user binds to
+    // terminal.paste is no paste key to the item, so only the table, through
+    // roostd and the command the panel registers, can paste on it.
+    void AKeyBoundByTheUserToTerminalPasteArrivesThroughTheTable() {
+        QVERIFY(WriteKeymap(
+            R"([{"key": "Alt+Shift+J", "command": "terminal.paste", "when": "terminal.view"}])"));
+        OpenTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QGuiApplication::clipboard()->setText("world");
+        Press(Qt::Key_J, Qt::AltModifier | Qt::ShiftModifier);
         QTRY_VERIFY2_WITH_TIMEOUT(ScreenNow().contains(Typed("world")),
                                   qPrintable(ScreenNow().right(300)),
                                   TIMEOUT_MS);

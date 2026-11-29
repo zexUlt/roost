@@ -72,7 +72,7 @@
 | `shell.settings` | `Cmd+,`, только `mac` | `Main.qml`: окно настроек (05-plugins.md); необязательные `args` — `{category: "appearance"\|"keys"\|"updates"}` или `{plugin: "<id>"}` открывают его на этой категории, без `args` окно открывается на последней выбранной |
 | `shell.about` | нет | `Main.qml`: окно «About roost» (05-plugins.md); ещё пунктом меню roost (macOS) и кнопкой «About…» панели инструментов (Linux) |
 | `terminal.copy` | `Ctrl+Shift+C`, `mac`: `Cmd+C`, `when` `terminal.view` | `TerminalPanel.qml`: копирует выделение терминала |
-| `terminal.paste` | `Ctrl+Shift+V`, `mac`: `Cmd+V`, `when` `terminal.view` | `TerminalPanel.qml`: вставляет системный буфер в терминал (03-terminal.md, «Вставка»): файлы путями, текст (в скобках, если программа просила), картинку клавишей Ctrl+V |
+| `terminal.paste` | `Ctrl+Shift+V`, `mac`: `Cmd+V`, `when` `terminal.view` | `TerminalPanel.qml`: вставляет системный буфер в терминал (03-terminal.md, раздел «Ввод», абзац «Вставка»): файлы путями, текст (в скобках, если программа просила), картинку клавишей Ctrl+V |
 | `terminal.fontBigger` | `Ctrl+Shift+=`, `mac`: `Cmd+=` и `Cmd+Shift+=` (вторая запись вклада: люди жмут `Cmd++`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер шрифта терминала на 1 больше, не выше 72 |
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |

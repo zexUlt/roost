@@ -121,8 +121,14 @@ public:
     Q_INVOKABLE void paste(const QString& text);
     // Pastes what the system clipboard holds: copied files as their paths,
     // else the text, else, for an image, the Ctrl+V key (the program reads
-    // the image itself). Nothing for an empty clipboard.
+    // the image itself). Nothing for an empty clipboard, and nothing at all
+    // if a file has a control character in its name (see shellEscape).
     Q_INVOKABLE void pasteClipboard();
+    // For tests: stands in for the selection clipboard on a platform that has
+    // none (the middle button pastes it). Not owned; null takes it away.
+    void setSelectionClipboardForTest(const QMimeData* data) {
+        SelectionForTest_ = data;
+    }
 
     QVariant sessionRef() const;
     void setSessionRef(const QVariant& ref);
@@ -250,6 +256,10 @@ private:
     // GUI thread is blocked).
     // A left press went to the selection and the button is still down.
     bool Selecting_ = false;
+    // A middle press was a paste: its motions and its release are not the
+    // program's (it never got the press).
+    bool MiddlePasted_ = false;
+    const QMimeData* SelectionForTest_ = nullptr;
     bool HasSelection_ = false;
     // Where the pointer was last, for the autoscroll ticks.
     QPointF LastPointer_;
