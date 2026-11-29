@@ -135,14 +135,16 @@ FocusScope {
 
     // The command terminal.copy (declared by the manifest of the plugin
     // `shell`, which gives it Cmd+C and Ctrl+Shift+C in this panel) copies the
-    // selection. It goes when the panel does. The item still copies on the same
-    // keys by itself (IsCopyShortcut) whenever the table does not take the
-    // key. With two terminal panels the one that has the focus runs, else the
+    // selection; terminal.paste (Cmd+V and Ctrl+Shift+V) pastes the clipboard.
+    // They go when the panel does. The item still copies and pastes on the
+    // same keys by itself (IsCopyShortcut, IsPasteShortcut) whenever the table
+    // does not take the key. With two terminal panels the one that has the focus runs, else the
     // later registration.
     // `Roost.commands` is null in a window that has no API (some tests).
     Component.onCompleted: {
         if (Roost.commands !== null) {
             Roost.commands.registerCommand("terminal.copy", () => terminal.copy());
+            Roost.commands.registerCommand("terminal.paste", () => terminal.pasteClipboard());
         }
         refreshAll();
     }

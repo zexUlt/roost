@@ -1,7 +1,7 @@
-// MapQtKey and IsCopyShortcut on a non-Latin layout: a letter is the key at its
-// position on the US layout, found by the native key code, while the text stays
-// what the layout typed. Pure data in, pure data out: no window. The codes are
-// literals: kVK_ANSI_* (macOS) and KEY_* + 8 (xkb).
+// MapQtKey, IsCopyShortcut and IsPasteShortcut on a non-Latin layout: a letter
+// is the key at its position on the US layout, found by the native key code,
+// while the text stays what the layout typed. Pure data in, pure data out: no
+// window. The codes are literals: kVK_ANSI_* (macOS) and KEY_* + 8 (xkb).
 
 #include "core/vt_key_encoder.hpp"
 #include "core/vt_terminal.hpp"
@@ -16,6 +16,7 @@ using roost::EKey;
 using roost::EKeyAction;
 using roost::ENativeKeyCodes;
 using roost::IsCopyShortcut;
+using roost::IsPasteShortcut;
 using roost::MapQtKey;
 using roost::QtKeyOptions;
 
@@ -24,6 +25,7 @@ namespace {
 // Russian letters by Qt key, which names a letter by its capital.
 constexpr int CYR_O = 0x041E;
 constexpr int CYR_S = 0x0421;
+constexpr int CYR_EM = 0x041C;
 constexpr int CYR_ZHE = 0x0416;
 constexpr int CYR_EF = 0x0424;
 constexpr int CYR_YA = 0x042F;
@@ -398,6 +400,58 @@ private slots:
                                     static_cast<unsigned>(mods)),
                                 code, Options(platform)),
                  copy);
+    }
+
+    void PasteShortcutFollowsThePhysicalKey_data() {
+        QTest::addColumn<int>("platform");
+        QTest::addColumn<int>("qtKey");
+        QTest::addColumn<int>("mods");
+        QTest::addColumn<std::optional<quint32>>("code");
+        QTest::addColumn<bool>("paste");
+
+        using Code = std::optional<quint32>;
+        const int cmd = Qt::ControlModifier;
+        const int ctrlShift = Qt::ControlModifier | Qt::ShiftModifier;
+        const auto row = [](const char* name, int platform, int qtKey, int mods,
+                            Code code, bool paste) {
+            QTest::newRow(name) << platform << qtKey << mods << code << paste;
+        };
+
+        row("paste_mac_ru", Mac, CYR_EM, cmd, MAC_V, true);
+        row("paste_linux_ru", Xkb, CYR_EM, ctrlShift, XKB_V, true);
+        // Latin keys as before, with no code at all.
+        row("paste_mac_latin", Mac, Qt::Key_V, cmd, Code(), true);
+        row("paste_linux_latin", Xkb, Qt::Key_V, ctrlShift, Code(), true);
+        // Plain Ctrl+V on Linux stays the program's key (quoted insert, the
+        // image paste of Claude Code and Codex); on macOS Ctrl is Meta in Qt.
+        row("plain_ctrl_linux_ru", Xkb, CYR_EM, Qt::ControlModifier, XKB_V,
+            false);
+        row("plain_ctrl_linux_latin", Xkb, Qt::Key_V, Qt::ControlModifier,
+            Code(), false);
+        row("ctrl_mac_latin", Mac, Qt::Key_V, Qt::MetaModifier, Code(), false);
+        // Command+Shift+V on macOS is not Command+V.
+        row("cmd_shift_mac_latin", Mac, Qt::Key_V, ctrlShift, Code(), false);
+        // Another physical key, or none known.
+        row("paste_mac_ru_other_key", Mac, CYR_EM, cmd, MAC_C, false);
+        row("paste_linux_ru_other_key", Xkb, CYR_EM, ctrlShift, XKB_C, false);
+        row("paste_linux_ru_no_code", Xkb, CYR_EM, ctrlShift, Code(), false);
+        // A Latin letter other than V at the position of V does not paste.
+        row("dvorak_k_at_v", Mac, Qt::Key_K, cmd, MAC_V, false);
+        // The copy key is not the paste key.
+        row("copy_key_mac", Mac, Qt::Key_C, cmd, Code(), false);
+    }
+
+    void PasteShortcutFollowsThePhysicalKey() {
+        QFETCH(int, platform);
+        QFETCH(int, qtKey);
+        QFETCH(int, mods);
+        QFETCH(std::optional<quint32>, code);
+        QFETCH(bool, paste);
+        QCOMPARE(IsPasteShortcut(qtKey,
+                                 Qt::KeyboardModifiers::fromInt(
+                                     static_cast<unsigned>(mods)),
+                                 code, Options(platform)),
+                 paste);
     }
 };
 
