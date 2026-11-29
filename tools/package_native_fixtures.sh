@@ -61,7 +61,7 @@ if [ "$qml" -eq 1 ]; then
     qt_args=()
     [ -n "${Qt6_DIR:-}" ] && qt_args+=("-DQt6_DIR=$Qt6_DIR")
     cmake -S "$root/tests/sdk/projects/qml" -B "$work/qml" \
-        -DCMAKE_PREFIX_PATH="$prefix${qt_prefix:+;$qt_prefix}" "${qt_args[@]}"
+        -DCMAKE_PREFIX_PATH="$prefix${qt_prefix:+;$qt_prefix}" ${qt_args[@]+"${qt_args[@]}"}
     cmake --build "$work/qml" --target native_qml
     cmake --install "$work/qml" --prefix "$work/qml-install" --component roost-plugin
     rm -rf "$out/native-qml"
