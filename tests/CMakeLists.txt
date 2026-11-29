@@ -290,6 +290,14 @@ target_compile_definitions(sdk_out_of_tree_test PRIVATE
 add_dependencies(sdk_out_of_tree_test roostd)
 set_tests_properties(sdk_out_of_tree_test PROPERTIES
     LABELS sdk TIMEOUT 300 RESOURCE_LOCK install_build_dir)
+# roost/plugin.hpp at C++14 gives its own #error and stops there (-Wfatal-errors:
+# nothing from inside the header), same method as below.
+add_test(NAME sdk_header_hpp_needs_cxx17
+    COMMAND ${CMAKE_CXX_COMPILER} -std=c++14 -fsyntax-only -Wfatal-errors
+        -I${PROJECT_SOURCE_DIR}/sdk/include ${CMAKE_CURRENT_SOURCE_DIR}/sdk/cxx14.cpp)
+set_tests_properties(sdk_header_hpp_needs_cxx17 PROPERTIES
+    PASS_REGULAR_EXPRESSION "roost/plugin.hpp needs C\\+\\+17 or newer"
+    FAIL_REGULAR_EXPRESSION "is_invocable_v|scoped_lock")
 # Without ROOST_SDK_UNSTABLE_API the header does not compile. The test passes
 # when the compiler prints the #error of the header: with a regular expression
 # set ctest ignores the exit code, and WILL_FAIL would invert the match, so a
