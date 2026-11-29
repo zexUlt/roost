@@ -102,6 +102,7 @@ roost_add_qt_test(qt_key_layout_test terminal/qt_key_layout_test.cpp roost_termi
 roost_add_qt_test(default_font_test terminal/default_font_test.cpp roost_terminal)
 roost_add_qt_test(terminal_item_test qml_api/terminal_item_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_input_test qml_api/terminal_item_input_test.cpp roost_qml_api)
+roost_add_qt_test(terminal_item_paste_test qml_api/terminal_item_paste_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_layout_test qml_api/terminal_item_layout_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_remainder_test qml_api/terminal_item_remainder_test.cpp roost_qml_api)
 roost_add_qt_test(roost_binding_key_test qml_api/roost_binding_key_test.cpp
@@ -851,6 +852,19 @@ target_compile_definitions(shell_commands_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(shell_commands_test roostd fake_tui claude-adapter sessions_qml)
 
+# The paste key of the terminal panel in the shell's window: terminal.paste from
+# the table of the plugin `shell`, the clipboard of the system, and the bytes
+# that reach the program.
+roost_add_qt_test(terminal_paste_test roost/terminal_paste_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(terminal_paste_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(terminal_paste_test roostd fake_tui claude-adapter sessions_qml)
+
 # The command palette in the window of the shell: its rows and marks from the
 # manifests and the keymap table of the real roostd, Enter through the commands.
 roost_add_qt_test(palette_test roost/palette_test.cpp
@@ -1232,6 +1246,7 @@ set_tests_properties(
     plugin_reload_test
     command_local_test
     shell_commands_test
+    terminal_paste_test
     sessions_new_key_test
     terminal_font_keys_test
     palette_test
@@ -1248,6 +1263,7 @@ set_tests_properties(
     terminal_item_test
     terminal_item_session_test
     terminal_item_input_test
+    terminal_item_paste_test
     terminal_item_mouse_test
     terminal_item_selection_test
     terminal_paint_node_test
