@@ -157,11 +157,10 @@ roost_add_plugin(sdk_bench_plugin ID sdk_bench VERSION 0.1.0
     QT_COMPONENTS Core
     NO_INSTALL)
 target_include_directories(sdk_bench_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-# -fno-sanitize=undefined: a module cannot load the runtime of UBSan (see
-# tests/sdk_host/CMakeLists.txt).
 target_link_libraries(sdk_bench_plugin PRIVATE roost::compile_options
     Threads::Threads)
-target_compile_options(sdk_bench_plugin PRIVATE -Werror -fno-sanitize=undefined)
+target_compile_options(sdk_bench_plugin PRIVATE -Werror)
+roost_enable_ubsan_in_module(sdk_bench_plugin)
 roost_add_qt_test(sdk_call_bench_test bench/sdk_call_bench_test.cpp
     roost_sdk_host roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml)
 target_compile_definitions(sdk_call_bench_test PRIVATE

@@ -109,10 +109,8 @@ foreach(_cpp sdk_host_fixture_cpp_ok sdk_host_fixture_cpp_throws
         sdk_host_fixture_cpp_throws_after_call)
     target_link_libraries(${_cpp} PRIVATE roost::compile_options
         Threads::Threads)
-    # The runtime of UBSan is linked into executables only, so a library with
-    # its checks has an undefined __ubsan_handle_* and does not load (the
-    # sanitizer preset); the code of the plugin is not what the build checks.
-    target_compile_options(${_cpp} PRIVATE -Werror -fno-sanitize=undefined)
+    target_compile_options(${_cpp} PRIVATE -Werror)
+    roost_enable_ubsan_in_module(${_cpp})
 endforeach()
 
 # The dependency lives in a directory of its own and the plugin gets no rpath
