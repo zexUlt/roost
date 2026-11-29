@@ -89,8 +89,10 @@ A plugin is a directory with `plugin.json`, QML and, optionally, a backend
 process; start from `templates/plugin-qml/`. A plugin that needs native code gets
 the SDK: the C header `roost/plugin.h`, the C++ wrapper `roost/plugin.hpp` and a
 CMake package (`find_package(RoostSdk)`, `roost_add_plugin`). Each release carries
-the SDK as `roost-sdk-<version>.tar.gz`; unpack it and pass the directory as
-`CMAKE_PREFIX_PATH`. Start from `templates/plugin-native/` (it is also inside the
+the SDK as `roost-sdk-<version>.tar.gz` (`<version>` is the SDK version, 0.1,
+not roost's; the archive ships from the first release after 0.7.0); unpack it and
+configure with the SDK and Qt in one quoted list:
+`cmake -S . -B build "-DCMAKE_PREFIX_PATH=<sdk>;<Qt>"`. Start from `templates/plugin-native/` (it is also inside the
 archive) or read `samples/session-stats/`.
 
 - The library calls the same methods as QML (`host->call` by name, a bus

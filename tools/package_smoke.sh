@@ -25,8 +25,8 @@
 # any plugin problem) and <config>/native-ok.json, the document its init
 # writes, appears (roostd outlives the window, so it is waited for). On macOS
 # two runs more, each with a config of its own and the plugin changed:
-#   - with com.apple.quarantine on its files: the outcome #415 observed, it
-#     loads, or it is refused with a message that names `xattr -d`;
+#   - with com.apple.quarantine on its files: it must load; only loading is
+#     checked, no refusal is matched (#415, #466);
 #   - with its signature removed: it loads (a runner that does not enforce
 #     signatures, #415), or it is refused with a message and the window ends
 #     with a status of its own, not by a signal or a hang.
