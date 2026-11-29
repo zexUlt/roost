@@ -299,36 +299,49 @@ private:
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
     }
 
-    // The right edge of the text of the strip, in the window.
-    qreal StripTextRightEdge() {
-        const auto* text = Strip()->findChild<QQuickItem*>("updateText");
-        return text == nullptr
-                   ? 1e9
-                   : text->mapToScene(QPointF(text->width(), 0)).x();
+    // The strip has its final row and the layout sits below it. The layout
+    // gives them their places over more than one polish, so the first pass is
+    // not the end: the strip has its height, and the layout starts after it.
+    bool StripIsLaidOutAboveLayout() {
+        const auto* strip = Strip();
+        const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
+        return strip != nullptr && layout != nullptr && strip->isVisible() &&
+               strip->width() > 0 && strip->height() > 0 &&
+               strip->height() == strip->implicitHeight() &&
+               layout->height() > 0 &&
+               layout->y() >= strip->y() + strip->height();
+    }
+
+    // Whether the item under the point of the window is `item` or its child.
+    bool PointBelongsTo(const QQuickItem* item, const QPointF& scenePoint) {
+        QQuickItem* under = Window()->contentItem();
+        while (true) {
+            const QPointF local = under->mapFromScene(scenePoint);
+            QQuickItem* child = under->childAt(local.x(), local.y());
+            if (child == nullptr) {
+                break;
+            }
+            under = child;
+        }
+        return under == item || item->isAncestorOf(under);
     }
 
     void ClickItem(QQuickItem* item) {
         QVERIFY(item != nullptr);
-        // The layout gives the strip and the button their places after the
-        // strip is shown, over more than one polish: until the strip has its
-        // width and the row has put the button after the text, the point may
-        // be another item's.
-        const auto* layout = Root()->findChild<QQuickItem*>("layoutView");
-        QVERIFY(layout != nullptr);
+        const auto centre = [item] {
+            return item->mapToScene(
+                QPointF(item->width() / 2, item->height() / 2));
+        };
         QTRY_VERIFY_WITH_TIMEOUT(
-            layout->height() > 0 &&
-                Strip()->y() + Strip()->height() <= layout->y() &&
-                Strip()->width() >= Window()->width() &&
-                StripTextRightEdge() <= item->mapToScene(QPointF(0, 0)).x() &&
+            StripIsLaidOutAboveLayout() && item->isVisible() &&
                 item->width() > 0 && item->height() > 0 &&
+                Strip()->width() >= Window()->width() &&
                 QRectF(QPointF(0, 0), QSizeF(Window()->size()))
-                    .contains(item->mapToScene(
-                        QPointF(item->width() / 2, item->height() / 2))),
+                    .contains(centre()) &&
+                PointBelongsTo(item, centre()),
             TIMEOUT_MS);
-        QTest::mouseClick(
-            Window(), Qt::LeftButton, Qt::NoModifier,
-            item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
-                .toPoint());
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          centre().toPoint());
     }
 
     // ---- the download of a package ------------------------------------
@@ -693,16 +706,13 @@ private slots:
         // The roostd connection is up: the banner is away.
         QTRY_VERIFY_WITH_TIMEOUT(!banner->isVisible(), TIMEOUT_MS);
         // The layout gives the strip its place over more than one polish.
-        QTRY_VERIFY_WITH_TIMEOUT(
-            layout->height() > 0 && Strip()->height() > 0 &&
-                Strip()->y() + Strip()->height() <= layout->y(),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StripIsLaidOutAboveLayout(), TIMEOUT_MS);
         // A lost connection shows the banner, and it stays first.
         Root()->setProperty("connection", "refused");
         QTRY_VERIFY_WITH_TIMEOUT(
-            banner->isVisible() && banner->height() > 0 && StripShown() &&
-                banner->y() + banner->height() <= Strip()->y() &&
-                Strip()->y() + Strip()->height() <= layout->y(),
+            banner->isVisible() && banner->height() > 0 &&
+                StripIsLaidOutAboveLayout() &&
+                banner->y() + banner->height() <= Strip()->y(),
             TIMEOUT_MS);
     }
 
