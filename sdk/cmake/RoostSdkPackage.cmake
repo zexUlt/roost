@@ -5,6 +5,7 @@
 #   include/roost/*
 #   lib/cmake/RoostSdk/*
 #   share/doc/roost-sdk/{LICENSE,NOTICE}
+#   share/roost-sdk/templates/plugin-native/*
 #
 # Fixed names, not GNUInstallDirs, as in cmake/Install.cmake.
 include(CMakePackageConfigHelpers)
@@ -33,6 +34,10 @@ install(FILES
     cmake/RoostSdkQtExports.txt
     cmake/RoostSdkQtInstallNames.cmake
     DESTINATION ${_roost_sdk_cmake_dir} COMPONENT sdk)
+
+# The template of a native plugin, as it lies in the tree.
+install(DIRECTORY ../templates/plugin-native DESTINATION share/roost-sdk/templates
+    COMPONENT sdk)
 
 install(FILES ../LICENSE ../NOTICE
     DESTINATION share/doc/roost-sdk COMPONENT sdk)
