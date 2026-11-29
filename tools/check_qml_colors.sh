@@ -6,6 +6,7 @@
 #   src/roost/**/*.qml              (recursive)
 #   plugins/<id>/**/*.qml           (the whole plugin, not only qml/)
 #   templates/plugin-qml/**/*.qml
+#   samples/<name>/**/*.qml
 #   templates/plugin-native/**/*.qml
 # a line is a violation if it has
 #   1. a colour in hex ("#rgb", "#rrggbb", "#aarrggbb", up to "#rrrrggggbbbb":
@@ -57,7 +58,7 @@ scanned() {
         "$base/templates/plugin-native"; do
         [ -d "$dir" ] && find "$dir" -name '*.qml'
     done
-    for dir in "$base"/plugins/*; do
+    for dir in "$base"/plugins/* "$base"/samples/*; do
         [ -d "$dir" ] && find "$dir" -name '*.qml'
     done
     return 0
@@ -125,6 +126,7 @@ check hex6_window fail src/roost/Window.qml
 check hex8_plugin fail plugins/demo/qml/deep/Row.qml
 check hex3_single_quotes fail src/roost/Short.qml
 check name_template fail templates/plugin-qml/qml/Hello.qml
+check name_sample fail samples/demo/qml/Panel.qml
 check name_template_native fail templates/plugin-native/qml/Hello.qml
 check name_case fail src/roost/Upper.qml
 check call_rgba fail plugins/demo/qml/Call.qml
