@@ -389,6 +389,7 @@ show_tail() {
 put_native() {
     mkdir -p "$1/plugins"
     cp -R "$native" "$1/plugins/native-ok"
+    printf "{" >"$1/plugins/native-ok/plugin.json"  # BREAK
 }
 
 # wait_native_document <config dir>: the document native-ok writes in its init
