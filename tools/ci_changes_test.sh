@@ -131,6 +131,54 @@ echo 'int main() { return 1; }' > "$repo/src/a.cpp"
 git_ commit -q -am src
 expect_base "a test source and a source" "$base" true
 
+# The push form: BEFORE is the trunk head before the push. expect_push is
+# expect_base with --push, and the push never narrows the tests.
+expect_push() {
+    local got want
+    want=$(printf 'code=%s\ntests_only=false\ntests_files=' "$3")
+    got=$(cd "$repo" && "$classify" --push "$2" 2>/dev/null)
+    [ "$got" = "$want" ] || fail "$1" "$want" "$got"
+}
+git_ checkout -q docs-only
+expect_push "push of documentation only" "$base" false
+git_ checkout -q tests-only
+expect_push "push of a test source never narrows" "$base" true
+git_ checkout -q -b push-docs "$base"
+echo 'notes again' >> "$repo/docs/notes.md"
+git_ commit -q -am docs-push
+expect_push "push of docs on the pushed head" "$base" false
+expect_push "push, BEFORE is all zeros" 0000000000000000000000000000000000000000 true
+expect_push "push, BEFORE is not in the checkout" 1234567890123456789012345678901234567890 true
+expect_push "push, BEFORE is empty" "" true
+expect_push "push, BEFORE is not a hash" no-such-ref true
+expect_push "push, BEFORE is HEAD itself (nothing changed)" "$(git_ rev-parse HEAD)" false
+
+# A forced push or a rollback: BEFORE is here but not an ancestor of HEAD, and
+# the diff may be empty or partial. Here HEAD is docs-only against the merge
+# base, while BEFORE carries code.
+git_ checkout -q -b forced "$base"
+echo 'int main() { return 2; }' > "$repo/src/a.cpp"
+git_ commit -q -am code-before
+forced_before=$(git_ rev-parse HEAD)
+git_ checkout -q -b forced-head "$base"
+echo 'forced notes' >> "$repo/docs/notes.md"
+git_ commit -q -am forced-docs
+expect_push "forced push, BEFORE is not an ancestor" "$forced_before" true
+git_ checkout -q -b rollback "$forced_before"
+git_ reset -q --hard "$base"
+expect_push "rollback to an ancestor of BEFORE" "$forced_before" true
+
+# A push that brings in a merge commit: the merged side changes code.
+git_ checkout -q -b merge-push "$base"
+echo 'merge notes' >> "$repo/docs/notes.md"
+git_ commit -q -am merge-docs
+git_ checkout -q -b side "$base"
+echo 'int main() { return 3; }' > "$repo/src/a.cpp"
+git_ commit -q -am side-code
+git_ checkout -q merge-push
+git_ merge -q --no-ff -m merge-side side
+expect_push "push of a merge commit whose merged side changes code" "$base" true
+
 for bad in "" no-such-ref; do
     if (cd "$repo" && "$classify" "$bad" >/dev/null 2>&1); then
         fail "BASE '$bad'" "exit status 1" "exit status 0"
