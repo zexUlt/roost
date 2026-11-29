@@ -344,9 +344,11 @@ private slots:
         Flush();
 
         // A late event of the first subscription, which no longer exists.
-        emit Api_->Io().Notified("bus.event", QJsonObject{{"subscription", old},
-                                                          {"name", "x.a"},
-                                                          {"payload", "late"}});
+        emit Api_->Io().Notified(
+            "bus.event",
+            QJsonObject{
+                {"subscription", old}, {"name", "x.a"}, {"payload", "late"}},
+            QByteArray());
         QVERIFY(heard.empty());
         Publish("x.a", 1);
         Flush();

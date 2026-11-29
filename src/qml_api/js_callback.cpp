@@ -62,7 +62,9 @@ void answer(QJSEngine& engine, const QJSValue& callback, const QString& what,
     QJSValueList arguments;
     if (result) {
         arguments << QJSValue(QJSValue::NullValue)
-                  << engine.toScriptValue(*result);
+                  // As a QJsonValue, which is what the engine converts: the
+                  // type of the Result is rpc::Value, which it does not know.
+                  << engine.toScriptValue<QJsonValue>(*result);
     } else {
         arguments << errorToJs(engine, result.error())
                   << QJSValue(QJSValue::UndefinedValue);
