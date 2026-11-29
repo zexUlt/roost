@@ -5,11 +5,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(native_fixtures LANGUAGES C CXX)
 
-# roost/plugin.hpp needs C++17; the author asks for it, as for any C++ project.
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 find_package(RoostSdk 0.1 REQUIRED)
 
 # What the manifests ask for that this roost cannot give; the test sets them
@@ -42,7 +37,8 @@ roost_add_plugin(native_qt ID native-qt VERSION 1.0.0 SOURCES ok.c)
 fixtures_set_native(native-qt qt "${FIXTURES_NEWER_QT}")
 
 # A plugin on the C++ wrapper: the header has to build with the compiler and
-# the standard library the test passes.
+# the standard library the test passes, with the standard roost_add_plugin
+# asks for (the project sets none).
 roost_add_plugin(native_cpp ID native-cpp VERSION 1.0.0 SOURCES cpp.cpp)
 
 # The manifest is right, the library is not.
