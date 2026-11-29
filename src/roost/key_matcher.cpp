@@ -220,7 +220,7 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
         return false;
     }
     Held_.insert(event.key());
-    if (event.isAutoRepeat()) {
+    if (event.isAutoRepeat() && !binding->Repeat) {
         return true;
     }
     const QString command = binding->Command;

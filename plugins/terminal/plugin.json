@@ -19,11 +19,11 @@
       { "command": "terminal.fontSmaller", "key": "Ctrl+Shift+-", "mac": "Cmd+-" },
       { "command": "terminal.fontSmaller", "mac": "Cmd+Shift+-" },
       { "command": "terminal.fontDefault", "key": "Ctrl+Shift+0", "mac": "Cmd+0" },
-      { "command": "terminal.lineStart", "mac": "Cmd+Left", "when": "terminal.view" },
-      { "command": "terminal.lineEnd", "mac": "Cmd+Right", "when": "terminal.view" },
-      { "command": "terminal.deleteToLineStart", "mac": "Cmd+Backspace", "when": "terminal.view" },
-      { "command": "terminal.wordLeft", "mac": "Alt+Left", "when": "terminal.view" },
-      { "command": "terminal.wordRight", "mac": "Alt+Right", "when": "terminal.view" }
+      { "command": "terminal.lineStart", "mac": "Cmd+Left", "when": "terminal.view", "repeat": true },
+      { "command": "terminal.lineEnd", "mac": "Cmd+Right", "when": "terminal.view", "repeat": true },
+      { "command": "terminal.deleteToLineStart", "mac": "Cmd+Backspace", "when": "terminal.view", "repeat": true },
+      { "command": "terminal.wordLeft", "mac": "Alt+Left", "when": "terminal.view", "repeat": true },
+      { "command": "terminal.wordRight", "mac": "Alt+Right", "when": "terminal.view", "repeat": true }
     ],
     "panels": [
       {

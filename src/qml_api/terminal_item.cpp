@@ -479,7 +479,10 @@ void TerminalItem::sendText(const QString& text) {
     if (!Session_ || text.isEmpty()) {
         return;
     }
-    emitTyped(text.toUtf8());
+    // As Ghostty's `text` and `esc` bindings: the view goes to the cursor, and
+    // the selection stays (only typed keys clear it, see emitTyped).
+    scrollToBottom();
+    emit input(text.toUtf8());
 }
 
 void TerminalItem::emitTyped(const QByteArray& bytes) {

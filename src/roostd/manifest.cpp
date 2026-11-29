@@ -275,17 +275,19 @@ Checked ParseKeybindings(const QJsonValue& value, PluginManifest& manifest) {
         const QJsonValue key = binding.value("key");
         const QJsonValue mac = binding.value("mac");
         const QJsonValue when = binding.value("when");
+        const QJsonValue repeat = binding.value("repeat");
         // What the chords say is the registry's to judge; here only that
         // there is something to judge.
         if (!IsValidCommandId(command) ||
             (!key.isString() && !mac.isString()) ||
             (!key.isUndefined() && !key.isString()) ||
             (!mac.isUndefined() && !mac.isString()) ||
-            (!when.isUndefined() && !when.isString())) {
+            (!when.isUndefined() && !when.isString()) ||
+            (!repeat.isUndefined() && !repeat.isBool())) {
             return Fail(QStringLiteral(
                 "a keybinding needs a command id, and a \"key\" or a "
                 "\"mac\" that is a string, and a \"when\" that is a string "
-                "if present"));
+                "and a \"repeat\" that is a boolean if present"));
         }
         const bool declared = std::ranges::any_of(
             manifest.Commands, [&](const PluginCommand& own) {
@@ -301,7 +303,8 @@ Checked ParseKeybindings(const QJsonValue& value, PluginManifest& manifest) {
         PluginKeybinding parsed{.Command = command.toString(),
                                 .Key = std::nullopt,
                                 .Mac = std::nullopt,
-                                .When = when.toString()};
+                                .When = when.toString(),
+                                .Repeat = repeat.toBool()};
         if (key.isString()) {
             parsed.Key = key.toString();
         }
@@ -639,8 +642,8 @@ bool PluginRegistry::Add(PluginManifest manifest) {
             continue;
         }
         Keys_.insert(key, index);
-        KeyContributions_.push_back(
-            {**chord, binding.When, binding.Command, manifest.Id});
+        KeyContributions_.push_back({**chord, binding.When, binding.Command,
+                                     manifest.Id, binding.Repeat});
     }
     for (const PluginAgent& agent : manifest.Agents) {
         if (const auto taken = Agents_.constFind(agent.Id);

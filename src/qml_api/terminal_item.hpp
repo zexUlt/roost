@@ -151,7 +151,8 @@ public:
     // Text the program receives as typed: the terminal's text-editing keys of
     // macOS (the commands terminal.lineStart and the like) send control codes
     // and ESC-prefixed letters this way. No encoding by the terminal's modes;
-    // nothing is emitted for an empty text or without a session.
+    // nothing is emitted for an empty text or without a session. The view
+    // goes to the cursor; the selection is not cleared, unlike a typed key.
     Q_INVOKABLE void sendText(const QString& text);
 
 signals:

@@ -8,7 +8,9 @@
 // ROOST_CONFIG are temporary.
 
 #include <QDir>
+#include <QFile>
 #include <QQmlExtensionPlugin>
+#include <QRegularExpression>
 #include <QTest>
 
 #include <optional>
@@ -72,6 +74,29 @@ private:
         QTRY_VERIFY2_WITH_TIMEOUT(
             ScreenOf("terminal").contains(line),
             qPrintable(line + "\n" + ScreenReport("terminal")), TIMEOUT_MS);
+    }
+
+    // The program read `total` bytes in all, and what it read last is
+    // `escaped` repeated: reads of held-key edits may come in one piece.
+    void ExpectRepeated(const QString& escaped, int total) {
+        const QRegularExpression line(
+            QStringLiteral("input (?:%1)+ total=%2\\b")
+                .arg(QRegularExpression::escape(escaped))
+                .arg(total));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            line.match(ScreenOf("terminal")).hasMatch(),
+            qPrintable(line.pattern() + "\n" + ScreenReport("terminal")),
+            TIMEOUT_MS);
+    }
+
+    // The user's keymap.json, before the daemon starts.
+    bool WriteKeymap(const QByteArray& json) {
+        if (!QDir().mkpath(Dir_->filePath("config"))) {
+            return false;
+        }
+        QFile file(Dir_->filePath("config/keymap.json"));
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+               file.write(json) == json.size();
     }
 
     std::optional<ScopedEnv> Home_;
@@ -157,6 +182,87 @@ private slots:
         // With Shift they are other keys: the program decides what they mean.
         Press(Qt::Key_Left, CMD | Qt::ShiftModifier | PAD);
         expect("\\x1b[1;10D", 7);
+    }
+
+    // The program asked for the flags 7 of the Kitty keyboard protocol
+    // (fake_tui does on `k`), under which the encoder writes these keys as
+    // `CSI 1 ; <modifiers> : 1 <letter>`: the commands still send the same
+    // bytes.
+    void TheTextEditingKeysSendTheSameBytesUnderTheKittyProtocol() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (OpenTerminal() == nullptr) {
+            return;
+        }
+        Press(Qt::Key_K);
+        QTRY_VERIFY_WITH_TIMEOUT(ScreenOf("terminal").contains("kitty 7"),
+                                 TIMEOUT_MS);
+        int total = 0;
+        const auto expect = [&](const QString& escaped, int bytes) {
+            total += bytes;
+            ExpectInput(escaped, total);
+        };
+        Press(Qt::Key_Left, CMD | PAD);
+        expect("\\x01", 1);
+        Press(Qt::Key_Right, CMD | PAD);
+        expect("\\x05", 1);
+        Press(Qt::Key_Backspace, CMD);
+        expect("\\x15", 1);
+        Press(Qt::Key_Left, Qt::AltModifier | PAD);
+        expect("\\x1bb", 2);
+        Press(Qt::Key_Right, Qt::AltModifier | PAD);
+        expect("\\x1bf", 2);
+    }
+
+    // A key held down: the window gets the press and then its auto-repeats,
+    // and each of them is one more edit for the program, as it was a repeated
+    // arrow before the keys became commands.
+    void AHeldEditKeyRepeatsTheEdit() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (OpenTerminal() == nullptr) {
+            return;
+        }
+        constexpr int repeats = 4;
+        const Qt::KeyboardModifiers altPad = Qt::AltModifier | PAD;
+        QTest::keyPress(Window(), Qt::Key_Left, altPad);
+        for (int i = 0; i < repeats; ++i) {
+            PressRepeated(Qt::Key_Left, altPad, QString());
+        }
+        QTest::keyRelease(Window(), Qt::Key_Left, altPad);
+        ExpectRepeated("\\x1bb", 2 * (1 + repeats));
+        QTest::keyPress(Window(), Qt::Key_Backspace, CMD);
+        for (int i = 0; i < repeats; ++i) {
+            PressRepeated(Qt::Key_Backspace, CMD, QString());
+        }
+        QTest::keyRelease(Window(), Qt::Key_Backspace, CMD);
+        ExpectRepeated("\\x15", 2 * (1 + repeats) + 1 + repeats);
+    }
+
+    // `command: null` with the `when` of the contribution drops the key: the
+    // program gets what the encoder makes of Alt+Left, and the other keys of
+    // the plugin stay.
+    void AKeyDroppedInKeymapJsonReachesTheProgramAsTheEncoderMakesIt() {
+        FailOnWarnings();
+        QVERIFY(WriteKeymap(
+            R"([{ "mac": "Alt+Left", "command": null, "when": "terminal.view" }])"));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (OpenTerminal() == nullptr) {
+            return;
+        }
+        Press(Qt::Key_Left, Qt::AltModifier | PAD);
+        ExpectInput("\\x1b[1;3D", 6);
+        Press(Qt::Key_Right, Qt::AltModifier | PAD);
+        ExpectInput("\\x1bf", 8);
     }
 #endif
 };

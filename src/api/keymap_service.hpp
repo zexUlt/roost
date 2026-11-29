@@ -35,6 +35,8 @@ struct KeyBinding {
     QJsonValue Args;
     // "user" for keymap.json, else the id of the plugin.
     QString Source;
+    // The command runs again on each auto-repeat of the held key.
+    bool Repeat = false;
 };
 
 // The keymap table for the window's own platform (keymap.get and

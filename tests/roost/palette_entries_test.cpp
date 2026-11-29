@@ -92,6 +92,19 @@ private slots:
             << linux << "Ctrl+\\" << "" << false;
         QTest::newRow("mac Alt+Backslash") << mac << "Alt+\\" << "" << false;
         QTest::newRow("mac Cmd+K") << mac << "Cmd+K" << "" << false;
+        QTest::newRow("mac Alt+Left in the terminal")
+            << mac << "Alt+Left" << "terminal.view" << true;
+        QTest::newRow("mac Cmd+Left in the terminal")
+            << mac << "Cmd+Left" << "terminal.view" << true;
+        QTest::newRow("mac Cmd+Backspace in the terminal")
+            << mac << "Cmd+Backspace" << "terminal.view" << true;
+        QTest::newRow("linux Ctrl+Left") << linux << "Ctrl+Left" << "" << true;
+        QTest::newRow("mac Alt+Left in another panel")
+            << mac << "Alt+Left" << "sessions.list" << false;
+        QTest::newRow("mac Shift+Left in the terminal")
+            << mac << "Shift+Left" << "terminal.view" << false;
+        QTest::newRow("mac Cmd+PageUp in the terminal")
+            << mac << "Cmd+PageUp" << "terminal.view" << false;
     }
 
     void CapturesInput() {

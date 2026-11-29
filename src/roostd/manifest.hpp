@@ -36,6 +36,8 @@ struct PluginKeybinding {
     std::optional<QString> Mac;
     // The panel type that must have focus; empty for any panel.
     QString When;
+    // The command runs again on each auto-repeat of the held key.
+    bool Repeat = false;
 };
 
 // An agent the plugin's backend serves (design.md §7).
@@ -129,6 +131,8 @@ struct KeyContribution {
     QString Command;
     // The id of the plugin that owns the key.
     QString Plugin;
+    // The command runs again on each auto-repeat of the held key.
+    bool Repeat = false;
 };
 
 // The loaded plugins and who owns each contribution (design.md §5). The
