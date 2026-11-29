@@ -4,8 +4,9 @@ description: Whether this change needs a build and tests, by tools/ci_changes.sh
 # Needs a checkout with history enough to reach the base: fetch-depth 0.
 # A pull request is classified by its change from the base, a push to trunk by
 # the push (before..HEAD) with the test selection off: trunk runs the whole
-# suite. Anything else (a dispatch, a schedule), and a push whose before cannot
-# be diffed (all zeros, not in the checkout), needs everything.
+# suite. Anything that is neither a pull request nor a push needs everything,
+# and so does a push whose before cannot be diffed (all zeros, not in the
+# checkout, not an ancestor of HEAD: a forced push).
 
 outputs:
   code:

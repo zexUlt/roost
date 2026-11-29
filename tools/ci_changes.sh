@@ -23,14 +23,15 @@
 #
 # A push to trunk is classified like a pull request, by what it brought in:
 # BEFORE is the trunk head before the push. A BEFORE that is all zeros (a new
-# branch) or not in the checkout (a forced push) cannot be diffed, and a
-# diff that fails is no answer either: all of them are a full run. A push
-# never narrows the tests (tests_only=false, no tests_files): trunk runs the
+# branch) or not in the checkout cannot be diffed; one that is here but not an
+# ancestor of HEAD (a forced push, a rollback) has a diff that may be empty or
+# partial; and a diff that fails is no answer either: all of them are a full
+# run. A push never narrows the tests (tests_only=false, no tests_files): trunk runs the
 # whole suite, so a wrong selection shows there.
 #
-# Usage: tools/ci_changes.sh BASE         the change from BASE to HEAD
-#        tools/ci_changes.sh --push BEFORE  the same for a push to trunk
-#        tools/ci_changes.sh              the changed paths on stdin, one per line
+# Usage: tools/ci_changes.sh BASE            the change from BASE to HEAD
+#        tools/ci_changes.sh --push BEFORE   the same for a push to trunk
+#        tools/ci_changes.sh                 the changed paths on stdin, one per line
 set -uo pipefail
 
 classify() {
@@ -70,6 +71,11 @@ if [ "$1" = --push ]; then
     if [[ ! "$before" =~ ^[0-9a-fA-F]+$ ]] || [[ "$before" =~ ^0+$ ]] ||
         ! git cat-file -e "$before^{commit}" 2>/dev/null; then
         echo "ci_changes: push BEFORE '$before' is not a commit here: everything" >&2
+        everything
+        exit 0
+    fi
+    if ! git merge-base --is-ancestor "$before" HEAD 2>/dev/null; then
+        echo "ci_changes: push BEFORE $before is not an ancestor of HEAD: everything" >&2
         everything
         exit 0
     fi

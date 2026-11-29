@@ -56,8 +56,8 @@ jobs:
   # trunk pushes. macOS runners are scarce, so a pull request takes one: what
   # only macOS has (native key codes, process groups, libc++) builds and runs
   # in dev, and release on macOS is checked once the change is on trunk.
-  # Trunk pushes also run release on Linux arm64 (trunk_only): caches are
-  # saved by trunk only, and pull requests read its libghostty-vt build and
+  # Trunk pushes that change code also run release on Linux arm64
+  # (trunk_only): caches are saved by trunk only, and pull requests read its libghostty-vt build and
   # compiler cache instead of building cold and fetching zig's dependencies.
   # ASan and UBSan check the same code on Linux; ASan on macOS runs nightly
   # (nightly-tsan.yml). Linux builds with clang and the distro's libstdc++,
