@@ -72,6 +72,9 @@
 | `shell.settings` | `Cmd+,`, только `mac` | `Main.qml`: окно настроек (05-plugins.md); необязательные `args` — `{category: "appearance"\|"keys"\|"updates"}` или `{plugin: "<id>"}` открывают его на этой категории, без `args` окно открывается на последней выбранной |
 | `shell.about` | нет | `Main.qml`: окно «About roost» (05-plugins.md); ещё пунктом меню roost (macOS) и кнопкой «About…» панели инструментов (Linux) |
 | `terminal.copy` | `Ctrl+Shift+C`, `mac`: `Cmd+C`, `when` `terminal.view` | `TerminalPanel.qml`: копирует выделение терминала |
+| `terminal.lineStart`, `terminal.lineEnd` | только `mac`: `Cmd+Left`, `Cmd+Right`, `when` `terminal.view` (вклад плагина `terminal`) | `TerminalPanel.qml`: шлёт программе `\x01` и `\x05` (начало и конец строки ввода) в любом режиме клавиатуры, как умолчания Ghostty на macOS |
+| `terminal.deleteToLineStart` | только `mac`: `Cmd+Backspace`, `when` `terminal.view` (вклад плагина `terminal`) | `TerminalPanel.qml`: шлёт `\x15` (стереть до начала строки) |
+| `terminal.wordLeft`, `terminal.wordRight` | только `mac`: `Alt+Left`, `Alt+Right`, `when` `terminal.view` (вклад плагина `terminal`) | `TerminalPanel.qml`: шлёт `ESC b` и `ESC f` (слово назад и вперёд) |
 | `terminal.fontBigger` | `Ctrl+Shift+=`, `mac`: `Cmd+=` и `Cmd+Shift+=` (вторая запись вклада: люди жмут `Cmd++`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер шрифта терминала на 1 больше, не выше 72 |
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |

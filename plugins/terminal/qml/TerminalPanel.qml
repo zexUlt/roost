@@ -143,6 +143,14 @@ FocusScope {
     Component.onCompleted: {
         if (Roost.commands !== null) {
             Roost.commands.registerCommand("terminal.copy", () => terminal.copy());
+            // The text-editing keys of macOS, as Ghostty binds them by
+            // default (they apply in every keyboard mode of the program):
+            // Ctrl+A, Ctrl+E, Ctrl+U, ESC b, ESC f.
+            Roost.commands.registerCommand("terminal.lineStart", () => terminal.sendText("\x01"));
+            Roost.commands.registerCommand("terminal.lineEnd", () => terminal.sendText("\x05"));
+            Roost.commands.registerCommand("terminal.deleteToLineStart", () => terminal.sendText("\x15"));
+            Roost.commands.registerCommand("terminal.wordLeft", () => terminal.sendText("\x1bb"));
+            Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
         }
         refreshAll();
     }

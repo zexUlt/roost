@@ -6,14 +6,24 @@
     "commands": [
       { "id": "terminal.fontBigger", "title": "Make the terminal font bigger" },
       { "id": "terminal.fontSmaller", "title": "Make the terminal font smaller" },
-      { "id": "terminal.fontDefault", "title": "Reset the terminal font size" }
+      { "id": "terminal.fontDefault", "title": "Reset the terminal font size" },
+      { "id": "terminal.lineStart", "title": "Move the cursor to the start of the line" },
+      { "id": "terminal.lineEnd", "title": "Move the cursor to the end of the line" },
+      { "id": "terminal.deleteToLineStart", "title": "Delete to the start of the line" },
+      { "id": "terminal.wordLeft", "title": "Move the cursor one word left" },
+      { "id": "terminal.wordRight", "title": "Move the cursor one word right" }
     ],
     "keybindings": [
       { "command": "terminal.fontBigger", "key": "Ctrl+Shift+=", "mac": "Cmd+=" },
       { "command": "terminal.fontBigger", "mac": "Cmd+Shift+=" },
       { "command": "terminal.fontSmaller", "key": "Ctrl+Shift+-", "mac": "Cmd+-" },
       { "command": "terminal.fontSmaller", "mac": "Cmd+Shift+-" },
-      { "command": "terminal.fontDefault", "key": "Ctrl+Shift+0", "mac": "Cmd+0" }
+      { "command": "terminal.fontDefault", "key": "Ctrl+Shift+0", "mac": "Cmd+0" },
+      { "command": "terminal.lineStart", "mac": "Cmd+Left", "when": "terminal.view" },
+      { "command": "terminal.lineEnd", "mac": "Cmd+Right", "when": "terminal.view" },
+      { "command": "terminal.deleteToLineStart", "mac": "Cmd+Backspace", "when": "terminal.view" },
+      { "command": "terminal.wordLeft", "mac": "Alt+Left", "when": "terminal.view" },
+      { "command": "terminal.wordRight", "mac": "Alt+Right", "when": "terminal.view" }
     ],
     "panels": [
       {

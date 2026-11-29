@@ -25,6 +25,7 @@ namespace {
 constexpr int SHIFT = 1;
 constexpr int CTRL = 2;
 constexpr int ALT = 4;
+constexpr int SUPER = 8;
 
 VtTerminal NewTerminal() {
     auto terminal = VtTerminal::Create(80, 24);
@@ -53,6 +54,7 @@ KeyEvent Event(EKey key, int mods = 0, const QString& text = {},
     event.Mods.Shift = (mods & SHIFT) != 0;
     event.Mods.Ctrl = (mods & CTRL) != 0;
     event.Mods.Alt = (mods & ALT) != 0;
+    event.Mods.Super = (mods & SUPER) != 0;
     event.ConsumedMods.Shift = event.Mods.Shift && !text.isEmpty();
     event.Text = text;
     if (!text.isEmpty()) {
@@ -208,6 +210,73 @@ private slots:
                Event(EKey::Enter, 0, {}, EKeyAction::Release), "");
         AddRow("kitty_backspace_release", reportEvents,
                Event(EKey::Backspace, 0, {}, EKeyAction::Release), "");
+
+        // Arrows, Home and End with Shift and one more modifier, in every
+        // mode a program may set: the selection keys of an input line. The
+        // modifiers go as CSI 1 ; 1 + bits <final> (xterm: shift 1, alt 2,
+        // ctrl 4, super 8), in every mode (the application cursor mode does
+        // not apply to a modified key). Kitty flag 2 (event types) adds ":1"
+        // to a press; the other flags change nothing for these keys.
+        struct Mode {
+            const char* Name;
+            QByteArray Setup;
+            QByteArray EventType;
+        };
+        const Mode modes[] = {
+            {"legacy", none, ""},
+            {"application", cursorKeys, ""},
+            {"kitty1", disambiguate, ""},
+            {"kitty5", QByteArray("\x1b[>5u"), ""},    // 1 + report alternates
+            {"kitty7", QByteArray("\x1b[>7u"), ":1"},  // 1 + 2 + 4
+        };
+        struct Mods {
+            const char* Name;
+            int Bits;
+            const char* Digit;
+        };
+        const Mods combinations[] = {
+            {"shift", SHIFT, "2"},
+            {"shift_alt", SHIFT | ALT, "4"},
+            {"shift_super", SHIFT | SUPER, "10"},
+            {"shift_ctrl", SHIFT | CTRL, "6"},
+        };
+        struct Key {
+            const char* Name;
+            EKey Code;
+            char Final;
+        };
+        const Key keys[] = {
+            {"left", EKey::ArrowLeft, 'D'}, {"right", EKey::ArrowRight, 'C'},
+            {"up", EKey::ArrowUp, 'A'},     {"down", EKey::ArrowDown, 'B'},
+            {"home", EKey::Home, 'H'},      {"end", EKey::End, 'F'},
+        };
+        for (const Mode& mode : modes) {
+            for (const Mods& combination : combinations) {
+                for (const Key& key : keys) {
+                    const QByteArray expected = QByteArray("\x1b[1;") +
+                                                combination.Digit +
+                                                mode.EventType + key.Final;
+                    const QByteArray name = QByteArray(mode.Name) + "_" +
+                                            combination.Name + "_" + key.Name;
+                    QTest::newRow(name.constData())
+                        << mode.Setup << Event(key.Code, combination.Bits)
+                        << expected;
+                }
+            }
+        }
+        // The same, written out for the keys of a selection in an input line.
+        AddRow("shift_left", none, Event(EKey::ArrowLeft, SHIFT), "\x1b[1;2D");
+        AddRow("shift_right_application", cursorKeys,
+               Event(EKey::ArrowRight, SHIFT), "\x1b[1;2C");
+        AddRow("shift_alt_left", none, Event(EKey::ArrowLeft, SHIFT | ALT),
+               "\x1b[1;4D");
+        AddRow("shift_super_left", none, Event(EKey::ArrowLeft, SHIFT | SUPER),
+               "\x1b[1;10D");
+        AddRow("kitty_shift_left", reportEvents, Event(EKey::ArrowLeft, SHIFT),
+               "\x1b[1;2:1D");
+        AddRow("kitty_shift_left_release", reportEvents,
+               Event(EKey::ArrowLeft, SHIFT, {}, EKeyAction::Release),
+               "\x1b[1;2:3D");
 
         // Kitty, flag 8 ("report all keys as escape codes"): even plain text
         // becomes a code.

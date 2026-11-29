@@ -433,6 +433,17 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
         return;
     }
     event->accept();
+    emitTyped(*bytes);
+}
+
+void TerminalItem::sendText(const QString& text) {
+    if (!Session_ || text.isEmpty()) {
+        return;
+    }
+    emitTyped(text.toUtf8());
+}
+
+void TerminalItem::emitTyped(const QByteArray& bytes) {
     // The program is about to see what was typed: show where it is typed,
     // and the selected text is no longer what is there (Ghostty's
     // selection-clear-on-typing).
@@ -442,7 +453,7 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
         });
     }
     scrollToBottom();
-    emit input(*bytes);
+    emit input(bytes);
 }
 
 void TerminalItem::scrollToBottom() {

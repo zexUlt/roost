@@ -43,8 +43,30 @@ void Write(TerminalSession& session, QByteArrayView bytes) {
 // Control key Meta.
 #ifdef Q_OS_MACOS
 constexpr Qt::KeyboardModifier CONTROL_KEY = Qt::MetaModifier;
+// The key and the modifiers of a Shift+Cmd+Left, and the number the program
+// sees for them in CSI 1 ; <number> D (1 + shift 1 + super 8). Qt marks an
+// arrow of the Mac keyboard as a keypad key, which means nothing here.
+constexpr Qt::KeyboardModifiers SHIFT_CMD =
+    Qt::ShiftModifier | Qt::ControlModifier | Qt::KeypadModifier;
+constexpr Qt::KeyboardModifiers SHIFT_ALT_ARROW =
+    Qt::ShiftModifier | Qt::AltModifier | Qt::KeypadModifier;
+constexpr Qt::KeyboardModifiers SHIFT_ARROW =
+    Qt::ShiftModifier | Qt::KeypadModifier;
+constexpr const char* SHIFT_CMD_NUMBER = "10";
+// What Qt delivers as the text of an arrow on a Mac: a code of the private
+// range, not text.
+const QString ARROW_TEXT = QString(QChar(0xF702));
 #else
 constexpr Qt::KeyboardModifier CONTROL_KEY = Qt::ControlModifier;
+// There is no Cmd: the key that selects by words is Ctrl+Shift, 1 + shift 1 +
+// ctrl 4.
+constexpr Qt::KeyboardModifiers SHIFT_CMD =
+    Qt::ShiftModifier | Qt::ControlModifier;
+constexpr Qt::KeyboardModifiers SHIFT_ALT_ARROW =
+    Qt::ShiftModifier | Qt::AltModifier;
+constexpr Qt::KeyboardModifiers SHIFT_ARROW = Qt::ShiftModifier;
+constexpr const char* SHIFT_CMD_NUMBER = "6";
+const QString ARROW_TEXT;
 #endif
 
 }  // namespace
@@ -96,6 +118,79 @@ private slots:
         delete Item_;
         Item_ = nullptr;
         Session_.reset();
+    }
+
+    // The keys that select in an input line (Shift+arrows, with Alt or Cmd for
+    // words and lines) leave as the xterm modifier sequence, in the modes a
+    // program sets: none, application cursor keys, Kitty disambiguate, Kitty
+    // with event types. The events are those of the platform's keyboard.
+    void ShiftArrowsReachTheProgramInEveryMode() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        struct Mode {
+            const char* Setup;
+            const char* EventType;
+        };
+        const Mode modes[] = {
+            {"", ""}, {"\x1b[?1h", ""}, {"\x1b[>1u", ""}, {"\x1b[>7u", ":1"}};
+        struct Key {
+            int Qt;
+            char Final;
+        };
+        const Key keys[] = {{Qt::Key_Left, 'D'}, {Qt::Key_Right, 'C'},
+                            {Qt::Key_Up, 'A'},   {Qt::Key_Down, 'B'},
+                            {Qt::Key_Home, 'H'}, {Qt::Key_End, 'F'}};
+        struct Combination {
+            Qt::KeyboardModifiers Modifiers;
+            const char* Number;
+        };
+        const Combination combinations[] = {{SHIFT_ARROW, "2"},
+                                            {SHIFT_ALT_ARROW, "4"},
+                                            {SHIFT_CMD, SHIFT_CMD_NUMBER}};
+        for (const Mode& mode : modes) {
+            Write(*Session_, mode.Setup);
+            for (const Combination& combination : combinations) {
+                for (const Key& key : keys) {
+                    const auto before = input.count();
+                    QVERIFY(Press(key.Qt, combination.Modifiers, ARROW_TEXT));
+                    QCOMPARE(input.count(), before + 1);
+                    QCOMPARE(Last(input), QByteArray("\x1b[1;") +
+                                              combination.Number +
+                                              mode.EventType + key.Final);
+                }
+            }
+            Write(*Session_, "\x1b[<9u\x1b[?1l");
+        }
+    }
+
+    void SendTextLeavesTheTextAsTyped() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+
+        // Not encoded by the modes: the control codes and the ESC-prefixed
+        // letters of the line-editing keys go as they are.
+        Write(*Session_, "\x1b[?1h\x1b[>1u");
+        QVERIFY(QMetaObject::invokeMethod(Item_, "sendText",
+                                          Q_ARG(QString, "\x01")));
+        QCOMPARE(input.count(), 1);
+        QCOMPARE(Last(input), QByteArray("\x01"));
+        QVERIFY(QMetaObject::invokeMethod(Item_, "sendText",
+                                          Q_ARG(QString,
+                                                "\x1b"
+                                                "b")));
+        QCOMPARE(Last(input), QByteArray("\x1b"
+                                         "b"));
+        QVERIFY(QMetaObject::invokeMethod(Item_, "sendText",
+                                          Q_ARG(QString, QString())));
+        QCOMPARE(input.count(), 2);
+    }
+
+    void SendTextWithoutASessionIsIgnored() {
+        Item_ = new TerminalItem(Window_.contentItem());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        QVERIFY(QMetaObject::invokeMethod(Item_, "sendText",
+                                          Q_ARG(QString, "\x01")));
+        QCOMPARE(input.count(), 0);
     }
 
     void KeysFollowTheTerminalModes() {
