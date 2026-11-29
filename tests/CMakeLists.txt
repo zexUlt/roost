@@ -56,36 +56,6 @@ target_compile_definitions(roost_test_sessions_window PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 
-# UBSan for a plugin module built from roost/plugin.hpp (the C++ fixtures of
-# sdk_host, the bench plugin). The runtime of UBSan is linked statically into
-# executables only, so a module compiled with the checks has an undefined
-# __ubsan_handle_* and dlopen refuses it. With clang on Linux the module links
-# the shared runtime itself and gets an rpath to it (the flags of the preset
-# name ASan too, and the executables already carry that runtime). Without
-# UBSan in the flags this does nothing. The preset sets the sanitizers only
-# through CMAKE_CXX_FLAGS, so the flags are what is tested.
-function(roost_enable_ubsan_in_module target)
-    if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=[a-z,]*undefined")
-        return()
-    endif()
-    if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux"
-            AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
-        # Not the proven case (macOS, GCC): the module stays unchecked.
-        target_compile_options(${target} PRIVATE -fno-sanitize=undefined)
-        return()
-    endif()
-    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-resource-dir
-        OUTPUT_VARIABLE resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
-    set(runtime_dir ${resource_dir}/lib/linux)
-    if(NOT EXISTS ${runtime_dir})
-        message(FATAL_ERROR
-            "UBSan is on but ${runtime_dir} does not exist: no shared "
-            "sanitizer runtime for ${target} (libclang-rt-*-dev)")
-    endif()
-    target_link_options(${target} PRIVATE -fno-sanitize=address
-        -fsanitize=undefined -shared-libsan "LINKER:-rpath,${runtime_dir}")
-endfunction()
-
 # One executable per test file, so a crash in one does not hide the others.
 function(roost_add_qt_test name source)
     # test_environment.cpp is a source, not a library member: the linker may drop

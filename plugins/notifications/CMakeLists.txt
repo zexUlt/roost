@@ -82,13 +82,8 @@ roost_add_plugin(notifications_library ID notifications VERSION 0.1.0
     OUTPUT_DIRECTORY ${ROOST_NOTIFICATIONS_PLUGIN_DIR}
     QT_COMPONENTS ${ROOST_NOTIFICATIONS_QT_COMPONENTS}
     NO_INSTALL)
-# The module is made of the same sources as the libraries above, compiled for
-# it: the runtime of UBSan is linked into executables only, so a module with its
-# checks has an undefined __ubsan_handle_* and does not load (the sanitizer
-# preset), and the code that goes into the module is built without them, as the
-# fixtures of tests/sdk_host are. The libraries of the tests stay as they are,
-# with the checks. ASan has no such limit.
-target_compile_options(notifications_library PRIVATE -fno-sanitize=undefined)
+# UBSan on the module: see roost_enable_ubsan_in_module (cmake/CompileOptions.cmake).
+roost_enable_ubsan_in_module(notifications_library)
 target_include_directories(notifications_library PRIVATE ${PROJECT_SOURCE_DIR}/plugins)
 target_sources(notifications_library PRIVATE
     window/desktop_notifier.hpp
