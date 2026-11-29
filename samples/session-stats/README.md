@@ -6,18 +6,20 @@
 
 ## Что в нём
 
-- `plugin.cpp` — библиотека на `roost/plugin.hpp`. В init она подписывается на `session.stateChanged` и `session.removed`, потом один раз зовёт `sessions.list`. События, пришедшие раньше ответа, новее ответа: `Stats::Seed` их сессий не трогает.
-- `stats.hpp`, `stats.cpp` — счётчики по состояниям. Они статические внутри библиотеки: окно (`QLibrary`) и движок QML открывают один образ библиотеки, поэтому состояние одно на обоих.
-- `session_stats.hpp`, `session_stats.cpp` — QML-тип `SessionStats` модуля `RoostSessionStats`: `counts` (число сессий каждого состояния) и `total`.
+- `plugin.cpp` — библиотека на `roost/plugin.hpp`. В init она подписывается на `session.stateChanged`, `session.removed`, `session.adapterStarted` и `window.changed`, потом зовёт `sessions.list`. Список читается заново после `session.adapterStarted` (адаптер за время простоя менял сессии без событий) и после возврата связи с `roostd` (`window.changed` с `connected: true`; подписки окно обновляет само, но события за время обрыва потеряны). Список без ответа или с непустым `unavailable` повторяется с паузой 0,5 с, вдвое больше после каждого такого ответа, до 30 с, как у окна (`SessionService`); таймер `QTimer` останавливается в `shutdown`.
+- `stats.hpp`, `stats.cpp` — счётчики по состояниям и порядок новостей. Событие и ответ списка сравниваются по порядковому номеру, а не по времени прихода: событие, пришедшее после отправки запроса, новее ответа на него, событие до запроса старше. Это верно для каждого списка, не только для первого; номера событий хранятся, пока список в пути. Ответ, пришедший позже более нового, не применяется. Счётчики статические внутри библиотеки: окно (`QLibrary`) и движок QML открывают один образ библиотеки, поэтому состояние одно на обоих.
+- `session_stats.hpp`, `session_stats.cpp` — QML-тип `SessionStats` модуля `RoostSessionStats`: `counts` (число сессий каждого состояния), `total`, `loaded` (ответ списка есть) и `unavailable` (агенты, чей адаптер не ответил: их сессии в счёт не входят).
 - `qml/StatsPanel.qml` — панель `session-stats.stats`; цвета только из `Roost.theme` (`tools/check_qml_colors.sh`).
 - `plugin.json.in` — манифест без `id`, `version` и `native`: их пишет `roost_add_plugin`.
 
-Всё работает в GUI-потоке: колбэки SDK и QML там же, замков нет.
+Панель до первого ответа пишет `Sessions: unknown`, при потере связи с `roostd` тоже (как окно, которое при обрыве очищает свой кеш), а агентов без ответа называет строкой `Not counted, no answer: …`: их сессии не считаются нулём молча. При `shutdown` счётчики сбрасываются, и объекты QML, пережившие выгрузку или перезагрузку плагина, показывают `unknown`, а не застывшие числа.
+
+Чего пример не делает: не различает «агент без ответа» и «у агента нет сессий» глубже, чем список `unavailable`, и пока агент не ответил, не показывает его прежние сессии; не пишет причину из `unavailable` на панель; события, потерянные при обрыве связи, возвращает только перечитыванием списка. Всё работает в GUI-потоке: колбэки SDK, QML и таймер там же, замков нет.
 
 ## Как собрать
 
 1. Распакуй SDK (`roost-sdk-<версия>.tar.gz` из релиза) и найди Qt 6.8 или новее.
-2. `cmake -S samples/session-stats -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<каталог SDK>;<каталог Qt>`
+2. `cmake -S samples/session-stats -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=<каталог SDK>;<каталог Qt>"`
 3. `cmake --build build`, затем `cmake --install build --prefix <каталог> --component roost-plugin`.
 4. Положи `<каталог>/roost-plugins/session-stats` в каталог плагинов `roostd` (шаг 3 шаблона `templates/plugin-qml`), перезапусти `roostd` и окно, поставь панель `session-stats.stats` через Split with….
 

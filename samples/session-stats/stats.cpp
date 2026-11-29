@@ -7,26 +7,77 @@ namespace session_stats {
 void Stats::Reset() {
     States_.clear();
     Heard_.clear();
+    Unavailable_.clear();
+    ListsOut_ = 0;
+    Loaded_ = false;
+    ++Generation_;
     Recount();
 }
 
+void Stats::Hear(const Key& key) {
+    ++Events_;
+    if (ListsOut_ > 0) {
+        Heard_.insert_or_assign(key, Events_);
+    }
+}
+
 void Stats::Set(const Key& key, const std::string& state) {
-    Heard_.insert(key);
+    Hear(key);
     States_.insert_or_assign(key, state);
     Recount();
 }
 
 void Stats::Remove(const Key& key) {
-    Heard_.insert(key);
+    Hear(key);
     States_.erase(key);
     Recount();
 }
 
-void Stats::Seed(const Key& key, const std::string& state) {
-    if (Heard_.count(key) == 0) {
-        States_.insert_or_assign(key, state);
-        Recount();
+Stats::Ticket Stats::BeginList() {
+    ++ListsOut_;
+    return {Generation_, ++Issued_, Events_};
+}
+
+bool Stats::EndList(const Ticket& ticket, const Rows& rows,
+                    const std::vector<std::string>& unavailable) {
+    if (ticket.Generation != Generation_) {
+        return false;
     }
+    if (ticket.Order > Applied_) {
+        Applied_ = ticket.Order;
+        // The answer, then what was heard after its request over it: that is
+        // newer than the answer, whatever came first.
+        std::map<Key, std::string> states(rows.begin(), rows.end());
+        for (const auto& [key, number] : Heard_) {
+            if (number <= ticket.Asked) {
+                continue;
+            }
+            const auto now = States_.find(key);
+            if (now == States_.end()) {
+                states.erase(key);
+            } else {
+                states.insert_or_assign(key, now->second);
+            }
+        }
+        States_ = std::move(states);
+        Unavailable_ = unavailable;
+        Loaded_ = true;
+    }
+    if (--ListsOut_ == 0) {
+        Heard_.clear();
+    }
+    Recount();
+    return true;
+}
+
+bool Stats::FailList(const Ticket& ticket) {
+    if (ticket.Generation != Generation_) {
+        return false;
+    }
+    if (--ListsOut_ == 0) {
+        Heard_.clear();
+    }
+    return true;
 }
 
 void Stats::Recount() {

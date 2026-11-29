@@ -3,8 +3,10 @@ import Roost.Api
 import RoostSessionStats
 
 // The panel of the plugin: how many sessions are in each state, and all of
-// them. The numbers come from the type SessionStats of the module, which the
-// library of the plugin keeps up to date. Every colour is a token of the theme.
+// them; until the list is answered it says so instead of numbers, and it names
+// the agents whose sessions are not counted. The numbers come from the type
+// SessionStats of the module, which the library of the plugin keeps up to date.
+// Every colour is a token of the theme.
 Item {
     id: root
 
@@ -12,6 +14,8 @@ Item {
     property string pluginId
     property alias total: stats.total
     property alias counts: stats.counts
+    property alias loaded: stats.loaded
+    property alias unavailable: stats.unavailable
 
     SessionStats {
         id: stats
@@ -29,14 +33,14 @@ Item {
 
         Text {
             objectName: "totalText"
-            text: "Sessions: " + stats.total
+            text: stats.loaded ? "Sessions: " + stats.total : "Sessions: unknown"
             font.pixelSize: 16
             font.weight: Font.DemiBold
             color: Roost.theme.textStrong
         }
 
         Repeater {
-            model: Object.keys(stats.counts).sort()
+            model: stats.loaded ? Object.keys(stats.counts).sort() : []
 
             Text {
                 required property string modelData
@@ -45,6 +49,13 @@ Item {
                 text: modelData + ": " + stats.counts[modelData]
                 color: modelData === "working" ? Roost.theme.stateWorking : modelData === "blocked" ? Roost.theme.stateBlocked : modelData === "failed" ? Roost.theme.stateFailed : Roost.theme.textSecondary
             }
+        }
+
+        Text {
+            objectName: "unavailableText"
+            visible: stats.unavailable.length > 0
+            text: "Not counted, no answer: " + stats.unavailable.join(", ")
+            color: Roost.theme.stateFailed
         }
     }
 }

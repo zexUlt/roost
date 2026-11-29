@@ -17,3 +17,13 @@ QVariantMap SessionStats::Counts() const {
 }
 
 int SessionStats::Total() const { return session_stats::GetStats().Total(); }
+
+bool SessionStats::Loaded() const { return session_stats::GetStats().Loaded(); }
+
+QStringList SessionStats::Unavailable() const {
+    QStringList agents;
+    for (const std::string& agent : session_stats::GetStats().Unavailable()) {
+        agents.append(QString::fromStdString(agent));
+    }
+    return agents;
+}

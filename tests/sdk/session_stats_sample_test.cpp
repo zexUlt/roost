@@ -2,8 +2,9 @@
 // the tree against the installed SDK and the Qt of this build, loaded by the
 // real roostd (with the fixture backend as the agent) and the window's loader.
 // The library counts the sessions by state (sessions.list,
-// session.stateChanged, session.removed) and the panel shows the counts through
-// the QML type SessionStats of its module.
+// session.stateChanged, session.removed, a new list after
+// session.adapterStarted and after the connection to roostd is back) and the
+// panel shows the counts through the QML type SessionStats of its module.
 //
 // The test installs the `sdk` component, configures and builds the sample with
 // the compiler and the generator of this build, installs the plugin and copies
@@ -24,10 +25,13 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -37,6 +41,7 @@
 #include "qml_api/roost_singleton.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
+#include "roost/window_methods.hpp"
 
 using namespace roost;
 using namespace roost::api_test;
@@ -107,15 +112,62 @@ QJsonObject Removed(const QString& id) {
             {"params", QJsonObject{{"agent", AGENT}, {"session", id}}}};
 }
 
+// The row of a session in the answer of the backend to agent.listSessions.
+QJsonObject Row(const QString& id, const QString& state) {
+    return {{"id", id}, {"state", state}};
+}
+
+// What the backend answers to the list from now on (it reads agent.json anew
+// for each request): the rows, held until the file `gate` exists if it is
+// given.
+QJsonObject Rows(const QJsonArray& rows, const QString& gate = {}) {
+    QJsonObject answer{{"result", rows}};
+    if (!gate.isEmpty()) {
+        answer.insert("holdUntilFile", gate);
+    }
+    return answer;
+}
+
+// The agent does not answer the list: roostd names it in `unavailable`.
+QJsonObject Fails() {
+    return {{"error", QJsonObject{{"code", -32000}, {"message", "down"}}}};
+}
+
+// The text of each visible item of the panel with this objectName, in order.
+void TextsOf(const QQuickItem* item, const QString& name, QStringList* texts) {
+    for (const QQuickItem* child : item->childItems()) {
+        if (!child->isVisible()) {
+            continue;
+        }
+        if (child->objectName() == name) {
+            texts->append(child->property("text").toString());
+        }
+        TextsOf(child, name, texts);
+    }
+}
+
 }  // namespace
 
 class SessionStatsSampleTest : public QObject {
     Q_OBJECT
 
 private:
-    bool Boot() {
+    // What the fixture agent answers to the list: see Rows and Fails. The
+    // first list is asked when the plugin loads, so a test that wants it held
+    // or failed says so here.
+    bool SetList(const QJsonObject& answer) {
+        const QJsonObject answers{
+            {"agent.listSessions", QJsonObject{{AGENT, answer}}}};
+        QSaveFile file(Daemon_->PluginsPath() + u'/' + FIXTURE + "/agent.json");
+        return file.open(QIODevice::WriteOnly) &&
+               file.write(QJsonDocument(answers).toJson()) >= 0 &&
+               file.commit();
+    }
+
+    bool Boot(const std::optional<QJsonObject>& list = std::nullopt) {
         if (!Daemon_->IsValid() ||
             !Daemon_->AddFixturePlugin(FIXTURE, FIXTURE_BACKEND_PATH) ||
+            (list && !SetList(*list)) ||
             !CopyTree(Plugins_.path() + "/roost-plugins/" + PLUGIN,
                       Daemon_->PluginsPath() + "/" + PLUGIN) ||
             !Daemon_->Start(ROOSTD_PATH)) {
@@ -136,6 +188,9 @@ private:
             qWarning("%s", qPrintable(window.errorString()));
             return false;
         }
+        // The window's own events: window.changed says the connection is lost
+        // and back.
+        Methods_ = std::make_unique<WindowMethods>(*Api_, *Window_);
         Natives_ = std::make_unique<sdk_host::NativePlugins>(*Api_);
         Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
                                                  *Singleton_, *Natives_);
@@ -143,6 +198,28 @@ private:
                                          Daemon_->SocketPath());
         Api_->Connect(Daemon_->SocketPath());
         return true;
+    }
+
+    // Loads the plugin and makes its panel.
+    bool OpenPanel() {
+        if (!QTest::qWaitFor([this] { return Natives_->IsLoaded(PLUGIN); },
+                             TIMEOUT_MS) ||
+            !QTest::qWaitFor(
+                [this] { return Loader_->PanelTypes().contains(PANEL); },
+                TIMEOUT_MS)) {
+            return false;
+        }
+        Panel_ = Loader_->CreatePanel(PANEL);
+        return Panel_ != nullptr;
+    }
+
+    // Has roostd publish this itself, as it does for session.adapterStarted
+    // and for events no backend is asked for.
+    bool Publish(const QString& name, const QJsonObject& payload) {
+        const QFuture<rpc::Result> sent = Api_->Dispatch().Call(
+            "bus.publish", QJsonObject{{"name", name}, {"payload", payload}},
+            Api_.get());
+        return WaitFor(sent) && sent.result();
     }
 
     // Has the backend send these to roostd, which publishes them.
@@ -154,6 +231,24 @@ private:
 
     QVariantMap Counts() const { return Panel_->property("counts").toMap(); }
     int Total() const { return Panel_->property("total").toInt(); }
+    bool Loaded() const { return Panel_->property("loaded").toBool(); }
+    // What the panel says: the line of the total, the lines of the states, the
+    // line of the agents with no answer (empty: it is not shown).
+    QString TotalText() const {
+        QStringList texts;
+        TextsOf(Panel_, "totalText", &texts);
+        return texts.value(0);
+    }
+    QStringList StateRows() const {
+        QStringList texts;
+        TextsOf(Panel_, "stateRow", &texts);
+        return texts;
+    }
+    QString UnavailableText() const {
+        QStringList texts;
+        TextsOf(Panel_, "unavailableText", &texts);
+        return texts.value(0);
+    }
 
     QTemporaryDir Work_;
     // The install of `sdk`, where the sample finds RoostSdk.
@@ -226,6 +321,7 @@ private slots:
         Shell_.reset();
         Loader_.reset();
         Natives_.reset();
+        Methods_.reset();
         Window_.reset();
         Engine_.reset();
         Singleton_ = nullptr;
@@ -233,49 +329,157 @@ private slots:
         Daemon_.reset();
     }
 
-    // The agent lists one idle session: the panel shows it. A change of state
-    // moves the count, a new session adds one, a removed session lowers it.
+    // One case in the one engine of this process, in the phases below, each
+    // from what the one before left: the agent holds the first list, then the
+    // counts follow the events, a restarted adapter and an agent that does not
+    // answer are read from lists, and roostd is lost and comes back.
     void ThePanelCountsTheSessionsByState() {
-        QVERIFY(Boot());
-        QTRY_VERIFY_WITH_TIMEOUT(Natives_->IsLoaded(PLUGIN), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Loader_->PanelTypes().contains(PANEL),
-                                 TIMEOUT_MS);
-        Panel_ = Loader_->CreatePanel(PANEL);
-        QVERIFY(Panel_ != nullptr);
+        const QString gate = Work_.filePath("gate");
+        QVERIFY(Boot(Rows({Row("s1", "idle")}, gate)));
+        QVERIFY(OpenPanel());
 
-        // sessions.list: the session s1 of the fixture agent.
-        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"idle", 1}}),
-                                  TIMEOUT_MS);
-        QCOMPARE(Total(), 1);
+        // A phase that failed leaves what the next one starts from unknown.
+        for (const std::function<void()>& phase :
+             {std::function<void()>(
+                  [&] { AnEventAfterTheRequestWinsOverTheAnswer(gate); }),
+              std::function<void()>([&] { EventsMoveTheCounts(); }),
+              std::function<void()>(
+                  [&] { AnAdapterStartedReadsTheListAgain(); }),
+              std::function<void()>(
+                  [&] { ASilentAgentIsNamedAndTheListIsAskedAgain(); }),
+              std::function<void()>(
+                  [&] { TheListIsReadAgainWhenTheConnectionIsBack(); })}) {
+            phase();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+    }
 
-        // session.stateChanged moves a session from one count to another.
-        QVERIFY(Notify({Changed("s1", "working")}));
+private:
+    // sessions.list is asked when the plugin loads, and the agent holds the
+    // answer (s1 idle). The event that comes meanwhile (s1 working) is newer
+    // than the answer, though the answer comes later: the panel ends with
+    // working, and says nothing of numbers while no answer is in.
+    void AnEventAfterTheRequestWinsOverTheAnswer(const QString& gate) {
+        QVERIFY(!Loaded());
+        QCOMPARE(TotalText(), QString("Sessions: unknown"));
+        QVERIFY(
+            Publish("session.stateChanged",
+                    {{"agent", AGENT}, {"id", "s1"}, {"state", "working"}}));
+        // Heard, and no answer yet.
         QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"working", 1}}),
                                   TIMEOUT_MS);
-        QCOMPARE(Total(), 1);
+        QVERIFY(!Loaded());
+        QCOMPARE(TotalText(), QString("Sessions: unknown"));
+        QVERIFY(StateRows().isEmpty());
 
-        // A session no listing had: one more.
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(Loaded(), TIMEOUT_MS);
+        QCOMPARE(Counts(), (QVariantMap{{"working", 1}}));
+        QCOMPARE(Total(), 1);
+        QCOMPARE(TotalText(), QString("Sessions: 1"));
+        QCOMPARE(StateRows(), (QStringList{"working: 1"}));
+        QCOMPARE(UnavailableText(), QString());
+    }
+
+    // A new session adds a count, a change of state moves it, a removal lowers
+    // it; a state the sample does not know is a count of its own and a session
+    // removed twice (or never known) is removed once.
+    void EventsMoveTheCounts() {
         QVERIFY(Notify({Changed("s2", "idle")}));
         QTRY_COMPARE_WITH_TIMEOUT(
             Counts(), (QVariantMap{{"idle", 1}, {"working", 1}}), TIMEOUT_MS);
         QCOMPARE(Total(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(TotalText(), QString("Sessions: 2"),
+                                  TIMEOUT_MS);
+        QCOMPARE(StateRows(), (QStringList{"idle: 1", "working: 1"}));
 
-        // session.removed lowers the count of the state the session was in.
-        QVERIFY(Notify({Removed("s1")}));
-        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"idle", 1}}),
+        QVERIFY(Notify({Changed("s2", "working")}));
+        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"working", 2}}),
+                                  TIMEOUT_MS);
+        QCOMPARE(Total(), 2);
+
+        // roostd lets a client publish any state; roostd's adapters send only
+        // the known ones. These come from one client, so in order.
+        QVERIFY(
+            Publish("session.stateChanged",
+                    {{"agent", AGENT}, {"id", "s3"}, {"state", "mystery"}}));
+        for (const QString& id : {"s2", "s2", "s1", "s1", "never-was"}) {
+            QVERIFY(Publish("session.removed", {{"agent", AGENT}, {"id", id}}));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"mystery", 1}}),
                                   TIMEOUT_MS);
         QCOMPARE(Total(), 1);
-        QVERIFY(Notify({Removed("s2")}));
+        QCOMPARE(TotalText(), QString("Sessions: 1"));
+        QCOMPARE(StateRows(), (QStringList{"mystery: 1"}));
+
+        QVERIFY(Notify({Removed("s3")}));
         QTRY_COMPARE_WITH_TIMEOUT(Total(), 0, TIMEOUT_MS);
         QVERIFY(Counts().isEmpty());
+        QCOMPARE(TotalText(), QString("Sessions: 0"));
+        QVERIFY(StateRows().isEmpty());
     }
 
-private:
+    // An adapter that was down changed sessions with no event: s2 is gone from
+    // the agent and s4 is new there, and the list that session.adapterStarted
+    // brings is the news.
+    void AnAdapterStartedReadsTheListAgain() {
+        QVERIFY(Notify({Changed("s2", "working")}));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(), 1, TIMEOUT_MS);
+
+        QVERIFY(SetList(Rows({Row("s1", "idle"), Row("s4", "blocked")})));
+        QVERIFY(Publish("session.adapterStarted",
+                        {{"plugin", FIXTURE}, {"agents", QJsonArray{AGENT}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Counts(), (QVariantMap{{"idle", 1}, {"blocked", 1}}), TIMEOUT_MS);
+        QCOMPARE(TotalText(), QString("Sessions: 2"));
+        QCOMPARE(StateRows(), (QStringList{"blocked: 1", "idle: 1"}));
+    }
+
+    // An agent that gives no list is named, its sessions are not counted as
+    // none silently, and the list is asked again until it is whole.
+    void ASilentAgentIsNamedAndTheListIsAskedAgain() {
+        QVERIFY(SetList(Fails()));
+        QVERIFY(Publish("session.adapterStarted",
+                        {{"plugin", FIXTURE}, {"agents", QJsonArray{AGENT}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(UnavailableText(),
+                                  QString("Not counted, no answer: ") + AGENT,
+                                  TIMEOUT_MS);
+        QCOMPARE(TotalText(), QString("Sessions: 0"));
+
+        // Back: no event says so, the pause between the lists does.
+        QVERIFY(SetList(Rows({Row("s1", "idle")})));
+        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"idle", 1}}),
+                                  TIMEOUT_MS);
+        QCOMPARE(UnavailableText(), QString());
+        QCOMPARE(TotalText(), QString("Sessions: 1"));
+    }
+
+    // roostd goes and comes back: the panel does not keep numbers nobody
+    // follows, and it reads the list that the new roostd gives.
+    void TheListIsReadAgainWhenTheConnectionIsBack() {
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(!Loaded(), TIMEOUT_MS);
+        QCOMPARE(TotalText(), QString("Sessions: unknown"));
+
+        QVERIFY(SetList(Rows({Row("s7", "working")})));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QTRY_COMPARE_WITH_TIMEOUT(Counts(), (QVariantMap{{"working", 1}}),
+                                  TIMEOUT_MS);
+        QVERIFY(Loaded());
+        QCOMPARE(TotalText(), QString("Sessions: 1"));
+    }
+
     std::unique_ptr<roost::testing::RoostdProcess> Daemon_;
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     RoostSingleton* Singleton_ = nullptr;
     std::unique_ptr<QQuickWindow> Window_;
+    // Over the window, before the natives: they subscribe window.changed.
+    std::unique_ptr<WindowMethods> Methods_;
     // Before the loader: it goes after it.
     std::unique_ptr<sdk_host::NativePlugins> Natives_;
     std::unique_ptr<PluginLoader> Loader_;
