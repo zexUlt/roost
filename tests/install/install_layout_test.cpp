@@ -289,16 +289,19 @@ private:
 
     // On macOS, clang links the dynamic sanitizer runtime with two run paths
     // of its own: @executable_path and the clang runtime directory
-    // (.../lib/clang/<version>/lib/darwin). A release package is built without
-    // a sanitizer, so the expected list has neither; drop them only here.
+    // (.../lib/clang/<version>/lib/darwin). On Linux a plugin module gets the
+    // clang runtime directory (.../lib/clang/<version>/lib/linux) from
+    // roost_enable_ubsan_in_module. A release package is built without a
+    // sanitizer, so the expected list has none of them; drop them only here.
     static QStringList WithoutSanitizerRunPaths(QStringList paths) {
-        if (!IS_MACOS || !HAS_SANITIZER_RUNTIME) {
+        if (!HAS_SANITIZER_RUNTIME) {
             return paths;
         }
         static const QRegularExpression RUNTIME_DIR(
-            QStringLiteral(R"(/lib/clang/[^/]+/lib/darwin$)"));
+            IS_MACOS ? QStringLiteral(R"(/lib/clang/[^/]+/lib/darwin$)")
+                     : QStringLiteral(R"(/lib/clang/[^/]+/lib/linux$)"));
         paths.removeIf([](const QString& path) {
-            return path == QLatin1String("@executable_path") ||
+            return (IS_MACOS && path == QLatin1String("@executable_path")) ||
                    RUNTIME_DIR.match(path).hasMatch();
         });
         return paths;
