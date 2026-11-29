@@ -453,6 +453,28 @@ private slots:
         QCOMPARE(Copied(), QString());
     }
 
+    // Text of a command (the editing keys of macOS) goes to the program, the
+    // view goes to the cursor, and the selection stays: only a typed key
+    // clears it.
+    void SendTextScrollsToTheBottomAndKeepsTheSelection() {
+        ShowWithScrollback();
+        QTest::mousePress(&Window_, Qt::LeftButton, {}, CellRight(2, 4));
+        QTest::mouseMove(&Window_, CellLeft(0, 1));
+        QTest::mouseMove(&Window_, QPoint(CellLeft(0, 0).x(), -5));
+        QVERIFY(QTest::qWaitFor([&] { return !AtBottom(); }, HAPPENS_MS));
+        QTest::mouseRelease(&Window_, Qt::LeftButton, {},
+                            QPoint(CellLeft(0, 0).x(), -5));
+        QVERIFY(Item_->hasSelection());
+        QVERIFY(!AtBottom());
+        QSignalSpy input(Item_, &TerminalItem::input);
+
+        QVERIFY(QMetaObject::invokeMethod(Item_, "sendText",
+                                          Q_ARG(QString, "\x01")));
+        QCOMPARE(input.count(), 1);
+        QVERIFY(AtBottom());
+        QVERIFY(Item_->hasSelection());
+    }
+
     void ADragPastTheEdgeScrollsTheViewport() {
         ShowWithScrollback();
         // From L26 (row 4) up and out of the top of the item.

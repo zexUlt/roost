@@ -190,7 +190,8 @@ void KeymapService::Load(const QJsonObject& table) {
             .When = binding.value(QStringLiteral("when")).toString(),
             .Command = command,
             .Args = binding.value(QStringLiteral("args")),
-            .Source = binding.value(QStringLiteral("source")).toString()};
+            .Source = binding.value(QStringLiteral("source")).toString(),
+            .Repeat = binding.value(QStringLiteral("repeat")).toBool()};
         // Two spellings of one key (Ctrl++ and Ctrl+Shift+=) are one pair: the
         // first in the table keeps it.
         const QString key = IndexKey(parsed.Chord, parsed.When);

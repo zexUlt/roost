@@ -598,6 +598,22 @@ private slots:
         QCOMPARE(CellOf("terminal.copy", "capturesInput").toBool(), !IS_MAC);
     }
 
+    // The text-editing keys of the plugin `terminal` (macOS only) take the
+    // arrows from the program: the rows carry the mark, and on Linux they have
+    // no key and no mark.
+    void TheEditingKeysOfTheTerminalAreMarkedAsCapturingInput() {
+        FailOnWarnings();
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(CellOf("terminal.wordLeft", "key").toString(),
+                 IS_MAC ? "Alt+Left (terminal.view)" : "");
+        QCOMPARE(CellOf("terminal.wordLeft", "capturesInput").toBool(), IS_MAC);
+        QCOMPARE(CellOf("terminal.deleteToLineStart", "capturesInput").toBool(),
+                 IS_MAC);
+    }
+
     // The command of the plugin `sessions` is a row with its title and its
     // key: Cmd+N on macOS, Ctrl+Shift+N elsewhere, in any panel, and the key
     // clashes with no other.

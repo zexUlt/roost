@@ -245,6 +245,39 @@ private slots:
         Daemon_.reset();
     }
 
+    // `repeat` of a key of a plugin and of an entry of the file is in the
+    // table, and only there when it is true; a file entry whose `repeat` is
+    // not a boolean is a problem.
+    void RepeatIsInTheTableWhenTheKeyHasIt() {
+        QVERIFY(WritePlugin(Plugin("delta", {"delta.go"},
+                                   {QJsonObject{{"command", "delta.go"},
+                                                {"key", "Ctrl+Alt+G"},
+                                                {"repeat", true}},
+                                    QJsonObject{{"command", "delta.go"},
+                                                {"key", "Ctrl+Alt+H"},
+                                                {"repeat", false}}})));
+        QVERIFY(SaveFile(QJsonArray{QJsonObject{{"key", "Ctrl+Alt+J"},
+                                                {"command", "alpha.save"},
+                                                {"repeat", true}},
+                                    QJsonObject{{"key", "Ctrl+Alt+K"},
+                                                {"command", "alpha.save"},
+                                                {"repeat", "yes"}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+        const QJsonObject linux = Get("linux");
+        const QJsonArray bindings = linux.value("bindings").toArray();
+        QJsonObject repeating = Binding("Ctrl+Alt+G", "delta.go", "delta");
+        repeating.insert("repeat", true);
+        QJsonObject userRepeating = Binding("Ctrl+Alt+J", "alpha.save", "user");
+        userRepeating.insert("repeat", true);
+        QVERIFY(bindings.contains(repeating));
+        QVERIFY(bindings.contains(Binding("Ctrl+Alt+H", "delta.go", "delta")));
+        QVERIFY(bindings.contains(userRepeating));
+        QCOMPARE(ProblemsWith(linux, "\"repeat\" is not a boolean").size(), 1);
+        QVERIFY(
+            !bindings.contains(Binding("Ctrl+Alt+K", "alpha.save", "user")));
+    }
+
     // The window asks for the keys of a command: those it has now and a new
     // one. roostd writes the new one only (the other is the plugin's already),
     // and the watcher tells both platforms once, as for a hand edit. No file

@@ -148,6 +148,13 @@ public:
     // How many rows the last frame rebuilt; for tests and the benchmark.
     int rowsRebuilt() const;
 
+    // Text the program receives as typed: the terminal's text-editing keys of
+    // macOS (the commands terminal.lineStart and the like) send control codes
+    // and ESC-prefixed letters this way. No encoding by the terminal's modes;
+    // nothing is emitted for an empty text or without a session. The view
+    // goes to the cursor; the selection is not cleared, unlike a typed key.
+    Q_INVOKABLE void sendText(const QString& text);
+
 signals:
     void fontChanged();
     void cellSizeChanged();
@@ -212,6 +219,9 @@ private:
     // Scrolls the viewport to the bottom if it is not there, and asks for a
     // frame.
     void scrollToBottom();
+    // What the program is about to see as typed: the selection is cleared,
+    // the view goes to the cursor, and the bytes leave through `input`.
+    void emitTyped(const QByteArray& bytes);
     // Shows SessionRef_ in the pane, making the pane on the first session.
     void applySessionRef();
     // Makes the pane and wires it to the item and the Api; false (and the

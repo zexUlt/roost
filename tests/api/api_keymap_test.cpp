@@ -149,6 +149,20 @@ private slots:
         QVERIFY(Find("Ctrl+Shift+Y", "sessions.list") == nullptr);
     }
 
+    // `repeat` of an entry reaches the binding the matcher looks up.
+    void RepeatOfAnEntryIsInTheBinding() {
+        QJsonObject repeating = Entry("Ctrl+Shift+Y");
+        repeating.insert("repeat", true);
+        QVERIFY(StartDaemon({repeating, Entry("Ctrl+Shift+U")}));
+        QVERIFY(ConnectApi());
+        const api::KeyBinding* held = Find("Ctrl+Shift+Y");
+        QVERIFY(held != nullptr);
+        QVERIFY(held->Repeat);
+        const api::KeyBinding* once = Find("Ctrl+Shift+U");
+        QVERIFY(once != nullptr);
+        QVERIFY(!once->Repeat);
+    }
+
     void TwoSpellingsOfAKeyAreOnePair() {
         QVERIFY(StartDaemon({Entry("Ctrl+Shift+=", "fixture.pid"),
                              Entry("Ctrl+=", "fixture.echo")}));

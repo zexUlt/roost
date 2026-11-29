@@ -553,6 +553,27 @@ private slots:
         QCOMPARE(releases, 1);
     }
 
+    // A binding with `repeat` runs the command on each auto-repeat of the held
+    // key; the repeat and the release still do not reach the item. The command
+    // says its session appeared and then changed: a repeat is a change of the
+    // row, and so is each one after it.
+    void ARepeatRunsTheCommandAgainWhenTheEntryHasRepeat() {
+        QJsonObject entry = Entry("Ctrl+J", "k1");
+        entry.insert("repeat", true);
+        QVERIFY(Boot({entry}));
+        QVERIFY(Focus("otherItem"));
+        QSignalSpy rows(&Api_->Sessions(), &api::SessionService::RowChanged);
+        Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("k1"), TIMEOUT_MS);
+        for (int i = 0; i < 3; ++i) {
+            Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)),
+                  true);
+        }
+        Release(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
+        QTRY_COMPARE_WITH_TIMEOUT(rows.size(), 3, TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+    }
+
     // The keys of a Popup or a Dialog are its own: an entry without `when`
     // does not fire under it, and fires again when it is closed.
     void NothingIsMatchedWhileTheFocusIsInAPopup() {

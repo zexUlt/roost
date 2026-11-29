@@ -645,6 +645,12 @@ private slots:
                    QJsonArray{QJsonObject{
                        {"command", "a.b"}, {"key", "Ctrl+N"}, {"when", 1}}})
             << "a keybinding needs";
+        QTest::newRow("keybinding with a repeat that is not a boolean")
+            << contributes("keybindings",
+                           QJsonArray{QJsonObject{{"command", "a.b"},
+                                                  {"key", "Ctrl+N"},
+                                                  {"repeat", "yes"}}})
+            << "a keybinding needs";
         QTest::newRow("keybinding to another plugin's command")
             << contributes("keybindings",
                            QJsonArray{QJsonObject{{"command", "a.b"},
@@ -1251,6 +1257,30 @@ private slots:
         QCOMPARE(registry.Problems().size(), 1);
         QVERIFY(registry.Problems().front().startsWith(
             "keybinding 2 of plugin one is ignored:"));
+    }
+
+    // `repeat` is the plugin's wish that a held key runs the command again:
+    // read from the manifest and carried to the contribution of the registry.
+    void RepeatOfAKeybindingReachesTheContribution() {
+        const QByteArray json = R"({
+          "id": "one", "version": "0.1.0", "api": "0",
+          "contributes": {
+            "commands": [{ "id": "one.x", "title": "X" }],
+            "keybindings": [
+              { "command": "one.x", "key": "Ctrl+Shift+N", "repeat": true },
+              { "command": "one.x", "key": "Ctrl+Shift+M" }
+            ]
+          }
+        })";
+        const auto manifest = ParseManifest(json, "/plugins/one");
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(manifest->Keybindings[0].Repeat);
+        QVERIFY(!manifest->Keybindings[1].Repeat);
+        PluginRegistry registry(EPlatform::Linux);
+        QVERIFY(registry.Add(*manifest));
+        QCOMPARE(registry.KeyContributions().size(), 2);
+        QVERIFY(registry.KeyContributions()[0].Repeat);
+        QVERIFY(!registry.KeyContributions()[1].Repeat);
     }
 
     void KeyOfALostCommandIsIgnored() {

@@ -38,7 +38,8 @@ namespace roost {
 //     in the terminal or in an item that takes text (it has the flag
 //     ItemAcceptsInputMethod): such a key is text there;
 //   - the repeat of a key that was caught, which is eaten without running the
-//     command again, and the release of a caught key, which is eaten so that
+//     command again unless the binding has `repeat` (a held cursor key), and
+//     the release of a caught key, which is eaten so that
 //     the terminal does not see a release without a press.
 //
 // The command goes through CommandService::Run, as a click in the palette

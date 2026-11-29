@@ -13,14 +13,18 @@
 //   7  reply <bytes>                          what came back after the last
 //                                              query that was asked with Q,
 //                                              escaped
+//   8  kitty 7                                shown after k set the keyboard
+//                                              flags of the Kitty protocol
 //
 // At start it asks DA1 (CSI c) and CPR (CSI 6 n) once. Keys: q asks both
 // again, Q<bytes> sends <bytes> to the terminal as a query of its own (an OSC
 // 11
 // ?, a colour scheme report) and shows everything that is read after it on
-// line 7 (the last 60 characters), x prints "bye" and exits with 0, e exits
-// with 7. With --ignore-hangup it ignores SIGHUP and the end of its input and
-// waits to be killed.
+// line 7 (the last 60 characters), k asks for the flags 7 of the Kitty
+// keyboard protocol (disambiguate, event types, alternate keys: CSI > 7 u) and
+// then shows line 8, so that the line tells the terminal has taken the flags, x
+// prints "bye" and exits with 0, e exits with 7. With --ignore-hangup it
+// ignores SIGHUP and the end of its input and waits to be killed.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -287,6 +291,11 @@ int main(int argc, char** argv) {
         }
         if (bytes == "q") {
             Ask();
+            continue;
+        }
+        if (bytes == "k") {
+            Put("\x1b[>7u");
+            Line(8, "kitty 7");
             continue;
         }
         answers.Feed(bytes);

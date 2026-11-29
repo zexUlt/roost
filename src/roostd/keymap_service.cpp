@@ -64,6 +64,7 @@ struct Binding {
     QString Command;
     QJsonValue Args;
     QString Source;
+    bool Repeat = false;
 };
 
 // An entry of the file, checked. No Command: it removes the pair.
@@ -72,6 +73,7 @@ struct Entry {
     QString When;
     std::optional<QString> Command;
     QJsonValue Args;
+    bool Repeat = false;
 };
 // An entry only for the other platform: it does nothing here, and is no
 // problem.
@@ -121,8 +123,13 @@ std::expected<std::variant<Entry, OtherPlatform>, QString> ParseEntry(
     if (!when) {
         return std::unexpected(when.error());
     }
+    const QJsonValue repeat = object.value(QStringLiteral("repeat"));
+    if (!repeat.isUndefined() && !repeat.isBool()) {
+        return std::unexpected(QStringLiteral("\"repeat\" is not a boolean"));
+    }
     Entry entry;
     entry.When = when->value_or(QString());
+    entry.Repeat = repeat.toBool();
     entry.Args = object.value(QStringLiteral("args"));
     const QJsonValue command = object.value(QStringLiteral("command"));
     if (command.isString()) {
@@ -384,8 +391,8 @@ KeymapService::Table KeymapService::ResolveWith(
     QHash<QString, std::size_t> index;
     for (const KeyContribution& key : registry.KeyContributions()) {
         index.insert(KeyOf(key.Chord, key.When), bindings.size());
-        bindings.push_back(
-            Binding{key.Chord, key.When, key.Command, {}, key.Plugin});
+        bindings.push_back(Binding{
+            key.Chord, key.When, key.Command, {}, key.Plugin, key.Repeat});
     }
     if (entries) {
         for (qsizetype position = 0; position < entries->size(); ++position) {
@@ -412,7 +419,7 @@ KeymapService::Table KeymapService::ResolveWith(
                 continue;
             }
             Binding binding{parsed.Chord, parsed.When, *parsed.Command,
-                            parsed.Args, USER};
+                            parsed.Args,  USER,        parsed.Repeat};
             if (taken != index.end()) {
                 bindings[*taken] = std::move(binding);
             } else {
@@ -435,6 +442,9 @@ KeymapService::Table KeymapService::ResolveWith(
         }
         if (!binding->When.isEmpty()) {
             object.insert(QStringLiteral("when"), binding->When);
+        }
+        if (binding->Repeat) {
+            object.insert(QStringLiteral("repeat"), true);
         }
         table.Bindings.append(object);
     }
