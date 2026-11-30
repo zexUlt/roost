@@ -442,7 +442,7 @@ private slots:
         QVERIFY(QDir().mkpath(Daemon_->PluginsPath()));
         QVERIFY(QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                             Daemon_->PluginsPath() + "/notifications"));
-        // The programs that the ready examples of the page run are stubs that
+        // The programs that the native commands of the page run are stubs that
         // write what they were given: the examples run for real, and nothing
         // shows a banner, plays a sound or reaches the network.
         QVERIFY(MakeStubs());
@@ -1005,7 +1005,7 @@ private slots:
 
     // The field of a command that has no text shows the banner of the platform;
     // the field of a custom one that was added shows the webhook.
-    void TheFieldOfACommandShowsAnExample() {
+    void TheFieldOfACommandShowsItsPlaceholder() {
         auto window = OpenWithCommands({QJsonObject{{"name", "mine"}}});
         QVERIFY(window);
         QCOMPARE(InRow(*window, 0, "commandRun")
