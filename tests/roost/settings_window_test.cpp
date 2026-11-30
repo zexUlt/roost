@@ -2706,12 +2706,19 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(color(track), theme->controlBackground(),
                                   TIMEOUT_MS);
         QCOMPARE(color(knob), theme->textMuted());
+        // The track keeps its edge on the surface: a 1 px `line` border.
+        const auto edge = [](const QQuickItem* item) {
+            return item->property("border").value<QObject*>();
+        };
+        QCOMPARE(edge(track)->property("width").toReal(), 1.0);
+        QCOMPARE(edge(track)->property("color").value<QColor>(), theme->line());
         QCOMPARE(track->opacity(), 1.0);
         QCOMPARE(knob->x(), track->width() - knob->width() - 2);
         QQuickItem* usable =
             FindItem(PluginSwitch(*window, "alpha"), "switchTrack");
         QVERIFY(usable != nullptr);
         QCOMPARE(color(usable), theme->primary());
+        QCOMPARE(edge(usable)->property("width").toReal(), 0.0);
         QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-required"));
 
         Click(*window, required);
