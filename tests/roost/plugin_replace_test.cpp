@@ -13,6 +13,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTest>
 
@@ -333,7 +335,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list") != nullptr &&
                                      PanelByInstance("terminal") != nullptr,
                                  TIMEOUT_MS);
-        Window()->contentItem()->forceActiveFocus();
+        // The keyboard goes to an item of the test, outside the layout, as a
+        // popup holds it. The content item itself is the focus scope of the
+        // window: it does not take the keyboard from a panel that has it, and
+        // the layout hands the keyboard to its first panel at start, when the
+        // window has none.
+        auto* away = new QQuickItem(Window()->contentItem());
+        away->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(away->hasActiveFocus(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
             !SlotByInstance("list")->hasActiveFocus() &&
                 !SlotByInstance("terminal")->hasActiveFocus(),
