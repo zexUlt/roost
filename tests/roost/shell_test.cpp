@@ -397,7 +397,8 @@ private slots:
         QVERIFY(Placeholder(TERMINAL)->isVisible());
         QCOMPARE(Placeholder(TERMINAL)->property("text").toString(), error);
         QVERIFY(HasProblem("plugin terminal, panel terminal.view: "));
-        QVERIFY(HasProblem("broken-manifest"));
+        // roostd's problems come in their own answer, after the panels.
+        QTRY_VERIFY_WITH_TIMEOUT(HasProblem("broken-manifest"), TIMEOUT_MS);
         QVERIFY(!HasProblem("plugin sessions"));
         auto* strip = Root()->findChild<QQuickItem*>("problemsStrip");
         QVERIFY(strip->isVisible());
@@ -469,10 +470,11 @@ private slots:
                                          .filter(conflict)
                                          .size() == 1,
                                  TIMEOUT_MS);
-        // Both lists have it; the strip has it once.
-        QVERIFY(std::ranges::any_of(Problems(), [&](const QString& p) {
-            return p.contains(conflict);
-        }));
+        // roostd's plugin problems come in their own answer, maybe after the
+        // keymap table, and the strip shows the conflict from the keymap
+        // table alone until then. Once both lists have it, the strip has it
+        // once.
+        QTRY_VERIFY_WITH_TIMEOUT(HasProblem(conflict), TIMEOUT_MS);
         QCOMPARE(ShownProblems().filter(conflict).size(), 1);
     }
 
