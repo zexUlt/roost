@@ -4,12 +4,12 @@ import QtQuick.Layouts
 import Roost.Api
 
 // The settings window (design.md §5): two panes. The list of the categories is
-// on the left: Appearance, Keys, Updates, then one for each plugin that has a
-// settings page, by title. The page of the chosen one is on the right, with a
+// on the left: Appearance, Keys, Updates, Plugins, then one for each plugin that
+// has a settings page, by title. The page of the chosen one is on the right, with a
 // scroll of its own. One top-level window, made once by Main.qml and shown
 // again by open(); closing it only hides it.
 //
-// Appearance and Updates are the document `settings` of the store; every edit
+// Appearance, Updates and Plugins are the document `settings` of the store; every edit
 // is one `store.patch` of the one key that was edited, so that the edits of
 // other windows and of other keys stay. A plugin's page (`contributes.settings`)
 // is an Item that roost::SettingsPages makes with the loader and writes to
@@ -39,6 +39,15 @@ ApplicationWindow {
     // The plugins as `plugins.list` says them: the commands and the keys that
     // they contribute.
     property var plugins: []
+    // The ids that roostd skipped at its start because `plugins.disabled` named
+    // them, as `plugins.list` says (installed plugins only).
+    property var pluginsSkipped: []
+    // The plugins that the window cannot work without: the commands of the
+    // window itself (the settings, the palette, the layout, the keys of them)
+    // are theirs, so a window without them could not turn them on again. The
+    // list and the terminal of the layout are plugins that can be replaced
+    // (docs/design/05-plugins.md), and are not on this list.
+    readonly property var requiredPlugins: ["shell"]
     // The last failed write; empty when none.
     property string error
     // Why the document or the table could not be read; empty when they were.
@@ -95,6 +104,17 @@ ApplicationWindow {
     readonly property var focusPresets: ["base", "contrast", "custom"]
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
+    // The loaded and the skipped plugins, by id: the rows of the Plugins page.
+    // It changes with the plugin list only, not with the document, so that the
+    // rows (and the keyboard on one) stay when a switch is written.
+    readonly property var pluginIds: buildPluginIds(plugins, pluginsSkipped)
+    // settings.plugins.disabled as roostd reads it: the ids, when it is an
+    // array of strings; else nothing is switched off.
+    readonly property var storedDisabled: readDisabled(settingsDocument)
+    // The plugins whose state in the document is not the one that runs: the ids
+    // that go off and the ids that come on at the next start of roostd.
+    readonly property var turningOff: pluginIds.filter(id => storedDisabled.includes(id) && !pluginsSkipped.includes(id))
+    readonly property var turningOn: pluginIds.filter(id => !storedDisabled.includes(id) && pluginsSkipped.includes(id))
     readonly property string platformName: Qt.platform.os === "osx" ? "mac" : "linux"
     readonly property string otherPlatformName: platformName === "mac" ? "linux" : "mac"
     // The rows of the keys: one for each command and each (args, when) that
@@ -105,10 +125,9 @@ ApplicationWindow {
     property var capturing: null
     property var held: null
     // The category that the user chose last, kept while the window lives:
-    // "appearance", "keys", "updates" or "plugin:<id>". The window opens on it.
+    // "appearance", "keys", "updates", "plugins" or "plugin:<id>". The window opens on it.
     property string currentKey: "appearance"
-    // The built-in categories, in order. The list of #349 (plugins on and off)
-    // adds its entry here.
+    // The built-in categories, in order.
     readonly property var builtinCategories: [
         {
             "key": "appearance",
@@ -121,6 +140,10 @@ ApplicationWindow {
         {
             "key": "updates",
             "title": "Updates"
+        },
+        {
+            "key": "plugins",
+            "title": "Plugins"
         }
     ]
     // What the list shows: the built-in ones, then a category for each plugin
@@ -135,7 +158,7 @@ ApplicationWindow {
     signal keymapFileRequested(url file)
 
     // Shows the window, or raises the one that is shown. `target` is the
-    // args of shell.settings: {category: "appearance"|"keys"|"updates"} or
+    // args of shell.settings: {category: "appearance"|"keys"|"updates"|"plugins"} or
     // {plugin: "<id>"}; without it the window keeps the category chosen last.
     function open(target) {
         const shown = visible;
@@ -203,6 +226,65 @@ ApplicationWindow {
                 }));
         own.sort((a, b) => a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         return builtinCategories.concat(own);
+    }
+
+    // The ids of the plugins that are loaded or were skipped, sorted.
+    function buildPluginIds(loaded, skipped) {
+        const ids = loaded.map(p => p.id).filter(id => typeof id === "string");
+        for (const id of skipped) {
+            if (!ids.includes(id)) {
+                ids.push(id);
+            }
+        }
+        return ids.sort((a, b) => a.localeCompare(b));
+    }
+
+    // The ids of settings.plugins.disabled, as roostd reads them: [] when the
+    // value is not an array of strings (it then switches nothing off).
+    function readDisabled(document) {
+        const stored = document.plugins?.disabled;
+        return Array.isArray(stored) && stored.every(id => typeof id === "string") ? stored : [];
+    }
+
+    // The plugin is on in the document.
+    function pluginOn(id) {
+        return !storedDisabled.includes(id);
+    }
+
+    // Switches a plugin on or off in the document: one `store.patch` of
+    // `plugins.disabled`, the whole array (a merge patch replaces an array).
+    // The other ids stay, in their order, those of plugins that are not
+    // installed too; an id is in it once. The last id that goes takes the key
+    // with it, and the last key of `plugins` takes the object.
+    function setPluginOn(id, on) {
+        if (!on && requiredPlugins.includes(id)) {
+            return;
+        }
+        const ids = storedDisabled.filter((one, at) => one !== id && storedDisabled.indexOf(one) === at);
+        if (!on) {
+            ids.push(id);
+        }
+        const stored = settingsDocument.plugins;
+        const others = (typeof stored === "object" && stored !== null && !Array.isArray(stored)) ? Object.keys(stored).filter(k => k !== "disabled") : [];
+        patchSettings({
+            "plugins": (ids.length === 0 && others.length === 0) ? null : {
+                "disabled": ids.length === 0 ? null : ids
+            }
+        });
+    }
+
+    // What a row of the Plugins page says under its switch.
+    function pluginNote(id) {
+        if (requiredPlugins.includes(id) && pluginOn(id)) {
+            return "Required: the commands of this window are its own, so it stays on.";
+        }
+        if (turningOff.includes(id)) {
+            return "Goes off when roostd restarts.";
+        }
+        if (turningOn.includes(id)) {
+            return "Comes on when roostd restarts.";
+        }
+        return "";
     }
 
     // A page opens at its top, whatever the one before was scrolled to. The
@@ -381,6 +463,9 @@ ApplicationWindow {
         // it (and says so in its problems), not an empty box.
         focusPresetBox.currentIndex = Math.max(0, focusPresets.indexOf(focusColor.preset ?? "base"));
         updatesCheckSwitch.checked = updatesCheck;
+        for (let at = 0; at < pluginRows.count; ++at) {
+            pluginRows.itemAt(at).sync();
+        }
         themeBox.currentIndex = themeIds.indexOf(settingsDocument.theme ?? "default");
     }
 
@@ -989,6 +1074,7 @@ ApplicationWindow {
                 failed(err);
             } else {
                 plugins = result.plugins ?? [];
+                pluginsSkipped = result.disabled ?? [];
             }
         });
     }
@@ -1734,50 +1820,10 @@ ApplicationWindow {
                     FieldRow {
                         label: "Check for updates"
 
-                        Switch {
+                        FormSwitch {
                             id: updatesCheckSwitch
 
                             objectName: "updatesCheckSwitch"
-                            // The default until the document is read; showDocument()
-                            // sets it, a binding would not survive a click.
-                            checked: true
-                            implicitHeight: 38
-                            // The track and the knob in the tokens (derived, no mockup:
-                            // docs/design/18-style.md): `primary` on, `textMuted` off
-                            // (the white knob keeps its contrast).
-                            indicator: Rectangle {
-                                objectName: "switchTrack"
-                                x: updatesCheckSwitch.leftPadding
-                                y: (updatesCheckSwitch.height - height) / 2
-                                implicitWidth: 40
-                                implicitHeight: 22
-                                radius: height / 2
-                                color: updatesCheckSwitch.checked ? Roost.theme.primary : Roost.theme.textMuted
-
-                                // The ring of the focus around the track, outside with
-                                // a gap of 2 px, as at FormButton.
-                                Rectangle {
-                                    objectName: "switchRing"
-                                    anchors.fill: parent
-                                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                                    visible: updatesCheckSwitch.visualFocus
-                                    radius: height / 2
-                                    color: "transparent"
-                                    border.width: Roost.theme.cursorRingWidth
-                                    border.color: Roost.theme.focus
-                                }
-
-                                Rectangle {
-                                    objectName: "switchKnob"
-                                    x: updatesCheckSwitch.checked ? parent.width - width - 2 : 2
-                                    y: 2
-                                    width: parent.height - 4
-                                    height: width
-                                    radius: width / 2
-                                    color: Roost.theme.surface
-                                }
-                            }
-                            background: null
                             onToggled: root.patchSettings({
                                 "updates": {
                                     "check": checked
@@ -1788,6 +1834,87 @@ ApplicationWindow {
 
                     SettingHelp {
                         text: "Look for a new version of roost."
+                    }
+                }
+
+                ColumnLayout {
+                    objectName: "pluginsPage"
+                    Layout.fillWidth: true
+                    visible: root.shownKey === "plugins"
+                    spacing: 8
+
+                    SectionTitle {
+                        text: "Plugins"
+                    }
+
+                    SettingHelp {
+                        Layout.leftMargin: 0
+                        text: "A plugin that is off is not loaded. A change applies after roostd restarts."
+                    }
+
+                    Label {
+                        objectName: "pluginsRestartNote"
+                        Layout.fillWidth: true
+                        visible: root.turningOff.length + root.turningOn.length > 0
+                        wrapMode: Text.Wrap
+                        color: Roost.theme.warning
+                        text: ["After roostd restarts:"].concat(root.turningOff.length > 0 ? ["off: " + root.turningOff.join(", ") + "."] : [], root.turningOn.length > 0 ? ["on: " + root.turningOn.join(", ") + "."] : []).join(" ")
+                    }
+
+                    Repeater {
+                        id: pluginRows
+
+                        model: root.pluginIds
+
+                        delegate: ColumnLayout {
+                            id: pluginRow
+
+                            required property string modelData
+
+                            function sync() {
+                                pluginSwitch.checked = root.pluginOn(modelData);
+                            }
+
+                            objectName: "pluginRow"
+                            Layout.fillWidth: true
+                            spacing: 0
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Label {
+                                    objectName: "pluginName"
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    text: pluginRow.modelData
+                                }
+
+                                FormSwitch {
+                                    id: pluginSwitch
+
+                                    objectName: "pluginSwitch"
+                                    // A plugin that the window needs cannot be switched
+                                    // off; one that a hand edit already switched off can
+                                    // be switched on.
+                                    enabled: !(root.requiredPlugins.includes(pluginRow.modelData) && checked)
+                                    Accessible.name: pluginRow.modelData
+                                    Accessible.description: root.pluginNote(pluginRow.modelData)
+                                    onToggled: root.setPluginOn(pluginRow.modelData, checked)
+                                }
+                            }
+
+                            Label {
+                                objectName: "pluginNote"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                wrapMode: Text.Wrap
+                                color: Roost.theme.textMuted
+                                text: root.pluginNote(pluginRow.modelData)
+                            }
+
+                            Component.onCompleted: sync()
+                        }
                     }
                 }
 

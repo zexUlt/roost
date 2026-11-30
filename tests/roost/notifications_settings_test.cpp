@@ -372,10 +372,10 @@ private slots:
     void TheCategoryShowsTheDefaultsOfAnEmptyDocument() {
         auto window = OpenWindow();
         QVERIFY(window);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            CategoryTitles(*window),
-            (QStringList{"Appearance", "Keys", "Updates", "Notifications"}),
-            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryTitles(*window),
+                                  (QStringList{"Appearance", "Keys", "Updates",
+                                               "Plugins", "Notifications"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
         QCOMPARE(window->Object->property("shownKey").toString(), CATEGORY);
         QTRY_VERIFY_WITH_TIMEOUT(

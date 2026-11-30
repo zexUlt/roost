@@ -144,7 +144,7 @@
 | полоса обновления | фон `controlBackground`; текст `attention`, у ошибки установки — `error` |
 | полоса проблем | фон `problemsBackground`, текст `problemsText` |
 | вкладки (`TabNode.qml`) | полоса на `canvas`; текущая вкладка — плита `surface` с `radiusControl`, текст `focus`; остальные — `textSecondary`, под мышью `hoverBackground`; шрифт `rowFont`; скрытая вкладка по-прежнему шириной `-spacing` |
-| переключатель (`Switch` в настройках) | дорожка 40×22 с полным радиусом: включён `primary`, выключен `textMuted`; ручка `surface`, отступ 2; кольцо фокуса снаружи, как у кнопки |
+| переключатель (`FormSwitch` в настройках: «Check for updates», список плагинов) | дорожка 40×22 с полным радиусом: включён `primary`, выключен `textMuted`; ручка `surface`, отступ 2; кольцо фокуса снаружи, как у кнопки; недоступный — дорожка вполовину слабее (прозрачность 0,5), как и включённая: ручка справа (`FormSwitch.qml`) |
 | панель инструментов (Linux; на macOS родное меню) | фон `surface`, линия `line` 1 снизу; `ToolbarButton`: высота 34, отступы 12, `rowFont`, `radiusControl`, текст `textSecondary` (под мышью `text`), фон под мышью `hoverBackground`, кольцо фокуса снаружи с зазором 2 |
 | заглушка панели, пустое состояние | `textMuted`, `metaFont` |
 
