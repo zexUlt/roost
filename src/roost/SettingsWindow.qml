@@ -1040,6 +1040,9 @@ ApplicationWindow {
 
     function read() {
         const generation = ++readGeneration;
+        // The document held is of the connection that went (or of none yet)
+        // until the answer of this read; applyDocument knows it again.
+        documentKnown = false;
         if (!Roost.connected) {
             readError = "Not connected to roostd; the settings are read when it is.";
             return;

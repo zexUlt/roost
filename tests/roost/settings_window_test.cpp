@@ -2623,6 +2623,43 @@ private slots:
         QVERIFY(RestartNote(*window).isEmpty());
     }
 
+    // The connection goes while the window is open: the document it holds is
+    // not known any more until the new connection has read it, so the page has
+    // no rows and a switch writes nothing; the stored ids are what they were.
+    void NothingIsWrittenOrShownBetweenTheConnectionsAndTheNewRead() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QVERIFY(window->Object->property("pluginIds").toList().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QCOMPARE(Document("settings")
+                     .value("plugins")
+                     .toObject()
+                     .value("disabled")
+                     .toArray(),
+                 (QJsonArray{"beta", "gone"}));
+    }
+
     // The note that a change waits for a restart shows while the running set
     // is not the document, names the plugins that differ, and goes when the
     // switches are back; after the restart the running set is the document.
