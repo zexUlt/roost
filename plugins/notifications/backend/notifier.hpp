@@ -159,6 +159,7 @@ private:
     CommandJob MakeJob(const CommandSpec& spec, const QString& event,
                        const QString& message, const Session& session) const;
     void OnResult(const CommandResult& result);
+    bool PlayerWarned_ = false;
 
     Send Send_;
     jsonrpc::Dispatcher Dispatcher_;

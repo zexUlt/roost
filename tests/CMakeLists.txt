@@ -1459,7 +1459,8 @@ roost_add_qt_test(notifications_settings_test roost/notifications_settings_test.
 target_compile_definitions(notifications_settings_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
-add_dependencies(notifications_settings_test roostd notifications-backend)
+add_dependencies(notifications_settings_test roostd notifications-backend
+    notifications_library)
 
 # The setting of the focus ring colour: Base, Contrast and Custom change the
 # `focus` token of every window, a colour that is too light is refused, and the

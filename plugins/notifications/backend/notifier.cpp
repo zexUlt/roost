@@ -395,8 +395,13 @@ void Notifier::OnResult(const CommandResult& result) {
                 !said.isEmpty()) {
                 reason += QStringLiteral(": ") + said;
             }
-            Warn(QStringLiteral("the sound player (%1) failed: %2")
-                     .arg(SoundPlayer(), reason));
+            // Once per process: the player that is missing is missing for
+            // every event.
+            if (!PlayerWarned_) {
+                PlayerWarned_ = true;
+                Warn(QStringLiteral("the sound player (%1) failed: %2")
+                         .arg(SoundPlayer(), reason));
+            }
         }
         return;
     }

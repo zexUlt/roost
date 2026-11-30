@@ -293,6 +293,24 @@ private:
 
     QString Path(const QString& name) const { return Work_->filePath(name); }
 
+    // The players of the sound of the platform: stubs that do nothing.
+    bool PutPlayers() const {
+        const QString bin = Path("bin");
+        if (!QDir().mkpath(bin)) {
+            return false;
+        }
+        for (const QString& player : {"afplay", "canberra-gtk-play"}) {
+            QFile file(bin + "/" + player);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+                file.write("#!/bin/sh\nexit 0\n") < 0 ||
+                !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                     QFile::ExeOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // The text of a command of the user that writes a file of the test.
     QString WriteFile(const QString& name) const {
         return QStringLiteral("echo written > '%1'").arg(Path(name));
@@ -369,6 +387,10 @@ private slots:
         }
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
+        // Whatever a case does, a player that is run is a stub.
+        QVERIFY(PutPlayers());
+        Path_ = std::make_unique<testing::ScopedEnv>(
+            "PATH", Path("bin").toUtf8() + ":" + qgetenv("PATH"));
         Daemon_ = std::make_unique<testing::RoostdProcess>();
         QVERIFY(Daemon_->IsValid());
         Config_ = std::make_unique<testing::ScopedEnv>(
@@ -396,6 +418,7 @@ private slots:
         Reader_.reset();
         Daemon_.reset();
         Config_.reset();
+        Path_.reset();
         Work_.reset();
         Scrubbed_.clear();
     }
@@ -1235,6 +1258,7 @@ private:
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<testing::ScopedEnv> Config_;
+    std::unique_ptr<testing::ScopedEnv> Path_;
     QByteArrayList ScrubbedNames_;
     std::vector<std::unique_ptr<testing::ScopedEnv>> Scrubbed_;
     std::unique_ptr<api::Api> Reader_;

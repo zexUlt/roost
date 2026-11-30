@@ -218,6 +218,9 @@ private:
 #endif
     }
 
+    // What roostd and its backends wrote to stderr (roostd --log).
+    QString Stderr() const { return QString::fromUtf8(Content("roostd.log")); }
+
     // The real roostd, the plugin as built and the fixture agent.
     bool Start() {
         Roostd_ = std::make_unique<RoostdProcess>();
@@ -225,7 +228,7 @@ private:
             !Roostd_->AddFixturePlugin("fix", FIXTURE_BACKEND_PATH) ||
             !QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                          Roostd_->PluginsPath() + "/notifications") ||
-            !Roostd_->Start(ROOSTD_PATH)) {
+            !Roostd_->Start(ROOSTD_PATH, {"--log", Path("roostd.log")})) {
             return false;
         }
         Client_ = std::make_unique<RpcClient>();
@@ -775,6 +778,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log").size(), 3, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Lines("player.log").size() >= 2, TIMEOUT_MS);
         QCOMPARE(Results().keys(), QStringList{"c"});
+        // The missing player is one warning of the backend, not one for each
+        // event: three events have run it by now.
+        QCOMPARE(Stderr().count("the sound player ("), 1);
+        QVERIFY(Stderr().contains("player: command not found"));
     }
 
     void NoCommandRunsWithCustomOffAndTheyStayInTheDocument() {
