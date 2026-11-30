@@ -1,6 +1,7 @@
 // The icon of the window: PNGs of 16 to 512 pixels are compiled in, every one
 // a real picture of its size, and InstallWindowIcon puts them on the
-// application, which is what gives an X11 window its _NET_WM_ICON.
+// application on Linux, which is what gives an X11 window its _NET_WM_ICON; on
+// macOS it leaves the application icon to the bundle.
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -41,6 +42,14 @@ private slots:
                 image.pixel(0, 0) != image.pixel(size - 1, size / 3));
     }
 
+#ifdef Q_OS_MACOS
+    // The Dock icon of the running app is the one of the bundle, not the
+    // window icon of Qt (the Linux PNGs).
+    void InstallLeavesTheApplicationIconToTheBundle() {
+        InstallWindowIcon();
+        QVERIFY(QGuiApplication::windowIcon().isNull());
+    }
+#else
     void InstallSetsTheWindowIconOfTheApplication() {
         InstallWindowIcon();
         const QList<QSize> sizes =
@@ -50,6 +59,7 @@ private slots:
                      qPrintable(QString::number(size)));
         }
     }
+#endif
 };
 
 QTEST_MAIN(WindowIconTest)

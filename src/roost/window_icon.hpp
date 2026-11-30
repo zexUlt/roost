@@ -11,7 +11,10 @@ namespace roost {
 QIcon WindowIcon();
 
 // Sets WindowIcon() as the icon of every window of the application: under X11
-// it is _NET_WM_ICON. Call after the QGuiApplication is made.
+// it is _NET_WM_ICON. Does nothing on macOS: there the Dock and the app
+// switcher take the icon from the bundle (CFBundleIconFile, roost.icns), and
+// an application icon set from Qt would replace it while the app runs. Call
+// after the QGuiApplication is made.
 void InstallWindowIcon();
 
 }  // namespace roost
