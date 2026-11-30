@@ -1051,8 +1051,16 @@ ApplicationWindow {
     // The least height of the page: the title of a page and one row of a form,
     // as the Appearance page has them, with the padding of the scroll area.
     readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + themeBox.implicitHeight + scroll.topPadding + scroll.bottomPadding
-    // The room between the edge of the window and the layout of the card.
-    readonly property real contentMargin: Roost.theme.windowMargin + Roost.theme.panelPadding
+    // The room between the edge of the window and the card (docs/design/18-style.md).
+    readonly property real cardMargin: 8
+    // The room around the list of categories, inside the card: the ring of a
+    // row is inside the row, so the list needs no more than a gap to the edge.
+    readonly property real listInset: 4
+    // The border of the card.
+    readonly property real cardBorder: 1
+    // The room between the edge of the window and the layout of the card: the
+    // margin, and the border of the card.
+    readonly property real contentMargin: cardMargin + cardBorder
 
     component SectionTitle: Label {
         font: Roost.theme.titleFont
@@ -1148,11 +1156,12 @@ ApplicationWindow {
     }
 
     Rectangle {
+        objectName: "settingsCard"
         anchors.fill: parent
-        anchors.margins: Roost.theme.windowMargin
+        anchors.margins: root.cardMargin
         radius: Roost.theme.radiusCard
         color: Roost.theme.surface
-        border.width: 1
+        border.width: root.cardBorder
         border.color: Roost.theme.line
     }
 
@@ -1168,7 +1177,7 @@ ApplicationWindow {
 
         anchors.fill: parent
         anchors.margins: root.contentMargin
-        spacing: 12
+        spacing: 0
 
         // The categories: Up and Down choose one and the page follows at
         // once; Tab goes on into the page.
@@ -1184,6 +1193,7 @@ ApplicationWindow {
             }
             Layout.preferredWidth: 150
             Layout.minimumHeight: root.categories.length * root.categoryRowHeight
+            Layout.margins: root.listInset
             Layout.fillHeight: true
             focus: true
             activeFocusOnTab: true
@@ -1253,6 +1263,14 @@ ApplicationWindow {
             }
         }
 
+        // The line between the list and the page: the height of the card.
+        Rectangle {
+            objectName: "categorySeparator"
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+            color: Roost.theme.line
+        }
+
         ScrollView {
             id: scroll
 
@@ -1264,6 +1282,10 @@ ApplicationWindow {
             // The page scrolls, but it stays in sight: its title and one row of
             // a form (the window's height is the list's, when that is more).
             Layout.minimumHeight: root.pageLeastHeight
+            Layout.leftMargin: Roost.theme.panelPadding
+            Layout.rightMargin: Roost.theme.panelPadding
+            Layout.topMargin: Roost.theme.panelPadding
+            Layout.bottomMargin: Roost.theme.panelPadding
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
