@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSet>
@@ -796,6 +797,299 @@ private slots:
         QCOMPARE(error.value("code").toInt(), -32603);
         QCOMPARE(error.value("message").toString(), reason);
         QCOMPARE(error.value("data").toObject().value("exitCode").toInt(), 1);
+    }
+
+    // The refusal of an untrusted directory, as the fake prints it.
+    static QByteArray UntrustedProject() {
+        return "Workspace not trusted. Run `claude` in /x once and accept the "
+               "trust prompt, then retry.\n";
+    }
+
+    static QByteArray UntrustedHome() {
+        return "Workspace not trusted. The home directory is trusted one "
+               "session at a time \xe2\x80\x94 start this from an interactive "
+               "terminal there, or from a project directory.\n";
+    }
+
+    QJsonObject ErrorData(const QJsonObject& response) {
+        return response.value("error").toObject().value("data").toObject();
+    }
+
+    // The answer to agent.attachCommand: its result or, failing that, error.
+    QJsonValue AttachCommand(const QString& session) {
+        const QJsonObject response = Ask(
+            "agent.attachCommand", {{"agent", "claude"}, {"session", session}});
+        return response.contains("result") ? response.value("result")
+                                           : response.value("error");
+    }
+
+    QJsonArray Strings(const QStringList& list) {
+        QJsonArray array;
+        for (const QString& item : list) {
+            array.append(item);
+        }
+        return array;
+    }
+
+    // Refuses one start in the directory and returns its pending id.
+    QString Refuse(const QString& cwd, const QString& prompt = "p") {
+        const QString pending =
+            ErrorData(NewSession({{"cwd", cwd}, {"prompt", prompt}}))
+                .value("pending")
+                .toString();
+        return pending;
+    }
+
+    void RefuseForTrust(const QByteArray& text) {
+        Put("bg.exit", "1");
+        Put("bg.stderr", text);
+        StartAdapter();
+    }
+
+    void AnUntrustedDirectoryIsTold_data() {
+        QTest::addColumn<QByteArray>("text");
+        QTest::newRow("a project directory") << UntrustedProject();
+        QTest::newRow("the home directory text") << UntrustedHome();
+    }
+
+    void AnUntrustedDirectoryIsTold() {
+        QFETCH(QByteArray, text);
+        RefuseForTrust(text);
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        const QJsonObject error = response.value("error").toObject();
+        QCOMPARE(error.value("code").toInt(), -32603);
+        // claude's own words, as for any failed run.
+        QCOMPARE(error.value("message").toString(),
+                 QString::fromUtf8(text).trimmed());
+        const QJsonObject data = ErrorData(response);
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QCOMPARE(data.value("cwd").toString(), WorkDir());
+        QCOMPARE(data.value("home").toBool(true), false);
+        QVERIFY2(QRegularExpression(R"(\Apending-[0-9a-f]{32}\z)")
+                     .match(data.value("pending").toString())
+                     .hasMatch(),
+                 qPrintable(data.value("pending").toString()));
+        QCOMPARE(data.value("exitCode").toInt(), 1);
+        QCOMPARE(data.value("stderr").toString(),
+                 QString::fromUtf8(text).trimmed());
+        QVERIFY(data.contains("stdout"));
+    }
+
+    void TheHomeDirectoryIsToldAsHome() {
+        RefuseForTrust(UntrustedHome());
+        const QString home =
+            QFileInfo(Dir_->filePath("home")).canonicalFilePath();
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", home}, {"prompt", "p"}}));
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QCOMPARE(data.value("cwd").toString(), home);
+        QCOMPARE(data.value("home").toBool(false), true);
+        QVERIFY(data.value("pending").toString().startsWith("pending-"));
+    }
+
+    // The refusal on stdout, with exit 1, instead of stderr.
+    void AnUntrustedDirectoryIsToldFromStdout() {
+        Put("bg.exit", "1");
+        Put("bg.stdout", UntrustedProject());
+        StartAdapter();
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        QCOMPARE(response.value("error").toObject().value("message").toString(),
+                 QString::fromUtf8(UntrustedProject()).trimmed());
+        const QJsonObject data = ErrorData(response);
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QVERIFY(data.value("pending").toString().startsWith("pending-"));
+    }
+
+    void AnUntrustedDirectoryIsToldThroughTerminalEscapes_data() {
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<bool>("onStdout");
+        // The words are whole between the escapes.
+        QTest::newRow("colour codes")
+            << QByteArray(
+                   "\x1b[1;31mWorkspace not trusted.\x1b[0m Run `claude` "
+                   "in /x once.\r\n")
+            << false;
+        QTest::newRow("an OSC hyperlink ended by BEL")
+            << QByteArray(
+                   "\x1b]8;;https://example.org/trust\x07Workspace not "
+                   "trusted.\x1b]8;;\x07 Run `claude` in /x.\n")
+            << false;
+        // The escapes sit inside the words.
+        QTest::newRow("an OSC hyperlink inside the words, ended by ESC")
+            << QByteArray(
+                   "Workspace \x1b]8;;https://example.org\x1b\\not "
+                   "trusted\x1b]8;;\x1b\\. Run `claude` in /x.\n")
+            << true;
+        QTest::newRow("colour codes inside the home words")
+            << QByteArray(
+                   "Workspace not trusted. The home directory is "
+                   "\x1b[33mtrusted one\x1b[0m session at a time.\n")
+            << true;
+    }
+
+    void AnUntrustedDirectoryIsToldThroughTerminalEscapes() {
+        QFETCH(QByteArray, text);
+        QFETCH(bool, onStdout);
+        Put("bg.exit", "1");
+        Put(onStdout ? "bg.stdout" : "bg.stderr", text);
+        StartAdapter();
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", WorkDir()}, {"prompt", "p"}}));
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QVERIFY(data.value("pending").toString().startsWith("pending-"));
+    }
+
+    // The sentence is wrapped over two lines, the break inside the words.
+    void AWrappedRefusalIsToldWithItsFirstLineAsTheMessage() {
+        Put("bg.exit", "1");
+        Put("bg.stderr",
+            "Workspace not trusted. The home directory is trusted one\n"
+            "session at a time. Start this from a terminal there.\n");
+        StartAdapter();
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        QCOMPARE(ErrorData(response).value("reason").toString(), "untrusted");
+        // As for any failed run: the first line with words (FailureReason).
+        QCOMPARE(response.value("error").toObject().value("message").toString(),
+                 "Workspace not trusted. The home directory is trusted one");
+    }
+
+    void AWrapInsideTheTrustWordsIsStillTold() {
+        Put("bg.exit", "1");
+        Put("bg.stderr", "Workspace not\ntrusted. Run `claude` in /x.\n");
+        StartAdapter();
+        QCOMPARE(ErrorData(NewSession({{"cwd", WorkDir()}, {"prompt", "p"}}))
+                     .value("reason")
+                     .toString(),
+                 "untrusted");
+    }
+
+    // The directory as given may end with a slash or go through a symlink: cwd
+    // is the physical path, and home does not depend on the spelling.
+    void TheDirectoryIsToldAsItsPhysicalPath_data() {
+        QTest::addColumn<QString>("link");
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<QString>("suffix");
+        QTest::addColumn<bool>("home");
+        QTest::newRow("a trailing slash") << "" << "work" << "/" << false;
+        QTest::newRow("a symlink") << "worklink" << "work" << "" << false;
+        QTest::newRow("a symlink and a slash")
+            << "worklink" << "work" << "/" << false;
+        QTest::newRow("the home directory with a slash")
+            << "" << "home" << "/" << true;
+        QTest::newRow("the home directory through a symlink")
+            << "homelink" << "home" << "" << true;
+        QTest::newRow("the home directory through a symlink and a slash")
+            << "homelink" << "home" << "/" << true;
+    }
+
+    void TheDirectoryIsToldAsItsPhysicalPath() {
+        QFETCH(QString, link);
+        QFETCH(QString, target);
+        QFETCH(QString, suffix);
+        QFETCH(bool, home);
+        RefuseForTrust(UntrustedHome());
+        QVERIFY(QDir(Dir_->path()).mkpath(target));
+        const QString physical =
+            QFileInfo(Dir_->filePath(target)).canonicalFilePath();
+        QString given = Dir_->filePath(target);
+        if (!link.isEmpty()) {
+            QVERIFY(QFile::link(physical, Dir_->filePath(link)));
+            given = Dir_->filePath(link);
+        }
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", given + suffix}, {"prompt", "p"}}));
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QCOMPARE(data.value("cwd").toString(), physical);
+        QCOMPARE(data.value("home").toBool(!home), home);
+    }
+
+    void ThePendingStartAttachesToTheRefusedCommand() {
+        RefuseForTrust(UntrustedProject());
+        const QString pending =
+            ErrorData(NewSession({{"cwd", WorkDir()},
+                                  {"prompt", "-p x"},
+                                  {"flags", QJsonArray{"--model", "m"}}}))
+                .value("pending")
+                .toString();
+        QVERIFY(!pending.isEmpty());
+        QCOMPARE(BgArgv(), "[--bg][--model][m][--][-p x]");
+
+        const QJsonObject command = AttachCommand(pending).toObject();
+        QCOMPARE(command.value("program").toString(), "claude");
+        QCOMPARE(command.value("args").toArray(),
+                 Strings({"--bg", "--model", "m", "--", "-p x"}));
+        QCOMPARE(command.value("cwd").toString(), WorkDir());
+        QCOMPARE(BgRan().value(0), WorkDir());
+    }
+
+    void APendingStartIsServedOnce() {
+        RefuseForTrust(UntrustedProject());
+        const QString pending = Refuse(WorkDir());
+        QVERIFY(!pending.isEmpty());
+        QVERIFY(AttachCommand(pending).isObject());
+        QVERIFY(AttachCommand(pending).isNull());
+    }
+
+    void AnUnknownPendingIdIsNull() {
+        RefuseForTrust(UntrustedProject());
+        const QString pending = Refuse(WorkDir());
+        QVERIFY(!pending.isEmpty());
+        QVERIFY(AttachCommand("pending-" + QString(32, u'0')).isNull());
+        // The id of the refused start is still there.
+        QVERIFY(AttachCommand(pending).isObject());
+    }
+
+    void APendingStartNeedsNoListing() {
+        // The first run of `claude agents` is held: a request that waited for
+        // a listing would not be answered.
+        Put("agents.hold", "");
+        RefuseForTrust(UntrustedProject());
+        QVERIFY(QTest::qWaitFor(
+            [&] { return AllCalls().contains("start agents --json --all"); },
+            TIMEOUT_MS));
+        const QString pending = Refuse(WorkDir());
+        QVERIFY(!pending.isEmpty());
+        QVERIFY(AttachCommand(pending).isObject());
+        QVERIFY(QFile::remove(FakePath("agents.hold")));
+    }
+
+    void OnlyTheLastEightPendingStartsAreKept() {
+        RefuseForTrust(UntrustedProject());
+        QStringList ids;
+        for (int i = 0; i < 9; ++i) {
+            ids.append(Refuse(WorkDir()));
+            QVERIFY(!ids.last().isEmpty());
+        }
+        QVERIFY(AttachCommand(ids.first()).isNull());
+        QVERIFY(AttachCommand(ids.last()).isObject());
+    }
+
+    void OtherFailuresAreNotUntrusted() {
+        Put("bg.exit", "1");
+        Put("bg.stderr", "claude is broken\n");
+        StartAdapter();
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        QCOMPARE(response.value("error").toObject().value("message").toString(),
+                 "claude is broken");
+        const QJsonObject data = ErrorData(response);
+        QCOMPARE(data.value("exitCode").toInt(), 1);
+        QVERIFY(!data.contains("reason"));
+        QVERIFY(!data.contains("pending"));
+        QVERIFY(!data.contains("home"));
+    }
+
+    void TheTrustWordsWithAnotherExitCodeAreNotUntrusted() {
+        Put("bg.exit", "2");
+        Put("bg.stderr", UntrustedProject());
+        StartAdapter();
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", WorkDir()}, {"prompt", "p"}}));
+        QCOMPARE(data.value("exitCode").toInt(), 2);
+        QVERIFY(!data.contains("pending"));
     }
 
     void BadNewSessionArgs_data() {
