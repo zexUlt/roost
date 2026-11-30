@@ -22,9 +22,11 @@ import Roost.Api
 // Under the help of the commands: "What can I use?" unfolds the list of the
 // variables a command is given (the contract of docs/design/05-plugins.md,
 // ROOST_NOTIFY_VERSION=1: `variables` below lists the names that
-// Notifier::MakeJob sets, and a test compares the two), and "Add from example"
-// unfolds ready commands. An example fills a new row and is saved as a typed
-// command is: when the field of the command is left.
+// Notifier::MakeJob sets, and a test compares the two). Under the list of the
+// commands a choice, "Native banner", "Native sound" or "Custom", and "Add
+// command" make a new row: the ready command of the platform of the page for
+// the first two, an empty one for the third. A ready command fills the new row
+// and is saved as a typed command is: when the field of the command is left.
 //
 // A row is its command, not its place: a document is matched to the rows by
 // the name of the command, so that a row keeps its state (the text being
@@ -150,50 +152,37 @@ Item {
         }
     ]
     readonly property bool onMac: Qt.platform.os === "osx"
-    // The ready commands, the platform of the page first. `select` is the part
-    // of the command that the user is expected to edit.
-    readonly property var examples: {
-        const all = [
-            {
-                "title": "Banner (macOS)",
-                "name": "banner",
-                "platform": "osx",
-                "run": "osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' \"$ROOST_MESSAGE\" \"$ROOST_SESSION_TITLE\""
-            },
-            {
-                "title": "Banner (Linux)",
-                "name": "banner",
-                "platform": "linux",
-                "run": "notify-send -- \"$ROOST_MESSAGE\""
-            },
-            {
-                "title": "Sound (macOS)",
-                "name": "sound",
-                "platform": "osx",
-                "run": "afplay /System/Library/Sounds/Glass.aiff"
-            },
-            {
-                "title": "Sound (Linux)",
-                "name": "sound",
-                "platform": "linux",
-                "run": "canberra-gtk-play -i message"
-            },
-            {
-                "title": "Webhook",
-                "name": "webhook",
-                "platform": "",
-                "run": "curl -sS -m 5 -X POST -H 'Content-Type: application/json' --fail --data-binary @- https://example.com/hook",
-                "select": "https://example.com/hook"
-            }
-        ];
-        const mine = onMac ? "osx" : "linux";
-        return all.filter(item => item.platform === mine || item.platform === "").concat(all.filter(item => item.platform !== mine && item.platform !== ""));
-    }
+    // The ready commands of the platform of the page. The webhook is what the
+    // field of a "Custom" command shows while it is empty.
+    readonly property string bannerCommand: onMac ? "osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' \"$ROOST_MESSAGE\" \"$ROOST_SESSION_TITLE\"" : "notify-send -- \"$ROOST_MESSAGE\""
+    readonly property string soundCommand: onMac ? "afplay /System/Library/Sounds/Glass.aiff" : "canberra-gtk-play -i message"
+    readonly property string webhookCommand: "curl -sS -m 5 -X POST -H 'Content-Type: application/json' --fail --data-binary @- https://example.com/hook"
     // What the field of a command shows while it is empty: the banner of the
     // platform.
-    readonly property string placeholderCommand: examples[0].run
+    readonly property string placeholderCommand: bannerCommand
+    // What "Add command" adds, in the order of the choice.
+    readonly property var addKinds: [
+        {
+            "key": "banner",
+            "title": "Native banner"
+        },
+        {
+            "key": "sound",
+            "title": "Native sound"
+        },
+        {
+            "key": "custom",
+            "title": "Custom"
+        }
+    ]
+    property string addKind: "banner"
+    // The width of the column of the names: the widest name in its font, so
+    // that it follows the size of the font.
+    readonly property real variableNameWidth: {
+        void nameFont.font;
+        return Math.ceil(Math.max(...variables.map(item => nameFont.advanceWidth(item.name))));
+    }
     property bool variablesOpen: false
-    property bool examplesOpen: false
 
     // The command of the row at `index` as the document keeps it: the object it
     // had, the four fields of the page set over it. The events the page does
@@ -276,6 +265,7 @@ Item {
             if (rowId === 0) {
                 rowId = nextRowId++;
                 data.rowId = rowId;
+                data.placeholder = "";
                 rows.insert(place, data);
             } else {
                 const at = indexOfRow(rowId);
@@ -401,21 +391,6 @@ Item {
         }
     }
 
-    // A new row is on the page only: it is written when it has a command.
-    function addCommand() {
-        rows.append({
-            "rowId": nextRowId++,
-            "name": freeName(),
-            "run": "",
-            "blocked": true,
-            "done": true,
-            "failed": true,
-            "isEnabled": true,
-            "saved": false
-        });
-        commands.itemAt(rows.count - 1).focusName();
-    }
-
     // `base` if no command has it, else "<base> 2", "<base> 3", ...
     function nameFrom(base) {
         if (nameProblem(-1, base) === "") {
@@ -428,22 +403,40 @@ Item {
         }
     }
 
-    // A new row with the command of the example, on the page only: it is
-    // written when the field of the command is left, as a typed one is. The
-    // keyboard is in the field, with the part to edit selected.
-    function addExample(example) {
-        examplesOpen = false;
+    // A new row of the kind that is chosen, on the page only. A native one has
+    // the command of the platform in its field, as typed and not finished: it
+    // is written when the field is left, as a typed one is, and the keyboard
+    // is in the field. A custom one is empty, with the webhook as the hint of
+    // the field: it is written when it has a command.
+    function addCommand() {
+        const custom = addKind === "custom";
         rows.append({
             "rowId": nextRowId++,
-            "name": nameFrom(example.name),
+            "name": custom ? freeName() : nameFrom(addKind),
             "run": "",
             "blocked": true,
             "done": true,
             "failed": true,
             "isEnabled": true,
-            "saved": false
+            "saved": false,
+            "placeholder": custom ? webhookCommand : ""
         });
-        commands.itemAt(rows.count - 1).fillRun(example.run, example.select ?? "");
+        const added = commands.itemAt(rows.count - 1);
+        if (custom) {
+            added.focusName();
+        } else {
+            added.fillRun(addKind === "banner" ? bannerCommand : soundCommand);
+        }
+    }
+
+    // The choice moves one place along the group, wrapping, and takes the
+    // keyboard with it.
+    function moveKind(from, step) {
+        const to = (from + step + addKinds.length) % addKinds.length;
+        // The keyboard first: an item cannot stop being a stop of Tab while it
+        // has it.
+        kinds.itemAt(to).forceActiveFocus(Qt.TabFocusReason);
+        addKind = addKinds[to].key;
     }
 
     // Takes the row out. The keyboard goes to the name of the next row, of the
@@ -584,6 +577,62 @@ Item {
         background: null
     }
 
+    // One choice of a group, in the tokens of the checkbox: a ring, a dot of
+    // `primary` inside when chosen, the ring of the focus outside with a gap of
+    // 2 px. The group decides what `selected` is and what the arrows do.
+    component PageRadio: AbstractButton {
+        id: radio
+
+        property bool selected: false
+
+        implicitWidth: implicitContentWidth + leftPadding + rightPadding
+        implicitHeight: 34
+        font: Roost.theme.rowFont
+        spacing: 8
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: text
+        Accessible.checkable: true
+        Accessible.checked: selected
+
+        indicator: Rectangle {
+            x: radio.leftPadding
+            y: (radio.height - height) / 2
+            implicitWidth: 20
+            implicitHeight: 20
+            radius: width / 2
+            color: Roost.theme.inputBackground
+            border.width: radio.selected ? 2 : 1
+            border.color: radio.selected ? Roost.theme.primary : Roost.theme.textMuted
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 10
+                height: 10
+                radius: width / 2
+                visible: radio.selected
+                color: Roost.theme.primary
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                visible: radio.visualFocus
+                radius: width / 2
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
+        }
+        contentItem: Text {
+            text: radio.text
+            font: radio.font
+            color: Roost.theme.text
+            verticalAlignment: Text.AlignVCenter
+            leftPadding: radio.indicator.width + radio.spacing
+        }
+        background: null
+    }
+
     component PageButton: Button {
         id: control
 
@@ -677,6 +726,12 @@ Item {
         }
     }
 
+    FontMetrics {
+        id: nameFont
+
+        font: Roost.theme.terminalFont
+    }
+
     // The commands of the document, a row of the list for each.
     ListModel {
         id: rows
@@ -763,7 +818,7 @@ Item {
 
                     Label {
                         objectName: "variableName"
-                        Layout.preferredWidth: 200
+                        Layout.preferredWidth: root.variableNameWidth
                         Layout.alignment: Qt.AlignTop
                         text: modelData.name
                         font: Roost.theme.terminalFont
@@ -820,6 +875,8 @@ Item {
                 required property bool done
                 required property bool failed
                 required property bool isEnabled
+                // What the empty field shows, "" for the banner of the platform.
+                required property string placeholder
                 // The refusal of the last edit of the name, "" for none.
                 property string problem: ""
                 // The error of the last Test, "" for none.
@@ -840,18 +897,13 @@ Item {
                     nameField.selectAll();
                 }
 
-                // Puts the command of an example in the field, as typed and
+                // Puts the command of a ready one in the field, as typed and
                 // not finished: it is written when the field is left.
-                function fillRun(text, selected) {
+                function fillRun(text) {
                     runField.text = text;
                     runEdited = true;
                     runField.forceActiveFocus(Qt.TabFocusReason);
-                    const at = selected === "" ? -1 : text.indexOf(selected);
-                    if (at >= 0) {
-                        runField.select(at, at + selected.length);
-                    } else {
-                        runField.cursorPosition = text.length;
-                    }
+                    runField.cursorPosition = text.length;
                 }
 
                 function runTest() {
@@ -968,7 +1020,7 @@ Item {
                             objectName: "commandRun"
                             Layout.fillWidth: true
                             font: Roost.theme.terminalFont
-                            placeholderText: root.placeholderCommand
+                            placeholderText: row.placeholder !== "" ? row.placeholder : root.placeholderCommand
                             Accessible.name: "Command line of " + row.name
                             onTextEdited: row.runEdited = true
                             onEditingFinished: {
@@ -1122,8 +1174,42 @@ Item {
             }
         }
 
-        RowLayout {
-            spacing: 8
+        Flow {
+            Layout.fillWidth: true
+            spacing: 16
+
+            // The choice of what "Add command" adds: one stop of Tab, as a
+            // group of radio buttons (the swatches of SettingsWindow.qml).
+            Flow {
+                objectName: "addKind"
+                spacing: 12
+                Accessible.role: Accessible.Grouping
+                Accessible.name: "New command"
+
+                Repeater {
+                    id: kinds
+
+                    model: root.addKinds
+
+                    delegate: PageRadio {
+                        id: kind
+
+                        required property int index
+                        required property var modelData
+
+                        objectName: "addKind" + modelData.key
+                        text: modelData.title
+                        selected: root.addKind === modelData.key
+                        // Tab enters on the one that is chosen and leaves.
+                        activeFocusOnTab: selected
+                        Keys.onLeftPressed: root.moveKind(index, -1)
+                        Keys.onUpPressed: root.moveKind(index, -1)
+                        Keys.onRightPressed: root.moveKind(index, 1)
+                        Keys.onDownPressed: root.moveKind(index, 1)
+                        onClicked: root.addKind = modelData.key
+                    }
+                }
+            }
 
             PageButton {
                 id: addButton
@@ -1131,33 +1217,6 @@ Item {
                 objectName: "addCommand"
                 text: "Add command"
                 onClicked: root.addCommand()
-            }
-
-            PageButton {
-                objectName: "addExample"
-                text: "Add from example"
-                Accessible.description: root.examplesOpen ? "Shown" : "Hidden"
-                onClicked: root.examplesOpen = !root.examplesOpen
-            }
-        }
-
-        Flow {
-            objectName: "examplesList"
-            Layout.fillWidth: true
-            visible: root.examplesOpen
-            spacing: 8
-
-            Repeater {
-                model: root.examples
-
-                delegate: PageButton {
-                    required property var modelData
-
-                    objectName: "exampleButton"
-                    text: modelData.title
-                    Accessible.name: "Add " + modelData.title
-                    onClicked: root.addExample(modelData)
-                }
             }
         }
     }
