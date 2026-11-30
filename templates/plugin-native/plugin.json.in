@@ -1,4 +1,5 @@
 {
+  "name": "Plugin Template",
   "api": "0",
   "contributes": {
     "panels": [

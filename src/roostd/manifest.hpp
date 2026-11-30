@@ -68,6 +68,12 @@ struct PluginNative {
 struct PluginManifest {
     QString Id;
     QString Version;
+    // What the user reads in a list: the manifest's "name", the id when it has
+    // none or a name that does not fit (then NameProblem says why).
+    QString Name;
+    // Why the manifest's "name" is not used; empty if it is, or is left out.
+    // The plugin loads all the same: the registry reports it as a problem.
+    QString NameProblem;
     QString Directory;  // absolute; relative paths in the manifest start here
     // The backend's program and arguments; empty if the plugin has none. The
     // program is an absolute path inside Directory.
@@ -159,8 +165,9 @@ public:
     void AddProblem(QString problem);
 
     // Notes an installed plugin that was left out because the settings disable
-    // it (plugins.disabled). Once per id, in the order of the calls.
-    void AddDisabled(const QString& pluginId);
+    // it (plugins.disabled), with its name. Once per id, in the order of the
+    // calls; a second plugin with the id keeps the name of the first.
+    void AddDisabled(const QString& pluginId, const QString& name);
 
     // Null if there is no such plugin.
     const PluginManifest* Find(const QString& pluginId) const;
@@ -188,6 +195,11 @@ public:
     // order. Not a problem: the user asked for it.
     const QStringList& Disabled() const { return Disabled_; }
 
+    // The names of those plugins, by id.
+    const QHash<QString, QString>& DisabledNames() const {
+        return DisabledNames_;
+    }
+
     // The keybindings that count, in load order, and the part of Problems()
     // that is about keybindings: the user sees these two as the contributions
     // of the keymap (design.md §16).
@@ -207,6 +219,7 @@ private:
     QHash<QString, std::size_t> Agents_;
     QStringList Problems_;
     QStringList Disabled_;
+    QHash<QString, QString> DisabledNames_;
     std::vector<KeyContribution> KeyContributions_;
     QStringList KeyProblems_;
     EPlatform Platform_;
