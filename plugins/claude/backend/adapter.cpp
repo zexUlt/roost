@@ -87,12 +87,13 @@ bool IsSessionId(const QString& text) {
     return PATTERN.match(text).hasMatch();
 }
 
-// The text of a run without terminal colours, other CSI sequences and the CR
-// of CRLF line ends.
+// The text of a run without terminal colours, other CSI sequences, OSC
+// sequences (a hyperlink, a title; ended by BEL or ESC \) and the CR of CRLF
+// line ends.
 QString WithoutEscapes(const QByteArray& text) {
-    static const QRegularExpression CSI(
-        QStringLiteral(R"(\x1b\[[0-9;?]*[ -/]*[@-~])"));
-    return QString::fromUtf8(text).remove(CSI).remove(u'\r');
+    static const QRegularExpression ESCAPES(QStringLiteral(
+        R"(\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))"));
+    return QString::fromUtf8(text).remove(ESCAPES).remove(u'\r');
 }
 
 // A directory claude can start in: one that is read and entered, else the
@@ -144,8 +145,10 @@ bool IsUntrustedRefusal(const RunOutput& output) {
     if (output.ExitCode != 1) {
         return false;
     }
-    const QString text = WithoutEscapes(output.StandardOutput) + u'\n' +
-                         WithoutEscapes(output.StandardError);
+    // A terminal wraps the sentence anywhere: runs of white space are one.
+    const QString text = (WithoutEscapes(output.StandardOutput) + u'\n' +
+                          WithoutEscapes(output.StandardError))
+                             .simplified();
     return text.contains(QStringLiteral("Workspace not trusted")) ||
            text.contains(QStringLiteral("is trusted one session at a time"));
 }
@@ -421,12 +424,16 @@ jsonrpc::Result Adapter::RefuseUntrusted(const RunOutput& output,
                                          const QString& reason,
                                          const QString& cwd,
                                          const QStringList& argv) {
-    const QString id =
-        QStringLiteral("pending-") + QUuid::createUuid().toString(QUuid::Id128);
-    Pending_.insert(id, {.Args = argv, .WorkingDirectory = cwd});
-    PendingOrder_.append(id);
-    while (PendingOrder_.size() > MAX_PENDING) {
-        Pending_.remove(PendingOrder_.takeFirst());
+    // A stopping adapter keeps nothing: there is no one to attach.
+    QString id;
+    if (!Stopping_) {
+        id = QStringLiteral("pending-") +
+             QUuid::createUuid().toString(QUuid::Id128);
+        Pending_.insert(id, {.Args = argv, .WorkingDirectory = cwd});
+        PendingOrder_.append(id);
+        while (PendingOrder_.size() > MAX_PENDING) {
+            Pending_.remove(PendingOrder_.takeFirst());
+        }
     }
     const QString home = plugin::HomeDirectory();
     QJsonObject data = FailureData(output);
@@ -434,7 +441,9 @@ jsonrpc::Result Adapter::RefuseUntrusted(const RunOutput& output,
     data.insert(QStringLiteral("cwd"), CanonicalPath(cwd));
     data.insert(QStringLiteral("home"),
                 !home.isEmpty() && CanonicalPath(cwd) == CanonicalPath(home));
-    data.insert(QStringLiteral("pending"), id);
+    if (!id.isEmpty()) {
+        data.insert(QStringLiteral("pending"), id);
+    }
     return std::unexpected(jsonrpc::Error::FromCode(
         jsonrpc::EErrorCode::InternalError, reason, data));
 }

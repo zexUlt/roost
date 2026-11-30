@@ -87,7 +87,7 @@ struct AdapterOptions {
 // same program and arguments and the directory as cwd, so that a terminal can
 // run the start where claude asks for trust itself. The ids are kept in
 // memory, the last 8; a second attach, an older id and a restarted adapter
-// answer null.
+// answer null. A stopping adapter keeps no id: its error has no pending.
 //
 // The result of the others is null. A session is an id of letters, digits, `_`
 // and `-` that does not start with `-`: it is one argument for claude, never an

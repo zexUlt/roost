@@ -888,6 +888,124 @@ private slots:
         QVERIFY(data.value("pending").toString().startsWith("pending-"));
     }
 
+    // The refusal on stdout, with exit 1, instead of stderr.
+    void AnUntrustedDirectoryIsToldFromStdout() {
+        Put("bg.exit", "1");
+        Put("bg.stdout", UntrustedProject());
+        StartAdapter();
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        QCOMPARE(response.value("error").toObject().value("message").toString(),
+                 QString::fromUtf8(UntrustedProject()).trimmed());
+        const QJsonObject data = ErrorData(response);
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QVERIFY(data.value("pending").toString().startsWith("pending-"));
+    }
+
+    void AnUntrustedDirectoryIsToldThroughTerminalEscapes_data() {
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<bool>("onStdout");
+        // The words are whole between the escapes.
+        QTest::newRow("colour codes")
+            << QByteArray(
+                   "\x1b[1;31mWorkspace not trusted.\x1b[0m Run `claude` "
+                   "in /x once.\r\n")
+            << false;
+        QTest::newRow("an OSC hyperlink ended by BEL")
+            << QByteArray(
+                   "\x1b]8;;https://example.org/trust\x07Workspace not "
+                   "trusted.\x1b]8;;\x07 Run `claude` in /x.\n")
+            << false;
+        // The escapes sit inside the words.
+        QTest::newRow("an OSC hyperlink inside the words, ended by ESC")
+            << QByteArray(
+                   "Workspace \x1b]8;;https://example.org\x1b\\not "
+                   "trusted\x1b]8;;\x1b\\. Run `claude` in /x.\n")
+            << true;
+        QTest::newRow("colour codes inside the home words")
+            << QByteArray(
+                   "Workspace not trusted. The home directory is "
+                   "\x1b[33mtrusted one\x1b[0m session at a time.\n")
+            << true;
+    }
+
+    void AnUntrustedDirectoryIsToldThroughTerminalEscapes() {
+        QFETCH(QByteArray, text);
+        QFETCH(bool, onStdout);
+        Put("bg.exit", "1");
+        Put(onStdout ? "bg.stdout" : "bg.stderr", text);
+        StartAdapter();
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", WorkDir()}, {"prompt", "p"}}));
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QVERIFY(data.value("pending").toString().startsWith("pending-"));
+    }
+
+    // The sentence is wrapped over two lines, the break inside the words.
+    void AWrappedRefusalIsToldWithItsFirstLineAsTheMessage() {
+        Put("bg.exit", "1");
+        Put("bg.stderr",
+            "Workspace not trusted. The home directory is trusted one\n"
+            "session at a time. Start this from a terminal there.\n");
+        StartAdapter();
+        const QJsonObject response =
+            NewSession({{"cwd", WorkDir()}, {"prompt", "p"}});
+        QCOMPARE(ErrorData(response).value("reason").toString(), "untrusted");
+        // As for any failed run: the first line with words (FailureReason).
+        QCOMPARE(response.value("error").toObject().value("message").toString(),
+                 "Workspace not trusted. The home directory is trusted one");
+    }
+
+    void AWrapInsideTheTrustWordsIsStillTold() {
+        Put("bg.exit", "1");
+        Put("bg.stderr", "Workspace not\ntrusted. Run `claude` in /x.\n");
+        StartAdapter();
+        QCOMPARE(ErrorData(NewSession({{"cwd", WorkDir()}, {"prompt", "p"}}))
+                     .value("reason")
+                     .toString(),
+                 "untrusted");
+    }
+
+    // The directory as given may end with a slash or go through a symlink: cwd
+    // is the physical path, and home does not depend on the spelling.
+    void TheDirectoryIsToldAsItsPhysicalPath_data() {
+        QTest::addColumn<QString>("link");
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<QString>("suffix");
+        QTest::addColumn<bool>("home");
+        QTest::newRow("a trailing slash") << "" << "work" << "/" << false;
+        QTest::newRow("a symlink") << "worklink" << "work" << "" << false;
+        QTest::newRow("a symlink and a slash")
+            << "worklink" << "work" << "/" << false;
+        QTest::newRow("the home directory with a slash")
+            << "" << "home" << "/" << true;
+        QTest::newRow("the home directory through a symlink")
+            << "homelink" << "home" << "" << true;
+        QTest::newRow("the home directory through a symlink and a slash")
+            << "homelink" << "home" << "/" << true;
+    }
+
+    void TheDirectoryIsToldAsItsPhysicalPath() {
+        QFETCH(QString, link);
+        QFETCH(QString, target);
+        QFETCH(QString, suffix);
+        QFETCH(bool, home);
+        RefuseForTrust(UntrustedHome());
+        QVERIFY(QDir(Dir_->path()).mkpath(target));
+        const QString physical =
+            QFileInfo(Dir_->filePath(target)).canonicalFilePath();
+        QString given = Dir_->filePath(target);
+        if (!link.isEmpty()) {
+            QVERIFY(QFile::link(physical, Dir_->filePath(link)));
+            given = Dir_->filePath(link);
+        }
+        const QJsonObject data =
+            ErrorData(NewSession({{"cwd", given + suffix}, {"prompt", "p"}}));
+        QCOMPARE(data.value("reason").toString(), "untrusted");
+        QCOMPARE(data.value("cwd").toString(), physical);
+        QCOMPARE(data.value("home").toBool(!home), home);
+    }
+
     void ThePendingStartAttachesToTheRefusedCommand() {
         RefuseForTrust(UntrustedProject());
         const QString pending =
