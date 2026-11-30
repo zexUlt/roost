@@ -1475,9 +1475,9 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken\n"));
         FillTheDraft();
-        VerifyFailureKeepsTheDraft("Workspace not trusted");
+        VerifyFailureKeepsTheDraft("claude is broken");
         QVERIFY(Problem().startsWith("Not started: "));
         QCOMPARE(Runs(), 1);
 
@@ -1573,7 +1573,7 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
         FillTheDraft();
         // Create with the keyboard: the button that has it goes off, and Esc
@@ -1591,7 +1591,7 @@ private slots:
 
         QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("Workspace not trusted"));
+        QVERIFY(Notice().contains("claude is broken"));
         // The form did not come back for it.
         QVERIFY(!FormOpen());
     }
@@ -1658,7 +1658,7 @@ private slots:
             return;
         }
         const QString reason =
-            "Workspace not trusted. Run it by hand once, accept the trust "
+            "claude is broken. Run it by hand once, accept the trust "
             "dialog of the folder, and start the session again from here, "
             "then wait for the final word of this long reason: LASTWORD";
         QVERIFY(Put("bg.exit", "1"));
@@ -1688,7 +1688,7 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted: LASTWORD\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken: LASTWORD\n"));
         FillTheDraft();
         Window()->resize(Window()->width(), 260);
         QQuickItem* const scroll = Part("sessionsNewScroll");
@@ -1742,7 +1742,7 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
         FillTheDraft();
         Click(CreateButton());

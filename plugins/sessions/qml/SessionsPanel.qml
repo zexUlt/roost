@@ -21,7 +21,10 @@ import RoostSessions
 // a new session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The keys d, x, r and R run the commands of the agent of the
 // session (`<agent>.<verb>`, Roost.commands); the footer asks for a
-// confirmation (y) and shows the outcome as a notice.
+// confirmation (y) and shows the outcome as a notice. A start that the agent
+// refuses because the directory is not trusted opens a dialog: "Trust in
+// terminal" runs the same start in the terminal view, where the agent asks, and
+// the new session is opened once it is listed.
 FocusScope {
     id: root
 
@@ -184,9 +187,161 @@ FocusScope {
     // of the connection is missing: the terminal opens the same session when
     // the connection is back.
     function dropGone() {
-        if (Roost.sessions.loaded && selected !== null && !listed(selected)) {
+        if (Roost.sessions.loaded && selected !== null && !listed(selected) && !isPending(selected)) {
             selected = null;
         }
+    }
+
+    // The start that the agent refused for a directory it does not trust, while
+    // the dialog asks (`trustAsk`) and while the terminal view runs it
+    // (`trusting`).
+    // `trustAsk` is null or {trust, from, start, category, name, task, cwd}:
+    // `trust` is the data of the refusal ({agent, cwd, home, pending}), `from`
+    // is "form" or "prompt", `start` numbers the prompt's start, the rest is
+    // the draft.
+    // `trusting` is null or {ref, cwds, known, acceptedAt, category, name}:
+    // `ref` is the pending session, the id the agent gave the refused start,
+    // which no list has; the new session is the one of the agent in a
+    // directory of `cwds` whose id is not in `known` and which started at
+    // `acceptedAt` (the time of the click, in milliseconds) or later. The pending ref is `selected` for a while,
+    // and is never given to the list's store or to sessions.open.
+    property var trustAsk: null
+    // The last `trustAsk`, which the dialog keeps showing while it closes.
+    property var trustShown: null
+    property var trusting: null
+    // How much earlier than the click a session may be stamped and still be
+    // the one the click started: the agent may round `startedAt` down to the
+    // second, and its clock is read apart from the window's.
+    readonly property int trustStartSlackMs: 2000
+
+    function isPending(ref) {
+        return trusting !== null && isSame(ref, trusting.ref);
+    }
+
+    // The ids that Roost.sessions lists for the agent.
+    function listedIds(agent) {
+        const ids = [];
+        const count = Roost.sessions.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const at = Roost.sessions.index(row, 0);
+            if (Roost.sessions.data(at, Qt.UserRole) === agent) {
+                ids.push(Roost.sessions.data(at, Qt.UserRole + 1));
+            }
+        }
+        return ids;
+    }
+
+    // The refusal comes to the dialog; the form and the prompt wait behind it.
+    function askTrust(ask) {
+        trustAsk = ask;
+        trustShown = ask;
+        trustDialog.open();
+    }
+
+    // Cancel and Esc: the start is dropped and the draft stays where the user
+    // typed it, the form with the keyboard on its task, the prompt back on the
+    // task, as after a failure.
+    function declineTrust() {
+        const ask = trustAsk;
+        trustAsk = null;
+        if (ask === null) {
+            return;
+        }
+        if (ask.from === "form") {
+            if (newOpen) {
+                newTaskField.forceActiveFocus();
+            }
+        } else if (ask.start === promptStart) {
+            promptNew = {
+                "agent": ask.trust.agent,
+                "cwd": ask.cwd,
+                "category": ask.category,
+                "task": ask.task
+            };
+            openPrompt("task", null, ask.task);
+        }
+    }
+
+    // "Trust in terminal": the form or the prompt ends, as after a start that
+    // worked, and the terminal view opens the pending start, which runs the
+    // same command in its directory. The terminal has the keyboard, as after
+    // Enter on a session. Not through sessions.open: it wants a listed session.
+    function acceptTrust() {
+        const ask = trustAsk;
+        trustAsk = null;
+        if (ask === null) {
+            return;
+        }
+        if (ask.from === "form") {
+            closeNewForm(false);
+        } else if (ask.start === promptStart) {
+            closePrompt();
+        }
+        const agent = ask.trust.agent;
+        trusting = {
+            "ref": {
+                "agent": agent,
+                "id": ask.trust.pending
+            },
+            "cwds": [ask.trust.cwd, ask.cwd],
+            "known": listedIds(agent),
+            "acceptedAt": Date.now(),
+            "category": ask.category,
+            "name": ask.name
+        };
+        selected = trusting.ref;
+        activated();
+        checkTrusted();
+    }
+
+    // The session the trusted start made, once it is listed: of the agent, in
+    // one of the directories, not listed when the dialog was answered and
+    // started no earlier than then (`startedAt`, in milliseconds, as
+    // Date.now()). The second test is what holds when the list was not loaded
+    // at the click, so that `known` is empty: a session that was already
+    // there is older. With several, the one started last. It becomes `selected`, with the category
+    // and the name of the draft, as a start that worked.
+    function checkTrusted() {
+        if (trusting === null) {
+            return;
+        }
+        const agent = trusting.ref.agent;
+        let best = -1;
+        let bestStarted = 0;
+        const count = Roost.sessions.rowCount();
+        for (let row = 0; row < count; ++row) {
+            const at = Roost.sessions.index(row, 0);
+            if (Roost.sessions.data(at, Qt.UserRole) !== agent || trusting.known.indexOf(Roost.sessions.data(at, Qt.UserRole + 1)) >= 0 || trusting.cwds.indexOf(Roost.sessions.data(at, Qt.UserRole + 3)) < 0) {
+                continue;
+            }
+            const started = Roost.sessions.data(at, Qt.UserRole + 5) ?? 0;
+            if (started < trusting.acceptedAt - trustStartSlackMs) {
+                continue;
+            }
+            if (best < 0 || started > bestStarted) {
+                best = row;
+                bestStarted = started;
+            }
+        }
+        if (best < 0) {
+            return;
+        }
+        const at = Roost.sessions.index(best, 0);
+        const ref = {
+            "agent": agent,
+            "id": Roost.sessions.data(at, Qt.UserRole + 1)
+        };
+        const title = Roost.sessions.data(at, Qt.UserRole + 2) || ref.id;
+        const draft = trusting;
+        trusting = null;
+        if (draft.category !== "") {
+            sessionsList.setCategory(ref, draft.category);
+        }
+        if (draft.name) {
+            sessionsList.rename(ref, draft.name);
+        }
+        selected = ref;
+        showNotice("\"" + title + "\" started");
     }
 
     // Once the document was read and the first list is in: the session that was
@@ -204,7 +359,7 @@ FocusScope {
             selected = ref;
         }
         if (!isSame(selected, ref)) {
-            sessionsList.opened = selected;
+            sessionsList.opened = isPending(selected) ? null : selected;
         }
     }
 
@@ -531,7 +686,7 @@ FocusScope {
         }
         newStarting = true;
         newProblem = "";
-        startSession(agent, directory.path, task, category, name, problem => {
+        startSession(agent, directory.path, task, category, name, (problem, trust) => {
             if (start !== newStart) {
                 // Cancelled meanwhile: the form is not waiting for this.
                 if (problem !== "") {
@@ -540,7 +695,18 @@ FocusScope {
                 return;
             }
             newStarting = false;
-            if (problem === "") {
+            if (trust !== null) {
+                newProblem = "";
+                askTrust({
+                    "trust": trust,
+                    "from": "form",
+                    "start": 0,
+                    "category": category,
+                    "name": name,
+                    "task": task,
+                    "cwd": directory.path
+                });
+            } else if (problem === "") {
                 // The keyboard moves only if the form has it: the user may
                 // have gone to another panel while the agent started.
                 closeNewForm(root.activeFocus);
@@ -649,12 +815,24 @@ FocusScope {
         const start = ++promptStart;
         promptStarting = true;
         promptProblem = "";
-        startSession(started.agent, started.cwd, started.task, category, "", problem => {
+        startSession(started.agent, started.cwd, started.task, category, "", (problem, trust) => {
             if (start !== promptStart) {
                 // Cancelled meanwhile: the prompt is not waiting for this.
                 if (problem !== "") {
                     showNotice(problem);
                 }
+                return;
+            }
+            if (trust !== null) {
+                askTrust({
+                    "trust": trust,
+                    "from": "prompt",
+                    "start": start,
+                    "category": category,
+                    "name": "",
+                    "task": started.task,
+                    "cwd": started.cwd
+                });
                 return;
             }
             if (problem === "") {
@@ -1151,18 +1329,20 @@ FocusScope {
     }
 
     // `title`, when given, is the title of the session once it is listed.
-    // `done(problem)` is called once, when the agent has answered: with "" for a
-    // session that started, else with the reason it did not (the caller shows
-    // it). The agent is `preferredAgent`, or, unless `exact` (the form: the
+    // `done(problem, trust)` is called once, when the agent has answered: with ""
+    // for a session that started, else with the reason it did not (the caller
+    // shows it). `trust` is null, or, when the agent refused a directory it does
+    // not trust and kept the start to run in a terminal, {agent, cwd, home,
+    // pending} (`home`: the directory is the home one); the caller asks. The agent is `preferredAgent`, or, unless `exact` (the form: the
     // user chose it), the first that can start a session when it cannot.
     function startSession(preferredAgent, cwd, task, category, title, done, exact = false) {
         agentsWithCommand("newSession", agents => {
             if (agents.size === 0) {
-                done("No agent can start a session");
+                done("No agent can start a session", null);
                 return;
             }
             if (exact && !agents.has(preferredAgent)) {
-                done("Not started: " + (preferredAgent === "" ? "no agent chosen" : preferredAgent + " cannot start a session"));
+                done("Not started: " + (preferredAgent === "" ? "no agent chosen" : preferredAgent + " cannot start a session"), null);
                 return;
             }
             const agent = agents.has(preferredAgent) ? preferredAgent : agents.values().next().value;
@@ -1173,14 +1353,21 @@ FocusScope {
                 if (error) {
                     // A connection lost under the command: the agent may have
                     // started the session, and a second start would repeat it.
-                    done((error.code === connectionLost ? "May have started: " : "Not started: ") + failure(error));
+                    const data = error.data;
+                    const untrusted = data?.reason === "untrusted" && typeof data.pending === "string" && data.pending !== "";
+                    done((error.code === connectionLost ? "May have started: " : "Not started: ") + failure(error), untrusted ? {
+                        "agent": agent,
+                        "cwd": String(data.cwd ?? cwd),
+                        "home": data.home === true,
+                        "pending": data.pending
+                    } : null);
                     return;
                 }
                 if (!result || typeof result.id !== "string" || result.id === "") {
-                    done("Not started: " + agent + " answered without a session id");
+                    done("Not started: " + agent + " answered without a session id", null);
                     return;
                 }
-                done("");
+                done("", null);
                 const ref = {
                     "agent": result.agent || agent,
                     "id": result.id
@@ -1193,7 +1380,7 @@ FocusScope {
                     sessionsList.rename(ref, title);
                 }
             });
-        }, message => done("Not started: " + message));
+        }, message => done("Not started: " + message, null));
     }
 
     // The stored document: read on creation if connected and at every
@@ -1222,9 +1409,15 @@ FocusScope {
         });
     }
 
+    // The pending start is not a session of the list: the stored document does
+    // not keep it, and the wait for the new session ends when the user opens
+    // anything else.
     onSelectedChanged: {
+        if (trusting !== null && !isPending(selected)) {
+            trusting = null;
+        }
         if (restored) {
-            sessionsList.opened = selected;
+            sessionsList.opened = isPending(selected) ? null : selected;
         }
     }
 
@@ -1302,6 +1495,7 @@ FocusScope {
 
         function onListed(agent) {
             sessionsList.sourceListed(agent);
+            root.checkTrusted();
         }
 
         function onModelAboutToBeReset() {
@@ -1318,6 +1512,10 @@ FocusScope {
             root.dropGone();
             root.drainForget();
         }
+
+        function onRowsInserted() {
+            root.checkTrusted();
+        }
     }
 
     function settle() {
@@ -1325,6 +1523,86 @@ FocusScope {
         dropGone();
         restoreOpened();
         drainForget();
+        checkTrusted();
+    }
+
+    // The question of a directory the agent does not trust: a copy of the
+    // shell's ConfirmDialog (src/roost/ConfirmDialog.qml) with the panel's
+    // controls, as PanelButton copies FormButton: a plugin does not import
+    // Roost.Shell. Esc and Cancel decline; the main button runs the same start
+    // in the terminal view. The keyboard starts on Cancel.
+    Dialog {
+        id: trustDialog
+
+        objectName: "sessionsTrustDialog"
+        modal: true
+        width: 420
+        anchors.centerIn: Overlay.overlay
+        closePolicy: Popup.CloseOnEscape
+        padding: Roost.theme.panelPadding
+        title: "Trust this folder?"
+
+        background: Rectangle {
+            radius: Roost.theme.radiusCard
+            color: Roost.theme.surface
+            border.width: 1
+            border.color: Roost.theme.line
+        }
+
+        header: Label {
+            objectName: "sessionsTrustTitle"
+            text: trustDialog.title
+            font: Roost.theme.headingFont
+            elide: Text.ElideRight
+            padding: Roost.theme.panelPadding
+            bottomPadding: 0
+        }
+
+        onAboutToShow: trustCancel.forceActiveFocus()
+        // Esc, Cancel and a click away end here; the main button has taken
+        // the question before it closes the dialog.
+        onClosed: root.declineTrust()
+
+        contentItem: Label {
+            objectName: "sessionsTrustText"
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: {
+                const ask = root.trustShown;
+                if (ask === null) {
+                    return "";
+                }
+                const home = ask.trust.home ? " Trust for the home directory lasts for this session only." : "";
+                return "claude needs you to trust \"" + ask.trust.cwd + "\" before it can start a session there. \"Trust in terminal\" opens a terminal where claude shows what the folder enables and asks you." + home;
+            }
+        }
+
+        footer: DialogButtonBox {
+            padding: Roost.theme.panelPadding
+            topPadding: 0
+            spacing: 8
+            background: null
+
+            PanelButton {
+                objectName: "sessionsTrustButton"
+                text: "Trust in terminal"
+                primary: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                onClicked: {
+                    root.acceptTrust();
+                    trustDialog.close();
+                }
+            }
+
+            PanelButton {
+                id: trustCancel
+
+                objectName: "sessionsTrustCancel"
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: trustDialog.close()
+            }
+        }
     }
 
     // The controls of the panel, in the light style (docs/design/18-style.md).
@@ -2486,9 +2764,10 @@ FocusScope {
                         }
                     }
                     // A tap on the list takes the keyboard away: the prompt is
-                    // dropped. Not when the whole window lost the focus.
+                    // dropped. Not when the whole window lost the focus, nor
+                    // when the dialog of a refused start took it.
                     onActiveFocusChanged: {
-                        if (!activeFocus && root.promptKind !== "" && Window.active) {
+                        if (!activeFocus && root.promptKind !== "" && Window.active && root.trustAsk === null) {
                             root.cancelPrompt();
                         }
                     }

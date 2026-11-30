@@ -1330,7 +1330,7 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         const QString project = Dir_->filePath("projects/app");
         QVERIFY(QDir().mkpath(project));
         MoveTo(BETA);
@@ -1341,7 +1341,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
                                   TIMEOUT_MS);
         Press(Qt::Key_Return);
-        VerifyPromptKeepsTheTask("do it", "Workspace not trusted");
+        VerifyPromptKeepsTheTask("do it", "claude is broken");
 
         Press(Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Directory:"),
@@ -1400,13 +1400,13 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
 
         // The cursor starts on the category "Ops", which the step offers; the
         // typed letter is added to it.
         TypeNewSession("do it", "X");
 
-        VerifyPromptKeepsTheTask("do it", "Workspace not trusted");
+        VerifyPromptKeepsTheTask("do it", "claude is broken");
         QVERIFY(PromptProblem().startsWith("Not started: "));
         QVERIFY(SelectedId().isEmpty());
 
@@ -1531,7 +1531,7 @@ private slots:
             return;
         }
         QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "Workspace not trusted. Run it by hand.\n"));
+        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
 
         TypeNewSession("do it");
@@ -1544,7 +1544,7 @@ private slots:
 
         QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("Workspace not trusted"));
+        QVERIFY(Notice().contains("claude is broken"));
         QVERIFY(!Prompting());
     }
 
@@ -1586,7 +1586,7 @@ private slots:
             return;
         }
         const QString reason =
-            "Workspace not trusted. Run it by hand once, accept the trust "
+            "claude is broken. Run it by hand once, accept the trust "
             "dialog of the folder, and start the session again from here, "
             "then wait for the final word of this long reason: LASTWORD";
         QVERIFY(Put("bg.exit", "1"));
