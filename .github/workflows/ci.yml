@@ -304,12 +304,14 @@ jobs:
   # trunk push, signed with the release key, replaces the previous one (one
   # beta in the list of releases, always the newest). Never reachable from a
   # pull request: the `if` is false there, and only the signing step names the
-  # secret. No always(): a red `test` (any entry of the matrix) publishes
-  # nothing and the previous beta stays. A push that changes no code builds
-  # nothing and leaves the beta as it is.
+  # secret. It waits for every check that gates trunk (test, format, tidy,
+  # gates, sdk-abi): a commit that shows red on trunk is never published. No
+  # always(): a red or cancelled dependency publishes nothing and the previous
+  # beta stays. A push that changes no code builds nothing and leaves the beta
+  # as it is (the checks above skip then, which counts as passed).
   beta:
     name: beta
-    needs: [changes, test]
+    needs: [changes, test, format, tidy, gates, sdk-abi]
     if: github.event_name == 'push' && github.ref == 'refs/heads/trunk' && needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     permissions:
@@ -320,7 +322,6 @@ jobs:
       group: beta-release
       cancel-in-progress: false
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
       # Only the public key: the signature is checked against the committed one.
@@ -352,6 +353,8 @@ jobs:
       # A re-run of an old run must not replace a newer beta with an older one:
       # when the commit of the beta that is out is ahead of this one, stop.
       - name: Is this commit older than the beta that is out
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           err="$RUNNER_TEMP/beta-ref.err"
@@ -439,15 +442,24 @@ jobs:
           cat "$RUNNER_TEMP/notes.md"
 
       # Delete the beta that is out, with its tag, and create the new one on
-      # the commit of this run. A re-run deletes and creates again. For a
-      # moment there is no beta: the updater takes that as "no beta".
+      # the commit of this run. A re-run deletes and creates again. Until the
+      # assets are uploaded there is no beta (the release is a draft and
+      # releases/tags/beta answers 404): the updater takes that as "no beta".
+      # Only a 404 of the lookup means "no beta"; any other error stops the job
+      # rather than leave a second release `beta` behind.
       - name: Replace the beta
         if: env.STALE != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/beta"
-          if gh release view beta --repo "$REPO" >/dev/null 2>&1; then
+          err="$RUNNER_TEMP/release-lookup.err"
+          if gh api "repos/$REPO/releases/tags/beta" >/dev/null 2>"$err"; then
             gh release delete beta --repo "$REPO" --yes --cleanup-tag
+          elif ! grep -q 'HTTP 404' "$err"; then
+            cat "$err"
+            exit 1
           fi
           # A tag without a release (a half-done run) is not left in the way.
           err="$RUNNER_TEMP/tag-delete.err"
