@@ -49,6 +49,16 @@ QString BodyFor(EEvent event) {
     return {};
 }
 
+// The player of the sound of the platform, as the text of `bash -c` like a
+// command of the user.
+QString SoundPlayer() {
+#ifdef Q_OS_MACOS
+    return QStringLiteral("afplay /System/Library/Sounds/Glass.aiff");
+#else
+    return QStringLiteral("canberra-gtk-play -i message");
+#endif
+}
+
 // The reason of an error response, for a warning.
 QString ReasonOf(const QJsonObject& response) {
     return response.value(QStringLiteral("error"))
@@ -262,11 +272,23 @@ void Notifier::Notify(EEvent event, const Session& session) {
     if (Settings_.Desktop) {
         PublishShow(title, BodyFor(event), session.Agent, session.Id);
     }
-    for (const CommandSpec& spec : Settings_.Commands) {
-        if (spec.Enabled && (!spec.Events || spec.Events->contains(event))) {
-            Runner_.Submit(MakeJob(spec, name, message, session));
+    if (Settings_.Custom) {
+        for (const CommandSpec& spec : Settings_.Commands) {
+            if (spec.Enabled &&
+                (!spec.Events || spec.Events->contains(event))) {
+                Runner_.Submit(MakeJob(spec, name, message, session));
+            }
         }
     }
+    if (Settings_.Sound) {
+        PlaySound(name, message, session);
+    }
+}
+
+void Notifier::PlaySound(const QString& event, const QString& message,
+                         const Session& session) {
+    Runner_.Submit(
+        MakeJob(CommandSpec{.Run = SoundPlayer()}, event, message, session));
 }
 
 void Notifier::PublishShow(const QString& title, const QString& body,
@@ -313,11 +335,16 @@ jsonrpc::Result Notifier::RunTest(const QJsonValue& args) {
         PublishShow(QStringLiteral("roost"), TEST_MESSAGE, {}, {});
     }
     QJsonArray ran;
+    // With the commands off none runs, a named one too.
     for (const CommandSpec* spec : chosen) {
-        if (Runner_.Submit(MakeJob(*spec, QStringLiteral("test"), TEST_MESSAGE,
+        if (Settings_.Custom &&
+            Runner_.Submit(MakeJob(*spec, QStringLiteral("test"), TEST_MESSAGE,
                                    Session{}))) {
             ran.append(spec->Name);
         }
+    }
+    if (Settings_.Sound) {
+        PlaySound(QStringLiteral("test"), TEST_MESSAGE, Session{});
     }
     return QJsonObject{{QStringLiteral("ran"), ran}};
 }
@@ -356,6 +383,23 @@ CommandJob Notifier::MakeJob(const CommandSpec& spec, const QString& event,
 }
 
 void Notifier::OnResult(const CommandResult& result) {
+    if (result.Name.isEmpty()) {
+        // The sound is no command of the user: no result, only a warning when
+        // the player is missing or fails.
+        if (!result.Error.isEmpty() || result.ExitCode != 0) {
+            QString reason = result.Error.isEmpty()
+                                 ? QStringLiteral("exit %1").arg(
+                                       result.ExitCode.value_or(-1))
+                                 : result.Error;
+            if (const QString said = result.Stderr.simplified();
+                !said.isEmpty()) {
+                reason += QStringLiteral(": ") + said;
+            }
+            Warn(QStringLiteral("the sound player (%1) failed: %2")
+                     .arg(SoundPlayer(), reason));
+        }
+        return;
+    }
     const QJsonObject entry{
         {QStringLiteral("exitCode"), result.ExitCode
                                          ? QJsonValue(*result.ExitCode)

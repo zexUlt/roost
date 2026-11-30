@@ -30,6 +30,11 @@ struct CommandSpec {
 struct Settings {
     // Whether notifications.show is published for the windows.
     bool Desktop = true;
+    // Whether the backend plays the sound of the platform for each event that
+    // notifies.
+    bool Sound = false;
+    // Whether the commands of the user run; when off they stay in the document.
+    bool Custom = true;
     EventSet Events{EEvent::Blocked, EEvent::Failed};
     std::vector<CommandSpec> Commands;
 };

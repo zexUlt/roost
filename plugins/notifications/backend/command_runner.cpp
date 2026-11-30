@@ -198,7 +198,9 @@ bool CommandRunner::Submit(CommandJob job) {
         Warn(QStringLiteral("%1 commands are waiting: the run of %2 for %3 is "
                             "dropped")
                  .arg(Queue_.size())
-                 .arg(job.Name, job.Event));
+                 .arg(job.Name.isEmpty() ? QStringLiteral("the sound")
+                                         : job.Name,
+                      job.Event));
         return false;
     }
     Queue_.push_back(std::move(job));
