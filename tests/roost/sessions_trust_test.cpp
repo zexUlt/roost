@@ -284,6 +284,13 @@ private:
     // The pending start, once the dialog was answered: the id of `selected`.
     bool Pending() { return SelectedId().startsWith("pending-"); }
 
+    // The row of the session in the list's model, -1 while it has none: the
+    // list takes a session of the agent a turn after the window selects it.
+    // Read again by each wait, not once.
+    int RowOf(const QString& id) {
+        return ViewRow(static_cast<int>(Ids().indexOf(id)));
+    }
+
     void Type(const QString& text) {
         for (const QChar c : text) {
             QTest::sendKeyEvent(QTest::Click, Window(),
@@ -556,10 +563,9 @@ private slots:
         // category and the name of the draft.
         QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), TRUSTED, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
-        const int row = ViewRow(static_cast<int>(Ids().indexOf(TRUSTED)));
-        QTRY_COMPARE_WITH_TIMEOUT(Role(row, "category").toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(Role(RowOf(TRUSTED), "category").toString(),
                                   QString("Brand new"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Role(row, "title").toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(Role(RowOf(TRUSTED), "title").toString(),
                                   QString("Shipped"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Agent's own name"),
                                  TIMEOUT_MS);
@@ -608,8 +614,7 @@ private slots:
                                        .toJson(QJsonDocument::Compact)));
         QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(FOREIGN), TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
-        const int foreignRow =
-            ViewRow(static_cast<int>(Ids().indexOf(FOREIGN)));
+        const int foreignRow = RowOf(FOREIGN);
         QVERIFY(Pending());
         QCOMPARE(Role(foreignRow, "title").toString(),
                  QString("Someone else's"));
@@ -619,10 +624,9 @@ private slots:
         Answer('y');
 
         QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), TRUSTED, TIMEOUT_MS);
-        const int row = ViewRow(static_cast<int>(Ids().indexOf(TRUSTED)));
-        QTRY_COMPARE_WITH_TIMEOUT(Role(row, "title").toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(Role(RowOf(TRUSTED), "title").toString(),
                                   QString("Shipped"), TIMEOUT_MS);
-        const int again = ViewRow(static_cast<int>(Ids().indexOf(FOREIGN)));
+        const int again = RowOf(FOREIGN);
         QCOMPARE(Role(again, "title").toString(), QString("Someone else's"));
         QVERIFY(Role(again, "category").toString().isEmpty());
     }
