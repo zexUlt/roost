@@ -166,6 +166,76 @@ private slots:
         QCOMPARE(manifest->Name, QString("one"));
     }
 
+    void ANameOfAstralCharactersIsCountedInCharacters() {
+        // 64 emoji are 128 UTF-16 units and 64 characters.
+        QString name;
+        for (int i = 0; i < 64; ++i) {
+            name += QString::fromUcs4(U"\U0001F600");
+        }
+        auto manifest =
+            ParseManifest(Json(With(Minimal(), "name", name)), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, name);
+        QVERIFY(manifest->NameProblem.isEmpty());
+        // 65 are one too many.
+        manifest =
+            ParseManifest(Json(With(Minimal(), "name",
+                                    name + QString::fromUcs4(U"\U0001F600"))),
+                          DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, QString("claude"));
+        QVERIFY(!manifest->NameProblem.isEmpty());
+    }
+
+    // A name that does not fit does not refuse the plugin: the id is its name
+    // and one problem says why, which the registry reports.
+    void ABadNameLoadsThePluginAndIsAProblem_data() {
+        QTest::addColumn<QJsonValue>("name");
+        QTest::newRow("a number") << QJsonValue(1);
+        QTest::newRow("null") << QJsonValue(QJsonValue::Null);
+        QTest::newRow("empty") << QJsonValue("");
+        QTest::newRow("blank") << QJsonValue("  \t");
+        QTest::newRow("two lines") << QJsonValue("Claude\nCode");
+        QTest::newRow("a carriage return") << QJsonValue("Claude\rCode");
+        QTest::newRow("a vertical tab") << QJsonValue("Claude\vCode");
+        QTest::newRow("a form feed") << QJsonValue("Claude\fCode");
+        QTest::newRow("a next line (U+0085)")
+            << QJsonValue(QString::fromUtf16(u"Claude\u0085Code"));
+        QTest::newRow("a line separator (U+2028)")
+            << QJsonValue(QString::fromUtf16(u"Claude\u2028Code"));
+        QTest::newRow("a paragraph separator (U+2029)")
+            << QJsonValue(QString::fromUtf16(u"Claude\u2029Code"));
+        QTest::newRow("only a zero width space (U+200B)")
+            << QJsonValue(QString::fromUtf16(u"\u200B"));
+        QTest::newRow("spaces and a zero width space")
+            << QJsonValue(QString::fromUtf16(u" \u200B "));
+        QTest::newRow("too long") << QJsonValue(QString(65, u'n'));
+    }
+
+    void ABadNameLoadsThePluginAndIsAProblem() {
+        QFETCH(QJsonValue, name);
+        const auto manifest =
+            ParseManifest(Json(With(Minimal(), "name", name)), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, QString("claude"));
+        QVERIFY2(manifest->NameProblem.contains("\"name\" must be"),
+                 qPrintable(manifest->NameProblem));
+        QVERIFY(manifest->NameProblem.contains("the id is shown"));
+        PluginRegistry registry;
+        QVERIFY(registry.Add(*manifest));
+        QCOMPARE(registry.Problems(),
+                 QStringList{"plugin claude: " + manifest->NameProblem});
+    }
+
+    void AGoodNameIsNotAProblem() {
+        PluginRegistry registry;
+        auto manifest = ParseManifest(
+            Json(With(Minimal(), "name", "Claude Code")), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(registry.Add(*manifest));
+        QVERIFY(registry.Problems().isEmpty());
+    }
+
     void MinimalManifestHasNothingToRun() {
         const auto manifest = ParseManifest(Json(Minimal()), DIRECTORY);
         QVERIFY2(manifest, qPrintable(Why(manifest)));
@@ -576,21 +646,6 @@ private slots:
             << Json(With(Minimal(), "version", "")) << "\"version\"";
         QTest::newRow("version as number")
             << Json(With(Minimal(), "version", 1)) << "\"version\"";
-
-        QTest::newRow("name as number")
-            << Json(With(Minimal(), "name", 1)) << "\"name\"";
-        QTest::newRow("name as null")
-            << Json(With(Minimal(), "name", QJsonValue::Null)) << "\"name\"";
-        QTest::newRow("empty name")
-            << Json(With(Minimal(), "name", "")) << "\"name\"";
-        QTest::newRow("blank name")
-            << Json(With(Minimal(), "name", "  \t")) << "\"name\"";
-        QTest::newRow("name of two lines")
-            << Json(With(Minimal(), "name", "Claude\nCode")) << "\"name\"";
-        QTest::newRow("name with a carriage return")
-            << Json(With(Minimal(), "name", "Claude\rCode")) << "\"name\"";
-        QTest::newRow("name too long")
-            << Json(With(Minimal(), "name", QString(65, u'n'))) << "\"name\"";
 
         QTest::newRow("no api")
             << Json(With(Minimal(), "api", QJsonValue())) << "\"api\"";

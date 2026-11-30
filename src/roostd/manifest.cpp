@@ -56,23 +56,41 @@ bool IsNonEmptyString(const QJsonValue& value) {
     return value.isString() && !value.toString().isEmpty();
 }
 
-// The "name" of a manifest: one line of text that is not blank, up to
-// MAX_NAME_LENGTH. Left out, the name is the id.
-Checked ParseName(const QJsonValue& value, PluginManifest& manifest) {
+// The "name" of a manifest: one line of text with a visible character, up to
+// MAX_NAME_LENGTH characters (code points). Left out, the name is the id. A
+// name that does not fit does not refuse the plugin (an older roostd ignored
+// the key, so a manifest may carry one of its own shape): the id is the name,
+// and NameProblem says why.
+void ParseName(const QJsonValue& value, PluginManifest& manifest) {
+    manifest.Name = manifest.Id;
     if (value.isUndefined()) {
-        manifest.Name = manifest.Id;
-        return {};
+        return;
     }
     const QString name = value.toString();
-    if (!value.isString() || name.trimmed().isEmpty() ||
-        name.size() > MAX_NAME_LENGTH || name.contains(u'\n') ||
-        name.contains(u'\r')) {
-        return Fail(QStringLiteral("\"name\" must be a string of one line, not "
-                                   "blank, at most %1 characters")
-                        .arg(MAX_NAME_LENGTH));
+    bool fits = value.isString();
+    bool visible = false;
+    const auto points = name.toUcs4();
+    fits = fits && points.size() <= MAX_NAME_LENGTH;
+    for (const auto point : points) {
+        const QChar::Category category = QChar::category(point);
+        if (category == QChar::Other_Control ||
+            category == QChar::Separator_Line ||
+            category == QChar::Separator_Paragraph) {
+            fits = false;
+        }
+        if (!QChar::isSpace(point) && category != QChar::Other_Format) {
+            visible = true;
+        }
+    }
+    if (!fits || !visible) {
+        manifest.NameProblem =
+            QStringLiteral(
+                "\"name\" must be a string of one line with a visible "
+                "character, at most %1 characters; the id is shown")
+                .arg(MAX_NAME_LENGTH);
+        return;
     }
     manifest.Name = name;
-    return {};
 }
 
 // Command ids follow the event name grammar: dot-separated segments of
@@ -472,9 +490,7 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
         return std::unexpected(QStringLiteral("\"version\" must be a string"));
     }
     manifest.Version = version.toString();
-    if (auto name = ParseName(root.value("name"), manifest); !name) {
-        return std::unexpected(name.error());
-    }
+    ParseName(root.value("name"), manifest);
     const QJsonValue api = root.value("api");
     if (api != QJsonValue(PLUGIN_API)) {
         return std::unexpected(
@@ -596,6 +612,10 @@ bool PluginRegistry::Add(PluginManifest manifest) {
         return false;
     }
     const std::size_t index = Plugins_.size();
+    if (!manifest.NameProblem.isEmpty()) {
+        Problems_.append(QStringLiteral("plugin %1: %2")
+                             .arg(manifest.Id, manifest.NameProblem));
+    }
     // The owner of a taken name, for the message: an earlier plugin, or this
     // one if it declares the name twice.
     const auto ownerOf = [&](std::size_t owner) {

@@ -1892,7 +1892,7 @@ ApplicationWindow {
                         visible: root.turningOff.length + root.turningOn.length > 0
                         wrapMode: Text.Wrap
                         color: Roost.theme.warning
-                        text: ["After roostd restarts:"].concat(root.turningOff.length > 0 ? ["off: " + root.turningOff.join(", ") + "."] : [], root.turningOn.length > 0 ? ["on: " + root.turningOn.join(", ") + "."] : []).join(" ")
+                        text: ["After roostd restarts:"].concat(root.turningOff.length > 0 ? ["off: " + root.turningOff.map(id => root.pluginName(id)).join(", ") + "."] : [], root.turningOn.length > 0 ? ["on: " + root.turningOn.map(id => root.pluginName(id)).join(", ") + "."] : []).join(" ")
                     }
 
                     Repeater {
@@ -1928,14 +1928,14 @@ ApplicationWindow {
                                         text: root.pluginName(pluginRow.modelData)
                                     }
 
-                                    // The id, when the name is not it.
+                                    // The id, when the name is not it (case aside).
                                     Label {
                                         objectName: "pluginId"
                                         Layout.fillWidth: true
                                         visible: text !== ""
                                         elide: Text.ElideRight
                                         color: Roost.theme.textMuted
-                                        text: root.pluginName(pluginRow.modelData) === pluginRow.modelData ? "" : pluginRow.modelData
+                                        text: root.pluginName(pluginRow.modelData).toLowerCase() === pluginRow.modelData.toLowerCase() ? "" : pluginRow.modelData
                                     }
                                 }
 

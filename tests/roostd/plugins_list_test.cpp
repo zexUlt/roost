@@ -268,6 +268,30 @@ private slots:
         QCOMPARE(problems.at(0).toString(), Host_->Registry().Problems().at(0));
         QVERIFY(problems.at(0).toString().contains("broken"));
     }
+
+    // A name that does not fit does not keep the plugin from loading: it is
+    // listed by its id, and one problem says why.
+    void ABadNameLoadsThePluginAndIsAProblem() {
+        WriteManifest("odd", QJsonDocument(QJsonObject{
+                                               {"id", "odd"},
+                                               {"name", "Odd\nName"},
+                                               {"version", "1"},
+                                               {"api", PLUGIN_API},
+                                           })
+                                 .toJson());
+        QVERIFY(Start());
+        const rpc::Result result = List();
+        QVERIFY(result);
+        const QJsonObject answer = result->toObject();
+        const QJsonArray plugins = answer.value("plugins").toArray();
+        QCOMPARE(plugins.size(), 1);
+        QCOMPARE(plugins.at(0).toObject().value("name").toString(),
+                 QString("odd"));
+        const QJsonArray problems = answer.value("problems").toArray();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.at(0).toString().contains("plugin odd: \"name\""),
+                 qPrintable(problems.at(0).toString()));
+    }
 };
 
 QTEST_GUILESS_MAIN(PluginsListTest)

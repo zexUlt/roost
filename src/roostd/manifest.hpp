@@ -69,8 +69,11 @@ struct PluginManifest {
     QString Id;
     QString Version;
     // What the user reads in a list: the manifest's "name", the id when it has
-    // none.
+    // none or a name that does not fit (then NameProblem says why).
     QString Name;
+    // Why the manifest's "name" is not used; empty if it is, or is left out.
+    // The plugin loads all the same: the registry reports it as a problem.
+    QString NameProblem;
     QString Directory;  // absolute; relative paths in the manifest start here
     // The backend's program and arguments; empty if the plugin has none. The
     // program is an absolute path inside Directory.

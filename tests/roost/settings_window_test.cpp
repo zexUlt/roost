@@ -2547,9 +2547,9 @@ private slots:
         QCOMPARE(text("beta", "pluginName"), QString("Able Beta"));
         QCOMPARE(text("beta", "pluginId"), QString("beta"));
         QVERIFY(shown("beta"));
-        // "Shell" differs from "shell" in case only: it is a name still.
+        // "Shell" differs from "shell" in case only: the id is not said twice.
         QCOMPARE(text("shell", "pluginName"), QString("Shell"));
-        QVERIFY(shown("shell"));
+        QVERIFY(!shown("shell"));
         // No name: the id is the name and is not said twice.
         QCOMPARE(text(FIXTURE, "pluginName"), FIXTURE);
         QVERIFY(!shown(FIXTURE));
@@ -2702,6 +2702,33 @@ private slots:
             TIMEOUT_MS);
         QVERIFY(RestartNote(*restarted).isEmpty());
         QVERIFY(RowNote(*restarted, "alpha").isEmpty());
+    }
+
+    // The note names the plugins by the name of their manifest, as the rows
+    // do, not by id.
+    void TheRestartNoteNamesThePluginsByName() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
+            TIMEOUT_MS);
     }
 
     // roostd restarted with the window open: the window reads `plugins.list`
