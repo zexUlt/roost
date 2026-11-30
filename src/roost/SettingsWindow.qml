@@ -35,6 +35,11 @@ ApplicationWindow {
     property bool opensFiles: true
     // The document `settings` as last seen, and the keys of the table.
     property var settingsDocument: ({})
+    // The document has been read (or heard) once: until then `settingsDocument`
+    // is the empty default, not what is stored, and the Plugins page neither
+    // shows rows nor writes (a switch would replace the stored ids with its
+    // own, the note would compare the running set with nothing).
+    property bool documentKnown: false
     property var keymap: []
     // The plugins as `plugins.list` says them: the commands and the keys that
     // they contribute.
@@ -108,8 +113,10 @@ ApplicationWindow {
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
     // The loaded and the skipped plugins, by id: the rows of the Plugins page.
     // It changes with the plugin list only, not with the document, so that the
-    // rows (and the keyboard on one) stay when a switch is written.
-    readonly property var pluginIds: buildPluginIds(plugins, pluginsSkipped)
+    // rows (and the keyboard on one) stay when a switch is written. It is empty
+    // until the document is known: a row is made with the state that the
+    // document gives.
+    readonly property var pluginIds: documentKnown ? buildPluginIds(plugins, pluginsSkipped) : []
     // settings.plugins.disabled as roostd reads it: the ids, when it is an
     // array of strings; else nothing is switched off.
     readonly property var storedDisabled: readDisabled(settingsDocument)
@@ -259,7 +266,7 @@ ApplicationWindow {
     // installed too; an id is in it once. The last id that goes takes the key
     // with it, and the last key of `plugins` takes the object.
     function setPluginOn(id, on) {
-        if (!on && requiredPlugins.includes(id)) {
+        if (!documentKnown || (!on && requiredPlugins.includes(id))) {
             return;
         }
         const ids = storedDisabled.filter((one, at) => one !== id && storedDisabled.indexOf(one) === at);
@@ -494,6 +501,7 @@ ApplicationWindow {
 
     function applyDocument(document) {
         settingsDocument = document;
+        documentKnown = true;
         showDocument(false);
     }
 

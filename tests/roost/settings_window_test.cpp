@@ -2585,6 +2585,44 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // The answer of `plugins.list` can come before the document `settings`:
+    // the page then has neither rows nor note, and the function of the switch
+    // writes nothing, until the document is known (a write from the empty
+    // default would replace the stored ids). The window is not opened, so
+    // the document is not read; the list is given as roostd answers it.
+    void NothingIsWrittenOrShownBeforeTheDocumentIsRead() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow(false);
+        QVERIFY(window);
+        QVERIFY(window->Object->setProperty(
+            "plugins", QVariantList{QVariantMap{{"id", "alpha"}},
+                                    QVariantMap{{"id", "shell"}}}));
+        QVERIFY(
+            window->Object->setProperty("pluginsSkipped", QStringList{"beta"}));
+        QVERIFY(!window->Object->property("documentKnown").toBool());
+        QVERIFY(window->Object->property("pluginIds").toList().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+
+        // The window reads the document; the barrier is its answer.
+        QVERIFY(OpenAt(*window, QVariant()));
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QCOMPARE(Document("settings")
+                     .value("plugins")
+                     .toObject()
+                     .value("disabled")
+                     .toArray(),
+                 (QJsonArray{"beta", "gone"}));
+        QVERIFY(RestartNote(*window).isEmpty());
+    }
+
     // The note that a change waits for a restart shows while the running set
     // is not the document, names the plugins that differ, and goes when the
     // switches are back; after the restart the running set is the document.
