@@ -18,6 +18,7 @@
 #   PREV_NIGHT_SHA  a commit on which an earlier schedule run (not this run)
 #            ended with failure, or empty
 #   PREV_NIGHT_RED  true when PREV_NIGHT_SHA is set
+#   BETA     true for a beta build of ci.yml (a trunk push), default false
 #   HEAD_REV the commit to plan for, default HEAD
 #
 # The rules
@@ -45,6 +46,11 @@
 #     templates) changed since BASE, whatever the run at BASE ended with. A
 #     release makes it needed anyway: a red night followed by a docs-only day
 #     must not leave the product change without a release.
+#   - BETA=true plans the version of a dry run, whatever the event: the one the
+#     next release would get (the rule above: MAJOR.MINOR of CMakeLists.txt,
+#     the highest patch of vMAJOR.MINOR.* plus one), with no ancestor check, no
+#     `last` and no release. The build adds -beta.<stamp> (CMakeLists.txt).
+#     BETA and RELEASE together fail, like RELEASE and DRAFT.
 #   - Any other event is packaged, with no version planned (the patch is 0).
 #
 # Usage: EVENT=schedule BASE=<sha> tools/package_plan.sh
@@ -54,6 +60,7 @@ event=${EVENT:?EVENT is required (schedule, push or workflow_dispatch)}
 ref=${REF:-refs/heads/trunk}
 release_input=${RELEASE:-false}
 draft_input=${DRAFT:-false}
+beta_input=${BETA:-false}
 base=${BASE:-}
 prev_night_sha=${PREV_NIGHT_SHA:-}
 prev_night_red=${PREV_NIGHT_RED:-false}
@@ -124,6 +131,9 @@ else
     if [ "$release_input" = true ] && [ "$draft_input" = true ]; then
         fail "release and draft_release together: a release is real, a dry run is not"
     fi
+    if [ "$beta_input" = true ] && [ "$release_input" = true ]; then
+        fail "beta and release together: a beta is no release"
+    fi
     wants_release=false
     if [ "$event" = schedule ] || { [ "$event" = workflow_dispatch ] && [ "$release_input" = true ]; }; then
         wants_release=true
@@ -156,8 +166,9 @@ else
         echo "release $release: $why" >&2
     fi
 
-    # The version of a release and of a dry run (the version the night would make).
-    if [ "$release" = true ] || [ "$draft_input" = true ]; then
+    # The version of a release, of a dry run (the version the night would make) and
+    # of a beta.
+    if [ "$release" = true ] || [ "$draft_input" = true ] || [ "$beta_input" = true ]; then
         plan_release_version
     fi
 

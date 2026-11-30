@@ -13,9 +13,11 @@
 #include <QUrl>
 
 #include <chrono>
+#include <compare>
 #include <expected>
 #include <functional>
 #include <optional>
+#include <tuple>
 
 #include "qml_api/update_download.hpp"
 #include "qml_api/update_install.hpp"
@@ -26,18 +28,36 @@ class Api;
 
 namespace roost {
 
-// A release version, numeric X.Y.Z (design/17-updates.md).
+// A release version, numeric X.Y.Z, or a beta of one, X.Y.Z-beta.<date>.<time>
+// (design/17-updates.md). The order is the one of SemVer: a beta is below the
+// release of the same X.Y.Z and above everything older, betas of one X.Y.Z by
+// date, then time, both as numbers.
 struct ReleaseVersion {
     int Major = 0;
     int Minor = 0;
     int Patch = 0;
+    bool Beta = false;
+    int BetaDate = 0;  // YYYYMMDD
+    int BetaTime = 0;  // HHMM
 
-    friend auto operator<=>(const ReleaseVersion&,
-                            const ReleaseVersion&) = default;
+    friend bool operator==(const ReleaseVersion&,
+                           const ReleaseVersion&) = default;
+    friend std::strong_ordering operator<=>(const ReleaseVersion& left,
+                                            const ReleaseVersion& right) {
+        if (const auto core = std::tuple(left.Major, left.Minor, left.Patch) <=>
+                              std::tuple(right.Major, right.Minor, right.Patch);
+            core != 0) {
+            return core;
+        }
+        // A release (not a beta) is the greater of the same X.Y.Z.
+        return std::tuple(!left.Beta, left.BetaDate, left.BetaTime) <=>
+               std::tuple(!right.Beta, right.BetaDate, right.BetaTime);
+    }
 };
 
-// "X.Y.Z" or, with `tagged`, "vX.Y.Z"; anything else (a suffix, a missing
-// part, a sign, a number too big for an int) is not a version.
+// "X.Y.Z", "X.Y.Z-beta.YYYYMMDD.HHMM" or, with `tagged`, "vX.Y.Z" (a tag of a
+// release is never a beta); anything else (another suffix, a missing part, a
+// sign, a number too big for an int) is not a version.
 std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
                                                   bool tagged = false);
 

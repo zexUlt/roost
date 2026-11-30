@@ -56,6 +56,9 @@ jobs:
   # trunk pushes. macOS runners are scarce, so a pull request takes one: what
   # only macOS has (native key codes, process groups, libc++) builds and runs
   # in dev, and release on macOS is checked once the change is on trunk.
+  # Every release build is a beta build (the version carries -beta.<stamp>); on
+  # a trunk push the macOS one is packaged and job `beta` publishes the .dmg as
+  # the rolling prerelease `beta`.
   # Trunk pushes that change code also run release on Linux arm64
   # (trunk_only): caches are saved by trunk only, and pull requests read its libghostty-vt build and
   # compiler cache instead of building cold and fetching zig's dependencies.
@@ -90,8 +93,13 @@ jobs:
     env:
       NEEDED: ${{ needs.changes.outputs.code != 'false' && !(matrix.trunk_only && github.event_name == 'pull_request') }}
     steps:
+      # The release build plans the version of its beta from the tags
+      # (tools/package_plan.sh): all the history. The string '0': a number 0
+      # is false in an expression and would give 1.
       - uses: actions/checkout@v4
         if: env.NEEDED == 'true'
+        with:
+          fetch-depth: ${{ matrix.preset == 'release' && '0' || '1' }}
 
       - name: Install build tools (macOS)
         if: env.NEEDED == 'true' && runner.os == 'macOS'
@@ -172,12 +180,29 @@ jobs:
 
       # The query for the CMake File API goes before configure: the reply
       # (target -> sources) is what tools/ci_select_tests.sh reads.
+      # The release build is a beta build: the patch is the one the next release
+      # would get (tools/package_plan.sh), the stamp is taken once, here.
+      - name: Plan the beta version
+        id: beta
+        if: env.NEEDED == 'true' && matrix.preset == 'release'
+        run: |
+          set -o pipefail
+          {
+            EVENT="$EVENT_NAME" REF="$GITHUB_REF" BETA=true tools/package_plan.sh | grep '^patch='
+            echo "stamp=$(date -u +%Y%m%d.%H%M)"
+          } | tee -a "$GITHUB_OUTPUT"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+
       - name: Configure
         if: env.NEEDED == 'true'
         run: |
           mkdir -p build/${{ matrix.preset }}/.cmake/api/v1/query
           touch build/${{ matrix.preset }}/.cmake/api/v1/query/codemodel-v2
-          cmake --preset ${{ matrix.preset }}
+          cmake --preset ${{ matrix.preset }} ${PATCH:+-DROOST_VERSION_PATCH="$PATCH"} ${STAMP:+-DROOST_BETA=ON -DROOST_BUILD_STAMP="$STAMP"}
+        env:
+          PATCH: ${{ steps.beta.outputs.patch }}
+          STAMP: ${{ steps.beta.outputs.stamp }}
 
       - name: Build
         if: env.NEEDED == 'true'
@@ -242,6 +267,29 @@ jobs:
         if: env.NEEDED == 'true'
         run: tools/check_qt_dynamic.sh build/${{ matrix.preset }}
 
+      # The beta: the macOS release build, packaged and checked like a release
+      # of package.yml, and handed to job `beta` (the tests ran above). The SDK
+      # job is not here, so no native plugin fixtures: no --native-qml.
+      - name: Package (beta)
+        if: env.NEEDED == 'true' && matrix.preset == 'release' && runner.os == 'macOS'
+        run: tools/package_macos.sh build/release "$RUNNER_TEMP/package"
+
+      - name: Check the bundle and the .dmg
+        if: env.NEEDED == 'true' && matrix.preset == 'release' && runner.os == 'macOS'
+        run: |
+          dmgs=("$RUNNER_TEMP"/package/*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
+          tools/check_bundle.sh "$RUNNER_TEMP/package/stage/roost.app" "${dmgs[0]}"
+
+      - name: Upload the .dmg
+        if: env.NEEDED == 'true' && matrix.preset == 'release' && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: roost-beta-dmg
+          path: ${{ runner.temp }}/package/*.dmg
+          if-no-files-found: error
+          retention-days: 1
+
       # The compiler cache is saved by the first trunk push of a day only:
       # the repository's cache is full, and pull requests read what trunk
       # left (.github/actions/ccache).
@@ -251,6 +299,166 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  # The rolling prerelease `beta`: the .dmg of the macOS release build of a
+  # trunk push, signed with the release key, replaces the previous one (one
+  # beta in the list of releases, always the newest). Never reachable from a
+  # pull request: the `if` is false there, and only the signing step names the
+  # secret. No always(): a red `test` (any entry of the matrix) publishes
+  # nothing and the previous beta stays. A push that changes no code builds
+  # nothing and leaves the beta as it is.
+  beta:
+    name: beta
+    needs: [changes, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/trunk' && needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # The workflow group runs trunk pushes one at a time already; this keeps
+    # it so if that group changes. A running job is never cancelled.
+    concurrency:
+      group: beta-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      # Only the public key: the signature is checked against the committed one.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/minisign.pub
+          sparse-checkout-cone-mode: false
+          # gh takes GH_TOKEN; no git command needs the write token later.
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-beta-dmg
+          path: ${{ runner.temp }}/beta
+
+      # The version is the one the .dmg is named by (tools/check_bundle.sh
+      # checked that the app says the same).
+      - name: The version
+        run: |
+          shopt -s nullglob
+          dmgs=("$RUNNER_TEMP"/beta/*)
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::expected one .dmg, got: ${dmgs[*]}"; exit 1; }
+          name=$(basename "${dmgs[0]}")
+          re='^roost-([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]{8}\.[0-9]{4})-macos-arm64\.dmg$'
+          [[ "$name" =~ $re ]] || { echo "::error::$name is not the .dmg of a beta"; exit 1; }
+          echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          echo "DMG=$name" >> "$GITHUB_ENV"
+
+      # A re-run of an old run must not replace a newer beta with an older one:
+      # when the commit of the beta that is out is ahead of this one, stop.
+      - name: Is this commit older than the beta that is out
+        run: |
+          set -euo pipefail
+          err="$RUNNER_TEMP/beta-ref.err"
+          if sha=$(gh api "repos/$REPO/git/ref/tags/beta" --jq .object.sha 2>"$err"); then
+            status=$(gh api "repos/$REPO/compare/$sha...$GITHUB_SHA" --jq .status)
+            echo "the beta is on $sha, this commit is $status of it"
+            if [ "$status" = behind ]; then
+              echo "::notice::the beta that is out is newer than $GITHUB_SHA: nothing published"
+              echo "STALE=true" >> "$GITHUB_ENV"
+            fi
+          elif grep -q 'HTTP 404' "$err"; then
+            echo "no beta yet"
+          else
+            cat "$err"
+            exit 1
+          fi
+
+      - name: SHA256SUMS
+        if: env.STALE != 'true'
+        run: |
+          cd "$RUNNER_TEMP/beta"
+          sha256sum -- "$DMG" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install minisign
+        if: env.STALE != 'true'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends minisign
+
+      # The trusted comment names the version, not the tag `beta`: with the tag
+      # name the signature would not bind the version, and any older signed
+      # beta could be served again as the newest. The secret comes in through
+      # env of this step only and is never printed; the key file lives in a
+      # private directory that goes away on any exit.
+      - name: Sign SHA256SUMS
+        if: env.STALE != 'true'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::the secret MINISIGN_SECRET_KEY is empty"
+            exit 1
+          fi
+          keydir=$(mktemp -d "$RUNNER_TEMP/minisign.XXXXXX")
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" >"$keydir/key"
+          pub="$GITHUB_WORKSPACE/packaging/minisign.pub"
+          comment="roost v$VERSION SHA256SUMS"
+          cd "$RUNNER_TEMP/beta"
+          minisign -S -s "$keydir/key" -m SHA256SUMS -t "$comment"
+          rm -f "$keydir/key"
+          out=$(minisign -V -p "$pub" -m SHA256SUMS)
+          printf '%s\n' "$out"
+          if ! printf '%s\n' "$out" | grep -qxF "Trusted comment: $comment"; then
+            echo "::error::the trusted comment of SHA256SUMS.minisig is not '$comment'"
+            exit 1
+          fi
+          sed -n 2p "$pub" >"$RUNNER_TEMP/verify-key.txt"
+          ls -l SHA256SUMS.minisig
+
+      - name: Notes
+        if: env.STALE != 'true'
+        run: |
+          read -r -d '' notes <<'EOF' || true
+          Beta build of trunk at @SHA@, roost v@VERSION@. Not a release; replaced by the next trunk push.
+
+          macOS (Apple silicon): open the `.dmg`, drag roost to Applications. The app is signed ad hoc, not with a Developer ID, so Gatekeeper refuses it on the first start. Remove the quarantine attribute once:
+
+              xattr -dr com.apple.quarantine /Applications/roost.app
+
+          Check the file against `SHA256SUMS`: `sha256sum -c SHA256SUMS --ignore-missing`.
+
+          `SHA256SUMS` is signed with minisign (`SHA256SUMS.minisig`). Check the signature with the public key (packaging/minisign.pub in the repository); the trusted comment names the version, `roost v@VERSION@ SHA256SUMS`:
+
+              minisign -Vm SHA256SUMS -P @KEY@
+          EOF
+          shopt -u patsub_replacement 2>/dev/null || true
+          notes=${notes//@SHA@/"$GITHUB_SHA"}
+          notes=${notes//@VERSION@/"$VERSION"}
+          notes=${notes//@KEY@/"$(cat "$RUNNER_TEMP/verify-key.txt")"}
+          printf '%s\n' "$notes" >"$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # Delete the beta that is out, with its tag, and create the new one on
+      # the commit of this run. A re-run deletes and creates again. For a
+      # moment there is no beta: the updater takes that as "no beta".
+      - name: Replace the beta
+        if: env.STALE != 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/beta"
+          if gh release view beta --repo "$REPO" >/dev/null 2>&1; then
+            gh release delete beta --repo "$REPO" --yes --cleanup-tag
+          fi
+          # A tag without a release (a half-done run) is not left in the way.
+          err="$RUNNER_TEMP/tag-delete.err"
+          if ! gh api -X DELETE "repos/$REPO/git/refs/tags/beta" >/dev/null 2>"$err"; then
+            grep -qE 'HTTP (404|422)' "$err" || { cat "$err"; exit 1; }
+          fi
+          gh release create beta --repo "$REPO" --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "roost v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$DMG" SHA256SUMS SHA256SUMS.minisig
+          gh release view beta --repo "$REPO" --json isPrerelease,tagName,name,assets
 
   format:
     name: format
@@ -517,6 +725,12 @@ jobs:
 
       - name: The CI change filter answers its table
         run: tools/ci_changes_test.sh
+
+      - name: The package plan answers its table for a beta
+        run: tools/package_plan_test.sh
+
+      - name: The version of a bundle, its roostd and its .dmg agree
+        run: tools/bundle_version_test.sh
 
   sdk-abi:
     name: sdk-abi

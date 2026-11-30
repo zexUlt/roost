@@ -52,13 +52,20 @@ constexpr qint64 MAX_ANSWER_BYTES = 1 << 20;
 bool testServer() { return !qEnvironmentVariableIsEmpty(TEST_URL_VARIABLE); }
 
 QString versionText(const ReleaseVersion& version) {
-    return QStringLiteral("%1.%2.%3")
-        .arg(version.Major)
-        .arg(version.Minor)
-        .arg(version.Patch);
+    QString text = QStringLiteral("%1.%2.%3")
+                       .arg(version.Major)
+                       .arg(version.Minor)
+                       .arg(version.Patch);
+    if (version.Beta) {
+        text += QStringLiteral("-beta.%1.%2")
+                    .arg(version.BetaDate, 8, 10, QLatin1Char('0'))
+                    .arg(version.BetaTime, 4, 10, QLatin1Char('0'));
+    }
+    return text;
 }
 
-// The version of this build: the start of VersionString(), "0.3.1 (...)".
+// The version of this build: the start of VersionString(), "0.3.1 (...)" or
+// "0.3.1-beta.20261130.2105 (...)".
 std::optional<ReleaseVersion> runningVersion() {
     const QString text = QString::fromStdString(VersionString());
     return parseReleaseVersion(text.section(u' ', 0, 0));
@@ -134,8 +141,8 @@ QString assetUrlPrefix(const QString& tag) {
 
 std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
                                                   bool tagged) {
-    static const QRegularExpression PLAIN_VERSION(
-        QStringLiteral(R"(^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$)"));
+    static const QRegularExpression PLAIN_VERSION(QStringLiteral(
+        R"(^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-beta\.(\d{8})\.(\d{4}))?$)"));
     static const QRegularExpression TAGGED_VERSION(
         QStringLiteral(R"(^v(\d{1,9})\.(\d{1,9})\.(\d{1,9})$)"));
     const QRegularExpressionMatch match =
@@ -143,9 +150,15 @@ std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
     if (!match.hasMatch()) {
         return std::nullopt;
     }
-    return ReleaseVersion{.Major = match.captured(1).toInt(),
-                          .Minor = match.captured(2).toInt(),
-                          .Patch = match.captured(3).toInt()};
+    ReleaseVersion version{.Major = match.captured(1).toInt(),
+                           .Minor = match.captured(2).toInt(),
+                           .Patch = match.captured(3).toInt()};
+    if (!tagged && !match.captured(4).isEmpty()) {
+        version.Beta = true;
+        version.BetaDate = match.captured(4).toInt();
+        version.BetaTime = match.captured(5).toInt();
+    }
+    return version;
 }
 
 Updates::Updates(QObject* parent)

@@ -494,9 +494,10 @@ set_tests_properties(roost_smoke_dev PROPERTIES
 # --version names the libghostty-vt the binary actually links, read from the
 # library rather than its headers.
 string(REPLACE "." "\\." _ghostty_vt_version_regex "${ROOST_GHOSTTY_VT_VERSION}")
+string(REPLACE "." "\\." _roost_version_regex "${ROOST_VERSION_FULL}")
 add_test(NAME roostd_version COMMAND roostd --version)
 set_tests_properties(roostd_version PROPERTIES
-    PASS_REGULAR_EXPRESSION "^roostd ${PROJECT_VERSION} \\(libghostty-vt ${_ghostty_vt_version_regex}[^)]*\\)"
+    PASS_REGULAR_EXPRESSION "^roostd ${_roost_version_regex} \\(libghostty-vt ${_ghostty_vt_version_regex}[^)]*\\)"
 )
 
 # The Codex adapter over stdio, using the test binary as a fake App Server.
@@ -1343,6 +1344,8 @@ target_compile_definitions(install_layout_test PRIVATE
     BUILD_DIR="${PROJECT_BINARY_DIR}"
     SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     PROJECT_VERSION_STRING="${PROJECT_VERSION}"
+    BUNDLE_VERSION_STRING="${ROOST_BUNDLE_VERSION}"
+    ROOST_VERSION_STRING="${ROOST_VERSION_FULL}"
     QT_RUN_PATH="${ROOST_TEST_QT_RUN_PATH}"
     CLAUDE_ADAPTER_FILE="$<TARGET_FILE_NAME:claude-adapter>"
     CODEX_ADAPTER_FILE="$<TARGET_FILE_NAME:codex-adapter>"
