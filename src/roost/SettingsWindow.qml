@@ -257,7 +257,10 @@ ApplicationWindow {
         for (const id of ids) {
             names[id] = nameIn(id, loaded, skippedNames);
         }
-        return ids.sort((a, b) => names[a].localeCompare(names[b]) || a.localeCompare(b));
+        // Plain comparison, not localeCompare: the order must not depend on the
+        // locale of the machine.
+        const less = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+        return ids.sort((a, b) => less(names[a].toLowerCase(), names[b].toLowerCase()) || less(names[a], names[b]) || less(a, b));
     }
 
     // The ids of settings.plugins.disabled, as roostd reads them: [] when the
