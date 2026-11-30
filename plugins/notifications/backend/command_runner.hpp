@@ -16,7 +16,9 @@ namespace roost::notifications {
 
 // One run of a user's command: `bash -c <Run>`.
 struct CommandJob {
-    // The name in the settings; the result is kept under it.
+    // The name in the settings; the result is kept under it. Empty for the
+    // sound of the platform, which is no command of the user: it has no
+    // result.
     QString Name;
     QString Run;
     // The event that caused the run: "blocked", "done", "failed" or "test".

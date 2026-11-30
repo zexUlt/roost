@@ -293,6 +293,24 @@ private:
 
     QString Path(const QString& name) const { return Work_->filePath(name); }
 
+    // The players of the sound of the platform: stubs that do nothing.
+    bool PutPlayers() const {
+        const QString bin = Path("bin");
+        if (!QDir().mkpath(bin)) {
+            return false;
+        }
+        for (const QString& player : {"afplay", "canberra-gtk-play"}) {
+            QFile file(bin + "/" + player);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+                file.write("#!/bin/sh\nexit 0\n") < 0 ||
+                !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                     QFile::ExeOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // The text of a command of the user that writes a file of the test.
     QString WriteFile(const QString& name) const {
         return QStringLiteral("echo written > '%1'").arg(Path(name));
@@ -369,6 +387,10 @@ private slots:
         }
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
+        // Whatever a case does, a player that is run is a stub.
+        QVERIFY(PutPlayers());
+        Path_ = std::make_unique<testing::ScopedEnv>(
+            "PATH", Path("bin").toUtf8() + ":" + qgetenv("PATH"));
         Daemon_ = std::make_unique<testing::RoostdProcess>();
         QVERIFY(Daemon_->IsValid());
         Config_ = std::make_unique<testing::ScopedEnv>(
@@ -396,6 +418,7 @@ private slots:
         Reader_.reset();
         Daemon_.reset();
         Config_.reset();
+        Path_.reset();
         Work_.reset();
         Scrubbed_.clear();
     }
@@ -412,8 +435,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
         QCOMPARE(window->Object->property("shownKey").toString(), CATEGORY);
         QTRY_VERIFY_WITH_TIMEOUT(
-            window->Find("desktopSwitch")->property("checked").toBool(),
+            window->Find("bannerBox")->property("checked").toBool(),
             TIMEOUT_MS);
+        // How: the banner and the commands on, the sound off.
+        QVERIFY(!window->Find("soundBox")->property("checked").toBool());
+        QVERIFY(window->Find("customBox")->property("checked").toBool());
         QVERIFY(window->Find("blockedSwitch")->property("checked").toBool());
         QVERIFY(!window->Find("doneSwitch")->property("checked").toBool());
         QVERIFY(window->Find("failedSwitch")->property("checked").toBool());
@@ -427,7 +453,7 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        ClickNamed(*window, "desktopSwitch");
+        ClickNamed(*window, "bannerBox");
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("desktop"),
                                   QJsonValue(false), TIMEOUT_MS);
         ClickNamed(*window, "doneSwitch");
@@ -440,6 +466,219 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("events").toArray(),
                                   Events({"done", "failed"}), TIMEOUT_MS);
         QCOMPARE(Settings().value("desktop"), QJsonValue(false));
+    }
+
+    // "How" is three checkboxes in the order of the page; each writes its own
+    // key, with one patch: the keys of the document are those that were
+    // clicked, one more after each click, and the others stay as they were.
+    void TheBoxesOfHowWriteTheirKeysOneByOne() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        ClickNamed(*window, "bannerBox");
+        QTRY_COMPARE_WITH_TIMEOUT(Settings(), (QJsonObject{{"desktop", false}}),
+                                  TIMEOUT_MS);
+        ClickNamed(*window, "soundBox");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Settings(), (QJsonObject{{"desktop", false}, {"sound", true}}),
+            TIMEOUT_MS);
+        // The key on the box that has the keyboard toggles it too.
+        window->Find("customBox")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Settings(),
+            (QJsonObject{
+                {"desktop", false}, {"sound", true}, {"custom", false}}),
+            TIMEOUT_MS);
+        // And back: the boxes are as the document is.
+        ClickNamed(*window, "bannerBox");
+        ClickNamed(*window, "soundBox");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Settings(),
+            (QJsonObject{
+                {"desktop", true}, {"sound", false}, {"custom", false}}),
+            TIMEOUT_MS);
+        QVERIFY(window->Find("bannerBox")->property("checked").toBool());
+        QVERIFY(!window->Find("soundBox")->property("checked").toBool());
+        QVERIFY(!window->Find("customBox")->property("checked").toBool());
+    }
+
+    // The boxes follow what another writer puts in the document.
+    void TheBoxesFollowTheDocument() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        QVERIFY(Patch({{"settings", QJsonObject{{"desktop", false},
+                                                {"sound", true},
+                                                {"custom", false}}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Find("bannerBox")->property("checked").toBool() &&
+                window->Find("soundBox")->property("checked").toBool() &&
+                !window->Find("customBox")->property("checked").toBool(),
+            TIMEOUT_MS);
+        // A value that is no boolean is the default.
+        QVERIFY(Patch({{"settings", QJsonObject{{"desktop", "no"},
+                                                {"sound", "yes"},
+                                                {"custom", 0}}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("bannerBox")->property("checked").toBool() &&
+                !window->Find("soundBox")->property("checked").toBool() &&
+                window->Find("customBox")->property("checked").toBool(),
+            TIMEOUT_MS);
+    }
+
+    // The boxes are stacked, one under the other, with their left edge where
+    // the switches of the events have theirs.
+    void TheBoxesOfHowAreStackedAndAlignedWithTheSwitches() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        const auto left = [&](const QString& name) {
+            QQuickItem* item = window->Find(name);
+            const auto* indicator =
+                item == nullptr
+                    ? nullptr
+                    : item->property("indicator").value<QQuickItem*>();
+            return indicator == nullptr ? -1.0
+                                        : indicator->mapToScene(QPointF()).x();
+        };
+        const auto top = [&](const QString& name) {
+            QQuickItem* item = window->Find(name);
+            return item == nullptr ? -1.0 : item->mapToScene(QPointF()).y();
+        };
+        QVERIFY(left("blockedSwitch") > 0);
+        for (const QString name : {"bannerBox", "soundBox", "customBox"}) {
+            QCOMPARE(left(name), left("blockedSwitch"));
+        }
+        QVERIFY(top("failedSwitch") < top("bannerBox"));
+        QVERIFY(top("bannerBox") < top("soundBox"));
+        QVERIFY(top("soundBox") < top("customBox"));
+        QVERIFY(top("customBox") < top("addCommand"));
+    }
+
+    // Tab goes through the page in reading order: the events, the three boxes
+    // of "How", the fold of the variables.
+    void TabGoesFromTheEventsThroughTheBoxesToTheVariables() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        window->Find("blockedSwitch")->forceActiveFocus(Qt::TabFocusReason);
+        QStringList seen{FocusedName(*window)};
+        for (int i = 0; i < 6; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Tab);
+            seen.append(FocusedName(*window));
+        }
+        QCOMPARE(seen, (QStringList{"blockedSwitch", "doneSwitch",
+                                    "failedSwitch", "bannerBox", "soundBox",
+                                    "customBox", "variablesToggle"}));
+    }
+
+    // The list of the commands and "Add command" are below the boxes while
+    // "Custom commands" is checked, and gone while it is not; the commands
+    // stay in the document, and come back as they were.
+    void TheCommandListShowsOnlyWhileCustomIsChecked() {
+        auto window = OpenWithCommands(
+            {QJsonObject{{"name", "one"}, {"run", WriteFile("one")}},
+             QJsonObject{{"name", "two"}, {"run", WriteFile("two")}}});
+        QVERIFY(window);
+        const auto top = [&](const QString& name) {
+            return window->Find(name)->mapToScene(QPointF()).y();
+        };
+        const QStringList block{"commandsHeading", "commandsHelp",
+                                "variablesToggle", "variablesSafety",
+                                "addCommand"};
+        for (const QString& name : block) {
+            QVERIFY2(window->Find(name)->isVisible(), qPrintable(name));
+            QVERIFY2(top(name) > top("customBox"), qPrintable(name));
+        }
+        for (const QQuickItem* row : Rows(*window)) {
+            QVERIFY(row->isVisible());
+            QVERIFY(row->mapToScene(QPointF()).y() > top("customBox"));
+        }
+        QVERIFY(top("addCommand") > top("customBox"));
+
+        ClickNamed(*window, "customBox");
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("custom"), QJsonValue(false),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("addCommand")->isVisible(),
+                                 TIMEOUT_MS);
+        for (const QString& name : block) {
+            QVERIFY2(!window->Find(name)->isVisible(), qPrintable(name));
+        }
+        // The "How" group stays.
+        QVERIFY(window->Find("bannerBox")->isVisible());
+        QVERIFY(window->Find("customBox")->isVisible());
+        QCOMPARE(window->FindAll("commandRow").size(), 2);
+        for (const QQuickItem* row : window->FindAll("commandRow")) {
+            QVERIFY(!row->isVisible());
+        }
+        QCOMPARE(Settings().value("commands").toArray().size(), 2);
+
+        ClickNamed(*window, "customBox");
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("custom"), QJsonValue(true),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("addCommand")->isVisible() &&
+                window->Find("commandsHeading")->isVisible() &&
+                ShowsRows(*window, 2),
+            TIMEOUT_MS);
+        QCOMPARE(TextIn(*window, 0, "commandName"), QString("one"));
+        QCOMPARE(TextIn(*window, 1, "commandName"), QString("two"));
+    }
+
+    // A document that has "custom": false opens with the list hidden.
+    void ADocumentWithCustomOffOpensWithNoList() {
+        QVERIFY(Patch(
+            {{"settings", QJsonObject{{"custom", false},
+                                      {"commands", QJsonArray{QJsonObject{
+                                                       {"name", "one"},
+                                                       {"run", "true"}}}}}}}));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("customBox") != nullptr &&
+                window->Find("customBox")->isVisible() &&
+                window->Find("customBox")->width() > 0 &&
+                !window->Find("customBox")->property("checked").toBool() &&
+                window->Find("addCommand") != nullptr &&
+                window->FindAll("commandRow").size() == 1,
+            TIMEOUT_MS);
+        for (const QString name :
+             {"addCommand", "commandsHeading", "commandsHelp",
+              "variablesToggle", "variablesSafety"}) {
+            QVERIFY2(!window->Find(name)->isVisible(), qPrintable(name));
+        }
+        QVERIFY(!window->FindAll("commandRow").first()->isVisible());
+    }
+
+    // "Add command" puts the new row under the others.
+    void ANewCommandRowIsAtTheBottomOfTheList() {
+        auto window = OpenWithCommands(
+            {QJsonObject{{"name", "one"}, {"run", WriteFile("one")}},
+             QJsonObject{{"name", "two"}, {"run", WriteFile("two")}}});
+        QVERIFY(window);
+        ClickNamed(*window, "addCommand");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
+        QCOMPARE(TextIn(*window, 0, "commandName"), QString("one"));
+        QCOMPARE(TextIn(*window, 1, "commandName"), QString("two"));
+        QCOMPARE(TextIn(*window, 2, "commandName"), QString("command 1"));
+        // Written, it stays at the bottom, in the page and in the document.
+        QTRY_COMPARE_WITH_TIMEOUT(FocusedName(*window), QString("commandName"),
+                                  TIMEOUT_MS);
+        InRow(*window, 2, "commandRun")->forceActiveFocus(Qt::TabFocusReason);
+        TypeText(window->Window(), "true");
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
+                                  3, TIMEOUT_MS);
+        QCOMPARE(Settings()
+                     .value("commands")
+                     .toArray()
+                     .at(2)
+                     .toObject()
+                     .value("name"),
+                 QJsonValue("command 1"));
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
+        QCOMPARE(TextIn(*window, 2, "commandName"), QString("command 1"));
     }
 
     // Add command makes a row with a free name and the keyboard on its name;
@@ -596,7 +835,7 @@ private slots:
 
         // The barrier: the write of a switch comes after whatever the refused
         // edits would have written.
-        ClickNamed(*window, "desktopSwitch");
+        ClickNamed(*window, "bannerBox");
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("desktop"),
                                   QJsonValue(false), TIMEOUT_MS);
         QCOMPARE(Settings().value("commands").toArray(), before);
@@ -655,7 +894,7 @@ private slots:
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QVERIFY(Focused(*window) != run);
         // The barrier: a write of a switch is after whatever the field wrote.
-        ClickNamed(*window, "desktopSwitch");
+        ClickNamed(*window, "bannerBox");
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("desktop"),
                                   QJsonValue(false), TIMEOUT_MS);
         QCOMPARE(Settings()
@@ -724,7 +963,7 @@ private slots:
         QTest::keyClick(window->Window(), Qt::Key_Return);
         ClickInRow(*window, 0, "commandDone");
         // The barrier: a write of a switch is after whatever they would write.
-        ClickNamed(*window, "desktopSwitch");
+        ClickNamed(*window, "bannerBox");
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("desktop"),
                                   QJsonValue(false), TIMEOUT_MS);
         QVERIFY(!Settings().contains("commands"));
@@ -913,8 +1152,8 @@ private slots:
         QVERIFY(!window->Find("variablesList")->isVisible());
         QVERIFY(window->Find("variablesSafety")->isVisible());
 
-        // Tab from the last switch of the events comes to the fold.
-        window->Find("failedSwitch")->forceActiveFocus(Qt::TabFocusReason);
+        // Tab from the last box of "How" comes to the fold.
+        window->Find("customBox")->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(FocusedName(*window), QString("variablesToggle"));
         QTest::keyClick(window->Window(), Qt::Key_Space);
@@ -1019,6 +1258,7 @@ private:
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<testing::ScopedEnv> Config_;
+    std::unique_ptr<testing::ScopedEnv> Path_;
     QByteArrayList ScrubbedNames_;
     std::vector<std::unique_ptr<testing::ScopedEnv>> Scrubbed_;
     std::unique_ptr<api::Api> Reader_;
