@@ -1,4 +1,5 @@
 {
+  "name": "Notifications",
   "api": "0",
   "backend": { "command": ["backend/notifications-backend"] },
   "contributes": {

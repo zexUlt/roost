@@ -143,6 +143,29 @@ private slots:
         QVERIFY(manifest->Agents.front().Capabilities.isEmpty());
     }
 
+    void TheNameIsKept() {
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "name", "Claude Code")), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, QString("Claude Code"));
+        QCOMPARE(manifest->Id, QString("claude"));
+    }
+
+    // The longest name is as long as the longest plugin id.
+    void ANameOfTheLongestLengthIsAccepted() {
+        const QString name(64, u'n');
+        const auto manifest =
+            ParseManifest(Json(With(Minimal(), "name", name)), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, name);
+    }
+
+    void WithoutANameTheIdIsTheName() {
+        const auto manifest = ParseManifest(Json(Minimal("one")), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QCOMPARE(manifest->Name, QString("one"));
+    }
+
     void MinimalManifestHasNothingToRun() {
         const auto manifest = ParseManifest(Json(Minimal()), DIRECTORY);
         QVERIFY2(manifest, qPrintable(Why(manifest)));
@@ -553,6 +576,21 @@ private slots:
             << Json(With(Minimal(), "version", "")) << "\"version\"";
         QTest::newRow("version as number")
             << Json(With(Minimal(), "version", 1)) << "\"version\"";
+
+        QTest::newRow("name as number")
+            << Json(With(Minimal(), "name", 1)) << "\"name\"";
+        QTest::newRow("name as null")
+            << Json(With(Minimal(), "name", QJsonValue::Null)) << "\"name\"";
+        QTest::newRow("empty name")
+            << Json(With(Minimal(), "name", "")) << "\"name\"";
+        QTest::newRow("blank name")
+            << Json(With(Minimal(), "name", "  \t")) << "\"name\"";
+        QTest::newRow("name of two lines")
+            << Json(With(Minimal(), "name", "Claude\nCode")) << "\"name\"";
+        QTest::newRow("name with a carriage return")
+            << Json(With(Minimal(), "name", "Claude\rCode")) << "\"name\"";
+        QTest::newRow("name too long")
+            << Json(With(Minimal(), "name", QString(65, u'n'))) << "\"name\"";
 
         QTest::newRow("no api")
             << Json(With(Minimal(), "api", QJsonValue())) << "\"api\"";

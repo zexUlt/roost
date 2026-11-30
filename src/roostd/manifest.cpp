@@ -44,12 +44,35 @@ const QStringList LIBRARY_EXTENSIONS = {
 
 const QString MANIFEST_FILE = QStringLiteral("plugin.json");
 
+// The longest "name", as long as the longest plugin id (core/store.cpp): it is
+// one line of a list, not a description.
+constexpr qsizetype MAX_NAME_LENGTH = 64;
+
 using Checked = std::expected<void, QString>;
 
 Checked Fail(const QString& message) { return std::unexpected(message); }
 
 bool IsNonEmptyString(const QJsonValue& value) {
     return value.isString() && !value.toString().isEmpty();
+}
+
+// The "name" of a manifest: one line of text that is not blank, up to
+// MAX_NAME_LENGTH. Left out, the name is the id.
+Checked ParseName(const QJsonValue& value, PluginManifest& manifest) {
+    if (value.isUndefined()) {
+        manifest.Name = manifest.Id;
+        return {};
+    }
+    const QString name = value.toString();
+    if (!value.isString() || name.trimmed().isEmpty() ||
+        name.size() > MAX_NAME_LENGTH || name.contains(u'\n') ||
+        name.contains(u'\r')) {
+        return Fail(QStringLiteral("\"name\" must be a string of one line, not "
+                                   "blank, at most %1 characters")
+                        .arg(MAX_NAME_LENGTH));
+    }
+    manifest.Name = name;
+    return {};
 }
 
 // Command ids follow the event name grammar: dot-separated segments of
@@ -449,6 +472,9 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
         return std::unexpected(QStringLiteral("\"version\" must be a string"));
     }
     manifest.Version = version.toString();
+    if (auto name = ParseName(root.value("name"), manifest); !name) {
+        return std::unexpected(name.error());
+    }
     const QJsonValue api = root.value("api");
     if (api != QJsonValue(PLUGIN_API)) {
         return std::unexpected(
@@ -670,9 +696,10 @@ void PluginRegistry::AddProblem(QString problem) {
     Problems_.append(std::move(problem));
 }
 
-void PluginRegistry::AddDisabled(const QString& pluginId) {
+void PluginRegistry::AddDisabled(const QString& pluginId, const QString& name) {
     if (!Disabled_.contains(pluginId)) {
         Disabled_.append(pluginId);
+        DisabledNames_.insert(pluginId, name);
     }
 }
 

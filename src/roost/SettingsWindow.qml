@@ -42,6 +42,8 @@ ApplicationWindow {
     // The ids that roostd skipped at its start because `plugins.disabled` named
     // them, as `plugins.list` says (installed plugins only).
     property var pluginsSkipped: []
+    // The names of those plugins, {id: name}, as `plugins.list` says.
+    property var pluginsSkippedNames: ({})
     // The plugins that the window is not left to be without: the titles and
     // the keys of the window's own commands (the command palette, Cmd+, , the
     // layout, copy and paste) are the `shell` plugin's manifest, and a window
@@ -106,10 +108,10 @@ ApplicationWindow {
     readonly property var focusPresets: ["base", "contrast", "custom"]
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
-    // The loaded and the skipped plugins, by id: the rows of the Plugins page.
+    // The loaded and the skipped plugins, by name: the rows of the Plugins page.
     // It changes with the plugin list only, not with the document, so that the
     // rows (and the keyboard on one) stay when a switch is written.
-    readonly property var pluginIds: buildPluginIds(plugins, pluginsSkipped)
+    readonly property var pluginIds: buildPluginIds(plugins, pluginsSkipped, pluginsSkippedNames)
     // settings.plugins.disabled as roostd reads it: the ids, when it is an
     // array of strings; else nothing is switched off.
     readonly property var storedDisabled: readDisabled(settingsDocument)
@@ -230,15 +232,32 @@ ApplicationWindow {
         return builtinCategories.concat(own);
     }
 
-    // The ids of the plugins that are loaded or were skipped, sorted.
-    function buildPluginIds(loaded, skipped) {
+    // The name of a plugin as the list shows it: the `name` of its manifest
+    // (plugins.list gives the id for a manifest without one), the id when the
+    // answer has none (a roostd older than the key).
+    function nameIn(id, loaded, skippedNames) {
+        const name = loaded.find(p => p.id === id)?.name ?? skippedNames[id];
+        return typeof name === "string" && name !== "" ? name : id;
+    }
+
+    function pluginName(id) {
+        return nameIn(id, plugins, pluginsSkippedNames);
+    }
+
+    // The ids of the plugins that are loaded or were skipped, sorted by name,
+    // then by id.
+    function buildPluginIds(loaded, skipped, skippedNames) {
         const ids = loaded.map(p => p.id).filter(id => typeof id === "string");
         for (const id of skipped) {
             if (!ids.includes(id)) {
                 ids.push(id);
             }
         }
-        return ids.sort((a, b) => a.localeCompare(b));
+        const names = {};
+        for (const id of ids) {
+            names[id] = nameIn(id, loaded, skippedNames);
+        }
+        return ids.sort((a, b) => names[a].localeCompare(names[b]) || a.localeCompare(b));
     }
 
     // The ids of settings.plugins.disabled, as roostd reads them: [] when the
@@ -1077,6 +1096,7 @@ ApplicationWindow {
             } else {
                 plugins = result.plugins ?? [];
                 pluginsSkipped = result.disabled ?? [];
+                pluginsSkippedNames = result.disabledNames ?? ({});
             }
         });
     }
@@ -1897,11 +1917,26 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 spacing: 12
 
-                                Label {
-                                    objectName: "pluginName"
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    text: pluginRow.modelData
+                                    spacing: 0
+
+                                    Label {
+                                        objectName: "pluginName"
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: root.pluginName(pluginRow.modelData)
+                                    }
+
+                                    // The id, when the name is not it.
+                                    Label {
+                                        objectName: "pluginId"
+                                        Layout.fillWidth: true
+                                        visible: text !== ""
+                                        elide: Text.ElideRight
+                                        color: Roost.theme.textMuted
+                                        text: root.pluginName(pluginRow.modelData) === pluginRow.modelData ? "" : pluginRow.modelData
+                                    }
                                 }
 
                                 FormSwitch {
@@ -1912,7 +1947,7 @@ ApplicationWindow {
                                     // off; one that a hand edit already switched off can
                                     // be switched on.
                                     enabled: !(root.requiredPlugins.includes(pluginRow.modelData) && checked)
-                                    Accessible.name: pluginRow.modelData
+                                    Accessible.name: root.pluginName(pluginRow.modelData)
                                     Accessible.description: root.pluginNote(pluginRow.modelData)
                                     onToggled: root.setPluginOn(pluginRow.modelData, checked)
                                 }

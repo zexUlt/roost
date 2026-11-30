@@ -45,12 +45,14 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                                  every agent, agent by agent in load order,
 //                                  and {agent, reason} for each agent whose
 //                                  adapter failed to list them
-//   plugins.list                   {plugins, problems, disabled}: the loaded
-//                                  plugins in load order, each {id, version,
-//                                  directory, contributes}, the reason of each
-//                                  plugin that did not load or lost a
-//                                  contribution, and the ids of the installed
-//                                  plugins that plugins.disabled left out
+//   plugins.list                   {plugins, problems, disabled,
+//                                  disabledNames}: the loaded plugins in load
+//                                  order, each {id, name, version, directory,
+//                                  contributes}, the reason of each plugin
+//                                  that did not load or lost a contribution,
+//                                  the ids of the installed plugins that
+//                                  plugins.disabled left out, and their names
+//                                  as {id: name}
 //
 // and publishes on the bus:
 //
