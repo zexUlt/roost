@@ -22,6 +22,10 @@ QIcon WindowIcon() {
     return icon;
 }
 
-void InstallWindowIcon() { QGuiApplication::setWindowIcon(WindowIcon()); }
+void InstallWindowIcon() {
+#ifndef Q_OS_MACOS
+    QGuiApplication::setWindowIcon(WindowIcon());
+#endif
+}
 
 }  // namespace roost
