@@ -1056,9 +1056,11 @@ ApplicationWindow {
     // The room around the list of categories, inside the card: the ring of a
     // row is inside the row, so the list needs no more than a gap to the edge.
     readonly property real listInset: 4
+    // The border of the card.
+    readonly property real cardBorder: 1
     // The room between the edge of the window and the layout of the card: the
     // margin, and the border of the card.
-    readonly property real contentMargin: cardMargin + 1
+    readonly property real contentMargin: cardMargin + cardBorder
 
     component SectionTitle: Label {
         font: Roost.theme.titleFont
@@ -1159,7 +1161,7 @@ ApplicationWindow {
         anchors.margins: root.cardMargin
         radius: Roost.theme.radiusCard
         color: Roost.theme.surface
-        border.width: 1
+        border.width: root.cardBorder
         border.color: Roost.theme.line
     }
 

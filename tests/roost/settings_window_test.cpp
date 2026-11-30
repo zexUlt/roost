@@ -2521,10 +2521,11 @@ private slots:
             return item->mapRectToScene(
                 QRectF(0, 0, item->width(), item->height()));
         };
-        const qreal border = 1;
-        const qreal cardMargin =
-            window->Object->property("cardMargin").toReal();
-        const qreal listInset = window->Object->property("listInset").toReal();
+        // The sizes of the table in docs/design/18-style.md, not read back
+        // from the window.
+        constexpr qreal border = 1;
+        constexpr qreal cardMargin = 8;
+        constexpr qreal listInset = 4;
         const qreal categoryPadding =
             window->Object->property("categoryPadding").toReal();
         const qreal oldTextLeft =
@@ -2551,7 +2552,7 @@ private slots:
                      window->Singleton->theme()->line());
             QCOMPARE(lineAt.top(), cardAt.top() + border);
             QCOMPARE(lineAt.bottom(), cardAt.bottom() - border);
-            QVERIFY2(sceneRect(list).right() <= lineAt.left(), qPrintable(key));
+            QCOMPARE(sceneRect(list).right() + listInset, lineAt.left());
             QCOMPARE(sceneRect(scroll).left(),
                      lineAt.right() + Theme::panelPadding());
         }
@@ -2566,15 +2567,33 @@ private slots:
                      cardMargin + border + listInset + categoryPadding);
             QVERIFY(sceneRect(text).left() < oldTextLeft);
         }
+        QCOMPARE(sceneRect(list).left(), cardMargin + border + listInset);
         QQuickItem* first = rows.first();
         for (QQuickItem* row : rows) {
             if (sceneRect(row).top() < sceneRect(first).top()) {
                 first = row;
             }
         }
-        const QRectF ring = sceneRect(first);
-        QVERIFY(ring.left() >= sceneRect(card).left() + border);
-        QVERIFY(ring.top() >= sceneRect(card).top() + border);
+        // The ring of the first row, with the row chosen and the list focused.
+        Choose(*window, keys.first());
+        window->Window()->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window->Window()));
+        list->forceActiveFocus();
+        QTRY_VERIFY(list->hasActiveFocus());
+        auto* background = first->property("background").value<QQuickItem*>();
+        QVERIFY(background != nullptr);
+        QVERIFY(!background->childItems().isEmpty());
+        QQuickItem* ringItem = background->childItems().first();
+        QTRY_VERIFY_WITH_TIMEOUT(ringItem->isVisible(), TIMEOUT_MS);
+        QVERIFY(ringItem->property("border")
+                    .value<QObject*>()
+                    ->property("width")
+                    .toReal() > 0);
+        const QRectF ring = sceneRect(ringItem);
+        const QRectF inner =
+            sceneRect(card).adjusted(border, border, -border, -border);
+        QVERIFY(inner.contains(ring));
+        QCOMPARE(sceneRect(card).left(), cardMargin);
         QVERIFY(QRectF(QPointF(0, 0), QSizeF(window->Window()->size()))
                     .contains(ring));
     }
