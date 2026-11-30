@@ -12,19 +12,24 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcessEnvironment>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <vector>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -331,10 +336,37 @@ private:
         return window;
     }
 
+    // The banner of this platform: the command that the field of a command
+    // shows while it is empty.
+    static QString PlatformBanner() {
+#ifdef Q_OS_MACOS
+        return QStringLiteral(
+            "osascript -e 'on run argv' -e 'display notification (item 1 of "
+            "argv) with title (item 2 of argv)' -e 'end run' "
+            "\"$ROOST_MESSAGE\" \"$ROOST_SESSION_TITLE\"");
+#else
+        return QStringLiteral("notify-send -- \"$ROOST_MESSAGE\"");
+#endif
+    }
+
 private slots:
     void initTestCase() { roost::SelectControlsStyle(); }
 
     void init() {
+        // The backend gets the environment of roostd: only what the fixture
+        // sets of ROOST_* reaches it, whatever the runner has.
+        Scrubbed_.clear();
+        ScrubbedNames_.clear();
+        for (const QString& name :
+             QProcessEnvironment::systemEnvironment().keys()) {
+            if (name.startsWith("ROOST_") && name != "ROOST_TEST_SNAPSHOTS") {
+                ScrubbedNames_.append(name.toUtf8());
+            }
+        }
+        for (const QByteArray& name : ScrubbedNames_) {
+            Scrubbed_.push_back(std::make_unique<testing::ScopedEnv>(
+                name.constData(), std::nullopt));
+        }
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
         Daemon_ = std::make_unique<testing::RoostdProcess>();
@@ -365,6 +397,7 @@ private slots:
         Daemon_.reset();
         Config_.reset();
         Work_.reset();
+        Scrubbed_.clear();
     }
 
     // The category is in the list, after the built-in ones, and the page shows
@@ -832,6 +865,108 @@ private slots:
         QCOMPARE(FocusedName(*window), QString("commandRemove"));
     }
 
+    // The list under the help names the variables that the backend sets: a
+    // command that prints its environment shows its ROOST_* names but the
+    // three of roostd, and each is on the page, none is on it that the backend
+    // does not set.
+    void TheVariablesOnThePageAreTheOnesTheBackendSets() {
+        auto window = OpenWithCommands({QJsonObject{
+            {"name", "env"}, {"run", "env > '" + Path("env") + "'"}}});
+        QVERIFY(window);
+        ClickInRow(*window, 0, "commandTest");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Path("env")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QRegularExpression(QStringLiteral(R"(^exit 0 )"))
+                .match(TextIn(*window, 0, "commandResult"))
+                .hasMatch(),
+            TIMEOUT_MS);
+        QFile file(Path("env"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        // What roostd gives every backend is not of the contract of a
+        // command: the socket, the folder of the plugins and the config.
+        const QSet<QString> notOfTheContract{
+            "ROOST_SOCKET", "ROOST_PLUGINS_PATH", "ROOST_CONFIG"};
+        QSet<QString> set;
+        for (const QByteArray& line : file.readAll().split('\n')) {
+            const QString name =
+                QString::fromUtf8(line.left(line.indexOf('=')));
+            if (name.startsWith("ROOST_") && !notOfTheContract.contains(name)) {
+                set.insert(name);
+            }
+        }
+        QVERIFY(set.contains("ROOST_MESSAGE"));
+
+        QSet<QString> listed;
+        for (const QQuickItem* item : window->FindAll("variableName")) {
+            listed.insert(item->property("text").toString());
+        }
+        QCOMPARE(listed, set);
+        QCOMPARE(window->FindAll("variableName").size(), set.size());
+    }
+
+    // The variables are folded until asked for, and the fold is reached and
+    // opened with the keyboard.
+    void TheListOfVariablesUnfoldsFromTheKeyboard() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        QVERIFY(!window->Find("variablesList")->isVisible());
+        QVERIFY(window->Find("variablesSafety")->isVisible());
+
+        // Tab from the last switch of the events comes to the fold.
+        window->Find("failedSwitch")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QCOMPARE(FocusedName(*window), QString("variablesToggle"));
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(window->Find("variablesJson")->isVisible());
+        QCOMPARE(FocusedName(*window), QString("variablesToggle"));
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+    }
+
+    // The field of a command that has no text shows the banner of the platform,
+    // in a row of the document and in one that was added.
+    void TheFieldOfACommandShowsItsPlaceholder() {
+        auto window = OpenWithCommands({QJsonObject{{"name", "mine"}}});
+        QVERIFY(window);
+        QCOMPARE(InRow(*window, 0, "commandRun")
+                     ->property("placeholderText")
+                     .toString(),
+                 PlatformBanner());
+        ClickNamed(*window, "addCommand");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QCOMPARE(InRow(*window, 1, "commandRun")
+                     ->property("placeholderText")
+                     .toString(),
+                 PlatformBanner());
+    }
+
+    // The names of the variables stand in a column as wide as its widest name
+    // in its font, not as a number of pixels.
+    void TheColumnOfTheNamesIsAsWideAsTheWidestName() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        ClickNamed(*window, "variablesToggle");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+        const QList<QQuickItem*> names = window->FindAll("variableName");
+        QVERIFY(!names.isEmpty());
+        double widest = 0;
+        for (const QQuickItem* item : names) {
+            widest =
+                std::max(widest, item->property("contentWidth").toDouble());
+        }
+        QVERIFY(widest > 0);
+        for (const QQuickItem* item : names) {
+            QTRY_COMPARE_WITH_TIMEOUT(item->width(), std::ceil(widest),
+                                      TIMEOUT_MS);
+        }
+    }
+
     // Pictures of the page for a person to look at, with ROOST_TEST_SNAPSHOTS
     // set to a directory: in the light theme and in a dark one, a command that
     // has run and failed on show.
@@ -884,6 +1019,8 @@ private:
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<testing::ScopedEnv> Config_;
+    QByteArrayList ScrubbedNames_;
+    std::vector<std::unique_ptr<testing::ScopedEnv>> Scrubbed_;
     std::unique_ptr<api::Api> Reader_;
 };
 
