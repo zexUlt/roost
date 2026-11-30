@@ -2645,6 +2645,35 @@ private slots:
         QVERIFY(RowNote(*restarted, "alpha").isEmpty());
     }
 
+    // roostd restarted with the window open: the window reads `plugins.list`
+    // again at the new connection, so the note that the change waits for a
+    // restart goes without the window being opened again.
+    void TheRestartNoteGoesWhenRoostdRestartsWithTheWindowOpen() {
+        QVERIFY(RestartWithPlugins("{}"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
+                                  QString("After roostd restarts: off: alpha."),
+                                  TIMEOUT_MS);
+        // The file is written before roostd goes.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+
+        // The same directories: roostd skips alpha now.
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(RowNote(*window, "alpha").isEmpty() &&
+                                     PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(!PluginSwitch(*window, "alpha")->property("checked").toBool());
+    }
+
     // The plugin that the window cannot work without (`shell`, the commands
     // of the window itself) is shown on, its switch unavailable, with the
     // reason; neither a click nor the function that the switch calls writes it.
@@ -2660,8 +2689,30 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             required->property("checked").toBool() && !required->isEnabled(),
             TIMEOUT_MS);
-        QVERIFY(RowNote(*window, "shell").startsWith("Required"));
+        QCOMPARE(RowNote(*window, "shell"),
+                 QString("Required: the keys and the command palette of this "
+                         "window come from it."));
         QVERIFY(PluginSwitch(*window, "alpha")->isEnabled());
+
+        // Drawn as a FormButton that is not available: `controlBackground`,
+        // a `textMuted` knob at the right (it is on), no opacity.
+        const Theme* theme = window->Singleton->theme();
+        const auto color = [](const QQuickItem* item) {
+            return item->property("color").value<QColor>();
+        };
+        QQuickItem* track = FindItem(required, "switchTrack");
+        QQuickItem* knob = FindItem(required, "switchKnob");
+        QVERIFY(track != nullptr && knob != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(color(track), theme->controlBackground(),
+                                  TIMEOUT_MS);
+        QCOMPARE(color(knob), theme->textMuted());
+        QCOMPARE(track->opacity(), 1.0);
+        QCOMPARE(knob->x(), track->width() - knob->width() - 2);
+        QQuickItem* usable =
+            FindItem(PluginSwitch(*window, "alpha"), "switchTrack");
+        QVERIFY(usable != nullptr);
+        QCOMPARE(color(usable), theme->primary());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-required"));
 
         Click(*window, required);
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",

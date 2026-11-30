@@ -4,8 +4,9 @@ import Roost.Api
 
 // The on/off switch of a form (docs/design/18-style.md): a track and a knob in
 // the tokens (derived, no mockup), `primary` on, `textMuted` off (the white
-// knob keeps its contrast). Half as strong while it is not `enabled`. The ring
-// of the keyboard is around the track, outside with a gap of 2 px, as at
+// knob keeps its contrast). Not `enabled`: as the FormButton that is not, the
+// track `controlBackground` and the knob `textMuted`, no opacity; the knob
+// still says on (right) or off (left). The ring of the keyboard is around the track, outside with a gap of 2 px, as at
 // FormButton. `checked` is set by the form, a binding would not survive a click.
 Switch {
     id: control
@@ -19,8 +20,7 @@ Switch {
         implicitWidth: 40
         implicitHeight: 22
         radius: height / 2
-        color: control.checked ? Roost.theme.primary : Roost.theme.textMuted
-        opacity: control.enabled ? 1 : 0.5
+        color: !control.enabled ? Roost.theme.controlBackground : control.checked ? Roost.theme.primary : Roost.theme.textMuted
 
         Rectangle {
             objectName: "switchRing"
@@ -40,7 +40,7 @@ Switch {
             width: parent.height - 4
             height: width
             radius: width / 2
-            color: Roost.theme.surface
+            color: control.enabled ? Roost.theme.surface : Roost.theme.textMuted
         }
     }
     background: null

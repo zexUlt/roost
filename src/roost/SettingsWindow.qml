@@ -42,11 +42,13 @@ ApplicationWindow {
     // The ids that roostd skipped at its start because `plugins.disabled` named
     // them, as `plugins.list` says (installed plugins only).
     property var pluginsSkipped: []
-    // The plugins that the window cannot work without: the commands of the
-    // window itself (the settings, the palette, the layout, the keys of them)
-    // are theirs, so a window without them could not turn them on again. The
-    // list and the terminal of the layout are plugins that can be replaced
-    // (docs/design/05-plugins.md), and are not on this list.
+    // The plugins that the window is not left to be without: the titles and
+    // the keys of the window's own commands (the command palette, Cmd+, , the
+    // layout, copy and paste) are the `shell` plugin's manifest, and a window
+    // with no keys and no palette is a trap. The menu and the button of the
+    // settings do not depend on it. The list and the terminal of the layout are
+    // plugins that can be replaced (docs/design/05-plugins.md), and are not on
+    // this list.
     readonly property var requiredPlugins: ["shell"]
     // The last failed write; empty when none.
     property string error
@@ -276,7 +278,7 @@ ApplicationWindow {
     // What a row of the Plugins page says under its switch.
     function pluginNote(id) {
         if (requiredPlugins.includes(id) && pluginOn(id)) {
-            return "Required: the commands of this window are its own, so it stays on.";
+            return "Required: the keys and the command palette of this window come from it.";
         }
         if (turningOff.includes(id)) {
             return "Goes off when roostd restarts.";
@@ -1113,6 +1115,18 @@ ApplicationWindow {
         function onConnectedChanged() {
             if (root.shownOnce) {
                 root.read();
+            }
+        }
+
+        // A new connection says Connected before roostd has answered the new
+        // plugins.list, so the read of the connection gets the old one; the
+        // answer comes after it, with this signal. The plugins that roostd
+        // skipped are the ones of its last start: the restart note goes here.
+        function onPluginsChanged() {
+            if (root.shownOnce && Roost.connected) {
+                root.readPlugins(root.readGeneration, err => {
+                    root.readError = "Could not read the settings: " + (err.message ?? err);
+                });
             }
         }
     }

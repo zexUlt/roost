@@ -128,6 +128,8 @@ void RoostSingleton::setApi(api::Api& api) {
     connect(&api, &api::Api::Connected, this, [this] { setConnected(true); });
     connect(&api, &api::Api::Disconnected, this,
             [this] { setConnected(false); });
+    connect(&api.Plugins(), &api::PluginService::Changed, this,
+            &RoostSingleton::pluginsChanged);
     // Changed comes at each load, replacement and drop of the table.
     KeymapLoaded_ = api.Keymap().IsLoaded();
     connect(&api.Keymap(), &api::KeymapService::Changed, this, [this] {
