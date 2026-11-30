@@ -12,12 +12,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcessEnvironment>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -331,6 +333,82 @@ private:
         return window;
     }
 
+    // The programs of the examples, each in bin/ of the test directory: it
+    // writes its arguments, one a line, to <name>.args and its stdin to
+    // <name>.stdin.
+    bool MakeStubs() const {
+        const QString bin = Work_->filePath("bin");
+        if (!QDir().mkpath(bin)) {
+            return false;
+        }
+        for (const QString& name : {"osascript", "notify-send", "afplay",
+                                    "canberra-gtk-play", "curl"}) {
+            QFile file(bin + "/" + name);
+            if (!file.open(QIODevice::WriteOnly)) {
+                return false;
+            }
+            file.write(QStringLiteral(
+                           "#!/bin/bash\nprintf '%s\\n' \"$@\" > '%1.args'\n"
+                           "cat > '%1.stdin'\n")
+                           .arg(Work_->filePath(name))
+                           .toUtf8());
+            if (!file.setPermissions(QFileDevice::ReadOwner |
+                                     QFileDevice::WriteOwner |
+                                     QFileDevice::ExeOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // What a stub was given, empty until it has run.
+    QStringList StubArgs(const QString& name) const {
+        QFile file(Path(name + ".args"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll()).split('\n');
+    }
+
+    // The user unfolds the examples, if they are not, and clicks the one
+    // titled so.
+    static void AddExample(const NotificationsWindow& window,
+                           const QString& title) {
+        if (!window.Find("examplesList")->isVisible()) {
+            ClickNamed(window, "addExample");
+        }
+        Click(window, [&]() -> QQuickItem* {
+            for (QQuickItem* button : window.FindAll("exampleButton")) {
+                if (button->property("text").toString() == title) {
+                    return button;
+                }
+            }
+            return nullptr;
+        });
+    }
+
+    static QStringList TitlesOfExamples(const NotificationsWindow& window) {
+        QList<QQuickItem*> buttons = window.FindAll("exampleButton");
+        QStringList titles;
+        for (const QQuickItem* button : buttons) {
+            titles.append(button->property("text").toString());
+        }
+        return titles;
+    }
+
+    // The banner of this platform: the command that the field shows as its
+    // placeholder and the first example.
+    static QString PlatformBanner() {
+#ifdef Q_OS_MACOS
+        return QStringLiteral(
+            "osascript -e 'on run argv' -e 'display notification (item 1 of "
+            "argv) with title (item 2 of argv)' -e 'end run' "
+            "\"$ROOST_MESSAGE\" \"$ROOST_SESSION_TITLE\"");
+#else
+        return QStringLiteral("notify-send -- \"$ROOST_MESSAGE\"");
+#endif
+    }
+
 private slots:
     void initTestCase() { roost::SelectControlsStyle(); }
 
@@ -344,6 +422,14 @@ private slots:
         QVERIFY(QDir().mkpath(Daemon_->PluginsPath()));
         QVERIFY(QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                             Daemon_->PluginsPath() + "/notifications"));
+        // The programs that the ready examples of the page run are stubs that
+        // write what they were given: the examples run for real, and nothing
+        // shows a banner, plays a sound or reaches the network.
+        QVERIFY(MakeStubs());
+        Path_ = std::make_unique<testing::ScopedEnv>(
+            "PATH",
+            (Work_->filePath("bin") + ":" + qEnvironmentVariable("PATH"))
+                .toUtf8());
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         Reader_ = std::make_unique<api::Api>();
         QSignalSpy connected(Reader_.get(), &api::Api::Connected);
@@ -363,6 +449,7 @@ private slots:
     void cleanup() {
         Reader_.reset();
         Daemon_.reset();
+        Path_.reset();
         Config_.reset();
         Work_.reset();
     }
@@ -832,6 +919,227 @@ private slots:
         QCOMPARE(FocusedName(*window), QString("commandRemove"));
     }
 
+    // The list under the help names the variables that the backend sets: a
+    // command that prints its environment shows the ROOST_* names that the
+    // backend added to the one it was started in, and each is on the page,
+    // none is on it that the backend does not set.
+    void TheVariablesOnThePageAreTheOnesTheBackendSets() {
+        auto window = OpenWithCommands({QJsonObject{
+            {"name", "env"}, {"run", "env > '" + Path("env") + "'"}}});
+        QVERIFY(window);
+        ClickInRow(*window, 0, "commandTest");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Path("env")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QRegularExpression(QStringLiteral(R"(^exit 0 )"))
+                .match(TextIn(*window, 0, "commandResult"))
+                .hasMatch(),
+            TIMEOUT_MS);
+        QFile file(Path("env"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QProcessEnvironment ours =
+            QProcessEnvironment::systemEnvironment();
+        QSet<QString> set;
+        for (const QByteArray& line : file.readAll().split('\n')) {
+            const QString name =
+                QString::fromUtf8(line.left(line.indexOf('=')));
+            // The two that roostd gives every backend are not of the contract
+            // of a command.
+            if (name.startsWith("ROOST_") && !ours.contains(name) &&
+                name != "ROOST_SOCKET" && name != "ROOST_PLUGINS_PATH") {
+                set.insert(name);
+            }
+        }
+        QVERIFY(set.contains("ROOST_MESSAGE"));
+
+        QSet<QString> listed;
+        for (const QQuickItem* item : window->FindAll("variableName")) {
+            listed.insert(item->property("text").toString());
+        }
+        QCOMPARE(listed, set);
+        QCOMPARE(window->FindAll("variableName").size(), set.size());
+    }
+
+    // The variables are folded until asked for, and the fold is reached and
+    // opened with the keyboard.
+    void TheListOfVariablesUnfoldsFromTheKeyboard() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        QVERIFY(!window->Find("variablesList")->isVisible());
+        QVERIFY(window->Find("variablesSafety")->isVisible());
+
+        // Tab from the last switch of the events comes to the fold.
+        window->Find("failedSwitch")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QCOMPARE(FocusedName(*window), QString("variablesToggle"));
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(window->Find("variablesJson")->isVisible());
+        QCOMPARE(FocusedName(*window), QString("variablesToggle"));
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+    }
+
+    // The empty field of a command shows the banner of the platform.
+    void TheFieldOfACommandShowsAnExample() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        ClickNamed(*window, "addCommand");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        QCOMPARE(InRow(*window, 0, "commandRun")
+                     ->property("placeholderText")
+                     .toString(),
+                 PlatformBanner());
+    }
+
+    // "Add from example" lists the examples, the platform's first; one fills a
+    // new row that is written when the field of the command is left, and a name
+    // taken is followed by a number.
+    void AnExampleFillsARowAndIsWrittenWhenTheFieldIsLeft() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        QVERIFY(!window->Find("examplesList")->isVisible());
+        ClickNamed(*window, "addExample");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("examplesList")->isVisible(),
+                                 TIMEOUT_MS);
+#ifdef Q_OS_MACOS
+        const QStringList titles{"Banner (macOS)", "Sound (macOS)", "Webhook",
+                                 "Banner (Linux)", "Sound (Linux)"};
+#else
+        const QStringList titles{"Banner (Linux)", "Sound (Linux)", "Webhook",
+                                 "Banner (macOS)", "Sound (macOS)"};
+#endif
+        QCOMPARE(TitlesOfExamples(*window), titles);
+
+        AddExample(*window, "Webhook");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        const QString webhook = QStringLiteral(
+            "curl -sS -m 5 -X POST -H 'Content-Type: application/json' --fail "
+            "--data-binary @- https://example.com/hook");
+        QCOMPARE(TextIn(*window, 0, "commandName"), QString("webhook"));
+        QCOMPARE(TextIn(*window, 0, "commandRun"), webhook);
+        // The list is folded again, the URL is selected for editing, and the
+        // row is not written yet.
+        QVERIFY(!window->Find("examplesList")->isVisible());
+        QCOMPARE(FocusedName(*window), QString("commandRun"));
+        QCOMPARE(InRow(*window, 0, "commandRun")
+                     ->property("selectedText")
+                     .toString(),
+                 QString("https://example.com/hook"));
+        QCOMPARE(TextIn(*window, 0, "commandUnsaved"),
+                 QString("Saved when you leave the field"));
+        QVERIFY(!InRow(*window, 0, "commandTest")->isEnabled());
+        QVERIFY(Patch({{"settings", QJsonObject{{"desktop", true}}}}));
+        QVERIFY(!Settings().contains("commands"));
+
+        // Typing replaces the URL; Enter leaves the field and writes it.
+        TypeText(window->Window(), "x");
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QString edited = webhook;
+        edited.replace("https://example.com/hook", "x");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Settings().value("commands").toArray(),
+            (QJsonArray{
+                QJsonObject{{"name", "webhook"},
+                            {"run", edited},
+                            {"events", Events({"blocked", "done", "failed"})},
+                            {"enabled", true}}}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TextIn(*window, 0, "commandUnsaved").isEmpty(),
+                                 TIMEOUT_MS);
+
+        // The same example again: a free name; leaving by Tab writes too.
+        AddExample(*window, "Webhook");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QCOMPARE(TextIn(*window, 1, "commandName"), QString("webhook 2"));
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
+                                  2, TIMEOUT_MS);
+        QCOMPARE(Settings()
+                     .value("commands")
+                     .toArray()
+                     .at(1)
+                     .toObject()
+                     .value("run")
+                     .toString(),
+                 webhook);
+    }
+
+    // Test on a row made from each example runs the command of the example (its
+    // programs are the stubs of the test directory), with the message of a
+    // test in the variables and the JSON on stdin.
+    void TestRunsEachExample() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        const QStringList titles{"Banner (macOS)", "Banner (Linux)",
+                                 "Sound (macOS)", "Sound (Linux)", "Webhook"};
+        const QStringList stubs{"osascript", "notify-send", "afplay",
+                                "canberra-gtk-play", "curl"};
+        for (int i = 0; i < titles.size(); ++i) {
+            AddExample(*window, titles.at(i));
+            QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, i + 1), TIMEOUT_MS);
+            QTest::keyClick(window->Window(), Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                Settings().value("commands").toArray().size(), i + 1,
+                TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                InRow(*window, i, "commandTest")->isEnabled(), TIMEOUT_MS);
+        }
+        for (int i = 0; i < titles.size(); ++i) {
+            ClickInRow(*window, i, "commandTest");
+            QTRY_VERIFY_WITH_TIMEOUT(!StubArgs(stubs.at(i)).isEmpty(),
+                                     TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                TextIn(*window, i, "commandResult").startsWith("exit 0"),
+                TIMEOUT_MS);
+        }
+        const QString message = QStringLiteral("Test notification from roost");
+        QCOMPARE(StubArgs("notify-send"),
+                 (QStringList{"--", message, QString()}));
+        const QStringList mac = StubArgs("osascript");
+        QCOMPARE(mac.size(), 9);
+        QCOMPARE(mac.at(6), message);
+        QCOMPARE(StubArgs("afplay"),
+                 (QStringList{"/System/Library/Sounds/Glass.aiff", QString()}));
+        QCOMPARE(StubArgs("canberra-gtk-play"),
+                 (QStringList{"-i", "message", QString()}));
+        QVERIFY(StubArgs("curl").contains("https://example.com/hook"));
+        QFile body(Path("curl.stdin"));
+        QVERIFY(body.open(QIODevice::ReadOnly));
+        const QJsonObject json =
+            QJsonDocument::fromJson(body.readAll()).object();
+        QCOMPARE(json.value("event").toString(), QString("test"));
+        QCOMPARE(json.value("message").toString(), message);
+    }
+
+    // The help of the commands and the examples, for a person to look at: the
+    // list of the variables folded and unfolded, the examples, and a row made
+    // from one.
+    void SnapshotsOfTheHelpAndTheExamples() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        window->Window()->resize(900, 760);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "folded"));
+        ClickNamed(*window, "variablesToggle");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("variablesList")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "variables"));
+        ClickNamed(*window, "variablesToggle");
+        ClickNamed(*window, "addExample");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("examplesList")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "examples"));
+        AddExample(*window, "Webhook");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "webhook"));
+    }
+
     // Pictures of the page for a person to look at, with ROOST_TEST_SNAPSHOTS
     // set to a directory: in the light theme and in a dark one, a command that
     // has run and failed on show.
@@ -884,6 +1192,7 @@ private:
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<testing::ScopedEnv> Config_;
+    std::unique_ptr<testing::ScopedEnv> Path_;
     std::unique_ptr<api::Api> Reader_;
 };
 

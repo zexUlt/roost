@@ -19,6 +19,13 @@ import Roost.Api
 // and does not touch a field whose text the user has changed and not yet
 // finished.
 //
+// Under the help of the commands: "What can I use?" unfolds the list of the
+// variables a command is given (the contract of docs/design/05-plugins.md,
+// ROOST_NOTIFY_VERSION=1: `variables` below lists the names that
+// Notifier::MakeJob sets, and a test compares the two), and "Add from example"
+// unfolds ready commands. An example fills a new row and is saved as a typed
+// command is: when the field of the command is left.
+//
 // A row is its command, not its place: a document is matched to the rows by
 // the name of the command, so that a row keeps its state (the text being
 // typed, the last Test, "Show all") when another writer adds or removes other
@@ -97,6 +104,96 @@ Item {
     function nameOf(command) {
         return typeof command.name === "string" ? command.name : "";
     }
+
+    // The variables of the contract of a command (05-plugins.md): the name,
+    // what it holds and a sample. The same names as Notifier::MakeJob sets.
+    readonly property var variables: [
+        {
+            "name": "ROOST_MESSAGE",
+            "help": "the text to show a person",
+            "sample": "My session needs you"
+        },
+        {
+            "name": "ROOST_SESSION_TITLE",
+            "help": "the title of the session",
+            "sample": "My session"
+        },
+        {
+            "name": "ROOST_EVENT",
+            "help": "what happened: blocked, done, failed, or test for the Test button",
+            "sample": "blocked"
+        },
+        {
+            "name": "ROOST_STATE",
+            "help": "the state of the session",
+            "sample": "blocked"
+        },
+        {
+            "name": "ROOST_SESSION_CWD",
+            "help": "the folder the session works in",
+            "sample": "/Users/me/project"
+        },
+        {
+            "name": "ROOST_AGENT",
+            "help": "the agent of the session",
+            "sample": "claude"
+        },
+        {
+            "name": "ROOST_SESSION_ID",
+            "help": "the id of the session",
+            "sample": "3f2a9c1e"
+        },
+        {
+            "name": "ROOST_NOTIFY_VERSION",
+            "help": "the version of this list; it changes only when a value changes its meaning",
+            "sample": "1"
+        }
+    ]
+    readonly property bool onMac: Qt.platform.os === "osx"
+    // The ready commands, the platform of the page first. `select` is the part
+    // of the command that the user is expected to edit.
+    readonly property var examples: {
+        const all = [
+            {
+                "title": "Banner (macOS)",
+                "name": "banner",
+                "platform": "osx",
+                "run": "osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' \"$ROOST_MESSAGE\" \"$ROOST_SESSION_TITLE\""
+            },
+            {
+                "title": "Banner (Linux)",
+                "name": "banner",
+                "platform": "linux",
+                "run": "notify-send -- \"$ROOST_MESSAGE\""
+            },
+            {
+                "title": "Sound (macOS)",
+                "name": "sound",
+                "platform": "osx",
+                "run": "afplay /System/Library/Sounds/Glass.aiff"
+            },
+            {
+                "title": "Sound (Linux)",
+                "name": "sound",
+                "platform": "linux",
+                "run": "canberra-gtk-play -i message"
+            },
+            {
+                "title": "Webhook",
+                "name": "webhook",
+                "platform": "",
+                "run": "curl -sS -m 5 -X POST -H 'Content-Type: application/json' --fail --data-binary @- https://example.com/hook",
+                "select": "https://example.com/hook"
+            }
+        ];
+        const mine = onMac ? "osx" : "linux";
+        return all.filter(item => item.platform === mine || item.platform === "").concat(all.filter(item => item.platform !== mine && item.platform !== ""));
+    }
+    // What the field of a command shows while it is empty: the banner of the
+    // platform.
+    readonly property string placeholderCommand: examples[0].run
+    property bool variablesOpen: false
+    property bool examplesOpen: false
 
     // The command of the row at `index` as the document keeps it: the object it
     // had, the four fields of the page set over it. The events the page does
@@ -317,6 +414,36 @@ Item {
             "saved": false
         });
         commands.itemAt(rows.count - 1).focusName();
+    }
+
+    // `base` if no command has it, else "<base> 2", "<base> 3", ...
+    function nameFrom(base) {
+        if (nameProblem(-1, base) === "") {
+            return base;
+        }
+        for (let n = 2; ; ++n) {
+            if (nameProblem(-1, base + " " + n) === "") {
+                return base + " " + n;
+            }
+        }
+    }
+
+    // A new row with the command of the example, on the page only: it is
+    // written when the field of the command is left, as a typed one is. The
+    // keyboard is in the field, with the part to edit selected.
+    function addExample(example) {
+        examplesOpen = false;
+        rows.append({
+            "rowId": nextRowId++,
+            "name": nameFrom(example.name),
+            "run": "",
+            "blocked": true,
+            "done": true,
+            "failed": true,
+            "isEnabled": true,
+            "saved": false
+        });
+        commands.itemAt(rows.count - 1).fillRun(example.run, example.select ?? "");
     }
 
     // Takes the row out. The keyboard goes to the name of the next row, of the
@@ -605,7 +732,71 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: "Each enabled command runs in bash for the events it is set to. It is told the session in ROOST_* variables and as JSON on stdin."
+            text: "A command is a line you would type in Terminal. roost runs it when a session needs you, is done or fails. Put the session into it with the variables below, e.g. \"$ROOST_MESSAGE\"."
+            font: Roost.theme.smallFont
+            color: Roost.theme.textMuted
+            wrapMode: Text.Wrap
+        }
+
+        PageLink {
+            objectName: "variablesToggle"
+            text: (root.variablesOpen ? "▾ " : "▸ ") + "What can I use?"
+            Accessible.name: "What can I use?"
+            Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
+            onClicked: root.variablesOpen = !root.variablesOpen
+        }
+
+        ColumnLayout {
+            objectName: "variablesList"
+            Layout.fillWidth: true
+            visible: root.variablesOpen
+            spacing: 4
+
+            Repeater {
+                model: root.variables
+
+                delegate: RowLayout {
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    spacing: 16
+
+                    Label {
+                        objectName: "variableName"
+                        Layout.preferredWidth: 200
+                        Layout.alignment: Qt.AlignTop
+                        text: modelData.name
+                        font: Roost.theme.terminalFont
+                        color: Roost.theme.text
+                    }
+
+                    Label {
+                        objectName: "variableHelp"
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        text: modelData.help + " — e.g. " + modelData.sample
+                        font: Roost.theme.smallFont
+                        color: Roost.theme.textSecondary
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
+
+        Label {
+            objectName: "variablesJson"
+            Layout.fillWidth: true
+            visible: root.variablesOpen
+            text: "The same values go to the command on stdin as one JSON object (event, title, cwd, ...), for scripts and webhooks."
+            font: Roost.theme.smallFont
+            color: Roost.theme.textSecondary
+            wrapMode: Text.Wrap
+        }
+
+        Label {
+            objectName: "variablesSafety"
+            Layout.fillWidth: true
+            text: "Session values reach the command only through the variables. Keep them in double quotes and never paste a session's text into the command itself."
             font: Roost.theme.smallFont
             color: Roost.theme.textMuted
             wrapMode: Text.Wrap
@@ -647,6 +838,20 @@ Item {
                 function focusName() {
                     nameField.forceActiveFocus(Qt.TabFocusReason);
                     nameField.selectAll();
+                }
+
+                // Puts the command of an example in the field, as typed and
+                // not finished: it is written when the field is left.
+                function fillRun(text, selected) {
+                    runField.text = text;
+                    runEdited = true;
+                    runField.forceActiveFocus(Qt.TabFocusReason);
+                    const at = selected === "" ? -1 : text.indexOf(selected);
+                    if (at >= 0) {
+                        runField.select(at, at + selected.length);
+                    } else {
+                        runField.cursorPosition = text.length;
+                    }
                 }
 
                 function runTest() {
@@ -763,7 +968,7 @@ Item {
                             objectName: "commandRun"
                             Layout.fillWidth: true
                             font: Roost.theme.terminalFont
-                            placeholderText: "Command, run by bash"
+                            placeholderText: root.placeholderCommand
                             Accessible.name: "Command line of " + row.name
                             onTextEdited: row.runEdited = true
                             onEditingFinished: {
@@ -859,7 +1064,7 @@ Item {
                         objectName: "commandUnsaved"
                         Layout.fillWidth: true
                         visible: !row.saved && row.run === ""
-                        text: visible ? "Not saved until it has a command" : ""
+                        text: !visible ? "" : runField.text === "" ? "Not saved until it has a command" : "Saved when you leave the field"
                         color: Roost.theme.textMuted
                         font: Roost.theme.smallFont
                     }
@@ -917,12 +1122,43 @@ Item {
             }
         }
 
-        PageButton {
-            id: addButton
+        RowLayout {
+            spacing: 8
 
-            objectName: "addCommand"
-            text: "Add command"
-            onClicked: root.addCommand()
+            PageButton {
+                id: addButton
+
+                objectName: "addCommand"
+                text: "Add command"
+                onClicked: root.addCommand()
+            }
+
+            PageButton {
+                objectName: "addExample"
+                text: "Add from example"
+                Accessible.description: root.examplesOpen ? "Shown" : "Hidden"
+                onClicked: root.examplesOpen = !root.examplesOpen
+            }
+        }
+
+        Flow {
+            objectName: "examplesList"
+            Layout.fillWidth: true
+            visible: root.examplesOpen
+            spacing: 8
+
+            Repeater {
+                model: root.examples
+
+                delegate: PageButton {
+                    required property var modelData
+
+                    objectName: "exampleButton"
+                    text: modelData.title
+                    Accessible.name: "Add " + modelData.title
+                    onClicked: root.addExample(modelData)
+                }
+            }
         }
     }
 
