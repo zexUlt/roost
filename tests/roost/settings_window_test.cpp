@@ -2508,6 +2508,77 @@ private slots:
         }
     }
 
+    // The list and the page are told apart by a line of `line`, 1 px wide,
+    // the inner height of the card, between the right edge of the list and the
+    // page, which starts the padding of a panel after it. The text of a
+    // category stands nearer the edge of the window than with the margins of a
+    // card in a window (windowMargin, panelPadding) and its row.
+    void ALineSeparatesTheCategoriesFromThePageAndTheMarginsAreSmall() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        WaitForLeastSize(*window);
+        const auto sceneRect = [](const QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        const qreal border = 1;
+        const qreal cardMargin =
+            window->Object->property("cardMargin").toReal();
+        const qreal listInset = window->Object->property("listInset").toReal();
+        const qreal categoryPadding =
+            window->Object->property("categoryPadding").toReal();
+        const qreal oldTextLeft =
+            Theme::windowMargin() + Theme::panelPadding() + categoryPadding;
+        QQuickItem* card = window->Find("settingsCard");
+        QQuickItem* separator = window->Find("categorySeparator");
+        QQuickItem* list = window->Find("categoryList");
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(card != nullptr && separator != nullptr && list != nullptr &&
+                scroll != nullptr);
+        const QStringList keys{"appearance", "keys", "updates",
+                               "plugin:" + FIXTURE};
+        for (const QString& key : keys) {
+            Choose(*window, key);
+            QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("categoryItem").size(),
+                                      static_cast<qsizetype>(keys.size()),
+                                      TIMEOUT_MS);
+            const QRectF cardAt = sceneRect(card);
+            QTRY_VERIFY2_WITH_TIMEOUT(sceneRect(separator).width() == 1 &&
+                                          sceneRect(scroll).width() > 0,
+                                      qPrintable(key), TIMEOUT_MS);
+            const QRectF lineAt = sceneRect(separator);
+            QCOMPARE(separator->property("color").value<QColor>(),
+                     window->Singleton->theme()->line());
+            QCOMPARE(lineAt.top(), cardAt.top() + border);
+            QCOMPARE(lineAt.bottom(), cardAt.bottom() - border);
+            QVERIFY2(sceneRect(list).right() <= lineAt.left(), qPrintable(key));
+            QCOMPARE(sceneRect(scroll).left(),
+                     lineAt.right() + Theme::panelPadding());
+        }
+        // The text of a category, and the ring of the first row inside the
+        // window, inside the card.
+        const QList<QQuickItem*> rows = window->FindAll("categoryItem");
+        QVERIFY(!rows.isEmpty());
+        for (QQuickItem* row : rows) {
+            auto* text = row->property("contentItem").value<QQuickItem*>();
+            QVERIFY(text != nullptr);
+            QCOMPARE(sceneRect(text).left(),
+                     cardMargin + border + listInset + categoryPadding);
+            QVERIFY(sceneRect(text).left() < oldTextLeft);
+        }
+        QQuickItem* first = rows.first();
+        for (QQuickItem* row : rows) {
+            if (sceneRect(row).top() < sceneRect(first).top()) {
+                first = row;
+            }
+        }
+        const QRectF ring = sceneRect(first);
+        QVERIFY(ring.left() >= sceneRect(card).left() + border);
+        QVERIFY(ring.top() >= sceneRect(card).top() + border);
+        QVERIFY(QRectF(QPointF(0, 0), QSizeF(window->Window()->size()))
+                    .contains(ring));
+    }
+
     // A page of a plugin that declares a least width keeps it; one that
     // declares nothing (the fixture's) does not raise the least size.
     void APluginPageKeepsItsLeastWidthAndASilentOneAsksForNone() {
