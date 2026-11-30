@@ -336,58 +336,8 @@ private:
         return window;
     }
 
-    // The programs of the native commands, each in bin/ of the test directory:
-    // it writes its arguments, one a line, to <name>.args and its stdin to
-    // <name>.stdin.
-    bool MakeStubs() const {
-        const QString bin = Work_->filePath("bin");
-        if (!QDir().mkpath(bin)) {
-            return false;
-        }
-        for (const QString& name :
-             {"osascript", "notify-send", "afplay", "canberra-gtk-play"}) {
-            QFile file(bin + "/" + name);
-            if (!file.open(QIODevice::WriteOnly)) {
-                return false;
-            }
-            file.write(QStringLiteral(
-                           "#!/bin/bash\nprintf '%s\\n' \"$@\" > '%1.args'\n"
-                           "cat > '%1.stdin'\n")
-                           .arg(Work_->filePath(name))
-                           .toUtf8());
-            if (!file.setPermissions(QFileDevice::ReadOwner |
-                                     QFileDevice::WriteOwner |
-                                     QFileDevice::ExeOwner)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    // What a stub was given, empty until it has run.
-    QStringList StubArgs(const QString& name) const {
-        QFile file(Path(name + ".args"));
-        if (!file.open(QIODevice::ReadOnly)) {
-            return {};
-        }
-        return QString::fromUtf8(file.readAll()).split('\n');
-    }
-
-    // The user chooses what Add command adds (`kind` is "banner", "sound" or
-    // "custom") and clicks it.
-    static void AddKind(const NotificationsWindow& window,
-                        const QString& kind) {
-        ClickNamed(window, "addKind" + kind);
-        ClickNamed(window, "addCommand");
-    }
-
-    // The user adds a row with an empty command.
-    static void AddCustom(const NotificationsWindow& window) {
-        AddKind(window, "custom");
-    }
-
-    // The banner of this platform: the command that the field shows as its
-    // placeholder and that "Native banner" adds.
+    // The banner of this platform: the command that the field of a command
+    // shows while it is empty.
     static QString PlatformBanner() {
 #ifdef Q_OS_MACOS
         return QStringLiteral(
@@ -397,22 +347,6 @@ private:
 #else
         return QStringLiteral("notify-send -- \"$ROOST_MESSAGE\"");
 #endif
-    }
-
-    // The sound of this platform: what "Native sound" adds.
-    static QString PlatformSound() {
-#ifdef Q_OS_MACOS
-        return QStringLiteral("afplay /System/Library/Sounds/Glass.aiff");
-#else
-        return QStringLiteral("canberra-gtk-play -i message");
-#endif
-    }
-
-    // What the field of a "Custom" command shows while it is empty.
-    static QString WebhookExample() {
-        return QStringLiteral(
-            "curl -sS -m 5 -X POST -H 'Content-Type: application/json' --fail "
-            "--data-binary @- https://example.com/hook");
     }
 
 private slots:
@@ -442,14 +376,6 @@ private slots:
         QVERIFY(QDir().mkpath(Daemon_->PluginsPath()));
         QVERIFY(QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                             Daemon_->PluginsPath() + "/notifications"));
-        // The programs that the native commands of the page run are stubs that
-        // write what they were given: the examples run for real, and nothing
-        // shows a banner, plays a sound or reaches the network.
-        QVERIFY(MakeStubs());
-        Path_ = std::make_unique<testing::ScopedEnv>(
-            "PATH",
-            (Work_->filePath("bin") + ":" + qEnvironmentVariable("PATH"))
-                .toUtf8());
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         Reader_ = std::make_unique<api::Api>();
         QSignalSpy connected(Reader_.get(), &api::Api::Connected);
@@ -469,7 +395,6 @@ private slots:
     void cleanup() {
         Reader_.reset();
         Daemon_.reset();
-        Path_.reset();
         Config_.reset();
         Work_.reset();
         Scrubbed_.clear();
@@ -524,13 +449,13 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
         QCOMPARE(TextIn(*window, 0, "commandName"), QString("command 1"));
         QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
                                   InRow(*window, 0, "commandName"), TIMEOUT_MS);
         // A second one is "command 2".
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
         QCOMPARE(TextIn(*window, 1, "commandName"), QString("command 2"));
         ClickInRow(*window, 1, "commandRemove");
@@ -787,7 +712,7 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
         QCOMPARE(TextIn(*window, 0, "commandUnsaved"),
                  QString("Not saved until it has a command"));
@@ -820,7 +745,7 @@ private slots:
             TIMEOUT_MS);
 
         // A row that never had a command is removed without a write.
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
         ClickInRow(*window, 1, "commandRemove");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
@@ -833,7 +758,7 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
         InRow(*window, 0, "commandRun")->forceActiveFocus(Qt::TabFocusReason);
         TypeText(window->Window(), WriteFile("fresh"));
@@ -920,25 +845,24 @@ private slots:
     }
 
     // Tab goes through every control of a row, in reading order, and on to the
-    // choice of what to add and the button below.
+    // button below.
     void TabReachesTheControlsOfACommandRow() {
         auto window =
             OpenWithCommands({QJsonObject{{"name", "one"}, {"run", "true"}}});
         QVERIFY(window);
         InRow(*window, 0, "commandName")->forceActiveFocus(Qt::TabFocusReason);
         QStringList seen{FocusedName(*window)};
-        for (int i = 0; i < 9; ++i) {
+        for (int i = 0; i < 8; ++i) {
             QTest::keyClick(window->Window(), Qt::Key_Tab);
             seen.append(FocusedName(*window));
         }
         QCOMPARE(seen,
                  (QStringList{"commandName", "commandRun", "commandBlocked",
                               "commandDone", "commandFailed", "commandEnabled",
-                              "commandTest", "commandRemove", "addKindbanner",
-                              "addCommand"}));
+                              "commandTest", "commandRemove", "addCommand"}));
         // Shift+Tab goes back the same way.
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
-        QCOMPARE(FocusedName(*window), QString("addKindbanner"));
+        QCOMPARE(FocusedName(*window), QString("commandRemove"));
     }
 
     // The list under the help names the variables that the backend sets: a
@@ -1003,8 +927,8 @@ private slots:
                                  TIMEOUT_MS);
     }
 
-    // The field of a command that has no text shows the banner of the platform;
-    // the field of a custom one that was added shows the webhook.
+    // The field of a command that has no text shows the banner of the platform,
+    // in a row of the document and in one that was added.
     void TheFieldOfACommandShowsItsPlaceholder() {
         auto window = OpenWithCommands({QJsonObject{{"name", "mine"}}});
         QVERIFY(window);
@@ -1012,13 +936,9 @@ private slots:
                      ->property("placeholderText")
                      .toString(),
                  PlatformBanner());
-        AddCustom(*window);
+        ClickNamed(*window, "addCommand");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
         QCOMPARE(InRow(*window, 1, "commandRun")
-                     ->property("placeholderText")
-                     .toString(),
-                 WebhookExample());
-        QCOMPARE(InRow(*window, 0, "commandRun")
                      ->property("placeholderText")
                      .toString(),
                  PlatformBanner());
@@ -1045,198 +965,6 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(item->width(), std::ceil(widest),
                                       TIMEOUT_MS);
         }
-    }
-
-    // What to add is a group of radio buttons: the first is chosen, arrows move
-    // the choice and the keyboard with it, Space chooses the one that has the
-    // keyboard, Tab enters on the chosen one and leaves the group.
-    void TheChoiceOfWhatToAddIsARadioGroup() {
-        auto window = OpenWindow();
-        QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        const auto chosen = [&] {
-            QStringList keys;
-            for (const char* key : {"banner", "sound", "custom"}) {
-                if (window->Find(QString("addKind") + key)
-                        ->property("selected")
-                        .toBool()) {
-                    keys.append(key);
-                }
-            }
-            return keys;
-        };
-        QCOMPARE(chosen(), QStringList{"banner"});
-        QCOMPARE(window->Find("addKindbanner")->property("text").toString(),
-                 QString("Native banner"));
-        QCOMPARE(window->Find("addKindsound")->property("text").toString(),
-                 QString("Native sound"));
-        QCOMPARE(window->Find("addKindcustom")->property("text").toString(),
-                 QString("Custom"));
-
-        window->Find("addKindbanner")->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(window->Window(), Qt::Key_Right);
-        QCOMPARE(chosen(), QStringList{"sound"});
-        QCOMPARE(FocusedName(*window), QString("addKindsound"));
-        QTest::keyClick(window->Window(), Qt::Key_Down);
-        QCOMPARE(chosen(), QStringList{"custom"});
-        QCOMPARE(FocusedName(*window), QString("addKindcustom"));
-        // The ends wrap.
-        QTest::keyClick(window->Window(), Qt::Key_Right);
-        QCOMPARE(chosen(), QStringList{"banner"});
-        QTest::keyClick(window->Window(), Qt::Key_Left);
-        QCOMPARE(chosen(), QStringList{"custom"});
-        QTest::keyClick(window->Window(), Qt::Key_Up);
-        QCOMPARE(chosen(), QStringList{"sound"});
-
-        // Tab leaves the group at once: to the button, and Shift+Tab comes back
-        // to the chosen one, not to a neighbour.
-        QTest::keyClick(window->Window(), Qt::Key_Tab);
-        QCOMPARE(FocusedName(*window), QString("addCommand"));
-        QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
-        QCOMPARE(FocusedName(*window), QString("addKindsound"));
-
-        // Space chooses the one that has the keyboard.
-        window->Find("addKindcustom")->forceActiveFocus(Qt::TabFocusReason);
-        QCOMPARE(chosen(), QStringList{"sound"});
-        QTest::keyClick(window->Window(), Qt::Key_Space);
-        QTRY_COMPARE_WITH_TIMEOUT(chosen(), QStringList{"custom"}, TIMEOUT_MS);
-
-        // A click chooses too, and nothing is added by choosing.
-        ClickNamed(*window, "addKindbanner");
-        QCOMPARE(chosen(), QStringList{"banner"});
-        QCOMPARE(Rows(*window).size(), 0);
-    }
-
-    // Each choice adds its row: the command of the platform for a native one,
-    // that is written when the field is left; an empty one for "Custom", that
-    // is not written before it has a command. A name that is taken gets a
-    // number.
-    void EachChoiceAddsItsRow() {
-        auto window = OpenWindow();
-        QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        QVERIFY(Patch({{"settings", QJsonObject{{"desktop", true}}}}));
-
-        // Native banner is chosen at the start.
-        ClickNamed(*window, "addCommand");
-        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
-        QCOMPARE(TextIn(*window, 0, "commandName"), QString("banner"));
-        QCOMPARE(TextIn(*window, 0, "commandRun"), PlatformBanner());
-        QCOMPARE(FocusedName(*window), QString("commandRun"));
-        // Not written yet: the row is as typed and not finished.
-        QCOMPARE(TextIn(*window, 0, "commandUnsaved"),
-                 QString("Saved when you leave the field"));
-        QVERIFY(!InRow(*window, 0, "commandTest")->isEnabled());
-        QVERIFY(!Settings().contains("commands"));
-        QTest::keyClick(window->Window(), Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Settings().value("commands").toArray(),
-            (QJsonArray{
-                QJsonObject{{"name", "banner"},
-                            {"run", PlatformBanner()},
-                            {"events", Events({"blocked", "done", "failed"})},
-                            {"enabled", true}}}),
-            TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(TextIn(*window, 0, "commandUnsaved").isEmpty(),
-                                 TIMEOUT_MS);
-
-        AddKind(*window, "sound");
-        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
-        QCOMPARE(TextIn(*window, 1, "commandName"), QString("sound"));
-        QCOMPARE(TextIn(*window, 1, "commandRun"), PlatformSound());
-        QCOMPARE(FocusedName(*window), QString("commandRun"));
-        // Leaving by Tab writes too.
-        QTest::keyClick(window->Window(), Qt::Key_Tab);
-        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
-                                  2, TIMEOUT_MS);
-        QCOMPARE(Settings()
-                     .value("commands")
-                     .toArray()
-                     .at(1)
-                     .toObject()
-                     .value("run")
-                     .toString(),
-                 PlatformSound());
-
-        // The name of a banner that is there is followed by a number.
-        AddKind(*window, "banner");
-        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
-        QCOMPARE(TextIn(*window, 2, "commandName"), QString("banner 2"));
-        QTest::keyClick(window->Window(), Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
-                                  3, TIMEOUT_MS);
-
-        // Custom: an empty row with the webhook as the hint, the keyboard on
-        // the name, nothing written.
-        AddKind(*window, "custom");
-        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 4), TIMEOUT_MS);
-        QCOMPARE(TextIn(*window, 3, "commandName"), QString("command 1"));
-        QCOMPARE(TextIn(*window, 3, "commandRun"), QString());
-        QCOMPARE(InRow(*window, 3, "commandRun")
-                     ->property("placeholderText")
-                     .toString(),
-                 WebhookExample());
-        QCOMPARE(FocusedName(*window), QString("commandName"));
-        QCOMPARE(TextIn(*window, 3, "commandUnsaved"),
-                 QString("Not saved until it has a command"));
-        QVERIFY(!InRow(*window, 3, "commandTest")->isEnabled());
-        QVERIFY(Patch({{"settings", QJsonObject{{"desktop", false}}}}));
-        QCOMPARE(Settings().value("commands").toArray().size(), 3);
-    }
-
-    // Test on the rows that the native choices made runs the command of the
-    // platform (its programs are the stubs of the test directory), with the
-    // message of a test in the variables and the JSON on stdin.
-    void TestRunsTheNativeCommands() {
-        auto window = OpenWindow();
-        QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
-        for (const int i : {0, 1}) {
-            AddKind(*window, i == 0 ? "banner" : "sound");
-            QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, i + 1), TIMEOUT_MS);
-            QTest::keyClick(window->Window(), Qt::Key_Return);
-            QTRY_COMPARE_WITH_TIMEOUT(
-                Settings().value("commands").toArray().size(), i + 1,
-                TIMEOUT_MS);
-            QTRY_VERIFY_WITH_TIMEOUT(
-                InRow(*window, i, "commandTest")->isEnabled(), TIMEOUT_MS);
-        }
-#ifdef Q_OS_MACOS
-        const QString banner = "osascript";
-        const QString sound = "afplay";
-#else
-        const QString banner = "notify-send";
-        const QString sound = "canberra-gtk-play";
-#endif
-        ClickInRow(*window, 0, "commandTest");
-        QTRY_VERIFY_WITH_TIMEOUT(!StubArgs(banner).isEmpty(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            TextIn(*window, 0, "commandResult").startsWith("exit 0"),
-            TIMEOUT_MS);
-        ClickInRow(*window, 1, "commandTest");
-        QTRY_VERIFY_WITH_TIMEOUT(!StubArgs(sound).isEmpty(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            TextIn(*window, 1, "commandResult").startsWith("exit 0"),
-            TIMEOUT_MS);
-        const QString message = QStringLiteral("Test notification from roost");
-#ifdef Q_OS_MACOS
-        const QStringList mac = StubArgs("osascript");
-        QCOMPARE(mac.size(), 9);
-        QCOMPARE(mac.at(6), message);
-        QCOMPARE(StubArgs("afplay"),
-                 (QStringList{"/System/Library/Sounds/Glass.aiff", QString()}));
-#else
-        QCOMPARE(StubArgs("notify-send"),
-                 (QStringList{"--", message, QString()}));
-        QCOMPARE(StubArgs("canberra-gtk-play"),
-                 (QStringList{"-i", "message", QString()}));
-#endif
-        QFile body(Path(banner + ".stdin"));
-        QVERIFY(body.open(QIODevice::ReadOnly));
-        const QJsonObject json =
-            QJsonDocument::fromJson(body.readAll()).object();
-        QCOMPARE(json.value("event").toString(), QString("test"));
-        QCOMPARE(json.value("message").toString(), message);
     }
 
     // Pictures of the page for a person to look at, with ROOST_TEST_SNAPSHOTS
@@ -1291,7 +1019,6 @@ private:
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<testing::ScopedEnv> Config_;
-    std::unique_ptr<testing::ScopedEnv> Path_;
     QByteArrayList ScrubbedNames_;
     std::vector<std::unique_ptr<testing::ScopedEnv>> Scrubbed_;
     std::unique_ptr<api::Api> Reader_;

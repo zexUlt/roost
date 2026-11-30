@@ -141,7 +141,6 @@
 | полоса проблем | фон `problemsBackground`, текст `problemsText` |
 | вкладки (`TabNode.qml`) | полоса на `canvas`; текущая вкладка — плита `surface` с `radiusControl`, текст `focus`; остальные — `textSecondary`, под мышью `hoverBackground`; шрифт `rowFont`; скрытая вкладка по-прежнему шириной `-spacing` |
 | переключатель (`Switch` в настройках) | дорожка 40×22 с полным радиусом: включён `primary`, выключен `textMuted`; ручка `surface`, отступ 2; кольцо фокуса снаружи, как у кнопки |
-| радиокнопка (`PageRadio` страницы плагина `notifications`; группа — одна остановка Tab на выбранной, стрелки двигают выбор вместе с клавиатурой по кругу, Space выбирает) | кольцо 20×20 с рамкой 1 `textMuted` на `inputBackground`; выбранная — рамка 2 и точка 10 цвета `primary`; подпись `rowFont`, зазор 8; кольцо фокуса снаружи с зазором 2, как у флажка |
 | панель инструментов (Linux; на macOS родное меню) | фон `surface`, линия `line` 1 снизу; `ToolbarButton`: высота 34, отступы 12, `rowFont`, `radiusControl`, текст `textSecondary` (под мышью `text`), фон под мышью `hoverBackground`, кольцо фокуса снаружи с зазором 2 |
 | заглушка панели, пустое состояние | `textMuted`, `metaFont` |
 
