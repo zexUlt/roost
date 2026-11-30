@@ -199,15 +199,20 @@ FocusScope {
     // `trust` is the data of the refusal ({agent, cwd, home, pending}), `from`
     // is "form" or "prompt", `start` numbers the prompt's start, the rest is
     // the draft.
-    // `trusting` is null or {ref, cwds, known, category, name}: `ref` is the
-    // pending session, the id the agent gave the refused start, which no list
-    // has; the new session is the one of the agent in a directory of `cwds`
-    // whose id is not in `known`. The pending ref is `selected` for a while,
+    // `trusting` is null or {ref, cwds, known, acceptedAt, category, name}:
+    // `ref` is the pending session, the id the agent gave the refused start,
+    // which no list has; the new session is the one of the agent in a
+    // directory of `cwds` whose id is not in `known` and which started at
+    // `acceptedAt` (the time of the click, in milliseconds) or later. The pending ref is `selected` for a while,
     // and is never given to the list's store or to sessions.open.
     property var trustAsk: null
     // The last `trustAsk`, which the dialog keeps showing while it closes.
     property var trustShown: null
     property var trusting: null
+    // How much earlier than the click a session may be stamped and still be
+    // the one the click started: the agent may round `startedAt` down to the
+    // second, and its clock is read apart from the window's.
+    readonly property int trustStartSlackMs: 2000
 
     function isPending(ref) {
         return trusting !== null && isSame(ref, trusting.ref);
@@ -280,6 +285,7 @@ FocusScope {
             },
             "cwds": [ask.trust.cwd, ask.cwd],
             "known": listedIds(agent),
+            "acceptedAt": Date.now(),
             "category": ask.category,
             "name": ask.name
         };
@@ -289,8 +295,11 @@ FocusScope {
     }
 
     // The session the trusted start made, once it is listed: of the agent, in
-    // one of the directories, not listed when the dialog was answered. With
-    // several, the one started last. It becomes `selected`, with the category
+    // one of the directories, not listed when the dialog was answered and
+    // started no earlier than then (`startedAt`, in milliseconds, as
+    // Date.now()). The second test is what holds when the list was not loaded
+    // at the click, so that `known` is empty: a session that was already
+    // there is older. With several, the one started last. It becomes `selected`, with the category
     // and the name of the draft, as a start that worked.
     function checkTrusted() {
         if (trusting === null) {
@@ -306,6 +315,9 @@ FocusScope {
                 continue;
             }
             const started = Roost.sessions.data(at, Qt.UserRole + 5) ?? 0;
+            if (started < trusting.acceptedAt - trustStartSlackMs) {
+                continue;
+            }
             if (best < 0 || started > bestStarted) {
                 best = row;
                 bestStarted = started;
@@ -1560,8 +1572,8 @@ FocusScope {
                 if (ask === null) {
                     return "";
                 }
-                const home = ask.trust.home ? " The home directory is trusted for this session only." : "";
-                return "claude asks you to trust " + ask.trust.cwd + " before it starts a session there. Trust in terminal runs the same start in a terminal view, where claude shows what the folder turns on and asks." + home;
+                const home = ask.trust.home ? " Trust for the home directory lasts for this session only." : "";
+                return "claude needs you to trust \"" + ask.trust.cwd + "\" before it can start a session there. \"Trust in terminal\" opens a terminal where claude shows what the folder enables and asks you." + home;
             }
         }
 

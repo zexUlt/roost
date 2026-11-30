@@ -67,6 +67,9 @@ namespace {
 // The session that the trusted `claude --bg` starts: not in the fixture.
 const QString TRUSTED = "bg-7a8b9cad";
 
+// A session of the agent that was there before the trusted start.
+const QString FOREIGN = "bg-f0e1d2c3";
+
 // The refusals claude makes with no terminal to ask in.
 const QByteArray UNTRUSTED_PROJECT =
     "Workspace not trusted. Run `claude` in /x once and accept the trust "
@@ -81,7 +84,8 @@ const QByteArray UNTRUSTED_HOME =
 // `attach` runs fake_tui; `--bg` adds a line to bg.runs and the directory it
 // runs in and its arguments, each whole in brackets, to bg.ran. With no
 // terminal it refuses as bg.stderr says, with the exit code of bg.exit. In a
-// terminal it asks, and "y" puts bg.agents in place of agents.json and prints
+// terminal it asks, and "y" puts bg.agents in place of agents.json, with the
+// time of now (in seconds, as milliseconds) for "__NOW__", and prints
 // what the real one does after the yes (a short id with no name and the
 // hints), then ends with 0; anything else is declined with 1.
 constexpr const char* TRUST_CLAUDE = R"sh(#!/bin/sh
@@ -104,7 +108,9 @@ bg)
     printf 'Trust %s? [y/n] ' "$(basename "$(pwd -P)")"
     read answer
     if [ "$answer" = y ]; then
-      mv "$dir/bg.agents" "$dir/agents.json"
+      now=$(date "+%s")
+      sed 's/"__NOW__"/'"$now"'000/' "$dir/bg.agents" > "$dir/agents.new"
+      mv "$dir/agents.new" "$dir/agents.json"
       printf 'backgrounded \302\267 7a8b9cad\n  claude agents\n  claude attach 7a8b9cad\n'
       exit 0
     fi
@@ -159,8 +165,20 @@ private:
         QVERIFY(Put("bg.stderr", words));
     }
 
-    // The fake lists TRUSTED in `cwd` once it is trusted.
-    void ArmTrust(const QString& cwd) {
+    // The session of the agent that the list has but the trusted start did not
+    // make: in `cwd`, started long before the dialog was answered.
+    static QJsonObject Foreign(const QString& cwd) {
+        return QJsonObject{{"id", FOREIGN},
+                           {"cwd", cwd},
+                           {"kind", "background"},
+                           {"startedAt", qint64{1790150000000}},
+                           {"name", "Someone else's"},
+                           {"state", "done"}};
+    }
+
+    // The fixture's list, empty when the case starts without sessions, with
+    // `extra` at its end.
+    QJsonArray Listed(const QJsonObject& extra) {
         QJsonArray all =
             QJsonDocument::fromJson(
                 ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")))
@@ -168,10 +186,20 @@ private:
         if (Ids().isEmpty()) {
             all = {};
         }
+        if (!extra.isEmpty()) {
+            all.append(extra);
+        }
+        return all;
+    }
+
+    // The fake lists TRUSTED in `cwd` once it is trusted, started when the
+    // fake says "y" (the `__NOW__` that it replaces), and `foreign` as well.
+    void ArmTrust(const QString& cwd, const QJsonObject& foreign = {}) {
+        QJsonArray all = Listed(foreign);
         all.append(QJsonObject{{"id", TRUSTED},
                                {"cwd", cwd},
                                {"kind", "background"},
-                               {"startedAt", qint64{1790150400000}},
+                               {"startedAt", "__NOW__"},
                                {"name", "Agent's own name"},
                                {"state", "working"},
                                {"status", "busy"}});
@@ -436,8 +464,14 @@ private slots:
         const QString folder =
             Canonical(home ? Dir_->filePath("home") : BinPath("work/alpha"));
         QVERIFY2(DialogText().contains(folder), qPrintable(DialogText()));
-        // Only the home directory says that the answer holds for a session.
-        QCOMPARE(DialogText().contains("this session only"), home);
+        QCOMPARE(DialogText(),
+                 QString("claude needs you to trust \"%1\" before it can "
+                         "start a session there. \"Trust in terminal\" opens "
+                         "a terminal where claude shows what the folder "
+                         "enables and asks you.%2")
+                     .arg(folder, home ? " Trust for the home directory lasts "
+                                         "for this session only."
+                                       : ""));
         QCOMPARE(Object("sessionsTrustButton")->property("text").toString(),
                  QString("Trust in terminal"));
         // Not the plain error: the form shows no reason, and the start ran
@@ -538,6 +572,59 @@ private slots:
         QCOMPARE(BgRan().value(1), QString("[--bg][--][Ship it]"));
         QCOMPARE(BgRan().mid(2, 2), BgRan().mid(0, 2));
         QCOMPARE(Runs(), 2);
+    }
+
+    // A session of the agent in the directory that is not the one the start
+    // makes comes to the list after the click, and stays as it was: not
+    // renamed, not in the category of the draft, not opened. The one the start
+    // made is taken when claude says yes.
+    void ASessionThatWasThereBeforeTheClickIsNotTaken_data() {
+        QTest::addColumn<bool>("home");
+        QTest::newRow("the list was empty at the click") << true;
+        QTest::newRow("another client's older session") << false;
+    }
+
+    void ASessionThatWasThereBeforeTheClickIsNotTaken() {
+        QFETCH(bool, home);
+        FailOnWarnings();
+        Start(home);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString directory =
+            Canonical(home ? Dir_->filePath("home") : BinPath("work/alpha"));
+        Refuse(home ? UNTRUSTED_HOME : UNTRUSTED_PROJECT);
+        ArmTrust(directory, Foreign(directory));
+        FILL_THE_DRAFT();
+        CreateAndWaitForTheDialog();
+        Click(Part("sessionsTrustButton"));
+        WaitForTheQuestion(QFileInfo(directory).fileName());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        // The listing that was late, or the session of another client.
+        QVERIFY(Put("agents.json", QJsonDocument(Listed(Foreign(directory)))
+                                       .toJson(QJsonDocument::Compact)));
+        QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(FOREIGN), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        const int foreignRow =
+            ViewRow(static_cast<int>(Ids().indexOf(FOREIGN)));
+        QVERIFY(Pending());
+        QCOMPARE(Role(foreignRow, "title").toString(),
+                 QString("Someone else's"));
+        QVERIFY(Role(foreignRow, "category").toString().isEmpty());
+        QVERIFY(Notice().isEmpty());
+
+        Answer('y');
+
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), TRUSTED, TIMEOUT_MS);
+        const int row = ViewRow(static_cast<int>(Ids().indexOf(TRUSTED)));
+        QTRY_COMPARE_WITH_TIMEOUT(Role(row, "title").toString(),
+                                  QString("Shipped"), TIMEOUT_MS);
+        const int again = ViewRow(static_cast<int>(Ids().indexOf(FOREIGN)));
+        QCOMPARE(Role(again, "title").toString(), QString("Someone else's"));
+        QVERIFY(Role(again, "category").toString().isEmpty());
     }
 
     void ADeclinedTrustKeepsClaudesOutput() {
