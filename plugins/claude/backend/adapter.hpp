@@ -54,7 +54,8 @@ struct AdapterOptions {
 //     startedAt?}]
 //   agent.attachCommand {agent: "claude", session} -> {program, args} that
 //     runs `<Program> attach <session>`, or null for a session it does not
-//     list
+//     list; for a pending id (see newSession) -> {program, args, cwd} of the
+//     refused start, once, answered at once without a listing
 //
 // commands.run {command, args?} runs one command of the plugin (plugin.json):
 //
@@ -75,8 +76,18 @@ struct AdapterOptions {
 // prompt is not empty and, like each flag, has no NUL (argv would cut it);
 // cwd is a directory that can be read and entered; flags is an optional array
 // of strings, which the caller owns (model, permission mode). Other keys of
-// args are ignored. Claude refuses a directory it does not trust with exit 1
-// and its reason, which is the message as for any failed run.
+// args are ignored. Claude refuses a directory it does not trust, with no
+// terminal to ask in, with exit 1 and `Workspace not trusted` (a project
+// directory) or `is trusted one session at a time` (the home directory). That
+// is InternalError as for any failed run, its message the reason of claude,
+// and {exitCode, stdout, stderr} as data with {reason: "untrusted", cwd, home,
+// pending} added: cwd is the physical path of the directory, home is true for
+// the home directory, pending is an id `pending-<32 hex digits>`. The pending
+// id stands for the refused run: agent.attachCommand answers it once with the
+// same program and arguments and the directory as cwd, so that a terminal can
+// run the start where claude asks for trust itself. The ids are kept in
+// memory, the last 8; a second attach, an older id and a restarted adapter
+// answer null.
 //
 // The result of the others is null. A session is an id of letters, digits, `_`
 // and `-` that does not start with `-`: it is one argument for claude, never an
@@ -135,9 +146,13 @@ private:
     QFuture<jsonrpc::Result> StartSession(const QJsonValue& args);
     // One run of claude for a command: failures become errors, a run with exit
     // 0 is answered by onSuccess, and a run of `claude agents` follows.
+    // onFailure, if given, sees a run that exited with a code other than 0 and
+    // may answer it in place of the generic error: std::nullopt keeps that.
     QFuture<jsonrpc::Result> Launch(
         RunRequest request, QString verb,
-        std::function<jsonrpc::Result(const RunOutput&)> onSuccess);
+        std::function<jsonrpc::Result(const RunOutput&)> onSuccess,
+        std::function<std::optional<jsonrpc::Result>(const RunOutput&)>
+            onFailure = {});
     void OnPolled(std::expected<Listing, QString> listing);
     // Sends one JSON-RPC notification to roostd.
     void Notify(const QString& method, const QJsonObject& params);
@@ -145,7 +160,12 @@ private:
     QFuture<jsonrpc::Result> WhenPolled(
         std::function<jsonrpc::Result()> answer);
     jsonrpc::Result ListSessions() const;
-    jsonrpc::Result AttachCommand(const QString& sessionId) const;
+    jsonrpc::Result AttachCommand(const QString& sessionId);
+    // The refused start of a session as a pending id: the error that tells
+    // the refusal, with the id to attach to.
+    jsonrpc::Result RefuseUntrusted(const RunOutput& output,
+                                    const QString& reason, const QString& cwd,
+                                    const QStringList& argv);
 
     AdapterOptions Options_;
     Send Send_;
@@ -165,6 +185,16 @@ private:
     std::optional<QHash<QString, QString>> Known_;
     // The ids of that run in its order, to send removals deterministically.
     QStringList KnownIds_;
+    // A start that claude refused for trust, by its pending id: served once to
+    // agent.attachCommand, in memory only.
+    struct PendingStart {
+        QStringList Args;
+        QString WorkingDirectory;
+    };
+    static constexpr qsizetype MAX_PENDING = 8;
+    QHash<QString, PendingStart> Pending_;
+    // The ids of Pending_, oldest first.
+    QStringList PendingOrder_;
     std::vector<Waiting> Waiting_;
     // Warnings already logged: the same one comes with every run.
     QSet<QString> Warned_;

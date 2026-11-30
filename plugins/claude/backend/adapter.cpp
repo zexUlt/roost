@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QUuid>
 
 #include <algorithm>
 #include <array>
@@ -137,6 +138,23 @@ QString LastLine(const QByteArray& standardOutput,
     return {};
 }
 
+// The refusal of a directory that claude does not trust, which it makes with
+// no terminal to ask in: exit 1 and one of two reasons.
+bool IsUntrustedRefusal(const RunOutput& output) {
+    if (output.ExitCode != 1) {
+        return false;
+    }
+    const QString text = WithoutEscapes(output.StandardOutput) + u'\n' +
+                         WithoutEscapes(output.StandardError);
+    return text.contains(QStringLiteral("Workspace not trusted")) ||
+           text.contains(QStringLiteral("is trusted one session at a time"));
+}
+
+QString CanonicalPath(const QString& path) {
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return canonical.isEmpty() ? path : canonical;
+}
+
 QJsonObject FailureData(const RunOutput& output) {
     return {
         {QStringLiteral("exitCode"), output.ExitCode},
@@ -174,6 +192,10 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                     return jsonrpc::Ready(InvalidParams(
                         QStringLiteral("agent.attachCommand takes {agent: "
                                        "\"claude\", session}")));
+                }
+                // A pending start needs no listing.
+                if (Pending_.contains(session)) {
+                    return jsonrpc::Ready(AttachCommand(session));
                 }
                 return WhenPolled(
                     [this, session] { return AttachCommand(session); });
@@ -358,12 +380,14 @@ QFuture<jsonrpc::Result> Adapter::StartSession(const QJsonValue& args) {
     argv.append(QStringLiteral("--"));
     argv.append(prompt.toString());
 
+    const QString directory = cwd.toString();
     return Launch(
         {.Program = Options_.Program,
          .Args = argv,
-         .WorkingDirectory = cwd.toString(),
+         .WorkingDirectory = directory,
          .Timeout = Options_.Timeouts.NewSession},
-        QStringLiteral("--bg"), [](const RunOutput& output) -> jsonrpc::Result {
+        QStringLiteral("--bg"),
+        [](const RunOutput& output) -> jsonrpc::Result {
             const std::optional<Backgrounded> started =
                 FindBackgrounded(output);
             if (!started) {
@@ -382,17 +406,49 @@ QFuture<jsonrpc::Result> Adapter::StartSession(const QJsonValue& args) {
                 {QStringLiteral("title"),
                  started->Name.isEmpty() ? started->Id : started->Name},
             };
+        },
+        [this, directory,
+         argv](const RunOutput& output) -> std::optional<jsonrpc::Result> {
+            if (!IsUntrustedRefusal(output)) {
+                return std::nullopt;
+            }
+            return RefuseUntrusted(output, FailureReason(output, "--bg"),
+                                   directory, argv);
         });
+}
+
+jsonrpc::Result Adapter::RefuseUntrusted(const RunOutput& output,
+                                         const QString& reason,
+                                         const QString& cwd,
+                                         const QStringList& argv) {
+    const QString id =
+        QStringLiteral("pending-") + QUuid::createUuid().toString(QUuid::Id128);
+    Pending_.insert(id, {.Args = argv, .WorkingDirectory = cwd});
+    PendingOrder_.append(id);
+    while (PendingOrder_.size() > MAX_PENDING) {
+        Pending_.remove(PendingOrder_.takeFirst());
+    }
+    const QString home = plugin::HomeDirectory();
+    QJsonObject data = FailureData(output);
+    data.insert(QStringLiteral("reason"), QStringLiteral("untrusted"));
+    data.insert(QStringLiteral("cwd"), CanonicalPath(cwd));
+    data.insert(QStringLiteral("home"),
+                !home.isEmpty() && CanonicalPath(cwd) == CanonicalPath(home));
+    data.insert(QStringLiteral("pending"), id);
+    return std::unexpected(jsonrpc::Error::FromCode(
+        jsonrpc::EErrorCode::InternalError, reason, data));
 }
 
 QFuture<jsonrpc::Result> Adapter::Launch(
     RunRequest request, QString verb,
-    std::function<jsonrpc::Result(const RunOutput&)> onSuccess) {
+    std::function<jsonrpc::Result(const RunOutput&)> onSuccess,
+    std::function<std::optional<jsonrpc::Result>(const RunOutput&)> onFailure) {
     auto* run = new ClaudeRun(std::move(request), this);
     return run->Start().then(
         QtFuture::Launch::Sync,
-        [this, verb = std::move(verb), onSuccess = std::move(onSuccess)](
-            RunResult result) -> jsonrpc::Result {
+        [this, verb = std::move(verb), onSuccess = std::move(onSuccess),
+         onFailure =
+             std::move(onFailure)](RunResult result) -> jsonrpc::Result {
             // Success or not, the list may have changed.
             if (!Stopping_) {
                 PollSoon();
@@ -401,6 +457,12 @@ QFuture<jsonrpc::Result> Adapter::Launch(
                 return Failed(result.error());
             }
             if (result->ExitCode != 0) {
+                if (onFailure) {
+                    if (std::optional<jsonrpc::Result> answer =
+                            onFailure(*result)) {
+                        return *std::move(answer);
+                    }
+                }
                 return std::unexpected(jsonrpc::Error::FromCode(
                     jsonrpc::EErrorCode::InternalError,
                     FailureReason(*result, verb), FailureData(*result)));
@@ -493,7 +555,21 @@ jsonrpc::Result Adapter::ListSessions() const {
     return sessions;
 }
 
-jsonrpc::Result Adapter::AttachCommand(const QString& sessionId) const {
+jsonrpc::Result Adapter::AttachCommand(const QString& sessionId) {
+    if (const auto pending = Pending_.constFind(sessionId);
+        pending != Pending_.cend()) {
+        // One attach per refused start: a second would start the session twice.
+        QJsonArray args;
+        for (const QString& arg : pending->Args) {
+            args.append(arg);
+        }
+        QJsonObject command{{QStringLiteral("program"), Options_.Program},
+                            {QStringLiteral("args"), args},
+                            {QStringLiteral("cwd"), pending->WorkingDirectory}};
+        Pending_.erase(pending);
+        PendingOrder_.removeOne(sessionId);
+        return command;
+    }
     if (!*Last_) {
         return Failed(Last_->error());
     }
