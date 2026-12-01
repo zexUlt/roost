@@ -864,6 +864,33 @@ private slots:
             TIMEOUT_MS);
     }
 
+    void TheResultOfACommandThatEndsAfterItsRemovalIsDropped() {
+        QVERIFY(Start());
+        // "one" holds until the test opens the gate, so that its result is
+        // written after the settings no longer have it.
+        const QString gate = Path("gate");
+        QJsonObject one = Command("one", {"blocked"});
+        one.insert("run", LogCommand("one") +
+                              QStringLiteral("; while [ ! -e '%1' ]; do sleep "
+                                             "0.05; done")
+                                  .arg(gate));
+        PutSettings({{"commands", QJsonArray{one}}});
+        Reports({Report("s1", "working"), Report("s1", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("one.log"), QStringList{"blocked:s1"},
+                                  TIMEOUT_MS);
+
+        // The command is gone while it runs. "two" is queued behind it, which
+        // also shows that the change has been seen.
+        PutSettings({{"commands", QJsonArray{Command("two", {"blocked"})}}});
+        Reports({Report("s2", "working"), Report("s2", "blocked")});
+        QVERIFY(QFile(gate).open(QIODevice::WriteOnly));
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("two.log"), QStringList{"blocked:s2"},
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Results().contains("one") && Results().contains("two"),
+            TIMEOUT_MS);
+    }
+
     void ABadFieldIsSkippedAndTheRestWorks() {
         QVERIFY(Start());
         PutSettings(
