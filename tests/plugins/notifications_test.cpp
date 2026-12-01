@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -869,6 +870,12 @@ private slots:
         // "one" holds until the test opens the gate, so that its result is
         // written after the settings no longer have it.
         const QString gate = Path("gate");
+        // A test that fails before the gate is opened must not leave the loop
+        // of "one" running.
+        const auto openGate = [&gate] {
+            static_cast<void>(QFile(gate).open(QIODevice::WriteOnly));
+        };
+        const QScopeGuard gateGuard(openGate);
         QJsonObject one = Command("one", {"blocked"});
         one.insert("run", LogCommand("one") +
                               QStringLiteral("; while [ ! -e '%1' ]; do sleep "
@@ -879,13 +886,16 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Lines("one.log"), QStringList{"blocked:s1"},
                                   TIMEOUT_MS);
 
-        // The command is gone while it runs. "two" is queued behind it, which
-        // also shows that the change has been seen.
+        // The command is gone while it runs. "two" does not wait for "one",
+        // and it runs only under the new settings: its line in two.log is the
+        // sign that the change is applied. The gate stays shut until then,
+        // else the result of "one" could come before the change and be dropped
+        // by the change alone, without the fix.
         PutSettings({{"commands", QJsonArray{Command("two", {"blocked"})}}});
         Reports({Report("s2", "working"), Report("s2", "blocked")});
-        QVERIFY(QFile(gate).open(QIODevice::WriteOnly));
         QTRY_COMPARE_WITH_TIMEOUT(Lines("two.log"), QStringList{"blocked:s2"},
                                   TIMEOUT_MS);
+        openGate();
         QTRY_VERIFY_WITH_TIMEOUT(
             !Results().contains("one") && Results().contains("two"),
             TIMEOUT_MS);
