@@ -23,7 +23,10 @@ add_library(roost_core STATIC
 )
 
 target_include_directories(roost_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_compile_definitions(roost_core PRIVATE ROOST_VERSION="${PROJECT_VERSION}")
+# On version.cpp only: the stamp of a beta changes on every CI run, and a
+# define on the target would miss the compiler cache for every source of it.
+set_source_files_properties(version.cpp PROPERTIES
+    COMPILE_DEFINITIONS "ROOST_VERSION=\"${ROOST_VERSION_FULL}\"")
 target_link_libraries(roost_core
     PUBLIC roost::compile_options Qt6::Core Qt6::Network
     PRIVATE ghostty-vt-static monocypher

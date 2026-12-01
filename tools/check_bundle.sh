@@ -7,6 +7,9 @@
 # it, the signature verifies (with the hardened runtime and the entitlements),
 # and the bundled window starts the bundled roostd and shows the sessions.
 #
+# The version is one: Info.plist, the bundled roostd and the name of the .dmg
+# say the same (tools/bundle_version.sh).
+#
 # With a .dmg as the second argument the image is checked too: it verifies, it
 # holds roost.app (whose signature verifies), the link to /Applications and the
 # licences. It is mounted read-only, with no browse and no Finder, at a
@@ -386,6 +389,15 @@ for file in "$app" "${signed[@]}"; do
 done
 if [ "$hardened" -eq 1 ]; then
     echo "ok:   hardened runtime on $macho_count Mach-O files; only disable-library-validation (true) on roost.app and ${#signed[@]} executables of Contents/MacOS"
+fi
+
+# ---------------------------------------------------------------------------
+# The version: Info.plist (RoostVersion, else the short version), what the
+# bundled roostd reports and the name of the .dmg are one version, release or
+# beta (tools/bundle_version.sh).
+
+if ! "$root/tools/bundle_version.sh" --check "$app" ${dmg:+"$dmg"}; then
+    failed=1
 fi
 
 # ---------------------------------------------------------------------------

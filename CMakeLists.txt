@@ -10,11 +10,38 @@ if(NOT ROOST_VERSION_PATCH MATCHES "^(0|[1-9][0-9]*)$")
         "zeros, found '${ROOST_VERSION_PATCH}'.")
 endif()
 
+# The build stamp, UTC YYYYMMDD.HHMM, taken once per CI run: the CFBundleVersion
+# of the app, so that it only grows from build to build. Empty in a build by
+# hand, where CFBundleVersion is the project version. A beta build
+# (ROOST_BETA, a trunk push of ci.yml) carries the stamp in its version too:
+# X.Y.Z-beta.<stamp>. CMake's regex has no {8}.
+set(ROOST_BUILD_STAMP "" CACHE STRING "UTC stamp YYYYMMDD.HHMM of a packaged build, or empty")
+option(ROOST_BETA "A beta build: the version is X.Y.Z-beta.<stamp>" OFF)
+if(NOT ROOST_BUILD_STAMP MATCHES "^([0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]\\.[0-9][0-9][0-9][0-9])?$")
+    message(FATAL_ERROR
+        "ROOST_BUILD_STAMP must be empty or YYYYMMDD.HHMM, found "
+        "'${ROOST_BUILD_STAMP}'.")
+endif()
+if(ROOST_BETA AND ROOST_BUILD_STAMP STREQUAL "")
+    message(FATAL_ERROR "ROOST_BETA needs ROOST_BUILD_STAMP (YYYYMMDD.HHMM).")
+endif()
+
 project(roost
     VERSION 0.8.${ROOST_VERSION_PATCH}
     DESCRIPTION "A desktop app over background coding-agent sessions"
     LANGUAGES C CXX
 )
+
+# The version the app reports (--version, About, the updater): the project
+# version, or with the stamp of a beta. The bundle version only ever grows.
+set(ROOST_VERSION_FULL "${PROJECT_VERSION}")
+if(ROOST_BETA)
+    set(ROOST_VERSION_FULL "${PROJECT_VERSION}-beta.${ROOST_BUILD_STAMP}")
+endif()
+set(ROOST_BUNDLE_VERSION "${PROJECT_VERSION}")
+if(NOT ROOST_BUILD_STAMP STREQUAL "")
+    set(ROOST_BUNDLE_VERSION "${ROOST_BUILD_STAMP}")
+endif()
 
 # Objective-C++ only for the macOS notifier of the notifications plugin
 # (plugins/notifications/window/desktop_notifier_macos.mm).

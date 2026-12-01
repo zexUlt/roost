@@ -57,6 +57,7 @@ on:
       # A fixture (tests/sdk/projects) is not: the CI tests cover it.
       - sdk/**
       - tools/check_bundle.sh
+      - tools/bundle_version.sh
       - tools/check_appimage.sh
       - .github/actions/ccache/**
       - CMakePresets.json
@@ -209,9 +210,11 @@ jobs:
           key: release
 
       # The patch of the version, when the plan has one (a tag, a release, a
-      # dry run); otherwise the project's own, 0.
+      # dry run); otherwise the project's own, 0. The stamp (UTC of the build)
+      # is the CFBundleVersion of the app, so that it only grows from build to
+      # build; the version of the app does not carry it (it is no beta).
       - name: Configure
-        run: cmake --preset release ${PATCH:+-DROOST_VERSION_PATCH="$PATCH"}
+        run: cmake --preset release ${PATCH:+-DROOST_VERSION_PATCH="$PATCH"} -DROOST_BUILD_STAMP="$(date -u +%Y%m%d.%H%M)"
         env:
           PATCH: ${{ needs.changes.outputs.patch }}
 

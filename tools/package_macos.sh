@@ -145,8 +145,9 @@ sign --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"
 
 echo "== dmg"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
-    "$contents/Info.plist")
+# The .dmg is named by the full version, beta suffix included
+# (tools/bundle_version.sh; packageAssetName() of the updater asks for it).
+version=$("$root/tools/bundle_version.sh" "$app")
 arch=$(uname -m)
 dmg=$out/roost-$version-macos-$arch.dmg
 # ditto keeps the symlinks, the signature and the extended attributes.

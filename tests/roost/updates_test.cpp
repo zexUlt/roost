@@ -66,17 +66,29 @@ const QString RELEASE_PAGE =
 const QRegularExpression FAILED_WARNING(
     QStringLiteral("the check for a newer release failed"));
 
-// The version of this build, "X.Y.Z" of VersionString().
+// The version of this build, the start of VersionString(): "X.Y.Z", or
+// "X.Y.Z-beta.YYYYMMDD.HHMM" in a beta build (-DROOST_BETA=ON).
 ReleaseVersion Running() {
     const QString text = QString::fromStdString(VersionString());
     return parseReleaseVersion(text.section(u' ', 0, 0)).value();
 }
 
+// The release of the X.Y.Z of a version: the running beta's own release.
+ReleaseVersion Core(ReleaseVersion version) {
+    return {version.Major, version.Minor, version.Patch};
+}
+
 QString Text(const ReleaseVersion& version) {
-    return QStringLiteral("%1.%2.%3")
-        .arg(version.Major)
-        .arg(version.Minor)
-        .arg(version.Patch);
+    QString text = QStringLiteral("%1.%2.%3")
+                       .arg(version.Major)
+                       .arg(version.Minor)
+                       .arg(version.Patch);
+    if (version.Beta) {
+        text += QStringLiteral("-beta.%1.%2")
+                    .arg(version.BetaDate, 8, 10, QLatin1Char('0'))
+                    .arg(version.BetaTime, 4, 10, QLatin1Char('0'));
+    }
+    return text;
 }
 
 // A body as the GitHub API answers `releases/latest`.
@@ -638,11 +650,30 @@ private slots:
         QVERIFY(v("1.0.0") > v("0.99.99"));
         QVERIFY(v("0.3.2") > v("0.3.1"));
         QVERIFY(!(v("0.3.1") > v("0.3.1")));
+        // A beta is below the release of its X.Y.Z, above the one before, and
+        // betas go by date, then time, as numbers (0105 is below 2105).
+        QVERIFY(v("0.8.1-beta.20261130.2105") < v("0.8.1"));
+        QVERIFY(v("0.8.1-beta.20261130.2105") > v("0.8.0"));
+        QVERIFY(v("0.8.2-beta.20261130.2105") > v("0.8.1"));
+        QVERIFY(v("0.8.1-beta.20261130.2105") < v("0.8.1-beta.20261201.0005"));
+        QVERIFY(v("0.8.1-beta.20261130.0105") < v("0.8.1-beta.20261130.2105"));
+        QVERIFY(v("0.8.1-beta.20261130.2105") == v("0.8.1-beta.20261130.2105"));
+        QVERIFY(
+            !(v("0.8.1-beta.20261130.2105") > v("0.8.1-beta.20261130.2105")));
+        QVERIFY(v("0.8.1-beta.20261130.2105").has_value());
+        QVERIFY(v("0.8.1-beta.20261130.2105")->Beta);
+        QVERIFY(!v("0.8.1")->Beta);
+        // The tag of a release is never a beta.
+        QVERIFY(!v("v1.2.3-beta.20261130.2105", true));
         QVERIFY(v("v1.2.3", true).has_value());
         QVERIFY(!v("1.2.3", true));
         QVERIFY(!v("v1.2.3"));
-        for (const char* bad : {"", "1.2", "1.2.3.4", "1.2.3-rc1", "v1.2.3 ",
-                                "1.2.x", "-1.2.3", "99999999999.0.0"}) {
+        for (const char* bad :
+             {"", "1.2", "1.2.3.4", "1.2.3-rc1", "v1.2.3 ", "1.2.3-beta",
+              "1.2.3-beta.1.2", "1.2.3-beta.20261130.2105.1",
+              "1.2.3-beta.20261130.210", "1.2.3-beta.2026113.2105",
+              "1.2.3-rc.20261130.2105", "v1.2.3-beta.20261130.2105", "1.2.x",
+              "-1.2.3", "99999999999.0.0"}) {
             QVERIFY2(!v(bad), bad);
             QVERIFY2(!v(bad, true), bad);
         }
@@ -660,6 +691,11 @@ private slots:
         row("major", {now.Major + 1, 0, 0});
         // A number, not a text: 10 is above 9.
         row("two digits", {now.Major, now.Minor, now.Patch + 10});
+        // A beta is below the release of its X.Y.Z: the release is the offer
+        // (the decided "Beta off" behaviour).
+        if (now.Beta) {
+            row("the release of the running beta", Core(now));
+        }
     }
 
     void ANewerReleaseIsOffered() {
@@ -753,7 +789,12 @@ private slots:
         const ReleaseVersion now = Running();
         const QString next = "v" + Text({now.Major + 1, 0, 0});
         QTest::addColumn<QByteArray>("body");
-        QTest::newRow("the same") << Release("v" + Text(now));
+        // The release of a running beta is newer than it (a row of
+        // ANewerReleaseIsOffered): the same X.Y.Z is the same only in a
+        // release build.
+        if (!now.Beta) {
+            QTest::newRow("the same") << Release("v" + Text(now));
+        }
         QTest::newRow("older") << Release("v0.0.1");
         QTest::newRow("draft") << Release(next, true, false);
         QTest::newRow("prerelease") << Release(next, false, true);

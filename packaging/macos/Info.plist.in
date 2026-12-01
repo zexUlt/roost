@@ -19,7 +19,9 @@
     <key>CFBundleShortVersionString</key>
     <string>@PROJECT_VERSION@</string>
     <key>CFBundleVersion</key>
-    <string>@PROJECT_VERSION@</string>
+    <string>@ROOST_BUNDLE_VERSION@</string>
+    <key>RoostVersion</key>
+    <string>@ROOST_VERSION_FULL@</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key>

@@ -496,8 +496,12 @@ private slots:
                  QStringLiteral("APPL"));
         QCOMPARE(plist.value("CFBundleShortVersionString").toString(),
                  QStringLiteral(PROJECT_VERSION_STRING));
+        // The stamp of a packaged build, the project version without one; the
+        // version the app reports, beta suffix included, is RoostVersion.
         QCOMPARE(plist.value("CFBundleVersion").toString(),
-                 QStringLiteral(PROJECT_VERSION_STRING));
+                 QStringLiteral(BUNDLE_VERSION_STRING));
+        QCOMPARE(plist.value("RoostVersion").toString(),
+                 QStringLiteral(ROOST_VERSION_STRING));
         QVERIFY2(QRegularExpression(R"(^\d+(\.\d+)*$)")
                      .match(plist.value("LSMinimumSystemVersion").toString())
                      .hasMatch(),
