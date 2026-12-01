@@ -113,6 +113,9 @@ const QByteArray KEYMAP =
 const QString HELLO = FIXTURE + ".hello";
 const QString OTHER = FIXTURE + ".other";
 
+// The size of a plugin id whose write does not fit a frame: the write fails.
+constexpr qsizetype HUGE_ID_SIZE = 17 * 1024 * 1024;
+
 constexpr bool ON_MAC =
 #ifdef Q_OS_MACOS
     true;
@@ -2467,6 +2470,29 @@ private slots:
                    : QString();
     }
 
+    // roostd with `alpha` ("Zulu Tools", on) and `beta` ("Able Beta", off by
+    // the file), and the window on the plugins page with both rows.
+    std::unique_ptr<SettingsWindow> OpenAlphaAndBeta() {
+        if (!Daemon_->Stop()) {
+            return nullptr;
+        }
+        if (!AddPlugin(*Daemon_, "alpha", QString(), {}, QJsonValue::Undefined,
+                       "Zulu Tools") ||
+            !AddPlugin(*Daemon_, "beta", QString(), {}, QJsonValue::Undefined,
+                       "Able Beta") ||
+            !WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                       R"({"plugins": {"disabled": ["beta"]}})") ||
+            !StartDaemon()) {
+            return nullptr;
+        }
+        auto window = OpenWindow();
+        if (!window) {
+            return nullptr;
+        }
+        Choose(*window, "plugins");
+        return window;
+    }
+
     // roostd again, with plugins `alpha` and `beta` and `shell` (manifests
     // only) next to the fixture, and the document `settings` as given.
     bool RestartWithPlugins(const QByteArray& settings) {
@@ -2809,37 +2835,54 @@ private slots:
     // Two switches in one turn of the event loop: the store.changed of the
     // first cannot have come before the second, so the second is built on what
     // the window has written, not on the document it holds. Without it the
-    // second write replaces the first.
+    // second write replaces the first. The rows and the note go by what is
+    // written too: after each document that comes (the first one, with only
+    // the first write in it, among them) they show both switches.
     void TwoSwitchesBeforeTheFirstIsHeardBackBothStay() {
-        if (!Daemon_->Stop()) {
-            QFAIL("roostd did not stop");
-        }
-        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
-                          QJsonValue::Undefined, "Zulu Tools"));
-        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
-                          QJsonValue::Undefined, "Able Beta"));
-        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
-                          R"({"plugins": {"disabled": ["beta"]}})"));
-        QVERIFY(StartDaemon());
-        auto window = OpenWindow();
+        auto window = OpenAlphaAndBeta();
         QVERIFY(window);
-        Choose(*window, "plugins");
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
                                      PluginSwitch(*window, "beta") != nullptr,
                                  TIMEOUT_MS);
+        struct Seen {
+            bool Alpha;
+            bool Beta;
+            QString Note;
+        };
+        QList<Seen> seen;
+        // The switch of alpha changes when a document is shown, after the
+        // row of beta (the rows go by name): what is shown is looked at then,
+        // not after the later document.
+        QVERIFY(PluginRows(*window).indexOf("beta") <
+                PluginRows(*window).indexOf("alpha"));
+        OnSignal record([&] {
+            seen.append(
+                {PluginSwitch(*window, "alpha")->property("checked").toBool(),
+                 PluginSwitch(*window, "beta")->property("checked").toBool(),
+                 RestartNote(*window)});
+        });
+        QVERIFY(QObject::connect(PluginSwitch(*window, "alpha"),
+                                 SIGNAL(checkedChanged()), &record, SLOT(Run()),
+                                 Qt::DirectConnection));
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
                                           Q_ARG(QVariant, "alpha"),
                                           Q_ARG(QVariant, false)));
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
                                           Q_ARG(QVariant, "beta"),
                                           Q_ARG(QVariant, true)));
-        QTRY_COMPARE_WITH_TIMEOUT(
-            RestartNote(*window),
-            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
-            TIMEOUT_MS);
+        const QString both =
+            "After roostd restarts: off: Zulu Tools. on: Able Beta.";
+        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window), both, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             Document("settings").value("plugins").toObject().value("disabled"),
             QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+        // The window showed both switches when the first document came.
+        QVERIFY(!seen.isEmpty());
+        for (const Seen& one : seen) {
+            QVERIFY(!one.Alpha);
+            QVERIFY(one.Beta);
+            QCOMPARE(one.Note, both);
+        }
         // Heard back: a later switch is built on the document again.
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
                                           Q_ARG(QVariant, "alpha"),
@@ -2847,6 +2890,40 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             RestartNote(*window),
             QString("After roostd restarts: on: Able Beta."), TIMEOUT_MS);
+    }
+
+    // The second of two quick writes fails (a plugin id that does not fit a
+    // frame) while the first is not heard back: the first stays, and the next
+    // switch is built on it.
+    void AFailedSecondWriteKeepsTheFirst() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        // roostd is stopped, so that the first write is not heard back when
+        // the second fails (a signal of the test's own child, not a kill).
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(QMetaObject::invokeMethod(
+            window->Object.get(), "setPluginOn",
+            Q_ARG(QVariant, QString(HUGE_ID_SIZE, u'x')),
+            Q_ARG(QVariant, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("error").toString().isEmpty(),
+            TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "beta"),
+                                          Q_ARG(QVariant, true)));
+        QCOMPARE(::kill(pid, SIGCONT), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
     }
 
     // roostd restarted with the window open: the window reads `plugins.list`

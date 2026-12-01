@@ -130,10 +130,13 @@ ApplicationWindow {
     // settings.plugins.disabled as roostd reads it: the ids, when it is an
     // array of strings; else nothing is switched off.
     readonly property var storedDisabled: readDisabled(settingsDocument)
+    // What the switches, the note and the next click go by: the list as the
+    // window wrote it, while a write is not heard back, else the document's.
+    readonly property var effectiveDisabled: writtenDisabled ?? storedDisabled
     // The plugins whose state in the document is not the one that runs: the ids
     // that go off and the ids that come on at the next start of roostd.
-    readonly property var turningOff: pluginIds.filter(id => storedDisabled.includes(id) && !pluginsSkipped.includes(id))
-    readonly property var turningOn: pluginIds.filter(id => !storedDisabled.includes(id) && pluginsSkipped.includes(id))
+    readonly property var turningOff: pluginIds.filter(id => effectiveDisabled.includes(id) && !pluginsSkipped.includes(id))
+    readonly property var turningOn: pluginIds.filter(id => !effectiveDisabled.includes(id) && pluginsSkipped.includes(id))
     readonly property string platformName: Qt.platform.os === "osx" ? "mac" : "linux"
     readonly property string otherPlatformName: platformName === "mac" ? "linux" : "mac"
     // The rows of the keys: one for each command and each (args, when) that
@@ -287,7 +290,7 @@ ApplicationWindow {
 
     // The plugin is on in the document.
     function pluginOn(id) {
-        return !storedDisabled.includes(id);
+        return !effectiveDisabled.includes(id);
     }
 
     // Switches a plugin on or off in the document: one `store.patch` of
@@ -299,13 +302,14 @@ ApplicationWindow {
         if (!documentKnown || (!on && requiredPlugins.includes(id))) {
             return;
         }
-        const held = writtenDisabled ?? storedDisabled;
+        const held = effectiveDisabled;
         const ids = held.filter((one, at) => one !== id && held.indexOf(one) === at);
         if (!on) {
             ids.push(id);
         }
         const stored = settingsDocument.plugins;
         const others = (typeof stored === "object" && stored !== null && !Array.isArray(stored)) ? Object.keys(stored).filter(k => k !== "disabled") : [];
+        const wasOff = held.includes(id);
         writtenDisabled = ids;
         disabledWritesOpen++;
         const generation = readGeneration;
@@ -319,8 +323,18 @@ ApplicationWindow {
                 return;
             }
             disabledWritesOpen--;
-            if (err) {
+            if (!err) {
+                return;
+            }
+            // The list written is built on the writes that are open: this
+            // one takes back its change alone, or it would take the others
+            // with it (and the next switch be built without them). With no
+            // write open it is the document that is the truth.
+            if (disabledWritesOpen === 0) {
                 writtenDisabled = null;
+            } else if (writtenDisabled !== null) {
+                const kept = writtenDisabled.filter(one => one !== id);
+                writtenDisabled = wasOff ? kept.concat([id]) : kept;
             }
         });
     }
