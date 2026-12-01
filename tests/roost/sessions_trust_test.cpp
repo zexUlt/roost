@@ -427,6 +427,14 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // The title in the head of the terminal view.
+    QString HeadTitle() {
+        const auto* title =
+            PanelOf(TERMINAL)->findChild<QQuickItem*>("terminalTitle");
+        return title == nullptr ? QString{}
+                                : title->property("text").toString();
+    }
+
     void Answer(char key) {
         QTest::keyClick(Window(), key);
         Press(Qt::Key_Return);
@@ -555,6 +563,10 @@ private slots:
         WAIT_FOR_EFFECTS();
         QVERIFY(!QJsonDocument(StoredDocument()).toJson().contains("pending-"));
         QVERIFY(!Ids().contains(TRUSTED));
+        // The head does not show the raw pending id: the ref is in no list.
+        QTRY_COMPARE_WITH_TIMEOUT(HeadTitle(),
+                                  QString::fromUtf8("Trusting a folder\u2026"),
+                                  TIMEOUT_MS);
         Snap("1-asking");
 
         Answer('y');
@@ -570,6 +582,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Agent's own name"),
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(StoredOpened(), "claude/" + TRUSTED,
+                                  TIMEOUT_MS);
+        // The head is the new session's title (the agent's own, as the
+        // sessions.list of the daemon has it) now.
+        QTRY_COMPARE_WITH_TIMEOUT(HeadTitle(), QString("Agent's own name"),
                                   TIMEOUT_MS);
         // The refused run and the terminal's run are the same command, in the
         // same directory.
