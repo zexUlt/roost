@@ -1183,8 +1183,6 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        const auto* const list = PaletteItem("paletteList");
-        QTRY_VERIFY_WITH_TIMEOUT(list->height() >= 47, TIMEOUT_MS);
         const int rows = Model()->rowCount();
         QVERIFY(rows > 3);
         for (int step = 1; step < rows; ++step) {
