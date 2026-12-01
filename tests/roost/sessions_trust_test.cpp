@@ -564,7 +564,9 @@ private slots:
         QVERIFY(!QJsonDocument(StoredDocument()).toJson().contains("pending-"));
         QVERIFY(!Ids().contains(TRUSTED));
         // The head does not show the raw pending id: the ref is in no list.
-        QCOMPARE(HeadTitle(), QString::fromUtf8("Trusting a folder\u2026"));
+        QTRY_COMPARE_WITH_TIMEOUT(HeadTitle(),
+                                  QString::fromUtf8("Trusting a folder\u2026"),
+                                  TIMEOUT_MS);
         Snap("1-asking");
 
         Answer('y');
