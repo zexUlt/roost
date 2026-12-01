@@ -12,7 +12,7 @@
 4. Установи плагин: `cmake --install build --prefix <каталог> --component roost-plugin`. Получится `<каталог>/roost-plugins/<id>`.
 5. Положи этот каталог внутрь каталога, где `roostd` ищет плагины: `<каталог состояния>/plugins`. Каталог состояния — `$ROOST_CONFIG`, иначе `$XDG_CONFIG_HOME/roost`, иначе `~/.config/roost`.
 6. Перезапусти `roostd`, затем окно. Проблемы загрузки видны в полосе проблем внизу окна и в stderr `roostd`. Панель ставится из контекстного меню любой панели: правая кнопка → Split with… → тип панели `<id>.hello`.
-7. Правь `src/plugin.cpp` (`init` и `shutdown` на обёртке), `src/hello.hpp` (тип QML), `qml/HelloPanel.qml` и `plugin.json.in` (панели, команды и прочее, что `roost_add_plugin` не пишет).
+7. Правь `src/plugin.cpp` (`init` и `shutdown` на обёртке), `src/hello.hpp` (тип QML), `qml/HelloPanel.qml` и `plugin.json.in` (`name` — имя на странице Plugins окна настроек, панели, команды и прочее, что `roost_add_plugin` не пишет).
 
 Имя QML-модуля (`NativeTemplate`; оно стоит в двух местах: `QML_MODULE` в `CMakeLists.txt` и `import` в `qml/HelloPanel.qml`; каталог модуля в установленном плагине называется так же) должно быть уникальным среди плагинов: второй плагин с тем же именем окно отказывается грузить. Смени его, если ставишь рядом несколько копий.
 

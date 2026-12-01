@@ -31,6 +31,12 @@ namespace {
 #ifdef Q_OS_MACOS
 constexpr Qt::KeyboardModifiers PAD = Qt::KeypadModifier;
 constexpr Qt::KeyboardModifiers CMD = Qt::ControlModifier;
+
+// The release of `k` under the flags 7 of the Kitty protocol, CSI 107 ; 1 : 3
+// u, is 10 bytes; fake_tui ends a sequence at the colon and shows what is left
+// of it as the last input.
+const QString KITTY_RELEASE_OF_K = QStringLiteral("3u");
+constexpr int KITTY_RELEASE_OF_K_BYTES = 10;
 #endif
 
 }  // namespace
@@ -197,10 +203,16 @@ private slots:
         if (OpenTerminal() == nullptr) {
             return;
         }
-        Press(Qt::Key_K);
+        // The release of `k` comes after the program has the flags: it asked
+        // for the event types, so the release is input too. A click would
+        // send it at once, before or after the terminal took the flags, and
+        // the bytes would come at either place of the later checks.
+        QTest::keyPress(Window(), Qt::Key_K);
         QTRY_VERIFY_WITH_TIMEOUT(ScreenOf("terminal").contains("kitty 7"),
                                  TIMEOUT_MS);
-        int total = 0;
+        QTest::keyRelease(Window(), Qt::Key_K);
+        ExpectInput(KITTY_RELEASE_OF_K, KITTY_RELEASE_OF_K_BYTES);
+        int total = KITTY_RELEASE_OF_K_BYTES;
         const auto expect = [&](const QString& escaped, int bytes) {
             total += bytes;
             ExpectInput(escaped, total);

@@ -134,11 +134,12 @@ bool WriteFile(const QString& path, const QByteArray& content) {
 
 // A plugin directory with a manifest and files; `settings` is the value of the
 // manifest key `contributes.settings` (nothing when undefined): a path, or the
-// object {qml, title}.
+// object {qml, title}. `name` is the manifest key `name` (none when empty).
 bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
                         const QJsonValue& settings,
                         const QMap<QString, QByteArray>& files,
-                        const QJsonValue& native = QJsonValue::Undefined) {
+                        const QJsonValue& native = QJsonValue::Undefined,
+                        const QString& name = QString()) {
     QJsonObject contributes{
         {"commands",
          QJsonArray{QJsonObject{{"id", id + ".hello"}, {"title", "Hello"}},
@@ -157,6 +158,9 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
     if (!native.isUndefined()) {
         manifest.insert("native", native);
     }
+    if (!name.isEmpty()) {
+        manifest.insert("name", name);
+    }
     const QString directory = daemon.PluginsPath() + u'/' + id;
     for (auto it = files.begin(); it != files.end(); ++it) {
         if (!WriteFile(directory + u'/' + it.key(), it.value())) {
@@ -170,12 +174,13 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
 // The same with the path of the page (nothing when empty).
 bool AddPlugin(testing::RoostdProcess& daemon, const QString& id,
                const QString& settings, const QMap<QString, QByteArray>& files,
-               const QJsonValue& native = QJsonValue::Undefined) {
+               const QJsonValue& native = QJsonValue::Undefined,
+               const QString& name = QString()) {
     return AddPluginDeclaring(daemon, id,
                               settings.isEmpty()
                                   ? QJsonValue(QJsonValue::Undefined)
                                   : QJsonValue(settings),
-                              files, native);
+                              files, native, name);
 }
 
 // The first entry of the terminal family box.
@@ -2501,6 +2506,60 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-page"));
     }
 
+    // A row shows the name of the manifest and, under it in the muted style,
+    // the id when it differs; a plugin with no name shows the id alone. The
+    // rows are sorted by name, a skipped plugin by the name that its manifest
+    // has (`disabledNames`).
+    void ThePluginsPageShowsTheNamesAndSortsByThem() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(AddPlugin(*Daemon_, "shell", QString(), {},
+                          QJsonValue::Undefined, "Shell"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        // By name: "Able Beta" (beta, skipped), the fixture (its id, no name)
+        // between "Able" and "Shell", then "Shell", "Zulu Tools".
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"beta", FIXTURE, "shell", "alpha"}), TIMEOUT_MS);
+
+        const auto text = [&](const QString& id, const char* object) {
+            QQuickItem* item = FindItem(PluginRow(*window, id), object);
+            return item == nullptr ? QString()
+                                   : item->property("text").toString();
+        };
+        const auto shown = [&](const QString& id) {
+            QQuickItem* item = FindItem(PluginRow(*window, id), "pluginId");
+            return item != nullptr && item->isVisible();
+        };
+        QCOMPARE(text("alpha", "pluginName"), QString("Zulu Tools"));
+        QCOMPARE(text("alpha", "pluginId"), QString("alpha"));
+        QVERIFY(shown("alpha"));
+        QCOMPARE(text("beta", "pluginName"), QString("Able Beta"));
+        QCOMPARE(text("beta", "pluginId"), QString("beta"));
+        QVERIFY(shown("beta"));
+        // "Shell" differs from "shell" in case only: the id is not said twice.
+        QCOMPARE(text("shell", "pluginName"), QString("Shell"));
+        QVERIFY(!shown("shell"));
+        // No name: the id is the name and is not said twice.
+        QCOMPARE(text(FIXTURE, "pluginName"), FIXTURE);
+        QVERIFY(!shown(FIXTURE));
+        // The muted token of the theme, as the other lines under a row.
+        QQuickItem* id = FindItem(PluginRow(*window, "alpha"), "pluginId");
+        QCOMPARE(id->property("color").value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-names"));
+    }
+
     // A switch writes `plugins.disabled`: the whole array in one patch, with
     // the other ids (an uninstalled one too) in their order and every id once.
     // A second window sees it.
@@ -2718,6 +2777,33 @@ private slots:
             TIMEOUT_MS);
         QVERIFY(RestartNote(*restarted).isEmpty());
         QVERIFY(RowNote(*restarted, "alpha").isEmpty());
+    }
+
+    // The note names the plugins by the name of their manifest, as the rows
+    // do, not by id.
+    void TheRestartNoteNamesThePluginsByName() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
+            TIMEOUT_MS);
     }
 
     // roostd restarted with the window open: the window reads `plugins.list`
