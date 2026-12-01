@@ -99,11 +99,25 @@ FocusScope {
         return state === "blocked" || state === "needs_input" ? "waiting" : state;
     }
 
+    // The id prefix of the one-shot ref of a start that claude refused for an
+    // untrusted folder (the adapter of the claude plugin makes it). The ref is
+    // in no list, and the panel gets no other signal that it is a start and
+    // not a session, so it is matched by this prefix. One place.
+    readonly property string pendingPrefix: "pending-"
+
+    // True while the shown ref is such a start.
+    readonly property bool isPending: !!session && String(session.id).startsWith(pendingPrefix)
+
     // The head: the title the list shows for the session (its id, if it has
-    // none), or the placeholder without a session.
+    // none), "Trusting a folder…" for a pending start (the folder is not in
+    // the ref, and no contract carries it here), or the placeholder without
+    // a session.
     readonly property string headTitle: {
         if (!session) {
             return "No session";
+        }
+        if (isPending && !info) {
+            return "Trusting a folder\u2026";
         }
         return oneLine(info && info.title ? info.title : session.id);
     }
