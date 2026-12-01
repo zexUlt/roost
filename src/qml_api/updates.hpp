@@ -67,6 +67,10 @@ std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
 // "X.Y.Z".
 QString packageAssetName(const QString& version);
 
+// Whether CI publishes a beta package for this build: the rolling `beta`
+// release holds the macOS arm64 .dmg only (ci.yml, job `beta`).
+bool betaPackageExists();
+
 // Where the assets of the release `tag` ("vX.Y.Z", or "beta" for the rolling
 // prerelease of betas) are downloaded from, with
 // the closing slash: the repository's, or, in a test, the one of the server
@@ -122,6 +126,9 @@ class Updates : public QObject {
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     // Whether beta builds are offered: settings.updates.beta.
     Q_PROPERTY(bool beta READ beta NOTIFY changed)
+    // Whether a beta package exists for this build; the window hides the
+    // switch where none does.
+    Q_PROPERTY(bool betaAvailable READ betaAvailable NOTIFY changed)
     // The settings of this feature that are not valid, one text each; the
     // window shows them in the strip of problems like the font ones.
     Q_PROPERTY(QStringList problems READ problems NOTIFY changed)
@@ -193,6 +200,13 @@ public:
     QString url() const { return available().isEmpty() ? QString() : Url_; }
     bool enabled() const { return Enabled_; }
     bool beta() const { return BetaEnabled_; }
+    bool betaAvailable() const { return BetaAvailable_; }
+    // For tests: whether this build has a beta package (betaPackageExists()
+    // otherwise).
+    void setBetaAvailable(bool available) {
+        BetaAvailable_ = available;
+        emit changed();
+    }
     const QStringList& problems() const { return Problems_; }
     bool canDownload() const;
     QString downloadState() const;
@@ -255,6 +269,8 @@ private:
 
     QNetworkAccessManager Manager_;
     UpdateDownload Download_;
+    // The state last seen by onDownloadChanged: a failure is acted on once.
+    UpdateDownload::EState DownloadState_ = UpdateDownload::EState::None;
     QTimer Timer_;
     QPointer<QNetworkReply> Reply_;
     // The request for the beta release: with Reply_ it is one round, and
@@ -264,6 +280,7 @@ private:
     std::chrono::milliseconds Interval_;
     bool Enabled_ = false;
     bool BetaEnabled_ = false;
+    bool BetaAvailable_ = betaPackageExists();
     QString RunningVersion_;
     // Whether the document `updates` is read: an offer waits for it, or a
     // dismissed version would flash at the start.

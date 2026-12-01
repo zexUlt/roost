@@ -1435,6 +1435,43 @@ private slots:
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
     }
 
+    // The switch is turned off while the request of the beta is in flight and
+    // the one of the release has answered: the beta request was the last of
+    // the round, and its end is the end of the round.
+    void TurningTheSwitchOffInTheLastRequestOfTheRoundEndsTheRound() {
+        Serve(200, Release("v0.8.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Waiting(BetaRelease(
+                           {.Version = "0.8.2-beta.20261130.2105"})));
+        Updates updates;
+        updates.setRunningVersion("0.8.0");
+        updates.followState({});
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.follow(BetaOn());
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        // The release has answered (a barrier), the beta has not.
+        QTRY_COMPARE_WITH_TIMEOUT(updates.available(), QString("0.8.1"),
+                                  TIMEOUT_MS);
+        QVERIFY(checked.isEmpty());
+        updates.follow(BetaOn(false));
+        QCOMPARE(checked.size(), 1);
+        QCOMPARE(updates.available(), QString("0.8.1"));
+    }
+
+    // The package is named by the normalized version, as the download names it
+    // from the offer: a name with a zero in front of a part is the same
+    // version.
+    void TheBetaPackageIsNamedByTheNormalizedVersion() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Name = "roost v9.9.010-beta.20990101.0000"})));
+        Updates updates;
+        CheckAs(updates, "0.8.0", BetaOn());
+        QCOMPARE(updates.available(), BETA_BUILD);
+        QVERIFY(updates.canDownload());
+    }
+
     // ---- the beta channel: the download -------------------------------
 
     // The files of a beta are under the tag `beta`, and the signed comment
@@ -1479,6 +1516,39 @@ private slots:
         QVERIFY(
             DownloadError().contains("roost v" + BETA_BUILD + " SHA256SUMS"));
         QVERIFY(Attempts().isEmpty());
+    }
+
+    // `beta` is a rolling tag: the offer was A, a push has made the release B,
+    // and the files under `beta` are B's. The download of A fails on the
+    // signature; one new check follows, the offer is B, and B downloads.
+    void AFailedDownloadOfAStaleBetaChecksAgain() {
+        ServeBeta();
+        const QString stale = "9.9.10-beta.20980101.0000";
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Version = stale})));
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(Available(), stale);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        // The push of trunk: the release is B now.
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        Updates& updates = *Singleton_->updates();
+        ExpectFailure("the signed comment is");
+        updates.download();
+        QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
+        // One check for one failure, no more.
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(updates.canDownload(), TIMEOUT_MS);
+        QSignalSpy ready(&updates, &Updates::packageReady);
+        updates.download();
+        QTRY_COMPARE_WITH_TIMEOUT(DownloadState(), QString("ready"),
+                                  TIMEOUT_MS);
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
     }
 
     // The download of a beta ends with the switch: it is not the offer any

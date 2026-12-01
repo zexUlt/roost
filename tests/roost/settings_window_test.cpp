@@ -1810,6 +1810,21 @@ private slots:
         QCOMPARE(Document("settings").value("uiFontSize"), QJsonValue(14));
     }
 
+    // CI publishes the beta package for macOS arm64 only: where there is none,
+    // the switch is not shown (the key is still read).
+    void TheBetaSwitchIsHiddenWhereThereIsNoBetaPackage() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        QVERIFY(beta != nullptr);
+        window->Singleton->updates()->setBetaAvailable(true);
+        QTRY_VERIFY_WITH_TIMEOUT(beta->isVisible(), TIMEOUT_MS);
+        window->Singleton->updates()->setBetaAvailable(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!beta->isVisible(), TIMEOUT_MS);
+        QVERIFY(!window->Find("updatesBetaRow")->isVisible());
+    }
+
     // The switch is a track and a knob in the tokens: `primary` and the knob
     // at the right when on, `textMuted` and the knob at the left when off.
     // Derived, no mockup (docs/design/18-style.md).

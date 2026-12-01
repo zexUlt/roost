@@ -114,10 +114,10 @@ ApplicationWindow {
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
     // settings.updates.beta as stored; off unless it is true. The switch is
-    // shown on macOS only, while Linux has no beta builds; the key is read
-    // everywhere.
+    // shown where CI publishes a beta package (macOS arm64) only; the key is
+    // read everywhere.
     readonly property bool updatesBeta: settingsDocument.updates?.beta === true
-    readonly property bool betaBuildsAvailable: Qt.platform.os === "osx"
+    readonly property bool betaBuildsAvailable: Roost.updates?.betaAvailable === true
     // The loaded and the skipped plugins, by name: the rows of the Plugins page.
     // It changes with the plugin list only, not with the document, so that the
     // rows (and the keyboard on one) stay when a switch is written. It is empty

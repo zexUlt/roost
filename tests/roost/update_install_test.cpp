@@ -481,6 +481,19 @@ private slots:
                  qUtf8Printable(done ? QString() : done.error()));
     }
 
+    // The short version of a beta bundle is the X.Y.Z of the stable that is
+    // offered: only RoostVersion tells them apart. Installed by the short
+    // version, a beta would take the place of the stable.
+    void ABetaIsNotInstalledAsTheStableOfItsShortVersion() {
+        const auto done =
+            installPackage(Request(Images_->filePath("beta.dmg"), "9.9.10"));
+        QVERIFY(!done);
+        QVERIFY2(done.error().contains("is version " + BETA +
+                                       ", not the offered 9.9.10"),
+                 qUtf8Printable(done.error()));
+        CheckUnchanged();
+    }
+
     void ACopyWithoutTheDaemonIsNotInstalled() {
         const auto done =
             installPackage(Request(Images_->filePath("no-daemon.dmg")));

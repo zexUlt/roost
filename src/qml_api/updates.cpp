@@ -145,6 +145,14 @@ QString packageAssetName(const QString& version) {
 #endif
 }
 
+bool betaPackageExists() {
+#if defined(Q_OS_MACOS)
+    return QSysInfo::buildCpuArchitecture() == u"arm64";
+#else
+    return false;
+#endif
+}
+
 QString assetUrlPrefix(const QString& tag) {
     if (testServer()) {
         QUrl base(qEnvironmentVariable(TEST_URL_VARIABLE));
@@ -268,16 +276,22 @@ void Updates::follow(const QJsonObject& settings) {
     if (changedBeta && !beta) {
         // The beta answer is dropped and the offer chosen again; a download of
         // a beta that is no longer offered is cancelled with it.
+        bool endsRound = false;
         if (BetaReply_ != nullptr) {
             QNetworkReply* const reply = BetaReply_;
             BetaReply_ = nullptr;
             reply->disconnect(this);
             reply->abort();
             reply->deleteLater();
+            // The beta request was the last of the round: it ends here.
+            endsRound = Reply_ == nullptr;
         }
         Beta_ = {};
         LastBetaFailure_.clear();
         chooseOffer();
+        if (endsRound) {
+            emit checked();
+        }
     }
     if (changedCheck) {
         if (check) {
@@ -458,6 +472,21 @@ void Updates::install() {
 }
 
 void Updates::onDownloadChanged() {
+    // `beta` is a rolling tag: the offer may be of a release that a newer push
+    // has replaced, and then its files fail on the signature, the sums or a
+    // 404, and would fail the same until the daily check. One failed download
+    // of a beta offer is one new check: the offer moves to the new beta, or is
+    // withdrawn. Not a retry: nothing is downloaded again by it.
+    const auto state = Download_.state();
+    const bool failedNow = state == UpdateDownload::EState::Failed &&
+                           DownloadState_ != UpdateDownload::EState::Failed;
+    DownloadState_ = state;
+    if (failedNow) {
+        const auto offered = parseReleaseVersion(Latest_);
+        if (offered && offered->Beta) {
+            startCheck();
+        }
+    }
     if (Phase_ != EInstall::Waiting) {
         return;
     }
@@ -716,7 +745,9 @@ void Updates::readBetaAnswer(QNetworkReply& reply) {
         name.startsWith(NAME_PREFIX) ? name.mid(NAME_PREFIX.size()) : QString();
     const auto version = parseReleaseVersion(full);
     const QList<UpdateAsset> assets = assetsOf(release);
-    const QString package = packageAssetName(full);
+    // The normalized text, as the download names the package from Latest_.
+    const QString package =
+        version ? packageAssetName(versionText(*version)) : QString();
     const bool valid =
         release.value("tag_name").toString() == QLatin1String(BETA_TAG) &&
         release.value("prerelease").toBool() &&
