@@ -59,7 +59,7 @@ qt_add_qml_module(roost_shell
     URI Roost.Shell
     VERSION 1.0
     QML_FILES AboutWindow.qml BugReportDialog.qml CommandPalette.qml ConfirmDialog.qml FormButton.qml
-        FormComboBox.qml FormField.qml KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
+        FormComboBox.qml FormField.qml FormSwitch.qml KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
         Main.qml MenuRow.qml
         MenuSeparatorRow.qml PanelCard.qml PanelMenu.qml PanelSlot.qml RoostMenu.qml
         SessionMain.qml SettingsWindow.qml SplitNode.qml TabNode.qml ToolbarButton.qml

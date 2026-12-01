@@ -4,10 +4,12 @@ import QtQuick.Layouts
 import Roost.Api
 
 // The settings page of the notifications plugin (contributes.settings, design
-// §5, 05-plugins.md): the switch of the desktop notification, the events that
-// notify at all, and the commands that run for them, each with its events, a
-// switch, a Test button and the outcome of its last run. The settings window
-// shows it as the category "Notifications".
+// §5, 05-plugins.md): the events that notify at all, how they notify (three
+// checkboxes, any combination: the banner of the desktop, the sound, the
+// commands of the user) and the commands that run for them, each with its
+// events, a switch, a Test button and the outcome of its last run. The list of
+// the commands and "Add command" show only while "Custom commands" is checked.
+// The settings window shows it as the category "Notifications".
 //
 // The page reads and writes the document of its plugin: `settings` is the
 // user's (written here, read by the backend), `results` is the backend's
@@ -56,9 +58,12 @@ Item {
     property var order: []
 
     // What the backend takes for a missing field (backend/settings.hpp): the
-    // desktop notification on, the events blocked and failed, no commands. A
-    // command without `events` runs for every event, the page shows it so.
+    // banner on, the sound off, the commands on, the events blocked and failed,
+    // no commands. A command without `events` runs for every event, the page
+    // shows it so.
     readonly property bool defaultDesktop: true
+    readonly property bool defaultSound: false
+    readonly property bool defaultCustom: true
     readonly property var defaultEvents: ["blocked", "failed"]
     readonly property var eventNames: ["blocked", "done", "failed"]
     readonly property var eventTitles: ({
@@ -188,11 +193,13 @@ Item {
         return eventNames.filter(name => eventSwitches.itemAt(eventNames.indexOf(name)).checked);
     }
 
-    // Shows the document: the switches, the results and the rows. A field that
+    // Shows the document: the switches and boxes, the results and the rows. A field that
     // has the keyboard keeps its text (the delegate decides).
     function showDocument(document) {
         const settings = isObject(document?.settings) ? document.settings : {};
-        desktopSwitch.checked = typeof settings.desktop === "boolean" ? settings.desktop : defaultDesktop;
+        bannerBox.checked = typeof settings.desktop === "boolean" ? settings.desktop : defaultDesktop;
+        soundBox.checked = typeof settings.sound === "boolean" ? settings.sound : defaultSound;
+        customBox.checked = typeof settings.custom === "boolean" ? settings.custom : defaultCustom;
         const events = knownEvents(settings.events) ?? defaultEvents;
         for (let i = 0; i < eventNames.length; ++i) {
             eventSwitches.itemAt(i).checked = events.includes(eventNames[i]);
@@ -629,20 +636,7 @@ Item {
         width: parent.width
         spacing: 8
 
-        PageSwitch {
-            id: desktopSwitch
-
-            objectName: "desktopSwitch"
-            text: "Desktop notifications"
-            // The default until the document is read; showDocument() sets it.
-            checked: root.defaultDesktop
-            onToggled: root.write({
-                "desktop": checked
-            })
-        }
-
         Label {
-            Layout.topMargin: 8
             text: "Notify when a session"
             font: Roost.theme.rowFont
             color: Roost.theme.textSecondary
@@ -666,13 +660,58 @@ Item {
         }
 
         Label {
+            Layout.topMargin: 8
+            text: "How"
+            font: Roost.theme.rowFont
+            color: Roost.theme.textSecondary
+        }
+
+        // The defaults until the document is read; showDocument() sets them.
+        PageCheckBox {
+            id: bannerBox
+
+            objectName: "bannerBox"
+            text: "Banner"
+            checked: root.defaultDesktop
+            onToggled: root.write({
+                "desktop": checked
+            })
+        }
+
+        PageCheckBox {
+            id: soundBox
+
+            objectName: "soundBox"
+            text: "Sound"
+            checked: root.defaultSound
+            onToggled: root.write({
+                "sound": checked
+            })
+        }
+
+        PageCheckBox {
+            id: customBox
+
+            objectName: "customBox"
+            text: "Custom commands"
+            checked: root.defaultCustom
+            onToggled: root.write({
+                "custom": checked
+            })
+        }
+
+        Label {
+            objectName: "commandsHeading"
             Layout.topMargin: 16
+            visible: customBox.checked
             text: "Commands"
             font: Roost.theme.titleFont
         }
 
         Label {
+            objectName: "commandsHelp"
             Layout.fillWidth: true
+            visible: customBox.checked
             text: "A command is a line you would type in Terminal. roost runs it when a session needs you, is done or fails. Put the session into it with the variables below, e.g. \"$ROOST_MESSAGE\"."
             font: Roost.theme.smallFont
             color: Roost.theme.textMuted
@@ -681,6 +720,7 @@ Item {
 
         PageLink {
             objectName: "variablesToggle"
+            visible: customBox.checked
             text: (root.variablesOpen ? "▾ " : "▸ ") + "What can I use?"
             Accessible.name: "What can I use?"
             Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
@@ -690,7 +730,7 @@ Item {
         ColumnLayout {
             objectName: "variablesList"
             Layout.fillWidth: true
-            visible: root.variablesOpen
+            visible: root.variablesOpen && customBox.checked
             spacing: 4
 
             Repeater {
@@ -727,7 +767,7 @@ Item {
         Label {
             objectName: "variablesJson"
             Layout.fillWidth: true
-            visible: root.variablesOpen
+            visible: root.variablesOpen && customBox.checked
             text: "The same values go to the command on stdin as one JSON object (event, title, cwd, ...), for scripts and webhooks."
             font: Roost.theme.smallFont
             color: Roost.theme.textSecondary
@@ -737,6 +777,7 @@ Item {
         Label {
             objectName: "variablesSafety"
             Layout.fillWidth: true
+            visible: customBox.checked
             text: "Session values reach the command only through the variables. Keep them in double quotes and never paste a session's text into the command itself."
             font: Roost.theme.smallFont
             color: Roost.theme.textMuted
@@ -800,6 +841,7 @@ Item {
                 }
 
                 Layout.fillWidth: true
+                visible: customBox.checked
                 implicitHeight: rowColumn.implicitHeight + 24
                 radius: Roost.theme.radiusCard
                 color: Roost.theme.surface
@@ -1053,6 +1095,7 @@ Item {
             id: addButton
 
             objectName: "addCommand"
+            visible: customBox.checked
             text: "Add command"
             onClicked: root.addCommand()
         }

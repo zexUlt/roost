@@ -134,11 +134,12 @@ bool WriteFile(const QString& path, const QByteArray& content) {
 
 // A plugin directory with a manifest and files; `settings` is the value of the
 // manifest key `contributes.settings` (nothing when undefined): a path, or the
-// object {qml, title}.
+// object {qml, title}. `name` is the manifest key `name` (none when empty).
 bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
                         const QJsonValue& settings,
                         const QMap<QString, QByteArray>& files,
-                        const QJsonValue& native = QJsonValue::Undefined) {
+                        const QJsonValue& native = QJsonValue::Undefined,
+                        const QString& name = QString()) {
     QJsonObject contributes{
         {"commands",
          QJsonArray{QJsonObject{{"id", id + ".hello"}, {"title", "Hello"}},
@@ -157,6 +158,9 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
     if (!native.isUndefined()) {
         manifest.insert("native", native);
     }
+    if (!name.isEmpty()) {
+        manifest.insert("name", name);
+    }
     const QString directory = daemon.PluginsPath() + u'/' + id;
     for (auto it = files.begin(); it != files.end(); ++it) {
         if (!WriteFile(directory + u'/' + it.key(), it.value())) {
@@ -170,12 +174,13 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
 // The same with the path of the page (nothing when empty).
 bool AddPlugin(testing::RoostdProcess& daemon, const QString& id,
                const QString& settings, const QMap<QString, QByteArray>& files,
-               const QJsonValue& native = QJsonValue::Undefined) {
+               const QJsonValue& native = QJsonValue::Undefined,
+               const QString& name = QString()) {
     return AddPluginDeclaring(daemon, id,
                               settings.isEmpty()
                                   ? QJsonValue(QJsonValue::Undefined)
                                   : QJsonValue(settings),
-                              files, native);
+                              files, native, name);
 }
 
 // The first entry of the terminal family box.
@@ -606,8 +611,8 @@ private:
         return window.Window()->activeFocusItem();
     }
 
-    // The category that the window shows ("appearance", "keys", "updates" or
-    // "plugin:<id>").
+    // The category that the window shows ("appearance", "keys", "updates",
+    // "plugins" or "plugin:<id>").
     static QString ShownKey(const SettingsWindow& window) {
         return window.Object->property("shownKey").toString();
     }
@@ -959,10 +964,11 @@ private slots:
         QVERIFY(StartDaemon());
         auto window = OpenWindow();
         QVERIFY(window);
-        QTRY_COMPARE_WITH_TIMEOUT(CategoryTitles(*window),
-                                  (QStringList{"Appearance", "Keys", "Updates",
-                                               "Notifications", FIXTURE}),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            CategoryTitles(*window),
+            (QStringList{"Appearance", "Keys", "Updates", "Plugins",
+                         "Notifications", FIXTURE}),
+            TIMEOUT_MS);
         // The first time the window opens on Appearance.
         QCOMPARE(ShownKey(*window), QString("appearance"));
         QTRY_VERIFY_WITH_TIMEOUT(PageIsShown(*window, "appearancePage"),
@@ -1002,7 +1008,11 @@ private slots:
         QCOMPARE(ShownKey(*window), QString("updates"));
         QVERIFY(PageIsShown(*window, "updatesPage"));
         QVERIFY(!PageIsShown(*window, "keysPage"));
-        // The plugin's category is after Updates.
+        QTest::keyClick(window->Window(), Qt::Key_Down);
+        QCOMPARE(ShownKey(*window), QString("plugins"));
+        QVERIFY(PageIsShown(*window, "pluginsPage"));
+        QVERIFY(!PageIsShown(*window, "updatesPage"));
+        // The plugin's category is after Plugins.
         QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains(FIXTURE),
                                  TIMEOUT_MS);
         QTest::keyClick(window->Window(), Qt::Key_Down);
@@ -1012,7 +1022,7 @@ private slots:
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QCOMPARE(ShownKey(*window), "plugin:" + FIXTURE);
         QTest::keyClick(window->Window(), Qt::Key_Up);
-        QCOMPARE(ShownKey(*window), QString("updates"));
+        QCOMPARE(ShownKey(*window), QString("plugins"));
         // The list keeps the keyboard.
         QVERIFY(ListHasKeyboard(*window));
     }
@@ -1021,7 +1031,7 @@ private slots:
     void AClickOnARowChoosesTheCategory() {
         auto window = OpenWindow();
         QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).size() == 4,
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).size() == 5,
                                  TIMEOUT_MS);
         QQuickItem* keys = nullptr;
         for (QQuickItem* row : window->FindAll("categoryItem")) {
@@ -1162,7 +1172,7 @@ private slots:
     void TheHighlightFollowsThePageWhenTheWindowOpensAgain() {
         auto window = OpenWindow();
         QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).size() == 4,
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).size() == 5,
                                  TIMEOUT_MS);
         Choose(*window, "keys");
         QTRY_VERIFY_WITH_TIMEOUT(PageIsShown(*window, "keysPage"), TIMEOUT_MS);
@@ -1253,7 +1263,7 @@ private slots:
         window->Find("categoryList")->forceActiveFocus(Qt::TabFocusReason);
         QVERIFY(ListHasKeyboard(*window));
         QTest::keyClick(window->Window(), Qt::Key_Up);
-        VerifyHighlight(*window, QString("updates"));
+        VerifyHighlight(*window, QString("plugins"));
         QTest::keyClick(window->Window(), Qt::Key_Down);
         VerifyHighlight(*window, "plugin:" + FIXTURE);
         QTest::keyClick(window->Window(), Qt::Key_Down);
@@ -1333,7 +1343,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(IsShown(*light, "appearancePage") &&
                                      light->Find("focusSwatch9") != nullptr &&
                                      light->Find("focusSwatch9")->width() > 0 &&
-                                     CategoryTitles(*light).size() == 4,
+                                     CategoryTitles(*light).size() == 5,
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(light->Window(), "light"));
         light.reset();
@@ -1367,7 +1377,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(IsShown(*dark, "appearancePage") &&
                                      dark->Find("focusSwatch9") != nullptr &&
                                      dark->Find("focusSwatch9")->width() > 0 &&
-                                     CategoryTitles(*dark).size() == 4,
+                                     CategoryTitles(*dark).size() == 5,
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(dark->Window(), "dark"));
     }
@@ -2411,6 +2421,521 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(chipIsClear(), TIMEOUT_MS);
     }
 
+    // The row of a plugin on the Plugins page, null when there is none.
+    static QQuickItem* PluginRow(const SettingsWindow& window,
+                                 const QString& id) {
+        for (QQuickItem* row : window.FindAll("pluginRow")) {
+            if (row->property("modelData").toString() == id) {
+                return row;
+            }
+        }
+        return nullptr;
+    }
+
+    // The switch of a plugin's row, null when there is none.
+    static QQuickItem* PluginSwitch(const SettingsWindow& window,
+                                    const QString& id) {
+        QQuickItem* row = PluginRow(window, id);
+        return row == nullptr ? nullptr : FindItem(row, "pluginSwitch");
+    }
+
+    // The ids of the rows, in the order shown.
+    static QStringList PluginRows(const SettingsWindow& window) {
+        QStringList ids;
+        for (QQuickItem* row : window.FindAll("pluginRow")) {
+            ids.append(row->property("modelData").toString());
+        }
+        return ids;
+    }
+
+    // What the page says about the change that waits for a restart: empty
+    // while the note is not shown.
+    static QString RestartNote(const SettingsWindow& window) {
+        QQuickItem* note = window.Find("pluginsRestartNote");
+        return note != nullptr && note->isVisible()
+                   ? note->property("text").toString()
+                   : QString();
+    }
+
+    // What a row says under its switch: empty while the line is not shown.
+    static QString RowNote(const SettingsWindow& window, const QString& id) {
+        QQuickItem* row = PluginRow(window, id);
+        QQuickItem* note =
+            row == nullptr ? nullptr : FindItem(row, "pluginNote");
+        return note != nullptr && note->isVisible()
+                   ? note->property("text").toString()
+                   : QString();
+    }
+
+    // roostd again, with plugins `alpha` and `beta` and `shell` (manifests
+    // only) next to the fixture, and the document `settings` as given.
+    bool RestartWithPlugins(const QByteArray& settings) {
+        if (!Daemon_->Stop()) {
+            return false;
+        }
+        for (const QString& id : {"alpha", "beta", "shell"}) {
+            if (!AddPlugin(*Daemon_, id, QString(), {})) {
+                return false;
+            }
+        }
+        return WriteFile(Daemon_->ConfigPath() + "/settings.json", settings) &&
+               StartDaemon();
+    }
+
+    // The loaded plugins and the ones that `plugins.disabled` skipped are
+    // the rows of the Plugins page, by id, each with its switch: on for the
+    // loaded ones, off for the skipped one; an id of no installed plugin
+    // has no row.
+    void ThePluginsPageListsTheLoadedAndTheSkippedPlugins() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*window, "alpha")->property("checked").toBool() &&
+                !PluginSwitch(*window, "beta")->property("checked").toBool() &&
+                PluginSwitch(*window, FIXTURE)->property("checked").toBool(),
+            TIMEOUT_MS);
+        // The running set is the document: nothing waits for a restart.
+        QVERIFY(RestartNote(*window).isEmpty());
+        QVERIFY(RowNote(*window, "beta").isEmpty());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-page"));
+    }
+
+    // A row shows the name of the manifest and, under it in the muted style,
+    // the id when it differs; a plugin with no name shows the id alone. The
+    // rows are sorted by name, a skipped plugin by the name that its manifest
+    // has (`disabledNames`).
+    void ThePluginsPageShowsTheNamesAndSortsByThem() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(AddPlugin(*Daemon_, "shell", QString(), {},
+                          QJsonValue::Undefined, "Shell"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        // By name: "Able Beta" (beta, skipped), the fixture (its id, no name)
+        // between "Able" and "Shell", then "Shell", "Zulu Tools".
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"beta", FIXTURE, "shell", "alpha"}), TIMEOUT_MS);
+
+        const auto text = [&](const QString& id, const char* object) {
+            QQuickItem* item = FindItem(PluginRow(*window, id), object);
+            return item == nullptr ? QString()
+                                   : item->property("text").toString();
+        };
+        const auto shown = [&](const QString& id) {
+            QQuickItem* item = FindItem(PluginRow(*window, id), "pluginId");
+            return item != nullptr && item->isVisible();
+        };
+        QCOMPARE(text("alpha", "pluginName"), QString("Zulu Tools"));
+        QCOMPARE(text("alpha", "pluginId"), QString("alpha"));
+        QVERIFY(shown("alpha"));
+        QCOMPARE(text("beta", "pluginName"), QString("Able Beta"));
+        QCOMPARE(text("beta", "pluginId"), QString("beta"));
+        QVERIFY(shown("beta"));
+        // "Shell" differs from "shell" in case only: the id is not said twice.
+        QCOMPARE(text("shell", "pluginName"), QString("Shell"));
+        QVERIFY(!shown("shell"));
+        // No name: the id is the name and is not said twice.
+        QCOMPARE(text(FIXTURE, "pluginName"), FIXTURE);
+        QVERIFY(!shown(FIXTURE));
+        // The muted token of the theme, as the other lines under a row.
+        QQuickItem* id = FindItem(PluginRow(*window, "alpha"), "pluginId");
+        QCOMPARE(id->property("color").value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-names"));
+    }
+
+    // A switch writes `plugins.disabled`: the whole array in one patch, with
+    // the other ids (an uninstalled one too) in their order and every id once.
+    // A second window sees it.
+    void APluginSwitchWritesTheKeyAndAnotherWindowSeesIt() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        const auto disabled = [&] {
+            return Document("settings")
+                .value("plugins")
+                .toObject()
+                .value("disabled")
+                .toArray();
+        };
+
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            disabled(), (QJsonArray{"beta", "gone", "alpha"}), TIMEOUT_MS);
+        QCOMPARE(Document("settings").value("uiFontSize"), QJsonValue(14));
+        QVERIFY(!PluginSwitch(*window, "alpha")->property("checked").toBool());
+        auto other = OpenWindow();
+        QVERIFY(other);
+        QTRY_VERIFY_WITH_TIMEOUT(other->Object->property("settingsDocument")
+                                         .toMap()
+                                         .value("plugins")
+                                         .toMap()
+                                         .value("disabled")
+                                         .toList()
+                                         .size() == 3,
+                                 TIMEOUT_MS);
+        Choose(*other, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*other, "alpha") != nullptr &&
+                !PluginSwitch(*other, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(disabled(), (QJsonArray{"gone", "alpha"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*other, "beta")->property("checked").toBool(),
+            TIMEOUT_MS);
+    }
+
+    // The last id that goes takes the key and the object with it; an id the
+    // array holds twice is held once after a write.
+    void TheLastPluginOnTakesTheKeyAway() {
+        QVERIFY(RestartWithPlugins(R"({"uiFontSize": 14})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings"),
+            (QJsonObject{
+                {"uiFontSize", 14},
+                {"plugins", QJsonObject{{"disabled", QJsonArray{"alpha"}}}}}),
+            TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(Document("settings"),
+                                  (QJsonObject{{"uiFontSize", 14}}),
+                                  TIMEOUT_MS);
+
+        QVERIFY(RestartWithPlugins(
+            R"({"plugins": {"disabled": ["alpha", "beta", "alpha"]}})"));
+        auto twice = OpenWindow();
+        QVERIFY(twice);
+        Choose(*twice, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*twice, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*twice, [&] { return PluginSwitch(*twice, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings"),
+            (QJsonObject{
+                {"plugins", QJsonObject{{"disabled", QJsonArray{"alpha"}}}}}),
+            TIMEOUT_MS);
+    }
+
+    // The answer of `plugins.list` can come before the document `settings`:
+    // the page then has neither rows nor note, and the function of the switch
+    // writes nothing, until the document is known (a write from the empty
+    // default would replace the stored ids). The window is not opened, so
+    // the document is not read; the list is given as roostd answers it.
+    void NothingIsWrittenOrShownBeforeTheDocumentIsRead() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow(false);
+        QVERIFY(window);
+        QVERIFY(window->Object->setProperty(
+            "plugins", QVariantList{QVariantMap{{"id", "alpha"}},
+                                    QVariantMap{{"id", "shell"}}}));
+        QVERIFY(
+            window->Object->setProperty("pluginsSkipped", QStringList{"beta"}));
+        QVERIFY(!window->Object->property("documentKnown").toBool());
+        QVERIFY(window->Object->property("pluginIds").toList().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+
+        // The window reads the document; the barrier is its answer.
+        QVERIFY(OpenAt(*window, QVariant()));
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QCOMPARE(Document("settings")
+                     .value("plugins")
+                     .toObject()
+                     .value("disabled")
+                     .toArray(),
+                 (QJsonArray{"beta", "gone"}));
+        QVERIFY(RestartNote(*window).isEmpty());
+    }
+
+    // The connection goes while the window is open: the document it holds is
+    // not known any more until the new connection has read it, so the page has
+    // no rows and a switch writes nothing; the stored ids are what they were.
+    void NothingIsWrittenOrShownBetweenTheConnectionsAndTheNewRead() {
+        QVERIFY(RestartWithPlugins(
+            R"({"uiFontSize": 14, "plugins": {"disabled": ["beta", "gone"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QVERIFY(window->Object->property("pluginIds").toList().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*window),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QCOMPARE(Document("settings")
+                     .value("plugins")
+                     .toObject()
+                     .value("disabled")
+                     .toArray(),
+                 (QJsonArray{"beta", "gone"}));
+    }
+
+    // The note that a change waits for a restart shows while the running set
+    // is not the document, names the plugins that differ, and goes when the
+    // switches are back; after the restart the running set is the document.
+    void TheRestartNoteShowsWhileTheRunningSetDiffers() {
+        QVERIFY(RestartWithPlugins(R"({"plugins": {"disabled": ["beta"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(RestartNote(*window).isEmpty());
+
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
+                                  QString("After roostd restarts: off: alpha."),
+                                  TIMEOUT_MS);
+        QCOMPARE(RowNote(*window, "alpha"),
+                 QString("Goes off when roostd restarts."));
+        QVERIFY(RowNote(*window, FIXTURE).isEmpty());
+
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: off: alpha. on: beta."),
+            TIMEOUT_MS);
+        QCOMPARE(RowNote(*window, "beta"),
+                 QString("Comes on when roostd restarts."));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "restart-note"));
+
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
+                                  QString("After roostd restarts: on: beta."),
+                                  TIMEOUT_MS);
+        QVERIFY(RowNote(*window, "alpha").isEmpty());
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
+        QVERIFY(RowNote(*window, "beta").isEmpty());
+
+        // Off again, and roostd restarted: it runs what the document says.
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"beta", "alpha"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!RestartNote(*window).isEmpty(), TIMEOUT_MS);
+        window.reset();
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        auto restarted = OpenWindow();
+        QVERIFY(restarted);
+        Choose(*restarted, "plugins");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PluginRows(*restarted),
+            (QStringList{"alpha", "beta", FIXTURE, "shell"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !PluginSwitch(*restarted, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(RestartNote(*restarted).isEmpty());
+        QVERIFY(RowNote(*restarted, "alpha").isEmpty());
+    }
+
+    // The note names the plugins by the name of their manifest, as the rows
+    // do, not by id.
+    void TheRestartNoteNamesThePluginsByName() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        Click(*window, [&] { return PluginSwitch(*window, "beta"); });
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
+            TIMEOUT_MS);
+    }
+
+    // roostd restarted with the window open: the window reads `plugins.list`
+    // again at the new connection, so the note that the change waits for a
+    // restart goes without the window being opened again.
+    void TheRestartNoteGoesWhenRoostdRestartsWithTheWindowOpen() {
+        QVERIFY(RestartWithPlugins("{}"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
+        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
+                                  QString("After roostd restarts: off: alpha."),
+                                  TIMEOUT_MS);
+        // The file is written before roostd goes.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+
+        // The same directories: roostd skips alpha now.
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(RowNote(*window, "alpha").isEmpty() &&
+                                     PluginSwitch(*window, "alpha") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(!PluginSwitch(*window, "alpha")->property("checked").toBool());
+    }
+
+    // The plugin that the window cannot work without (`shell`, the commands
+    // of the window itself) is shown on, its switch unavailable, with the
+    // reason; neither a click nor the function that the switch calls writes it.
+    // One that a hand edit has switched off already can be switched on.
+    void AnIndispensablePluginCannotBeSwitchedOff() {
+        QVERIFY(RestartWithPlugins("{}"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "shell") != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* required = PluginSwitch(*window, "shell");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            required->property("checked").toBool() && !required->isEnabled(),
+            TIMEOUT_MS);
+        QCOMPARE(RowNote(*window, "shell"),
+                 QString("Required: the keys and the command palette of this "
+                         "window come from it."));
+        QVERIFY(PluginSwitch(*window, "alpha")->isEnabled());
+
+        // Drawn as a FormButton that is not available: `controlBackground`,
+        // a `textMuted` knob at the right (it is on), no opacity.
+        const Theme* theme = window->Singleton->theme();
+        const auto color = [](const QQuickItem* item) {
+            return item->property("color").value<QColor>();
+        };
+        QQuickItem* track = FindItem(required, "switchTrack");
+        QQuickItem* knob = FindItem(required, "switchKnob");
+        QVERIFY(track != nullptr && knob != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(color(track), theme->controlBackground(),
+                                  TIMEOUT_MS);
+        QCOMPARE(color(knob), theme->textMuted());
+        // The track keeps its edge on the surface: a 1 px `line` border.
+        const auto edge = [](const QQuickItem* item) {
+            return item->property("border").value<QObject*>();
+        };
+        QCOMPARE(edge(track)->property("width").toReal(), 1.0);
+        QCOMPARE(edge(track)->property("color").value<QColor>(), theme->line());
+        QCOMPARE(track->opacity(), 1.0);
+        QCOMPARE(knob->x(), track->width() - knob->width() - 2);
+        QQuickItem* usable =
+            FindItem(PluginSwitch(*window, "alpha"), "switchTrack");
+        QVERIFY(usable != nullptr);
+        QCOMPARE(color(usable), theme->primary());
+        QCOMPARE(edge(usable)->property("width").toReal(), 0.0);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-required"));
+
+        Click(*window, required);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "shell"),
+                                          Q_ARG(QVariant, false)));
+        // A write that is heard after this one would be heard before it.
+        QVERIFY(window->Edit("uiSizeField", "15"));
+        QTRY_COMPARE_WITH_TIMEOUT(Document("settings"),
+                                  (QJsonObject{{"uiFontSize", 15}}),
+                                  TIMEOUT_MS);
+        QVERIFY(required->property("checked").toBool());
+        QVERIFY(RestartNote(*window).isEmpty());
+
+        QVERIFY(RestartWithPlugins(R"({"plugins": {"disabled": ["shell"]}})"));
+        auto edited = OpenWindow();
+        QVERIFY(edited);
+        Choose(*edited, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*edited, "shell") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !PluginSwitch(*edited, "shell")->property("checked").toBool() &&
+                PluginSwitch(*edited, "shell")->isEnabled(),
+            TIMEOUT_MS);
+        Click(*edited, [&] { return PluginSwitch(*edited, "shell"); });
+        QTRY_COMPARE_WITH_TIMEOUT(Document("settings"), QJsonObject(),
+                                  TIMEOUT_MS);
+    }
+
+    // The keyboard: the switch of a plugin is reached by Tab, has the ring of
+    // the focus around its track, and Space switches it, as the other switch.
+    void APluginSwitchWorksFromTheKeyboard() {
+        QVERIFY(RestartWithPlugins("{}"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*window, "alpha") != nullptr &&
+                PluginSwitch(*window, "alpha")->width() > 0,
+            TIMEOUT_MS);
+        QQuickItem* alpha = PluginSwitch(*window, "alpha");
+        alpha->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(Focused(*window), alpha);
+        QQuickItem* ring = FindItem(alpha, "switchRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-focused"));
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+        QVERIFY(!alpha->property("checked").toBool());
+        // The keyboard stays on the switch: the rows are not made anew.
+        QCOMPARE(Focused(*window), alpha);
+    }
+
     // The window is no smaller than its layout: it has a least size, and a
     // window made smaller than that (the default one is) is brought up to it.
     // At the least size no name of a category is cut and the page is in sight.
@@ -2441,7 +2966,7 @@ private slots:
                 categories->implicitHeight() + 2 * contentMargin);
         ResizeWindow(*window,
                      QSize(MinimumWidth(*window), MinimumHeight(*window)));
-        const QStringList keys{"appearance", "keys", "updates",
+        const QStringList keys{"appearance", "keys", "updates", "plugins",
                                "plugin:" + FIXTURE};
         for (const QString& key : keys) {
             Choose(*window, key);
@@ -2460,6 +2985,7 @@ private slots:
             const QString page = key == "appearance" ? "appearancePage"
                                  : key == "keys"     ? "keysPage"
                                  : key == "updates"  ? "updatesPage"
+                                 : key == "plugins"  ? "pluginsPage"
                                                      : "pluginSettings";
             QQuickItem* shown = nullptr;
             for (QQuickItem* candidate : window->FindAll(page)) {
@@ -2490,6 +3016,7 @@ private slots:
             const QString first = key == "appearance" ? "themeBox"
                                   : key == "keys"     ? "openKeymapButton"
                                   : key == "updates"  ? "updatesCheckSwitch"
+                                  : key == "plugins"  ? "pluginSwitch"
                                                       : "fixtureField";
             QQuickItem* control = window->Find(first);
             QVERIFY2(control != nullptr, qPrintable(first));
@@ -2536,7 +3063,7 @@ private slots:
         QQuickItem* scroll = window->Find("settingsScroll");
         QVERIFY(card != nullptr && separator != nullptr && list != nullptr &&
                 scroll != nullptr);
-        const QStringList keys{"appearance", "keys", "updates",
+        const QStringList keys{"appearance", "keys", "updates", "plugins",
                                "plugin:" + FIXTURE};
         for (const QString& key : keys) {
             Choose(*window, key);

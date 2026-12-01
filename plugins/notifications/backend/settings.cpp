@@ -64,6 +64,17 @@ std::optional<EventSet> ParseEvents(const QJsonValue& value,
     return events;
 }
 
+// Reads a boolean field into `into`; a field of another type is skipped with a
+// warning and leaves `into` as it is.
+void ReadBool(const QJsonObject& object, const QString& key, bool& into) {
+    const QJsonValue value = object.value(key);
+    if (value.isBool()) {
+        into = value.toBool();
+    } else if (!value.isUndefined()) {
+        Warn(QStringLiteral("settings.%1 is not a boolean: skipped").arg(key));
+    }
+}
+
 }  // namespace
 
 Settings ParseSettings(const QJsonValue& value) {
@@ -78,12 +89,9 @@ Settings ParseSettings(const QJsonValue& value) {
     }
     const QJsonObject object = value.toObject();
 
-    if (const QJsonValue desktop = object.value(QStringLiteral("desktop"));
-        desktop.isBool()) {
-        settings.Desktop = desktop.toBool();
-    } else if (!desktop.isUndefined()) {
-        Warn(QStringLiteral("settings.desktop is not a boolean: skipped"));
-    }
+    ReadBool(object, QStringLiteral("desktop"), settings.Desktop);
+    ReadBool(object, QStringLiteral("sound"), settings.Sound);
+    ReadBool(object, QStringLiteral("custom"), settings.Custom);
 
     if (const QJsonValue events = object.value(QStringLiteral("events"));
         !events.isUndefined()) {

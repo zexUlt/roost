@@ -174,6 +174,53 @@ private:
         return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 
+    // The players of the sound of the platform of the test: stubs put first in
+    // PATH, so that the real afplay or canberra-gtk-play is never run. Each
+    // appends "<player> <event>:<session> <arguments>" to player.log and exits
+    // with `exitCode`, saying `complaint` on stderr if there is one.
+    bool PutPlayers(int exitCode = 0, const QString& complaint = {}) {
+        const QString bin = Path("bin");
+        if (!QDir().mkpath(bin)) {
+            return false;
+        }
+        for (const QString& player : {"afplay", "canberra-gtk-play"}) {
+            QFile file(bin + "/" + player);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return false;
+            }
+            const QString script =
+                QStringLiteral(
+                    "#!/bin/sh\n"
+                    "echo \"%1 $ROOST_EVENT:$ROOST_SESSION_ID $*\""
+                    " >> '%2'\n"
+                    "%3exit %4\n")
+                    .arg(player, Path("player.log"),
+                         complaint.isEmpty() ? QString()
+                                             : "echo '" + complaint + "' >&2\n",
+                         QString::number(exitCode));
+            if (file.write(script.toUtf8()) < 0 ||
+                !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                     QFile::ExeOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The line the stub of this platform writes for a run of the sound.
+    static QString Played(const QString& event, const QString& session) {
+#ifdef Q_OS_MACOS
+        return QStringLiteral("afplay %1:%2 /System/Library/Sounds/Glass.aiff")
+            .arg(event, session);
+#else
+        return QStringLiteral("canberra-gtk-play %1:%2 -i message")
+            .arg(event, session);
+#endif
+    }
+
+    // What roostd and its backends wrote to stderr (roostd --log).
+    QString Stderr() const { return QString::fromUtf8(Content("roostd.log")); }
+
     // The real roostd, the plugin as built and the fixture agent.
     bool Start() {
         Roostd_ = std::make_unique<RoostdProcess>();
@@ -181,7 +228,7 @@ private:
             !Roostd_->AddFixturePlugin("fix", FIXTURE_BACKEND_PATH) ||
             !QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                          Roostd_->PluginsPath() + "/notifications") ||
-            !Roostd_->Start(ROOSTD_PATH)) {
+            !Roostd_->Start(ROOSTD_PATH, {"--log", Path("roostd.log")})) {
             return false;
         }
         Client_ = std::make_unique<RpcClient>();
@@ -263,6 +310,7 @@ private:
     // last is a barrier that runs after all before it, so that "nothing ran"
     // is checked after the runs that could have been wrong.
     std::unique_ptr<ScopedEnv> OneAtATime_;
+    std::unique_ptr<ScopedEnv> Path_;
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<RoostdProcess> Roostd_;
     std::unique_ptr<RpcClient> Client_;
@@ -273,11 +321,16 @@ private slots:
             "ROOST_NOTIFICATIONS_TEST_MAX_RUNNING", "1");
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
+        // Whatever a test sets, a player that is run is a stub.
+        QVERIFY(PutPlayers());
+        Path_ = std::make_unique<ScopedEnv>(
+            "PATH", Path("bin").toUtf8() + ":" + qgetenv("PATH"));
     }
 
     void cleanup() {
         Client_.reset();
         Roostd_.reset();
+        Path_.reset();
         OneAtATime_.reset();
     }
 
@@ -662,6 +715,132 @@ private slots:
         QVERIFY(!other);
     }
 
+    // The sound is played by the runner, after the commands of the event, one
+    // at a time here: a run of a later event is a barrier for the sound of an
+    // earlier one.
+    void TheSoundPlaysThePlatformPlayerForTheEventsOfTheSettings() {
+        QVERIFY(Start());
+        PutSettings(
+            {{"sound", true},
+             {"events", QJsonArray{"blocked", "done"}},
+             {"commands", QJsonArray{Command("barrier", {"blocked"})}}});
+        // failed is not in the events: no sound.
+        Reports({Report("s", "working"), Report("s", "blocked"),
+                 Report("t", "failed"), Report("u", "working"),
+                 Report("u", "done")});
+        Reports({Report("w", "blocked")});
+        QStringList played{Played("blocked", "s"), Played("blocked", "w"),
+                           Played("done", "u")};
+        played.sort();
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("player.log"), played, TIMEOUT_MS);
+
+        // The sound is no command of the user: it leaves no result and is no
+        // entry of the settings. The barrier of one more event starts after
+        // the sound of w and its result.
+        Reports({Report("x", "working"), Report("x", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("barrier.log").size(), 3, TIMEOUT_MS);
+        QCOMPARE(Results().keys(), QStringList{"barrier"});
+        QCOMPARE(Document()
+                     .value("settings")
+                     .toObject()
+                     .value("commands")
+                     .toArray()
+                     .size(),
+                 1);
+    }
+
+    void TheSoundIsOffByDefaultAndForAValueThatIsNoBoolean() {
+        QVERIFY(Start());
+        PutSettings({{"commands", QJsonArray{Command("c", {"blocked"})}}});
+        Reports({Report("s", "working"), Report("s", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log"), QStringList{"blocked:s"},
+                                  TIMEOUT_MS);
+        PutSettings({{"sound", "yes"},
+                     {"commands", QJsonArray{Command("c", {"blocked"})}}});
+        Reports({Report("t", "working"), Report("t", "blocked")});
+        // The command of the second event starts after what the first event
+        // would have played.
+        Reports({Report("u", "working"), Report("u", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log").size(), 3, TIMEOUT_MS);
+        QVERIFY(!QFile::exists(Path("player.log")));
+    }
+
+    void AFailingPlayerLeavesNoResultAndDoesNotStopTheRest() {
+        QVERIFY(PutPlayers(127, "player: command not found"));
+        QVERIFY(Start());
+        PutSettings({{"sound", true},
+                     {"commands", QJsonArray{Command("c", {"blocked"})}}});
+        // The command of the third event starts after the failed sound of the
+        // second.
+        Reports({Report("s", "working"), Report("s", "blocked")});
+        Reports({Report("t", "working"), Report("t", "blocked")});
+        Reports({Report("u", "working"), Report("u", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log").size(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Lines("player.log").size() >= 2, TIMEOUT_MS);
+        QCOMPARE(Results().keys(), QStringList{"c"});
+        // The missing player is one warning of the backend, not one for each
+        // event: three events have run it by now.
+        QCOMPARE(Stderr().count("the sound player ("), 1);
+        QVERIFY(Stderr().contains("player: command not found"));
+    }
+
+    void NoCommandRunsWithCustomOffAndTheyStayInTheDocument() {
+        QVERIFY(Start());
+        // The sound runs after the commands of an event: it is the barrier.
+        PutSettings({{"sound", true},
+                     {"custom", false},
+                     {"commands", QJsonArray{Command("c", {"blocked"})}}});
+        Reports({Report("s", "working"), Report("s", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("player.log"),
+                                  QStringList{Played("blocked", "s")},
+                                  TIMEOUT_MS);
+        QVERIFY(!QFile::exists(Path("c.log")));
+        QCOMPARE(Document()
+                     .value("settings")
+                     .toObject()
+                     .value("commands")
+                     .toArray()
+                     .size(),
+                 1);
+
+        PutSettings({{"sound", true},
+                     {"custom", true},
+                     {"commands", QJsonArray{Command("c", {"blocked"})}}});
+        Reports({Report("t", "working"), Report("t", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log"), QStringList{"blocked:t"},
+                                  TIMEOUT_MS);
+    }
+
+    void TheTestPlaysTheSoundWhenItIsOnAndRunsNoCommandWithCustomOff() {
+        QVERIFY(Start());
+        PutSettings({{"sound", true},
+                     {"custom", false},
+                     {"commands", QJsonArray{Command("c")}}});
+        const rpc::Result all = Test();
+        QVERIFY2(all, qPrintable(MessageOf(all)));
+        QCOMPARE(all->toObject().value("ran").toArray(), QJsonArray{});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("player.log"),
+                                  QStringList{Played("test", "")}, TIMEOUT_MS);
+        // A command asked for by name is not run either, but the name is
+        // still checked.
+        const rpc::Result named = Test("c");
+        QVERIFY2(named, qPrintable(MessageOf(named)));
+        QCOMPARE(named->toObject().value("ran").toArray(), QJsonArray{});
+        QVERIFY(!Test("nope"));
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("player.log").size(), 2, TIMEOUT_MS);
+
+        // Sound off, commands on: the command runs, the sound does not. The
+        // second Test is a barrier: its command starts after the sound of
+        // the first would have played.
+        PutSettings({{"sound", false},
+                     {"custom", true},
+                     {"commands", QJsonArray{Command("c")}}});
+        QVERIFY(Test("c"));
+        QVERIFY(Test("c"));
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("c.log").size(), 2, TIMEOUT_MS);
+        QCOMPARE(Lines("player.log").size(), 2);
+    }
+
     void ASettingsChangeIsSeenWithoutARestart() {
         QVERIFY(Start());
         PutSettings({{"commands", QJsonArray{Command("one", {"blocked"})}}});
@@ -689,6 +868,9 @@ private slots:
         QVERIFY(Start());
         PutSettings(
             {{"desktop", "yes"},
+             // Not booleans: the sound stays off and the commands on.
+             {"sound", "yes"},
+             {"custom", "no"},
              {"events", "blocked"},
              {"commands",
               QJsonArray{QJsonObject{{"name", ""}, {"run", "true"}},

@@ -49,17 +49,22 @@ private:
     QString PluginsPath() const { return Dir_->filePath("plugins"); }
     QString ConfigPath() const { return Dir_->filePath("config"); }
 
-    void AddPlugin(const QString& id, const QString& root = {}) {
+    // `name` is the manifest's "name"; left empty, the manifest has none.
+    void AddPlugin(const QString& id, const QString& root = {},
+                   const QString& name = {}) {
         const QDir directory((root.isEmpty() ? PluginsPath() : root) + u'/' +
                              id);
         QVERIFY(directory.mkpath("."));
         QFile file(directory.filePath("plugin.json"));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write(QJsonDocument(QJsonObject{{"id", id},
-                                             {"version", "1"},
-                                             {"api", PLUGIN_API},
-                                             {"contributes", QJsonObject{}}})
-                       .toJson());
+        QJsonObject manifest{{"id", id},
+                             {"version", "1"},
+                             {"api", PLUGIN_API},
+                             {"contributes", QJsonObject{}}};
+        if (!name.isEmpty()) {
+            manifest.insert("name", name);
+        }
+        file.write(QJsonDocument(manifest).toJson());
     }
 
     // The text of settings.json, as written by hand or by another version.
@@ -148,6 +153,8 @@ private slots:
         // Always there, empty when nothing is disabled.
         QVERIFY(answer.value("disabled").isArray());
         QVERIFY(DisabledOf(answer).isEmpty());
+        QVERIFY(answer.value("disabledNames").isObject());
+        QVERIFY(answer.value("disabledNames").toObject().isEmpty());
     }
 
     void ListedIdsAreSkippedAndTheRestKeepsItsOrder() {
@@ -158,6 +165,28 @@ private slots:
         QVERIFY(ProblemsOf(answer).isEmpty());
         // In load order, not in the order of the setting.
         QCOMPARE(DisabledOf(answer), (QStringList{"a", "b"}));
+    }
+
+    // Every entry has a name, the id when the manifest has none; a plugin that
+    // is skipped has its name in `disabledNames`, read from the manifest.
+    void TheListCarriesTheNamesAlsoOfTheDisabledPlugins() {
+        AddPlugin("named", {}, "Named Plugin");
+        AddPlugin("hidden", {}, "Hidden Plugin");
+        WriteSettings(R"({"plugins": {"disabled": ["hidden", "b"]}})");
+        QVERIFY(Start());
+        const QJsonObject answer = List();
+        QCOMPARE(IdsOf(answer), (QStringList{"a", "c", "named"}));
+        QMap<QString, QString> names;
+        for (const QJsonValue& plugin : answer.value("plugins").toArray()) {
+            names.insert(plugin.toObject().value("id").toString(),
+                         plugin.toObject().value("name").toString());
+        }
+        QCOMPARE(names,
+                 (QMap<QString, QString>{
+                     {"a", "a"}, {"c", "c"}, {"named", "Named Plugin"}}));
+        QCOMPARE(DisabledOf(answer), (QStringList{"b", "hidden"}));
+        QCOMPARE(answer.value("disabledNames").toObject(),
+                 (QJsonObject{{"b", "b"}, {"hidden", "Hidden Plugin"}}));
     }
 
     void AnIdThatIsNotInstalledIsNoProblem() {

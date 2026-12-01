@@ -12,7 +12,7 @@ A plugin with a library on the SDK (`roost/plugin.hpp`), a QML module with one e
 4. Install the plugin: `cmake --install build --prefix <dir> --component roost-plugin`. The result is `<dir>/roost-plugins/<id>`.
 5. Put that directory into the directory where `roostd` looks for plugins: `<state directory>/plugins`. The state directory is `$ROOST_CONFIG`, otherwise `$XDG_CONFIG_HOME/roost`, otherwise `~/.config/roost`.
 6. Restart `roostd`, then the window. Load problems show up in the problems bar at the bottom of the window and on the stderr of `roostd`. Put the panel into the window from the context menu of any panel: right-click → Split with… → the panel type `<id>.hello`.
-7. Edit `src/plugin.cpp` (`init` and `shutdown` on the wrapper), `src/hello.hpp` (the QML type), `qml/HelloPanel.qml` and `plugin.json.in` (panels, commands and whatever `roost_add_plugin` does not write).
+7. Edit `src/plugin.cpp` (`init` and `shutdown` on the wrapper), `src/hello.hpp` (the QML type), `qml/HelloPanel.qml` and `plugin.json.in` (the `name` shown on the Plugins page of the settings, panels, commands and whatever `roost_add_plugin` does not write).
 
 The name of the QML module (`NativeTemplate`; it stands in two places: `QML_MODULE` in `CMakeLists.txt` and the `import` in `qml/HelloPanel.qml`; the module directory of the installed plugin is named after it) must be unique among plugins: the window refuses to load a second plugin with the same name. Change it if you install several copies side by side.
 

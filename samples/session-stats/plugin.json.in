@@ -1,4 +1,5 @@
 {
+  "name": "Session Stats",
   "api": "0",
   "contributes": {
     "panels": [

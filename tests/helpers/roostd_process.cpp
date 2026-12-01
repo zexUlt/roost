@@ -139,7 +139,8 @@ bool RoostdProcess::AddNativeLibrary(const QString& id,
            QFile::copy(libraryFile, target);
 }
 
-bool RoostdProcess::Start(const QString& roostdPath) {
+bool RoostdProcess::Start(const QString& roostdPath,
+                          const QStringList& arguments) {
     if (!IsValid() || IsRunning()) {
         return false;
     }
@@ -156,7 +157,7 @@ bool RoostdProcess::Start(const QString& roostdPath) {
     // What roostd says reaches the test's output as it comes, not only when
     // it does not start.
     RelayStandardError(*Process_);
-    Process_->start(roostdPath, {});
+    Process_->start(roostdPath, arguments);
     QElapsedTimer elapsed;
     elapsed.start();
     if (!Process_->waitForStarted(TIMEOUT_MS)) {

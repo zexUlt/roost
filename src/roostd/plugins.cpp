@@ -135,6 +135,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
             for (const PluginManifest& plugin : self->Registry_.Plugins()) {
                 QJsonObject entry{
                     {QStringLiteral("id"), plugin.Id},
+                    {QStringLiteral("name"), plugin.Name},
                     {QStringLiteral("version"), plugin.Version},
                     {QStringLiteral("directory"), plugin.Directory},
                     {QStringLiteral("contributes"), plugin.Contributes},
@@ -161,12 +162,18 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
                 }
                 loaded.append(entry);
             }
+            QJsonObject disabledNames;
+            for (const auto& [id, name] :
+                 self->Registry_.DisabledNames().asKeyValueRange()) {
+                disabledNames.insert(id, name);
+            }
             const QJsonObject list{
                 {QStringLiteral("plugins"), loaded},
                 {QStringLiteral("problems"),
                  QJsonArray::fromStringList(self->Registry_.Problems())},
                 {QStringLiteral("disabled"),
                  QJsonArray::fromStringList(self->Registry_.Disabled())},
+                {QStringLiteral("disabledNames"), disabledNames},
             };
             // Refused rather than closing the connection.
             if (!Server::AnswerFitsAFrame(list)) {
@@ -237,7 +244,7 @@ void PluginHost::Load(const QStringList& searchPath,
         if (disabled.Ids.contains(manifest->Id)) {
             qInfo("roostd: plugin %s is disabled by the settings",
                   qUtf8Printable(manifest->Id));
-            Registry_.AddDisabled(manifest->Id);
+            Registry_.AddDisabled(manifest->Id, manifest->Name);
             continue;
         }
         Registry_.Add(*std::move(manifest));

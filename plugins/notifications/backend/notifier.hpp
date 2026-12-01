@@ -38,6 +38,8 @@ struct NotifierOptions {
 // and read here, at the start and at each store.changed of the plugin:
 //
 //   {"desktop": true,                      the window shows it (below)
+//    "sound": false,                       the platform sound, played here
+//    "custom": true,                       false: no command runs
 //    "events": ["blocked", "failed"],      the events that notify at all
 //    "commands": [{"name": "phone",        names are unique
 //                  "run": "my-notifier --text \"$ROOST_MESSAGE\"",
@@ -69,6 +71,14 @@ struct NotifierOptions {
 // When `settings` changes, the `results` of the commands that are no longer in
 // it are deleted.
 //
+// With `sound` on, an event that is in `events` also plays the sound of the
+// platform (macOS `afplay /System/Library/Sounds/Glass.aiff`, Linux
+// `canberra-gtk-play -i message`) as a job of the same runner, after the
+// commands of the event, with their environment; it is no command of the user:
+// it has no result, and a player that is missing or fails is one warning on
+// stderr. With `custom` off no command of the user runs, whatever `enabled`
+// says; they stay in the document.
+//
 // With `desktop` on, an event that is in `events` is also published on the bus
 // as `notifications.show` {title, body, agent, session}, for the windows: the
 // title is the title of the session (the id for one without), the body is
@@ -92,7 +102,9 @@ struct NotifierOptions {
 // or queued behind the running ones (a command dropped for a full queue is not
 // in it), not those that have run. With `desktop` on it also publishes
 // `notifications.show` {title: "roost", body: "Test notification from roost"},
-// with no session. A name that is not in the settings is InvalidParams.
+// with no session, and with `sound` on it plays the sound. With `custom` off
+// it runs no command, and `ran` is empty. A name that is not in the settings is
+// InvalidParams.
 class Notifier : public QObject {
     Q_OBJECT
 
@@ -139,10 +151,15 @@ private:
     // `session` is empty.
     void PublishShow(const QString& title, const QString& body,
                      const QString& agent, const QString& session);
+    // Plays the sound of the platform for the event, as a job of the runner
+    // with no name.
+    void PlaySound(const QString& event, const QString& message,
+                   const Session& session);
     jsonrpc::Result RunTest(const QJsonValue& args);
     CommandJob MakeJob(const CommandSpec& spec, const QString& event,
                        const QString& message, const Session& session) const;
     void OnResult(const CommandResult& result);
+    bool PlayerWarned_ = false;
 
     Send Send_;
     jsonrpc::Dispatcher Dispatcher_;

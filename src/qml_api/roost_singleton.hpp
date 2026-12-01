@@ -130,6 +130,10 @@ public:
 
 signals:
     void connectedChanged();
+    // The list that roostd gave for plugins.list was fetched again: at the
+    // first answer and after each new connection (the cache that
+    // Roost.call("plugins.list") answers from is the new one by then).
+    void pluginsChanged();
     void keymapLoadedChanged();
     void keymapProblemsChanged();
 

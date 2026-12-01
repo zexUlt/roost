@@ -58,7 +58,8 @@ public:
 
     // Starts roostd and waits until it answers hello. After Stop it starts
     // again on the same socket and directories, and what is on disk stays.
-    bool Start(const QString& roostdPath);
+    // `arguments` are the command line of roostd (for example --log <file>).
+    bool Start(const QString& roostdPath, const QStringList& arguments = {});
     // SIGTERM, then SIGKILL if roostd does not leave in time. True if it left
     // by itself.
     bool Stop();
