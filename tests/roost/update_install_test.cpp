@@ -31,6 +31,9 @@ using namespace roost;
 namespace {
 
 const QString OFFERED = QStringLiteral("9.9.9");
+// The offered beta: the short version of its bundle is 9.9.10, its RoostVersion
+// says the rest.
+const QString BETA = QStringLiteral("9.9.10-beta.20990101.0000");
 
 void Write(const QString& path, const QByteArray& content, bool executable) {
     QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
@@ -60,6 +63,11 @@ struct BundleSpec {
     bool Signed = true;
     // A file of the bundle changed after it was signed.
     bool Tampered = false;
+    // The stamp of the build (CFBundleVersion) and the full version
+    // (RoostVersion), as the Info.plist of a stamped build has them; empty:
+    // the key is not written, as in a bundle from before the stamp.
+    QString BundleVersion = {};
+    QString Full = {};
 };
 
 QString RunTool(const QString& program, const QStringList& arguments) {
@@ -88,8 +96,14 @@ void MakeBundle(const QString& path, const BundleSpec& spec) {
           "<plist version=\"1.0\"><dict>\n"
           "<key>CFBundleExecutable</key><string>roost</string>\n"
           "<key>CFBundleShortVersionString</key><string>" +
-              spec.Version.toUtf8() +
-              "</string>\n"
+              spec.Version.toUtf8() + "</string>\n" +
+              (spec.BundleVersion.isEmpty()
+                   ? QByteArray()
+                   : "<key>CFBundleVersion</key><string>" +
+                         spec.BundleVersion.toUtf8() + "</string>\n") +
+              (spec.Full.isEmpty() ? QByteArray()
+                                   : "<key>RoostVersion</key><string>" +
+                                         spec.Full.toUtf8() + "</string>\n") +
               "</dict></plist>\n",
           false);
     Write(path + "/Contents/MacOS/roost", "#!/bin/sh\nexit 0\n", true);
@@ -204,14 +218,15 @@ private:
     }
 
     // The request for `image` as a case copies it into the cache of its own.
-    InstallRequest Request(const QString& image) {
+    InstallRequest Request(const QString& image,
+                           const QString& version = OFFERED) {
         const QString package =
             Dir_->filePath("cache/" + QFileInfo(image).fileName());
         QDir().mkpath(Dir_->filePath("cache"));
         QFile::copy(image, package);
         return {.Package = package,
                 .Digest = Digest(package),
-                .Version = OFFERED,
+                .Version = version,
                 .Target = Target(),
                 .Rename = {},
                 .Trash = [this](const QString& path) { return ToTrash(path); }};
@@ -253,6 +268,19 @@ private slots:
         QVERIFY(!Image("old-version", BundleSpec{"1.2.3", "new"}).isEmpty());
         QVERIFY(
             !Image("no-daemon", BundleSpec{OFFERED, "new", false}).isEmpty());
+        // The bundle of a beta says its full version in RoostVersion and has
+        // the stamp as CFBundleVersion; one of another stamp is another beta.
+        QVERIFY(!Image("beta", BundleSpec{"9.9.10", "new", true, true, false,
+                                          "20990101.0000", BETA})
+                     .isEmpty());
+        QVERIFY(!Image("beta-other-stamp",
+                       BundleSpec{"9.9.10", "new", true, true, false,
+                                  "20990101.0001", "9.9.10-beta.20990101.0001"})
+                     .isEmpty());
+        // A stable of a stamped build is the version of its RoostVersion.
+        QVERIFY(!Image("stamped", BundleSpec{OFFERED, "new", true, true, false,
+                                             "20990101.0000", OFFERED})
+                     .isEmpty());
         QVERIFY(!Image("no-app", std::nullopt).isEmpty());
         QVERIFY(!Image("unsigned", BundleSpec{OFFERED, "new", true, false})
                      .isEmpty());
@@ -409,6 +437,48 @@ private slots:
             done.error().contains("is version 1.2.3, not the offered 9.9.9"),
             qUtf8Printable(done.error()));
         CheckUnchanged();
+    }
+
+    // The full version of a beta is in RoostVersion: its short version, 9.9.10,
+    // is not the offered 9.9.10-beta.D.T.
+    void ABetaIsInstalledByItsFullVersion() {
+        const auto done =
+            installPackage(Request(Images_->filePath("beta.dmg"), BETA));
+        QVERIFY2(done.has_value(),
+                 qUtf8Printable(done ? QString() : done.error()));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("new"));
+    }
+
+    void ABundleOfAnotherStampIsNotInstalled() {
+        const auto done = installPackage(
+            Request(Images_->filePath("beta-other-stamp.dmg"), BETA));
+        QVERIFY(!done);
+        QVERIFY2(
+            done.error().contains("is version 9.9.10-beta.20990101.0001, not "
+                                  "the offered 9.9.10-beta.20990101.0000"),
+            qUtf8Printable(done.error()));
+        CheckUnchanged();
+    }
+
+    // A bundle without RoostVersion is of its short version: that of a stable
+    // is what is offered, and not that of a beta.
+    void ABundleWithoutRoostVersionIsOfItsShortVersion() {
+        const auto refused =
+            installPackage(Request(Images_->filePath("good.dmg"), BETA));
+        QVERIFY(!refused);
+        QVERIFY2(refused.error().contains("is version 9.9.9, not the offered"),
+                 qUtf8Printable(refused.error()));
+        CheckUnchanged();
+    }
+
+    // A stable of a stamped build has the stamp as CFBundleVersion and its
+    // version in RoostVersion, which is what is compared.
+    void AStampedStableIsInstalledByItsRoostVersion() {
+        const auto done =
+            installPackage(Request(Images_->filePath("stamped.dmg")));
+        QVERIFY2(done.has_value(),
+                 qUtf8Printable(done ? QString() : done.error()));
     }
 
     void ACopyWithoutTheDaemonIsNotInstalled() {

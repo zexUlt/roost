@@ -165,11 +165,18 @@ std::expected<void, QString> checkBundle(const QString& path,
                     .arg(name));
         }
     }
-    const auto said =
-        run(PLIST_BUDDY,
-            {QStringLiteral("-c"),
-             QStringLiteral("Print :CFBundleShortVersionString"), plist},
-            QUICK_MS);
+    // The full version, a beta's too, is RoostVersion; a bundle of a release
+    // from before that key has only the short version, which is its version.
+    auto said = run(
+        PLIST_BUDDY,
+        {QStringLiteral("-c"), QStringLiteral("Print :RoostVersion"), plist},
+        QUICK_MS);
+    if (!said) {
+        said = run(PLIST_BUDDY,
+                   {QStringLiteral("-c"),
+                    QStringLiteral("Print :CFBundleShortVersionString"), plist},
+                   QUICK_MS);
+    }
     if (!said) {
         return std::unexpected(
             QStringLiteral("cannot read the version of the copy of roost.app: "

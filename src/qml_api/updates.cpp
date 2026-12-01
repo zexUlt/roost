@@ -13,6 +13,7 @@
 #include <QThreadPool>
 #include <QtLogging>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -26,6 +27,10 @@ namespace {
 
 constexpr auto RELEASES_URL =
     "https://api.github.com/repos/zexUlt/roost/releases/latest";
+// The rolling prerelease of betas (tag `beta`): `latest` skips prereleases.
+constexpr auto BETA_RELEASE_URL =
+    "https://api.github.com/repos/zexUlt/roost/releases/tags/beta";
+constexpr auto BETA_TAG = "beta";
 // The release page is offered only from here: the answer is data from the
 // network, and the link is opened by the system.
 constexpr auto RELEASE_PAGE_PREFIX =
@@ -69,6 +74,19 @@ QString versionText(const ReleaseVersion& version) {
 std::optional<ReleaseVersion> runningVersion() {
     const QString text = QString::fromStdString(VersionString());
     return parseReleaseVersion(text.section(u' ', 0, 0));
+}
+
+// The address of the beta release: the repository's, or, in a test, the path
+// /releases/tags/beta of the server that ROOST_TEST_UPDATES_URL names.
+QUrl betaReleaseUrl(const QString& override) {
+    if (override.isEmpty()) {
+        return QUrl(QString::fromLatin1(BETA_RELEASE_URL));
+    }
+    QUrl url(override);
+    url.setPath(
+        QStringLiteral("/releases/tags/%1").arg(QLatin1String(BETA_TAG)));
+    url.setQuery(QString());
+    return url;
 }
 
 bool isNewer(const QString& candidate, const QString& than) {
@@ -192,6 +210,11 @@ Updates::~Updates() {
     }
 }
 
+std::optional<ReleaseVersion> Updates::running() const {
+    return RunningVersion_.isEmpty() ? runningVersion()
+                                     : parseReleaseVersion(RunningVersion_);
+}
+
 QString Updates::available() const {
     if (!Enabled_ || !StateKnown_ || Latest_.isEmpty() ||
         !isNewer(Latest_, Dismissed_)) {
@@ -202,11 +225,14 @@ QString Updates::available() const {
 
 void Updates::follow(const QJsonObject& settings) {
     bool check = true;
+    bool beta = false;
     QStringList problems;
     const QJsonValue section = settings.value(QStringLiteral("updates"));
     if (!section.isUndefined()) {
         const QJsonValue value =
             section.toObject().value(QStringLiteral("check"));
+        const QJsonValue betaValue =
+            section.toObject().value(QStringLiteral("beta"));
         if (!section.isObject()) {
             problems.append(
                 QStringLiteral("settings.updates must be an object with "
@@ -218,6 +244,15 @@ void Updates::follow(const QJsonObject& settings) {
                 QStringLiteral("settings.updates.check must be true or "
                                "false; the check is on"));
         }
+        if (section.isObject()) {
+            if (betaValue.isBool()) {
+                beta = betaValue.toBool();
+            } else if (!betaValue.isUndefined()) {
+                problems.append(
+                    QStringLiteral("settings.updates.beta must be true or "
+                                   "false; beta builds are off"));
+            }
+        }
     }
     const bool problemsDiffer = problems != Problems_;
     if (problemsDiffer) {
@@ -227,7 +262,23 @@ void Updates::follow(const QJsonObject& settings) {
     }
     Problems_ = problems;
     const bool changedCheck = check != Enabled_;
+    const bool changedBeta = beta != BetaEnabled_;
     Enabled_ = check;
+    BetaEnabled_ = beta;
+    if (changedBeta && !beta) {
+        // The beta answer is dropped and the offer chosen again; a download of
+        // a beta that is no longer offered is cancelled with it.
+        if (BetaReply_ != nullptr) {
+            QNetworkReply* const reply = BetaReply_;
+            BetaReply_ = nullptr;
+            reply->disconnect(this);
+            reply->abort();
+            reply->deleteLater();
+        }
+        Beta_ = {};
+        LastBetaFailure_.clear();
+        chooseOffer();
+    }
     if (changedCheck) {
         if (check) {
             Timer_.start(Interval_);
@@ -237,8 +288,10 @@ void Updates::follow(const QJsonObject& settings) {
             cancelCheck();
             cancelDownload();
         }
+    } else if (changedBeta && beta) {
+        startCheck();
     }
-    if (changedCheck || problemsDiffer) {
+    if (changedCheck || changedBeta || problemsDiffer) {
         emit changed();
     }
 }
@@ -299,7 +352,11 @@ QString Updates::downloadState() const {
 std::optional<UpdateDownload::Request> Updates::downloadRequest() {
     const QString tag = QStringLiteral("v") + Latest_;
     const QString packageName = packageAssetName(Latest_);
-    const QString prefix = assetUrlPrefix(tag);
+    // The files of a beta are under the tag `beta`, not under its version.
+    const auto offered = parseReleaseVersion(Latest_);
+    const bool beta = offered && offered->Beta;
+    const QString prefix =
+        assetUrlPrefix(beta ? QString::fromLatin1(BETA_TAG) : tag);
     const auto urlOf = [&](const QString& name) -> std::optional<QUrl> {
         for (const UpdateAsset& asset : Assets_) {
             if (asset.Name != name) {
@@ -490,7 +547,7 @@ void Updates::onInstalled(const std::expected<InstallDone, QString>& result) {
 }
 
 void Updates::startCheck() {
-    if (!Enabled_ || Reply_ != nullptr) {
+    if (!Enabled_) {
         return;
     }
     // Set and empty: no request at all (the test binaries set it so, and no
@@ -500,56 +557,104 @@ void Updates::startCheck() {
         return;
     }
     const QString override = qEnvironmentVariable(TEST_URL_VARIABLE);
-    QNetworkRequest request(QUrl(
-        override.isEmpty() ? QString::fromLatin1(RELEASES_URL) : override));
-    request.setTransferTimeout(TRANSFER_TIMEOUT_MS);
-    request.setRawHeader("Accept", "application/vnd.github+json");
-    // The GitHub API refuses a request without one.
-    request.setRawHeader("User-Agent",
-                         ("roost/" + runningVersion()
-                                         .transform(versionText)
-                                         .value_or(QStringLiteral("unknown")))
-                             .toUtf8());
-    QNetworkReply* const reply = Manager_.get(request);
-    Reply_ = reply;
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply] { onReply(reply); });
+    const auto ask = [this](const QUrl& url) {
+        QNetworkRequest request(url);
+        request.setTransferTimeout(TRANSFER_TIMEOUT_MS);
+        request.setRawHeader("Accept", "application/vnd.github+json");
+        // The GitHub API refuses a request without one.
+        request.setRawHeader(
+            "User-Agent", ("roost/" + running()
+                                          .transform(versionText)
+                                          .value_or(QStringLiteral("unknown")))
+                              .toUtf8());
+        return Manager_.get(request);
+    };
+    // A round is the request for the latest release and, with the beta channel
+    // on, the one for the beta; one that is still in flight is not asked again.
+    if (Reply_ == nullptr) {
+        QNetworkReply* const reply = ask(QUrl(
+            override.isEmpty() ? QString::fromLatin1(RELEASES_URL) : override));
+        Reply_ = reply;
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply] { onReply(reply); });
+    }
+    if (BetaEnabled_ && BetaReply_ == nullptr) {
+        QNetworkReply* const reply = ask(betaReleaseUrl(override));
+        BetaReply_ = reply;
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply] { onReply(reply); });
+    }
 }
 
 void Updates::cancelCheck() {
-    if (Reply_ == nullptr) {
-        return;
+    for (QPointer<QNetworkReply>* slot : {&Reply_, &BetaReply_}) {
+        if (slot->isNull()) {
+            continue;
+        }
+        QNetworkReply* const reply = *slot;
+        *slot = nullptr;
+        // The abort finishes the reply; nothing is to be done with the answer.
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
-    QNetworkReply* const reply = Reply_;
-    Reply_ = nullptr;
-    // The abort finishes the reply; nothing is to be done with the answer.
-    reply->disconnect(this);
-    reply->abort();
-    reply->deleteLater();
 }
 
 void Updates::onReply(QNetworkReply* reply) {
     reply->deleteLater();
-    if (reply != Reply_) {
+    if (reply == Reply_) {
+        Reply_ = nullptr;
+        readAnswer(*reply);
+    } else if (reply == BetaReply_) {
+        BetaReply_ = nullptr;
+        readBetaAnswer(*reply);
+    } else {
         return;
     }
-    Reply_ = nullptr;
-    readAnswer(*reply);
-    emit checked();
+    if (Reply_ == nullptr && BetaReply_ == nullptr) {
+        emit checked();
+    }
 }
+
+namespace {
+
+QList<UpdateAsset> assetsOf(const QJsonObject& release) {
+    QList<UpdateAsset> assets;
+    for (const QJsonValue& entry : release.value("assets").toArray()) {
+        const QJsonObject asset = entry.toObject();
+        const QJsonValue name = asset.value("name");
+        const QJsonValue url = asset.value("browser_download_url");
+        if (name.isString() && url.isString()) {
+            assets.append({.Name = name.toString(), .Url = url.toString()});
+        }
+    }
+    return assets;
+}
+
+bool hasAsset(const QList<UpdateAsset>& assets, const QString& name) {
+    return std::ranges::any_of(
+        assets, [&](const UpdateAsset& asset) { return asset.Name == name; });
+}
+
+QString failureOf(QNetworkReply& reply, int status) {
+    if (reply.error() != QNetworkReply::NoError) {
+        return status != 0 ? QStringLiteral("HTTP %1").arg(status)
+                           : QStringLiteral("network error: %1")
+                                 .arg(reply.errorString());
+    }
+    if (status != 200) {
+        return QStringLiteral("HTTP %1").arg(status);
+    }
+    return {};
+}
+
+}  // namespace
 
 void Updates::readAnswer(QNetworkReply& reply) {
     const int status =
         reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (reply.error() != QNetworkReply::NoError) {
-        failed(
-            status != 0
-                ? QStringLiteral("HTTP %1").arg(status)
-                : QStringLiteral("network error: %1").arg(reply.errorString()));
-        return;
-    }
-    if (status != 200) {
-        failed(QStringLiteral("HTTP %1").arg(status));
+    if (const QString reason = failureOf(reply, status); !reason.isEmpty()) {
+        failed(reason);
         return;
     }
     const QByteArray body = reply.read(MAX_ANSWER_BYTES);
@@ -576,17 +681,51 @@ void Updates::readAnswer(QNetworkReply& reply) {
     const auto version = parseReleaseVersion(tag.toString(), true);
     const bool offerable = version && !release.value("draft").toBool() &&
                            !release.value("prerelease").toBool();
-    QList<UpdateAsset> assets;
-    for (const QJsonValue& entry : release.value("assets").toArray()) {
-        const QJsonObject asset = entry.toObject();
-        const QJsonValue name = asset.value("name");
-        const QJsonValue url = asset.value("browser_download_url");
-        if (name.isString() && url.isString()) {
-            assets.append({.Name = name.toString(), .Url = url.toString()});
-        }
-    }
     succeeded(offerable ? versionText(*version) : QString(), page.toString(),
-              assets);
+              assetsOf(release));
+}
+
+// The answer for the tag `beta` (design/17-updates.md): the release is the one
+// of CI, a prerelease named "roost v<version>", with the package of this
+// platform and the signed sums. Anything else is "no beta", without a warning,
+// as is the 404 of a time when there is none; only a request that failed is
+// one.
+void Updates::readBetaAnswer(QNetworkReply& reply) {
+    const int status =
+        reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status == 404) {
+        betaSucceeded({}, {}, {});
+        return;
+    }
+    if (const QString reason = failureOf(reply, status); !reason.isEmpty()) {
+        betaFailed(reason);
+        return;
+    }
+    const QByteArray body = reply.read(MAX_ANSWER_BYTES);
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        betaFailed(QStringLiteral("the answer is not a JSON object"));
+        return;
+    }
+    const QJsonObject release = document.object();
+    const QString page = release.value("html_url").toString();
+    static const QString NAME_PREFIX = QStringLiteral("roost v");
+    const QString name = release.value("name").toString();
+    const QString full =
+        name.startsWith(NAME_PREFIX) ? name.mid(NAME_PREFIX.size()) : QString();
+    const auto version = parseReleaseVersion(full);
+    const QList<UpdateAsset> assets = assetsOf(release);
+    const QString package = packageAssetName(full);
+    const bool valid =
+        release.value("tag_name").toString() == QLatin1String(BETA_TAG) &&
+        release.value("prerelease").toBool() &&
+        !release.value("draft").toBool() &&
+        page.startsWith(QLatin1StringView(RELEASE_PAGE_PREFIX)) && version &&
+        version->Beta && !package.isEmpty() && hasAsset(assets, package) &&
+        hasAsset(assets, QStringLiteral("SHA256SUMS")) &&
+        hasAsset(assets, QStringLiteral("SHA256SUMS.minisig"));
+    betaSucceeded(valid ? versionText(*version) : QString(), page, assets);
 }
 
 void Updates::failed(const QString& reason) {
@@ -597,15 +736,49 @@ void Updates::failed(const QString& reason) {
     }
 }
 
+void Updates::betaFailed(const QString& reason) {
+    if (reason != LastBetaFailure_) {
+        qWarning("roost: the check for a beta build failed: %s",
+                 qUtf8Printable(reason));
+        LastBetaFailure_ = reason;
+    }
+}
+
 void Updates::succeeded(const QString& version, const QString& url,
                         const QList<UpdateAsset>& assets) {
     LastFailure_.clear();
-    const auto running = runningVersion();
-    const bool newer = !version.isEmpty() && running &&
-                       isNewer(version, versionText(*running));
-    const QString latest = newer ? version : QString();
-    const QString page = newer ? url : QString();
-    Assets_ = newer ? assets : QList<UpdateAsset>();
+    Stable_ = {.Version = version, .Url = url, .Assets = assets};
+    chooseOffer();
+}
+
+void Updates::betaSucceeded(const QString& version, const QString& url,
+                            const QList<UpdateAsset>& assets) {
+    LastBetaFailure_.clear();
+    Beta_ = {.Version = version, .Url = url, .Assets = assets};
+    chooseOffer();
+}
+
+void Updates::chooseOffer() {
+    const auto current = running();
+    const Answer* offer = nullptr;
+    // The highest of the answers that is newer than this build; the beta one
+    // only while the switch is on.
+    const auto consider = [&](const Answer& answer) {
+        if (answer.Version.isEmpty() || !current ||
+            !isNewer(answer.Version, versionText(*current))) {
+            return;
+        }
+        if (offer == nullptr || isNewer(answer.Version, offer->Version)) {
+            offer = &answer;
+        }
+    };
+    consider(Stable_);
+    if (BetaEnabled_) {
+        consider(Beta_);
+    }
+    const QString latest = offer != nullptr ? offer->Version : QString();
+    const QString page = offer != nullptr ? offer->Url : QString();
+    Assets_ = offer != nullptr ? offer->Assets : QList<UpdateAsset>();
     if (latest == Latest_ && page == Url_) {
         return;
     }
