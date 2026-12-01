@@ -40,6 +40,14 @@ ApplicationWindow {
     // shows rows nor writes (a switch would replace the stored ids with its
     // own, the note would compare the running set with nothing).
     property bool documentKnown: false
+    // `plugins.disabled` as the window has written it, when a write of it is
+    // not heard back yet (the document that the window holds is then older): a
+    // second switch is built on it, not on the document, or it would replace
+    // the first. Null when there is none. It is dropped when the document says
+    // the same or when no write is open, on a failed write and at each read.
+    property var writtenDisabled: null
+    // The writes of `plugins.disabled` that roostd has not answered.
+    property int disabledWritesOpen: 0
     property var keymap: []
     // The plugins as `plugins.list` says them: the commands and the keys that
     // they contribute.
@@ -291,15 +299,28 @@ ApplicationWindow {
         if (!documentKnown || (!on && requiredPlugins.includes(id))) {
             return;
         }
-        const ids = storedDisabled.filter((one, at) => one !== id && storedDisabled.indexOf(one) === at);
+        const held = writtenDisabled ?? storedDisabled;
+        const ids = held.filter((one, at) => one !== id && held.indexOf(one) === at);
         if (!on) {
             ids.push(id);
         }
         const stored = settingsDocument.plugins;
         const others = (typeof stored === "object" && stored !== null && !Array.isArray(stored)) ? Object.keys(stored).filter(k => k !== "disabled") : [];
+        writtenDisabled = ids;
+        disabledWritesOpen++;
+        const generation = readGeneration;
         patchSettings({
             "plugins": (ids.length === 0 && others.length === 0) ? null : {
                 "disabled": ids.length === 0 ? null : ids
+            }
+        }, err => {
+            // An answer of a connection that went: its writes were dropped.
+            if (generation !== readGeneration) {
+                return;
+            }
+            disabledWritesOpen--;
+            if (err) {
+                writtenDisabled = null;
             }
         });
     }
@@ -338,11 +359,14 @@ ApplicationWindow {
     }
 
     // Writes one key of the settings document: the patch is what changed.
-    function patchSettings(patch) {
+    function patchSettings(patch, done) {
         if (Roost.store === null) {
             return;
         }
         Roost.store.patch("settings", patch, err => {
+            if (done) {
+                done(err);
+            }
             error = err ? err.message : "";
             if (err) {
                 // The write did not happen: the fields show what is stored.
@@ -524,6 +548,10 @@ ApplicationWindow {
     function applyDocument(document) {
         settingsDocument = document;
         documentKnown = true;
+        const heard = JSON.stringify(readDisabled(document));
+        if (writtenDisabled !== null && (disabledWritesOpen === 0 || heard === JSON.stringify(writtenDisabled))) {
+            writtenDisabled = null;
+        }
         showDocument(false);
     }
 
@@ -1065,6 +1093,8 @@ ApplicationWindow {
         // The document held is of the connection that went (or of none yet)
         // until the answer of this read; applyDocument knows it again.
         documentKnown = false;
+        writtenDisabled = null;
+        disabledWritesOpen = 0;
         if (!Roost.connected) {
             readError = "Not connected to roostd; the settings are read when it is.";
             return;

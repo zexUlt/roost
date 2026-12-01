@@ -2806,6 +2806,49 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // Two switches in one turn of the event loop: the store.changed of the
+    // first cannot have come before the second, so the second is built on what
+    // the window has written, not on the document it holds. Without it the
+    // second write replaces the first.
+    void TwoSwitchesBeforeTheFirstIsHeardBackBothStay() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, "Zulu Tools"));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {},
+                          QJsonValue::Undefined, "Able Beta"));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "beta"),
+                                          Q_ARG(QVariant, true)));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+        // Heard back: a later switch is built on the document again.
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, true)));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("After roostd restarts: on: Able Beta."), TIMEOUT_MS);
+    }
+
     // roostd restarted with the window open: the window reads `plugins.list`
     // again at the new connection, so the note that the change waits for a
     // restart goes without the window being opened again.
