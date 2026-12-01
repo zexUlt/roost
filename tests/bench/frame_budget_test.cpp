@@ -629,6 +629,10 @@ private:
         QQuickWindow window;
         FrameProbe probe(&window);
         Feed feed;
+        // Before the teardown, so that it is destroyed after it: frameSwapped
+        // comes from the render thread straight to the spy, which must outlive
+        // the render thread, not go away while the window still draws.
+        QSignalSpy swapped(&window, &QQuickWindow::frameSwapped);
         // Runs first on every exit, including the early returns of a failed
         // QVERIFY, because it is declared after what it tears down.
         //  * The writer stops: no more chunks, no more Updated, and the
@@ -693,7 +697,6 @@ private:
             probe.AddSlotNs(NowNs() - start);
         });
 
-        QSignalSpy swapped(&window, &QQuickWindow::frameSwapped);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         QVERIFY(swapped.count() > 0 || swapped.wait(FIRST_FRAME_TIMEOUT_MS));
