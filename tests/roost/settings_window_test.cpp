@@ -1067,17 +1067,26 @@ private slots:
         QCOMPARE(Focused(*window), window->Find("themeBox"));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
         QVERIFY(ListHasKeyboard(*window));
-        // Updates, whose page has one control: in, round to the list, and
-        // Shift+Tab from the list to that control.
+        // Updates, whose page has two switches (the second on macOS only):
+        // in, on to the second, round to the list, and Shift+Tab from the list
+        // to the last one.
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QCOMPARE(ShownKey(*window), QString("updates"));
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesCheckSwitch"));
+#ifdef Q_OS_MACOS
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
+#endif
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QVERIFY(ListHasKeyboard(*window));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
+#ifdef Q_OS_MACOS
+        QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
+#else
         QCOMPARE(Focused(*window), window->Find("updatesCheckSwitch"));
+#endif
     }
 
     // Tab from the last control of a page with many of them (Appearance:
@@ -1801,9 +1810,105 @@ private slots:
         QCOMPARE(Document("settings").value("uiFontSize"), QJsonValue(14));
     }
 
+    // CI publishes the beta package for macOS arm64 only: where there is none,
+    // the switch is not shown (the key is still read).
+    void TheBetaSwitchIsHiddenWhereThereIsNoBetaPackage() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        QVERIFY(beta != nullptr);
+        window->Singleton->updates()->setBetaAvailable(true);
+        QTRY_VERIFY_WITH_TIMEOUT(beta->isVisible(), TIMEOUT_MS);
+        window->Singleton->updates()->setBetaAvailable(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!beta->isVisible(), TIMEOUT_MS);
+        QVERIFY(!window->Find("updatesBetaRow")->isVisible());
+    }
+
     // The switch is a track and a knob in the tokens: `primary` and the knob
     // at the right when on, `textMuted` and the knob at the left when off.
     // Derived, no mockup (docs/design/18-style.md).
+    // The switch of the beta builds is the same kind of control: off unless the
+    // key is true, one key of one patch beside the others. It is shown on macOS
+    // only (Linux has no betas), where the other keys stay as they were.
+    void TheBetaSwitchWritesItsKey() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        QVERIFY(beta != nullptr);
+#ifdef Q_OS_MACOS
+        QVERIFY(beta->isVisible());
+#else
+        QVERIFY(!beta->isVisible());
+        return;
+#endif
+        // No key is the default: off.
+        QVERIFY(!beta->property("checked").toBool());
+        QVERIFY(window->Edit("uiSizeField", "14"));
+        QTRY_COMPARE(window->Document().value("uiFontSize"), QJsonValue(14));
+        Click(*window, window->Find("updatesCheckSwitch"));
+        QTRY_COMPARE(Document("settings").value("updates"),
+                     QJsonValue(QJsonObject{{"check", false}}));
+
+        Click(*window, beta);
+        QTRY_COMPARE(Document("settings"),
+                     (QJsonObject{{"uiFontSize", 14},
+                                  {"updates", QJsonObject{{"check", false},
+                                                          {"beta", true}}}}));
+        QTRY_VERIFY(beta->property("checked").toBool());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "updates-beta-on"));
+        // Another window hears it, and shows it.
+        auto other = OpenWindow();
+        QVERIFY(other);
+        QTRY_VERIFY(
+            other->Find("updatesBetaSwitch")->property("checked").toBool());
+
+        Click(*window, beta);
+        QTRY_COMPARE(
+            Document("settings").value("updates"),
+            QJsonValue(QJsonObject{{"check", false}, {"beta", false}}));
+        QTRY_VERIFY(!beta->property("checked").toBool());
+        QTRY_VERIFY(
+            !other->Find("updatesBetaSwitch")->property("checked").toBool());
+        QCOMPARE(Document("settings").value("uiFontSize"), QJsonValue(14));
+    }
+
+    void TheBetaSwitchShowsTheStoredKey() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"updates": {"beta": true}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        QVERIFY(beta != nullptr);
+        // The key is read whether the switch is shown or not.
+        QTRY_VERIFY(beta->property("checked").toBool());
+    }
+
+    // A write that fails returns the beta switch to the stored value.
+    void AFailedWriteReturnsTheBetaSwitch() {
+#ifndef Q_OS_MACOS
+        QSKIP("the switch is shown on macOS only");
+#endif
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        QVERIFY(beta != nullptr);
+        QVERIFY(window->Edit("uiSizeField", "14"));
+        QTRY_COMPARE(window->Document().value("uiFontSize"), QJsonValue(14));
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY(!window->Singleton->connected());
+
+        Click(*window, beta);
+        QTRY_VERIFY(!window->Object->property("error").toString().isEmpty());
+        QTRY_VERIFY(!beta->property("checked").toBool());
+        QVERIFY(window->Find("settingsError")->isVisible());
+    }
+
     void TheUpdateSwitchIsDrawnInTheTokens() {
         auto window = OpenWindow();
         QVERIFY(window);
