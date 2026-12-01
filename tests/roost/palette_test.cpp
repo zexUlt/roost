@@ -924,6 +924,13 @@ private slots:
             Descendant(Palette()->property("contentItem").value<QQuickItem*>(),
                        "paletteList");
         QVERIFY(list != nullptr);
+        // The list has its final height: the window is at its size and the
+        // layout has run for it. Until then the list may hold the one row it is
+        // never shorter than, and a row taller than that cannot be in view.
+        const qreal rowHeightOfPalette =
+            Palette()->property("rowHeight").toReal();
+        QTRY_VERIFY_WITH_TIMEOUT(list->height() >= 2 * rowHeightOfPalette,
+                                 TIMEOUT_MS);
         const int rows = Model()->rowCount();
         const int target = RowOf("fixture.crash");
         QVERIFY(target >= 0);
