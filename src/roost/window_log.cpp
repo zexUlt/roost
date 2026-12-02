@@ -74,13 +74,20 @@ QString WindowLogPath(const QString& socketPath) {
 }
 
 bool InstallWindowLog(const QString& path, qint64 rotateAbove) {
+    if (!LogMessagePatternIsInstalled()) {
+        // Not qWarning: the handler is not installed yet, and the line would
+        // be in the pattern that did not take.
+        std::fputs(
+            "roost: QT_MESSAGE_PATTERN was read before roost set its "
+            "pattern; roost.log lines follow it\n",
+            stderr);
+    }
     auto opened = LogSink::Open(path, rotateAbove);
     if (!opened) {
         qWarning("roost: no window log: %s", qPrintable(opened.error()));
         return false;
     }
     UninstallWindowLog();
-    InstallLogMessagePattern();
     ACTIVE_FILE.store(new LogSink(std::move(*opened)),
                       std::memory_order_release);
     PREVIOUS_HANDLER.store(qInstallMessageHandler(&Handle));

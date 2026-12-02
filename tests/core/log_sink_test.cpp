@@ -98,7 +98,10 @@ mode_t Mode(const QString& path) {
 // What a child process does: `--append <path> <letter> <lines> <size>` writes
 // <lines> records of <size> letters each, through the real formatter and the
 // real sink; `--pattern` prints the line of one record and the value of
-// QT_MESSAGE_PATTERN after the call. Returns -1 if this is not a child.
+// QT_MESSAGE_PATTERN and the verdict of LogMessagePatternIsInstalled after the
+// call; `--late` logs a warning first, as Qt does from the QPA plugins before
+// main() of roost has set the pattern, then does the same. Returns -1 if this
+// is not a child.
 int RunAsChild(int argc, char** argv) {
     if (argc < 2) {
         return -1;
@@ -122,13 +125,18 @@ int RunAsChild(int argc, char** argv) {
         }
         return 0;
     }
-    if (mode == QLatin1String("--pattern")) {
+    if (mode == QLatin1String("--pattern") || mode == QLatin1String("--late")) {
+        if (mode == QLatin1String("--late")) {
+            // Qt reads QT_MESSAGE_PATTERN here, to the stderr of the child.
+            qWarning("logged before the pattern");
+        }
         InstallLogMessagePattern();
         const QMessageLogContext context("file", 1, "fn", "roost.child");
         const QByteArray line = FormatLogLine(QtWarningMsg, context, "text");
         std::fwrite(line.constData(), 1, size_t(line.size()), stdout);
         const QByteArray after = qgetenv("QT_MESSAGE_PATTERN");
         std::printf("env=%s\n", after.constData());
+        std::printf("installed=%d\n", LogMessagePatternIsInstalled() ? 1 : 0);
         std::fflush(stdout);
         return 0;
     }
@@ -231,6 +239,16 @@ private slots:
                  line.constData());
     }
 
+    void TimeIsLocalWithMillisecondsAndNoZone() {
+        const QMessageLogContext context("file", 1, "fn", "roost.x");
+        const QString line =
+            QString::fromUtf8(FormatLogLine(QtInfoMsg, context, "m"));
+        // Nothing between the milliseconds and " pid=": no Z, no +hh:mm.
+        const QRegularExpression time(
+            QStringLiteral(R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=)"));
+        QVERIFY2(time.match(line).hasMatch(), qPrintable(line));
+    }
+
     void NoCategoryIsLikeDefault() {
         const QMessageLogContext context("file", 1, "fn", nullptr);
         const QByteArray line = FormatLogLine(QtWarningMsg, context, "m");
@@ -263,10 +281,44 @@ private slots:
         const QRegularExpression shape(
             QStringLiteral(R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=\d+ )"
                            R"(W roost\.child: text\n)"
-                           R"(env=PATTERN-FROM-ENV %\{message\}\n$)"));
+                           R"(env=PATTERN-FROM-ENV %\{message\}\n)"
+                           R"(installed=1\n$)"));
         // The line is the roost one, and the variable is still there for the
         // children of this process.
         QVERIFY2(shape.match(output).hasMatch(), qPrintable(output));
+    }
+
+    void APatternReadBeforeTheInstallIsReported() {
+        // The user's pattern is in the environment and the child logs before
+        // the install: Qt has read the variable, qSetMessagePattern is ignored
+        // and the probe sees a line of another shape.
+        QProcessEnvironment environment =
+            QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("QT_MESSAGE_PATTERN"),
+                           QStringLiteral("PATTERN-FROM-ENV %{message}"));
+        const auto child = StartChild({QStringLiteral("--late")}, environment);
+        QVERIFY(Finished(*child));
+        const QString output =
+            QString::fromUtf8(child->readAllStandardOutput());
+        QVERIFY2(output.contains(QStringLiteral("installed=0\n")),
+                 qPrintable(output));
+        // The early warning is in the user's pattern, so the pattern was read.
+        QVERIFY(QString::fromUtf8(child->readAllStandardError())
+                    .contains(QStringLiteral(
+                        "PATTERN-FROM-ENV logged before the pattern")));
+    }
+
+    void WithNoEnvironmentPatternAnEarlyMessageDoesNotMatter() {
+        // Without the variable the early message does not fix the pattern.
+        QProcessEnvironment environment =
+            QProcessEnvironment::systemEnvironment();
+        environment.remove(QStringLiteral("QT_MESSAGE_PATTERN"));
+        const auto child = StartChild({QStringLiteral("--late")}, environment);
+        QVERIFY(Finished(*child));
+        const QString output =
+            QString::fromUtf8(child->readAllStandardOutput());
+        QVERIFY2(output.contains(QStringLiteral("installed=1\n")),
+                 qPrintable(output));
     }
 
     void SinkMakesTheFileOwnerOnlyAndAppends() {

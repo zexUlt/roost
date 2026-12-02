@@ -379,6 +379,8 @@ private slots:
 };
 
 int main(int argc, char** argv) {
+    // As main() of roost: the pattern first, before Qt can log.
+    InstallLogMessagePattern();
     // The startup line names the platform: do not depend on ctest's
     // environment.
     qputenv("QT_QPA_PLATFORM", "offscreen");

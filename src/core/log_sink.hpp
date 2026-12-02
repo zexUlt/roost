@@ -22,11 +22,23 @@ inline constexpr const char* LOG_MESSAGE_PATTERN =
 
 // Makes LOG_MESSAGE_PATTERN the pattern of this process (qSetMessagePattern),
 // for qFormatLogMessage and for Qt's default handler, so stderr gets the same
-// line. Qt ignores qSetMessagePattern when QT_MESSAGE_PATTERN is set, so the
-// variable is taken out of the environment for the call and put back after it:
-// children keep it. Call before the process logs anything else, or Qt has
-// already read the variable.
+// line. A QT_MESSAGE_PATTERN of the user therefore does not apply to the
+// process's own stderr; the variable stays in the environment and children get
+// it. Qt reads the variable once, when it first logs or formats, and ignores
+// qSetMessagePattern after that whatever the environment says (and also when
+// the variable is set at that moment), so the variable is taken out of the
+// environment for the call and put back after it. Call it first thing in
+// main(), before the arguments are parsed and before the application object
+// exists (Qt may log from the QPA plugins in between), while no other thread
+// runs: qunsetenv and qputenv are not safe against threads that read the
+// environment. See LogMessagePatternIsInstalled for the check.
 void InstallLogMessagePattern();
+
+// Whether the pattern took: formats a probe record and checks the shape of the
+// line (time, pid, the level letter, "category: message" at the end). False
+// if Qt read the pattern before InstallLogMessagePattern, for example from
+// QT_MESSAGE_PATTERN after an earlier message.
+bool LogMessagePatternIsInstalled();
 
 // One record is one line: a backslash, a newline and a carriage return in the
 // text are written as \\, \n and \r.
@@ -58,8 +70,10 @@ public:
     LogSink& operator=(const LogSink&) = delete;
     ~LogSink();
 
-    // One write() of the line. Any thread. A short or failed write is dropped:
-    // logging must not fail the process.
+    // One write() of the line, repeated only when a signal interrupts it
+    // (EINTR). Any thread. One write per line is the contract that keeps lines
+    // of processes whole, so a short write is not continued: the line is
+    // dropped, as is a failed one. Logging must not fail the process.
     void Write(const QByteArray& line) const;
 
 private:

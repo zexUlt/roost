@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -33,6 +34,15 @@ void InstallLogMessagePattern() {
     if (wasSet) {
         qputenv(PATTERN_VARIABLE, value);
     }
+}
+
+bool LogMessagePatternIsInstalled() {
+    const QMessageLogContext context("probe", 1, "probe", "roost.probe");
+    const QString line =
+        qFormatLogMessage(QtWarningMsg, context, QStringLiteral("probe"));
+    static const QRegularExpression SHAPE(QStringLiteral(
+        R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=\d+ W roost\.probe: probe$)"));
+    return SHAPE.match(line).hasMatch();
 }
 
 QString EscapeLogText(const QString& text) {
@@ -109,7 +119,13 @@ LogSink::~LogSink() {
 
 void LogSink::Write(const QByteArray& line) const {
     if (Fd_ >= 0) {
-        (void)::write(Fd_, line.constData(), static_cast<size_t>(line.size()));
+        // Only EINTR is retried. A short write is not continued: a second
+        // write could land after a line of another process.
+        ssize_t written = 0;
+        do {
+            written = ::write(Fd_, line.constData(),
+                              static_cast<size_t>(line.size()));
+        } while (written < 0 && errno == EINTR);
     }
 }
 

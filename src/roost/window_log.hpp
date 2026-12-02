@@ -12,11 +12,14 @@ namespace roost {
 // roost.log in the directory of the socket (roost::protocol::SocketPath()).
 QString WindowLogPath(const QString& socketPath);
 
-// Installs the message pattern of core/log_sink.hpp and a Qt message handler
-// that writes every message to the log (the line of FormatLogLine) and counts
-// it, then passes it on to the handler that was there (stderr by default). Call
-// once, right after QGuiApplication is created. If the file cannot be opened,
-// warns once on stderr and installs nothing. Returns whether it logs to a file.
+// Installs a Qt message handler that writes every message to the log (the line
+// of FormatLogLine) and counts it, then passes it on to the handler that was
+// there (stderr by default). Call once, right after QGuiApplication is created.
+// The message pattern is not set here: main() calls InstallLogMessagePattern
+// (core/log_sink.hpp) first thing, before any thread and before Qt can log.
+// Here only a check: if the pattern did not take, one warning on stderr, and
+// the lines follow the pattern Qt has. If the file cannot be opened, warns once
+// on stderr and installs nothing. Returns whether it logs to a file.
 bool InstallWindowLog(const QString& path,
                       qint64 rotateAbove = LogSink::ROTATE_ABOVE_BYTES);
 
