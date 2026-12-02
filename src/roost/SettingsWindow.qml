@@ -116,6 +116,13 @@ ApplicationWindow {
     // unchanged writes nothing (the document may have changed meanwhile).
     property string shownFamilyText: ""
     readonly property string notInstalledMark: " (not installed)"
+    // The window font box: the entries are the default ("" for System),
+    // "Same as terminal" (uiFontSameAsTerminal), then the installed families,
+    // read when the list opens. `uiFamilyValues` is the value each entry
+    // stands for in settings.uiFont.family.
+    readonly property string uiFontSameAsTerminal: "@terminal"
+    property var uiFamilies: []
+    property var uiFamilyValues: [""]
     // settings.focusColor {preset, custom}, and the presets in the order of
     // the box.
     readonly property var focusColor: settingsDocument.focusColor ?? ({})
@@ -484,6 +491,47 @@ ApplicationWindow {
         showFamily();
     }
 
+    // The family stored in settings.uiFont, "" when there is none or it is
+    // not a name.
+    function storedUiFamily() {
+        const family = isObject(settingsDocument.uiFont) ? settingsDocument.uiFont.family : undefined;
+        return typeof family === "string" ? family.trim() : "";
+    }
+
+    // Makes the entries of the window font box: System, Same as terminal, the
+    // stored family if the list does not have it (marked when it is not
+    // installed, so that the box never shows another entry in its place), then
+    // the installed families.
+    function showUiFamily() {
+        const name = storedUiFamily();
+        const texts = ["System (" + Roost.theme.defaultUiFont.family + ")", "Same as terminal"];
+        const values = ["", uiFontSameAsTerminal];
+        if (name !== "" && name !== uiFontSameAsTerminal && !uiFamilies.includes(name)) {
+            texts.push(Roost.theme.fontFamilies().includes(name) ? name : name + notInstalledMark);
+            values.push(name);
+        }
+        for (const family of uiFamilies) {
+            texts.push(family);
+            values.push(family);
+        }
+        uiFamilyValues = values;
+        uiFamilyBox.model = texts;
+        uiFamilyBox.currentIndex = values.indexOf(name);
+    }
+
+    // Writes the family that was picked; System removes the key.
+    function commitUiFamily(index) {
+        const family = uiFamilyValues[index];
+        if (family === storedUiFamily()) {
+            return;
+        }
+        patchSettings({
+            "uiFont": family === "" ? null : {
+                "family": family
+            }
+        });
+    }
+
     // Writes one key of the focus colour, as patchTerminalFont does.
     function patchFocusColor(key, value) {
         const stored = focusColor;
@@ -541,6 +589,9 @@ ApplicationWindow {
         // the box is made again when the list closes or the text is left.
         if (force || !(terminalFamilyBox.popup.visible || terminalFamilyBox.contentItem.activeFocus)) {
             showFamily();
+        }
+        if (!uiFamilyBox.popup.visible) {
+            showUiFamily();
         }
         // A preset that the box does not know shows Base, as the theme takes
         // it (and says so in its problems), not an empty box.
@@ -1649,6 +1700,60 @@ ApplicationWindow {
                         objectName: "terminalFontInUse"
                         setting: "terminalFont"
                         inUse: Roost.theme.terminalFont
+                    }
+
+                    FieldRow {
+                        label: "Window font"
+
+                        // All installed families, not only the monospace ones.
+                        FormComboBox {
+                            id: uiFamilyBox
+
+                            objectName: "uiFamilyBox"
+                            Layout.fillWidth: true
+                            onActivated: index => root.commitUiFamily(index)
+                            Component.onCompleted: root.showUiFamily()
+
+                            Connections {
+                                function onAboutToShow() {
+                                    // The list is read when it opens, the first
+                                    // time since the window was opened.
+                                    if (root.uiFamilies.length === 0) {
+                                        root.uiFamilies = Roost.theme.fontFamilies();
+                                    }
+                                    root.showUiFamily();
+                                }
+
+                                function onClosed() {
+                                    root.showUiFamily();
+                                }
+
+                                target: uiFamilyBox.popup
+                            }
+                        }
+
+                        ResetButton {
+                            objectName: "uiFamilyReset"
+                            visible: root.settingsDocument.uiFont !== undefined
+                            onClicked: root.patchSettings({
+                                "uiFont": null
+                            })
+                        }
+                    }
+
+                    SettingHelp {
+                        text: "Font of the text of the window: lists, menus, settings. The terminals keep their own."
+                    }
+
+                    SettingProblems {
+                        objectName: "uiFontProblems"
+                        setting: "uiFont"
+                    }
+
+                    SettingInUse {
+                        objectName: "uiFamilyInUse"
+                        setting: "uiFont"
+                        inUse: Roost.theme.uiFont
                     }
 
                     FieldRow {

@@ -4984,6 +4984,51 @@ Item {
         QVERIFY(theme->defaultUiFont().pointSizeF() != 23.5);
     }
 
+    // The window font box: System first, then Same as terminal. Picking an
+    // entry is one write of `uiFont.family`, the box and the window follow it
+    // (the box is drawn in the window font), Reset takes the key off.
+    void TheWindowFontBoxWritesTheFamilyAndResetTakesItOff() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        const Theme* theme = window->Singleton->theme();
+        QQuickItem* box = window->Find("uiFamilyBox");
+        QQuickItem* reset = window->Find("uiFamilyReset");
+        QVERIFY(box != nullptr && reset != nullptr);
+        const QString mono = InstalledMonospaceFamilies().value(0);
+        if (mono.isEmpty() || mono == theme->uiFont().family()) {
+            QSKIP("no monospace family other than the window font");
+        }
+        QCOMPARE(
+            box->property("model").toStringList().mid(0, 2),
+            (QStringList{"System (" + theme->defaultUiFont().family() + ")",
+                         "Same as terminal"}));
+        QCOMPARE(box->property("currentIndex"), QVariant(0));
+        QVERIFY(!reset->isVisible());
+
+        QVERIFY(window->TypeFamily(mono));
+        QVERIFY(QMetaObject::invokeMethod(box, "activated", Q_ARG(int, 1)));
+
+        QTRY_COMPARE_WITH_TIMEOUT(window->Document().value("uiFont").toObject(),
+                                  (QJsonObject{{"family", "@terminal"}}),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("currentIndex"), QVariant(1),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(theme->uiFont().family(), mono, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("font").value<QFont>().family(),
+                                  mono, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
+
+        Click(*window, reset);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Document().contains("uiFont"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("currentIndex"), QVariant(0),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(theme->uiFont().family(),
+                                  theme->defaultUiFont().family(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!reset->isVisible(), TIMEOUT_MS);
+    }
+
     // Reset of the family removes the family and leaves the size.
     void ResetOfTheFamilyKeepsTheSize() {
         auto window = OpenWindow();

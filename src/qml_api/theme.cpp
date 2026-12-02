@@ -102,6 +102,18 @@ QString Theme::sizeText(const QFont& font) {
 
 QStringList Theme::monospaceFamilies() { return InstalledMonospaceFamilies(); }
 
+QStringList Theme::fontFamilies() {
+    QStringList families;
+    // As for the terminal list: fontconfig's aliases are refused by hasFamily
+    // and the hidden (dot) families of the system are left out.
+    for (const QString& family : QFontDatabase::families()) {
+        if (!family.startsWith(u'.') && QFontDatabase::hasFamily(family)) {
+            families.append(family);
+        }
+    }
+    return families;
+}
+
 bool Theme::isMonospaceFamily(const QString& family) {
     return IsInstalledMonospaceFamily(family);
 }
@@ -227,6 +239,24 @@ void Theme::followFonts(const QJsonObject& settings) {
     QFont ui = DefaultUiFont_;
     if (wanted.UiSize > 0) {
         ui.setPointSizeF(wanted.UiSize);
+    }
+    if (wanted.UiFamily == UI_FONT_SAME_AS_TERMINAL) {
+        // The family in force, so that a terminal font that fell back to the
+        // system monospace font takes the window with it.
+        ui.setFamily(terminal.family());
+    } else if (!wanted.UiFamily.isEmpty()) {
+        // As for the terminal: a family that is not installed is not tried as
+        // a font, Qt would answer with a substitute.
+        if (QFontDatabase::hasFamily(wanted.UiFamily)) {
+            ui.setFamily(wanted.UiFamily);
+        } else {
+            problems.append(
+                {.Setting = QStringLiteral("uiFont"),
+                 .Text =
+                     QStringLiteral("settings.uiFont.family \"%1\" is not an "
+                                    "installed font; the system font is used")
+                         .arg(wanted.UiFamily)});
+        }
     }
 
     const bool terminalDiffers = terminal != TerminalFont_;

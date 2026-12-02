@@ -15,6 +15,7 @@ namespace {
 constexpr auto DEFAULT_THEME_FILE = ":/roost/themes/default.json";
 const QString TEST_THEME_ID = QStringLiteral("test");
 const QString TERMINAL_FONT_KEY = QStringLiteral("terminalFont");
+const QString UI_FONT_KEY = QStringLiteral("uiFont");
 
 std::optional<QJsonObject> ReadTokens(const QString& path) {
     QFile file(path);
@@ -137,6 +138,24 @@ FontSettings ResolveFontSettings(const QJsonObject& settings) {
              .Text = QStringLiteral("settings.terminalFont must be an object "
                                     "with family and size; the defaults are "
                                     "used")});
+    }
+    const QJsonValue uiFont = settings.value(UI_FONT_KEY);
+    if (uiFont.isObject()) {
+        const QJsonValue family = uiFont.toObject().value("family");
+        if (family.isString() && !family.toString().trimmed().isEmpty()) {
+            fonts.UiFamily = family.toString().trimmed();
+        } else if (!family.isUndefined()) {
+            fonts.Problems.append(
+                {.Setting = UI_FONT_KEY,
+                 .Text = QStringLiteral("settings.uiFont.family must be a "
+                                        "font family name; the system font is "
+                                        "used")});
+        }
+    } else if (!uiFont.isUndefined()) {
+        fonts.Problems.append(
+            {.Setting = UI_FONT_KEY,
+             .Text = QStringLiteral("settings.uiFont must be an object with "
+                                    "family; the system font is used")});
     }
     const QJsonValue ui = settings.value(QStringLiteral("uiFontSize"));
     if (!ui.isUndefined()) {
