@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -45,14 +46,27 @@ QString MonospaceFamily() {
     return {};
 }
 
-// The family of a font that is installed and proportional, or empty.
-QString ProportionalFamily() {
+// The family of a font that is installed and proportional, or empty: one that
+// the theme takes (hasFamily), not a hidden one (a dot name of the system),
+// and not `except`.
+QString ProportionalFamily(const QString& except = {}) {
     for (const QString& family : QFontDatabase::families()) {
-        if (!IsFixedPitch(QFont(family))) {
+        if (!family.startsWith(u'.') && QFontDatabase::hasFamily(family) &&
+            family != except && !IsFixedPitch(QFont(family))) {
             return family;
         }
     }
     return {};
+}
+
+// {"uiFont": {"family": family}} for the settings; `family` undefined is an
+// empty object.
+QJsonObject UiFont(const QJsonValue& family) {
+    QJsonObject font;
+    if (!family.isUndefined()) {
+        font.insert("family", family);
+    }
+    return {{"uiFont", font}};
 }
 
 }  // namespace
@@ -195,6 +209,43 @@ private slots:
         const FontSettings fonts = ResolveFontSettings(settings);
         QCOMPARE(fonts.TerminalFamily, family);
         QCOMPARE(fonts.TerminalSize, terminalSize);
+        QCOMPARE(fonts.UiSize, uiSize);
+        QCOMPARE(fonts.Problems.size(), problems);
+    }
+
+    // The window font of the document: the family as written, a size that
+    // stays in uiFontSize (an old document has nothing else), a problem for
+    // what is not a name or not an object.
+    void TheReaderTakesTheWindowFontFamily_data() {
+        QTest::addColumn<QJsonObject>("settings");
+        QTest::addColumn<QString>("family");
+        QTest::addColumn<double>("uiSize");
+        QTest::addColumn<int>("problems");
+
+        QTest::newRow("an old document")
+            << QJsonObject{{"uiFontSize", 15}} << "" << 15.0 << 0;
+        QTest::newRow("a family") << UiFont("Foo") << "Foo" << 0.0 << 0;
+        QTest::newRow("a family and a size")
+            << QJsonObject{{"uiFont", QJsonObject{{"family", " Foo "}}},
+                           {"uiFontSize", 15}}
+            << "Foo" << 15.0 << 0;
+        QTest::newRow("the terminal's") << UiFont(UI_FONT_SAME_AS_TERMINAL)
+                                        << UI_FONT_SAME_AS_TERMINAL << 0.0 << 0;
+        QTest::newRow("no family")
+            << UiFont(QJsonValue::Undefined) << "" << 0.0 << 0;
+        QTest::newRow("family is a number") << UiFont(12) << "" << 0.0 << 1;
+        QTest::newRow("family is blank") << UiFont("  ") << "" << 0.0 << 1;
+        QTest::newRow("uiFont is a string")
+            << QJsonObject{{"uiFont", "Foo"}} << "" << 0.0 << 1;
+    }
+
+    void TheReaderTakesTheWindowFontFamily() {
+        QFETCH(QJsonObject, settings);
+        QFETCH(QString, family);
+        QFETCH(double, uiSize);
+        QFETCH(int, problems);
+        const FontSettings fonts = ResolveFontSettings(settings);
+        QCOMPARE(fonts.UiFamily, family);
         QCOMPARE(fonts.UiSize, uiSize);
         QCOMPARE(fonts.Problems.size(), problems);
     }
@@ -467,6 +518,147 @@ private slots:
                                   TIMEOUT_MS);
         QCOMPARE(Terminal()->font().family(), DefaultTerminalFont().family());
         QVERIFY(Shown().isEmpty());
+    }
+
+    // The window font family is the family of the window: the theme's font and
+    // the scale, and the items drawn with them (the Controls, the title of the
+    // panel). System is the application's font, a missing family is the system
+    // font with one warning and one problem, which a good family removes.
+    void TheWindowFontFamilyIsTheFamilyOfTheWindow() {
+        const QString system = QGuiApplication::font().family();
+        const QString family = ProportionalFamily(system);
+        if (family.isEmpty()) {
+            QSKIP(
+                "no proportional font is installed other than the system one");
+        }
+        FailOnWarnings();
+        BootOpen();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Theme* const theme = Singleton_->theme();
+        auto* const button = Root()->findChild<QQuickItem*>("retryButton");
+        auto* const title =
+            PanelOf(LIST)->findChild<QQuickItem*>("sessionsTitle");
+        QVERIFY(button != nullptr && title != nullptr);
+        const auto familyOf = [](const QQuickItem* item) {
+            return item->property("font").value<QFont>().family();
+        };
+        QCOMPARE(familyOf(button), system);
+
+        WriteSettings(UiFont(family));
+
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), family, TIMEOUT_MS);
+        QCOMPARE(theme->uiFont().family(), family);
+        for (const QFont& font :
+             {theme->titleFont(), theme->headingFont(), theme->rowFont(),
+              theme->metaFont(), theme->smallFont()}) {
+            QCOMPARE(font.family(), family);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(title), family, TIMEOUT_MS);
+        // The size is the system size, and the terminal keeps its font.
+        QCOMPARE(theme->uiFont().pointSizeF(),
+                 QGuiApplication::font().pointSizeF());
+        QCOMPARE(Terminal()->font(), DefaultTerminalFont());
+        QVERIFY(Shown().isEmpty());
+
+        // The size in its own key goes with the family.
+        WriteSettings(
+            {{"uiFont", QJsonObject{{"family", family}}}, {"uiFontSize", 17}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            button->property("font").value<QFont>().pointSizeF(), 17.0,
+            TIMEOUT_MS);
+        QCOMPARE(familyOf(button), family);
+
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("settings\\.uiFont\\.family.*Roost No Such"));
+        WriteSettings(UiFont("Roost No Such Family 4711"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), system, TIMEOUT_MS);
+        QCOMPARE(theme->uiFont().family(), system);
+        QCOMPARE(theme->titleFont().family(), system);
+        QCOMPARE(ProblemSettings(), QStringList{"uiFont"});
+        // The strip is its own binding: it gets the problem on its own turn.
+        QTRY_COMPARE_WITH_TIMEOUT(Shown().size(), 1, TIMEOUT_MS);
+        QVERIFY2(Shown().first().contains("Roost No Such Family 4711"),
+                 qPrintable(Shown().first()));
+
+        WriteSettings(UiFont(family));
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), family, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown().isEmpty(), TIMEOUT_MS);
+
+        WriteSettings({});
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), system, TIMEOUT_MS);
+        QCOMPARE(theme->uiFont(), QGuiApplication::font());
+    }
+
+    // "Same as terminal" is the family of the terminal font, and changes with
+    // it: back to the system monospace font when the terminal's goes.
+    void TheWindowFontSameAsTheTerminalFollowsIt() {
+        const QString mono = MonospaceFamily();
+        if (mono.isEmpty() || mono == DefaultTerminalFont().family()) {
+            QSKIP("no monospace family other than the default one");
+        }
+        BootOpen();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Theme* const theme = Singleton_->theme();
+        auto* const button = Root()->findChild<QQuickItem*>("retryButton");
+        QVERIFY(button != nullptr);
+        const auto familyOf = [](const QQuickItem* item) {
+            return item->property("font").value<QFont>().family();
+        };
+        const QString system = QGuiApplication::font().family();
+
+        QJsonObject settings = UiFont(UI_FONT_SAME_AS_TERMINAL);
+        settings.insert("terminalFont", QJsonObject{{"family", mono}});
+        WriteSettings(settings);
+
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), mono, TIMEOUT_MS);
+        QCOMPARE(theme->uiFont().family(), mono);
+        QCOMPARE(theme->rowFont().family(), mono);
+        QVERIFY(Shown().isEmpty());
+
+        // The terminal's family goes: the window follows to the default one.
+        WriteSettings(UiFont(UI_FONT_SAME_AS_TERMINAL));
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button),
+                                  DefaultTerminalFont().family(), TIMEOUT_MS);
+        QCOMPARE(theme->uiFont().family(), DefaultTerminalFont().family());
+
+        // Not the terminal's any more: the system font.
+        WriteSettings({});
+        QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), system, TIMEOUT_MS);
+    }
+
+    // The list of the window font: all installed families, the proportional
+    // ones too, none hidden.
+    void TheListOfWindowFontFamiliesHasTheInstalledOnes() {
+        const QStringList listed = Theme::fontFamilies();
+        QVERIFY(!listed.isEmpty());
+        for (const QString& family : listed) {
+            QVERIFY2(QFontDatabase::hasFamily(family), qPrintable(family));
+            QVERIFY2(!family.startsWith(u'.'), qPrintable(family));
+        }
+        const QString proportional = ProportionalFamily();
+        if (!proportional.isEmpty()) {
+            QVERIFY(listed.contains(proportional));
+        }
+    }
+
+    // The settings window marks a family by the check the theme takes it by,
+    // not by the list: the case does not matter and a family that the list
+    // leaves out is still taken.
+    void TheThemeTakesAFamilyInAnyCase() {
+        const QString family = ProportionalFamily();
+        if (family.isEmpty()) {
+            QSKIP("no proportional font is installed");
+        }
+        QVERIFY(Theme::hasFontFamily(family));
+        QVERIFY(Theme::hasFontFamily(family.toUpper()));
+        QVERIFY(Theme::hasFontFamily(family.toLower()));
+        QVERIFY(!Theme::hasFontFamily("Roost No Such Family 4711"));
     }
 
     // Every window follows the document: a second one, over its own API and
