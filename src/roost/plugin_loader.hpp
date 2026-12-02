@@ -40,6 +40,16 @@ namespace roost {
 // touched, its components and live panels stay; a removed plugin is unloaded;
 // a changed one is unloaded and loaded again; a new one is loaded.
 //
+// Preload(dir) is the one load that does not come from roostd: before
+// plugins.list answers, the window loads the built-in plugins whose manifest
+// has `"window": {"preload": true}` (05-plugins.md), so that a plugin such as
+// the log panel works while roostd is down. They are loaded as any plugin of a
+// list is, and the first list is a diff against them: a plugin that the list
+// has with the same directory, version, native and contributes stays, the same
+// instance and the same components, with nothing reloaded; one the list lacks
+// (the settings disable it) is unloaded; one with the same id from another
+// directory is replaced. If roostd never answers they stay.
+//
 // A panel id in a manifest is a name relative to the plugin; the full id of
 // the panel type is "<plugin id>.<name>".
 //
@@ -133,6 +143,17 @@ public:
                  RoostSingleton& roost, sdk_host::NativePlugins& natives,
                  QObject* parent = nullptr);
     ~PluginLoader() override;
+
+    // Loads the plugins that ask for it before roostd has answered: those of
+    // BuiltInPluginsPath(bundledDirectory) (ROOST_PLUGINS_PATH, or the bundled
+    // directory; never the user's plugin directory) whose manifest has
+    // `window.preload`, in the order roostd would load them, the first of an
+    // id winning. Does nothing once the list is there (it is the truth) or
+    // something is loaded. A manifest that does not hold is logged and left
+    // out (roostd reports it in its list too); a plugin that is not preloaded
+    // is not touched. Emits the signals of a load. Call it before the objects
+    // that read the loader are made, or after: both see the plugins.
+    void Preload(const QString& bundledDirectory);
 
     // The ids of the panel types that can be created, in load order of their
     // plugins, then in the order of the manifest.
@@ -347,6 +368,10 @@ private:
     };
 
     void OnPluginsChanged();
+    // Makes the loaded plugins the declared ones: the diff.
+    void Apply(const std::vector<Declared>& declared);
+    // One entry of plugins.list.
+    static Declared DeclaredFrom(const QJsonObject& entry);
     std::vector<Declared> ReadDeclared() const;
     // Puts the import directories of the declared plugins after the engine's
     // own, in the order given, in place of the ones put before. Compared by

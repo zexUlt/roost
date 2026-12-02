@@ -1,4 +1,5 @@
 #include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -30,6 +31,7 @@
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
 #include "roost/window_methods.hpp"
+#include "roostd/manifest.hpp"
 
 namespace {
 
@@ -295,6 +297,10 @@ int main(int argc, char* argv[]) {
         }
         nativePlugins.emplace(*api);
         loader.emplace(engine, api->Plugins(), *roostSingleton, *nativePlugins);
+        // The built-in plugins that ask for it work while roostd is down; the
+        // first list from roostd is a diff against them.
+        loader->Preload(roost::BundledPluginsDirectory(
+            QCoreApplication::applicationDirPath()));
         shell.emplace(*engine.rootObjects().first(), *loader, *api,
                       roost::protocol::SocketPath(),
                       launcher ? &*launcher : nullptr);

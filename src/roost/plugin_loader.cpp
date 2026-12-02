@@ -1,6 +1,7 @@
 #include "roost/plugin_loader.hpp"
 
 #include "core/store.hpp"
+#include "roostd/manifest.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -148,6 +149,43 @@ std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
     return std::nullopt;
 }
 
+PluginLoader::Declared PluginLoader::DeclaredFrom(const QJsonObject& entry) {
+    return {entry.value("id").toString(), entry.value("version").toString(),
+            entry.value("directory").toString(),
+            entry.value("native").toObject(),
+            entry.value("contributes").toObject()};
+}
+
+void PluginLoader::Preload(const QString& bundledDirectory) {
+    // roostd's answer is the truth, and a loaded plugin is not loaded twice.
+    if (Plugins_.IsLoaded() || !Loaded_.empty()) {
+        return;
+    }
+    std::vector<Declared> declared;
+    QSet<QString> seen;
+    for (const QString& directory :
+         FindPluginDirectories(BuiltInPluginsPath(bundledDirectory))) {
+        const auto manifest = LoadManifest(directory);
+        if (!manifest) {
+            // roostd reports the same manifest in the problems of plugins.list
+            // once it answers.
+            qWarning("roost: preload: %s", qUtf8Printable(manifest.error()));
+            continue;
+        }
+        // The first plugin with an id wins, as in roostd, preloaded or not.
+        if (seen.contains(manifest->Id)) {
+            continue;
+        }
+        seen.insert(manifest->Id);
+        if (manifest->Preload) {
+            declared.push_back(DeclaredFrom(PluginListEntry(*manifest)));
+        }
+    }
+    if (!declared.empty()) {
+        Apply(declared);
+    }
+}
+
 std::vector<PluginLoader::Declared> PluginLoader::ReadDeclared() const {
     std::vector<Declared> declared;
     QSet<QString> seen;
@@ -160,17 +198,14 @@ std::vector<PluginLoader::Declared> PluginLoader::ReadDeclared() const {
             continue;
         }
         seen.insert(id);
-        Declared plugin{id, object.value("version").toString(),
-                        object.value("directory").toString(),
-                        object.value("native").toObject(),
-                        object.value("contributes").toObject()};
-        declared.push_back(std::move(plugin));
+        declared.push_back(DeclaredFrom(object));
     }
     return declared;
 }
 
-void PluginLoader::OnPluginsChanged() {
-    const std::vector<Declared> declared = ReadDeclared();
+void PluginLoader::OnPluginsChanged() { Apply(ReadDeclared()); }
+
+void PluginLoader::Apply(const std::vector<Declared>& declared) {
     const QStringList typesBefore = PanelTypes();
     bool reloaded = false;
 

@@ -84,6 +84,9 @@ struct PluginManifest {
     // Absent when the manifest has no "native".
     std::optional<PluginNative> Native;
     QJsonObject Contributes;
+    // `window.preload`: the window loads the plugin before roostd answers
+    // plugins.list (design 05-plugins.md). Never with a Backend.
+    bool Preload = false;
 };
 
 // Whether a library built with SDK declaredMajor.declaredMinor loads in a roost
@@ -102,9 +105,16 @@ bool SdkVersionLoads(int hostMajor, int hostMinor, int declaredMajor,
 // plugin directory, without the extension) and "native.sdk" come together, and
 // the SDK is one that SdkVersionLoads accepts for the SDK of roost. A
 // keybinding names a command of the same plugin. A plugin with agents has a
-// backend to serve them.
+// backend to serve them. "window" is an object; its "preload" is a boolean, and
+// true only in a plugin without a backend.
 std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
                                                      const QString& directory);
+
+// The entry of the plugin in the answer of plugins.list: id, name, version,
+// directory, contributes and, if the manifest declares it, native. The window
+// builds the entry of a plugin it preloads with the same function, so that the
+// two compare equal when nothing changed.
+QJsonObject PluginListEntry(const PluginManifest& plugin);
 
 // Reads and checks <directory>/plugin.json.
 std::expected<PluginManifest, QString> LoadManifest(const QString& directory);
@@ -115,10 +125,14 @@ std::expected<PluginManifest, QString> LoadManifest(const QString& directory);
 // (AppImage, FHS) and <dir>/../roost-plugins (build tree). Empty if none does.
 QString BundledPluginsDirectory(const QString& applicationDirectory);
 
-// Where plugins are looked for, in load order: each absolute entry of
+// The built-in plugins' directories, in load order: each absolute entry of
 // ROOST_PLUGINS_PATH (separated by ':'), or `bundledDirectory` if the variable
 // is unset, empty or has no absolute entry (an empty `bundledDirectory` adds
-// nothing), then
+// nothing). Each directory is listed once, where it first comes. The window
+// preloads from these, never from the user's directory.
+QStringList BuiltInPluginsPath(const QString& bundledDirectory);
+
+// Where plugins are looked for, in load order: BuiltInPluginsPath, then
 // <config directory>/plugins. Each directory is listed once, where it first
 // comes.
 QStringList PluginSearchPath(const QString& configDirectory,

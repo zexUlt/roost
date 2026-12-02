@@ -1496,6 +1496,15 @@ target_compile_definitions(bottom_panel_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(bottom_panel_test roostd)
 
+# The built-in plugins with `window.preload`: the window loads them before
+# roostd answers; the real window, then the real roostd on its socket.
+roost_add_qt_test(plugin_preload_test roost/plugin_preload_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugin_preload_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(plugin_preload_test roostd)
+
 # The settings page of the notifications plugin: the real plugin (page and
 # backend) and the real window against the real roostd.
 roost_add_qt_test(notifications_settings_test roost/notifications_settings_test.cpp
