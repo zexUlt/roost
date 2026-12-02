@@ -214,11 +214,12 @@ private slots:
         connect(
             &launcher, &DaemonLauncher::StartingChanged, this,
             [&log](bool starting) { log.append(starting ? "begin" : "end"); });
-        QSignalSpy noListener(&api, &api::Api::NoListener);
         // Reports that came inside an attempt and started nothing. How many
         // reports fit in an attempt depends on the speed of the machine, so
         // the test waits for them instead of comparing the counts. The
-        // launcher is connected first: its slot has run when this one does.
+        // launcher connected to NoListener in its constructor, before this
+        // lambda, and both are direct calls in one thread: its slot (and the
+        // start it may count) has run when this one does.
         int insideAttempt = 0;
         int startsSeen = 0;
         connect(&api, &api::Api::NoListener, this,
