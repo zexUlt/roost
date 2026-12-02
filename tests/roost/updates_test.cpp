@@ -91,6 +91,24 @@ QString Text(const ReleaseVersion& version) {
     return text;
 }
 
+// The rolling prerelease `beta`: its page, and a version of the fixtures.
+const QString BETA_PAGE =
+    QStringLiteral("https://github.com/zexUlt/roost/releases/tag/beta");
+const QString BETA_BUILD = QStringLiteral("9.9.10-beta.20990101.0000");
+
+// The answer of `releases/tags/beta` as CI makes the release: a prerelease of
+// the tag `beta` named "roost v<version>", with the assets under the tag. A
+// case spoils one thing.
+struct BetaSpec {
+    QString Version = BETA_BUILD;
+    bool Prerelease = true;
+    bool Draft = false;
+    QString Tag = "beta";
+    QString Name = {};  // empty: "roost v<Version>"
+    QString Page = BETA_PAGE;
+    QString Without = {};  // an asset that is missing
+};
+
 // A body as the GitHub API answers `releases/latest`.
 QByteArray Release(const QString& tag, bool draft = false,
                    bool prerelease = false,
@@ -433,6 +451,77 @@ private:
             Server_->Serve(AssetPath(tag, name), ReleaseServer::Route::Serving(
                                                      FileOf(name, signature)));
         }
+    }
+
+    // ---- the beta channel ---------------------------------------------
+
+    static QStringList BetaAssetNames(const QString& version) {
+        return {QString("roost-%1-macos-arm64.dmg").arg(version),
+                QString("roost-%1-macos-x86_64.dmg").arg(version),
+                "roost-x86_64.AppImage",
+                "roost-aarch64.AppImage",
+                "SHA256SUMS",
+                "SHA256SUMS.minisig"};
+    }
+
+    QByteArray BetaRelease(const BetaSpec& spec = BetaSpec()) {
+        QJsonArray assets;
+        for (const QString& name : BetaAssetNames(spec.Version)) {
+            if (name == spec.Without) {
+                continue;
+            }
+            assets.append(QJsonObject{
+                {"name", name},
+                {"browser_download_url",
+                 Server_->Origin() + "/releases/download/beta/" + name}});
+        }
+        return QJsonDocument(QJsonObject{{"tag_name", spec.Tag},
+                                         {"name", spec.Name.isEmpty()
+                                                      ? "roost v" + spec.Version
+                                                      : spec.Name},
+                                         {"html_url", spec.Page},
+                                         {"draft", spec.Draft},
+                                         {"prerelease", spec.Prerelease},
+                                         {"assets", assets}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    static QJsonObject BetaOn(bool on = true) {
+        return {{"updates", QJsonObject{{"beta", on}}}};
+    }
+
+    // Serves the beta release and its files; `latest` is not newer than any
+    // build. With `replay` the files are those of v9.9.9 (SHA256SUMS and its
+    // signature), as if the sums of another release were served under `beta`.
+    void ServeBeta(bool replay = false) {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        Key_.emplace("ROOST_TEST_UPDATES_PUBLIC_KEY", Fixture("test.pub"));
+        Cache_.emplace("ROOST_CACHE", Dir_->filePath("cache").toUtf8());
+        const QString kind = replay ? "" : ".beta";
+        for (const QString& name : BetaAssetNames(BETA_BUILD)) {
+            const QByteArray body =
+                name == "SHA256SUMS" ? Fixture("SHA256SUMS" + kind)
+                : name == "SHA256SUMS.minisig"
+                    ? Fixture("SHA256SUMS" + kind + ".minisig")
+                : name.endsWith(".dmg") ? Fixture("package-macos-beta.bin")
+                                        : Fixture("asset.bin");
+            Server_->Serve(AssetPath("beta", name),
+                           ReleaseServer::Route::Serving(body));
+        }
+        WriteSettings(BetaOn());
+    }
+
+    // A check of a standalone Updates that thinks it is `running`; waits for
+    // the end of the round.
+    void CheckAs(Updates& updates, const QString& running,
+                 const QJsonObject& settings) {
+        updates.setRunningVersion(running);
+        updates.followState({});
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.follow(settings);
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
     }
 
     // The directories of the attempts of downloads.
@@ -1117,6 +1206,375 @@ private slots:
                  QString("http://127.0.0.1:8/releases/download/v1.2.3/"));
     }
 
+    // ---- the beta channel: the check ----------------------------------
+
+    // With the switch off only `latest` is asked, and a beta is not offered;
+    // a running beta is offered the release of its own X.Y.Z, not an older one.
+    void WithoutTheSwitchOnlyTheLatestReleaseIsAsked_data() {
+        QTest::addColumn<QString>("stable");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("the release of the running beta") << "v0.8.1"
+                                                         << "0.8.1";
+        QTest::newRow("an older release") << "v0.8.0" << "";
+    }
+
+    void WithoutTheSwitchOnlyTheLatestReleaseIsAsked() {
+        QFETCH(QString, stable);
+        QFETCH(QString, shown);
+        Serve(200, Release(stable));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Version = "0.8.2-beta.20261201.0005"})));
+        Updates updates;
+        CheckAs(updates, "0.8.1-beta.20261130.2105", {});
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
+        QCOMPARE(Server_->AskedFor("/releases/latest"), 1);
+        QVERIFY(!updates.beta());
+        QCOMPARE(updates.available(), shown);
+    }
+
+    void TheOfferIsTheHighestNewerVersion_data() {
+        QTest::addColumn<QString>("running");
+        QTest::addColumn<QString>("stable");
+        QTest::addColumn<QString>("beta");
+        QTest::addColumn<QString>("shown");
+        const auto row = [](const char* name, const char* running,
+                            const char* stable, const char* beta,
+                            const char* shown) {
+            QTest::newRow(name) << running << stable << beta << shown;
+        };
+        row("a beta over the release it is above", "0.8.0", "v0.8.0",
+            "0.8.1-beta.20261130.2105", "0.8.1-beta.20261130.2105");
+        row("a newer beta for a running beta", "0.8.1-beta.20261130.2105",
+            "v0.8.0", "0.8.1-beta.20261201.0005", "0.8.1-beta.20261201.0005");
+        row("the release of the X.Y.Z of the beta, which is above it",
+            "0.8.1-beta.20261130.2105", "v0.8.1", "0.8.1-beta.20261201.0005",
+            "0.8.1");
+        row("a beta above an older release", "0.8.0", "v0.8.1",
+            "0.8.2-beta.20261201.0005", "0.8.2-beta.20261201.0005");
+        row("a release above a beta", "0.8.0", "v0.8.2",
+            "0.8.1-beta.20261201.0005", "0.8.2");
+        row("an older beta", "0.8.1-beta.20261201.0005", "v0.8.0",
+            "0.8.1-beta.20261130.2105", "");
+        row("the beta that runs", "0.8.1-beta.20261130.2105", "v0.8.0",
+            "0.8.1-beta.20261130.2105", "");
+        row("a beta below the running release", "0.8.1", "v0.8.0",
+            "0.8.1-beta.20261201.0005", "");
+        row("no beta, a release", "0.8.0", "v0.8.1", "", "0.8.1");
+        row("no beta, no release", "0.8.0", "v0.8.0", "", "");
+    }
+
+    void TheOfferIsTheHighestNewerVersion() {
+        QFETCH(QString, running);
+        QFETCH(QString, stable);
+        QFETCH(QString, beta);
+        QFETCH(QString, shown);
+        Serve(200, Release(stable));
+        // A 404 is "there is no beta": no warning (the case fails on one).
+        Server_->Serve("/releases/tags/beta",
+                       beta.isEmpty() ? ReleaseServer::Route::Failing(
+                                            404, R"({"message":"Not Found"})")
+                                      : ReleaseServer::Route::Serving(
+                                            BetaRelease({.Version = beta})));
+        Updates updates;
+        CheckAs(updates, running, BetaOn());
+        QVERIFY(updates.beta());
+        QCOMPARE(Server_->AskedFor("/releases/latest"), 1);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        QCOMPARE(updates.available(), shown);
+        QCOMPARE(updates.url(), shown.isEmpty()          ? QString()
+                                : shown.contains("beta") ? BETA_PAGE
+                                                         : RELEASE_PAGE);
+    }
+
+    // The offer in the strip of the window, the way the beta is asked.
+    void ABetaIsOfferedInTheStrip() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        WriteSettings(BetaOn());
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QCOMPARE(StripText(), QString("roost v%1 is out").arg(BETA_BUILD));
+        QCOMPARE(Available(), BETA_BUILD);
+        QCOMPARE(Singleton_->updates()->property("url").toString(), BETA_PAGE);
+        QVERIFY(Singleton_->updates()->property("beta").toBool());
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        // The same way as the check of releases asks.
+        QVERIFY(Server_->FirstRequest().startsWith("GET /releases/"));
+    }
+
+    // Not the beta of this repository's CI: nothing is offered, and nothing is
+    // said, since the answer is fine and there is only nothing to offer.
+    void AReleaseThatIsNoValidBetaIsNotOffered_data() {
+        QTest::addColumn<QString>("without");
+        QTest::addColumn<bool>("prerelease");
+        QTest::addColumn<bool>("draft");
+        QTest::addColumn<QString>("tag");
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("page");
+        const QString good = BETA_PAGE;
+        QTest::newRow("no package of this platform")
+            << packageAssetName(BETA_BUILD) << true << false << "beta" << ""
+            << good;
+        QTest::newRow("no SHA256SUMS")
+            << "SHA256SUMS" << true << false << "beta" << "" << good;
+        QTest::newRow("no signature")
+            << "SHA256SUMS.minisig" << true << false << "beta" << "" << good;
+        QTest::newRow("not a prerelease")
+            << "" << false << false << "beta" << "" << good;
+        QTest::newRow("a draft") << "" << true << true << "beta" << "" << good;
+        QTest::newRow("another tag")
+            << "" << true << false << "v9.9.10" << "" << good;
+        QTest::newRow("a name that is no version")
+            << "" << true << false << "beta" << "roost beta" << good;
+        QTest::newRow("the name of a release")
+            << "" << true << false << "beta" << "roost v9.9.10" << good;
+        QTest::newRow("a page outside the repository")
+            << "" << true << false << "beta" << ""
+            << "https://example.com/beta";
+    }
+
+    void AReleaseThatIsNoValidBetaIsNotOffered() {
+        QFETCH(QString, without);
+        QFETCH(bool, prerelease);
+        QFETCH(bool, draft);
+        QFETCH(QString, tag);
+        QFETCH(QString, name);
+        QFETCH(QString, page);
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Prerelease = prerelease,
+                                                       .Draft = draft,
+                                                       .Tag = tag,
+                                                       .Name = name,
+                                                       .Page = page,
+                                                       .Without = without})));
+        Updates updates;
+        CheckAs(updates, "0.8.0", BetaOn());
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        QCOMPARE(updates.available(), QString());
+        QVERIFY(updates.url().isEmpty());
+    }
+
+    // A beta request that fails is warned of once, as the other is, and the
+    // answer the channel had stays; the other channel is not touched.
+    void AFailedBetaRequestKeepsTheLastAnswerAndIsWarnedOnce() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Version = "0.8.1-beta.20261130.2105"})));
+        Updates updates;
+        updates.setInterval(std::chrono::milliseconds(20));
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.setRunningVersion("0.8.0");
+        updates.followState({});
+        updates.follow(BetaOn());
+        QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 2, TIMEOUT_MS);
+        QCOMPARE(updates.available(), QString("0.8.1-beta.20261130.2105"));
+
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(
+                "roost: the check for a beta build failed: HTTP 500$"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Failing(500, "oops"));
+        const qsizetype before = checked.size();
+        QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= before + 4, TIMEOUT_MS);
+        QCOMPARE(updates.available(), QString("0.8.1-beta.20261130.2105"));
+    }
+
+    // The key is read on every platform and is a bool or it is off, with a
+    // problem that the window shows.
+    void ABetaThatIsNoBoolIsOffAndAProblem() {
+        Serve(200, Release("v0.0.1"));
+        Updates updates;
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(QRegularExpression::escape(
+                "roost: settings.updates.beta must be true or false; beta "
+                "builds are off")));
+        CheckAs(updates, "0.8.0", {{"updates", QJsonObject{{"beta", "yes"}}}});
+        QVERIFY(!updates.beta());
+        QCOMPARE(updates.problems(),
+                 QStringList{"settings.updates.beta must be true or false; "
+                             "beta builds are off"});
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
+    }
+
+    // Turning it on asks now, even in a round that is under way; turning it
+    // off drops the beta, and the offer falls back to the release.
+    void TurningTheSwitchOnAsksAndOffDropsTheBeta() {
+        Serve(200, Release("v0.8.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Version = "0.8.2-beta.20261130.2105"})));
+        Updates updates;
+        CheckAs(updates, "0.8.0", {});
+        QCOMPARE(updates.available(), QString("0.8.1"));
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
+
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.follow(BetaOn());
+        QTRY_COMPARE_WITH_TIMEOUT(updates.available(),
+                                  QString("0.8.2-beta.20261130.2105"),
+                                  TIMEOUT_MS);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        QCOMPARE(updates.url(), BETA_PAGE);
+
+        updates.follow(BetaOn(false));
+        QCOMPARE(updates.available(), QString("0.8.1"));
+        QCOMPARE(updates.url(), RELEASE_PAGE);
+        QVERIFY(!updates.beta());
+        // Nothing asks for the beta again.
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+    }
+
+    // The switch is turned off while the request of the beta is in flight and
+    // the one of the release has answered: the beta request was the last of
+    // the round, and its end is the end of the round.
+    void TurningTheSwitchOffInTheLastRequestOfTheRoundEndsTheRound() {
+        Serve(200, Release("v0.8.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Waiting(BetaRelease(
+                           {.Version = "0.8.2-beta.20261130.2105"})));
+        Updates updates;
+        updates.setRunningVersion("0.8.0");
+        updates.followState({});
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.follow(BetaOn());
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        // The release has answered (a barrier), the beta has not.
+        QTRY_COMPARE_WITH_TIMEOUT(updates.available(), QString("0.8.1"),
+                                  TIMEOUT_MS);
+        QVERIFY(checked.isEmpty());
+        updates.follow(BetaOn(false));
+        QCOMPARE(checked.size(), 1);
+        QCOMPARE(updates.available(), QString("0.8.1"));
+    }
+
+    // The package is named by the normalized version, as the download names it
+    // from the offer: a name with a zero in front of a part is the same
+    // version.
+    void TheBetaPackageIsNamedByTheNormalizedVersion() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Name = "roost v9.9.010-beta.20990101.0000"})));
+        Updates updates;
+        CheckAs(updates, "0.8.0", BetaOn());
+        QCOMPARE(updates.available(), BETA_BUILD);
+        QVERIFY(updates.canDownload());
+    }
+
+    // ---- the beta channel: the download -------------------------------
+
+    // The files of a beta are under the tag `beta`, and the signed comment
+    // names its version: the package is ready, and each file asked once.
+    void TheFilesOfABetaAreFetchedFromTheBetaTag() {
+        ServeBeta();
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(Available(), BETA_BUILD);
+        Updates& updates = *Singleton_->updates();
+        QSignalSpy ready(&updates, &Updates::packageReady);
+        updates.download();
+        QTRY_COMPARE_WITH_TIMEOUT(DownloadState(), QString("ready"),
+                                  TIMEOUT_MS);
+        QCOMPARE(ready.size(), 1);
+        const QString package = packageAssetName(BETA_BUILD);
+        QCOMPARE(QFileInfo(updates.downloadedPackage()).fileName(), package);
+        QCOMPARE(ReadFile(updates.downloadedPackage()),
+                 package.endsWith(".dmg") ? Fixture("package-macos-beta.bin")
+                                          : Fixture("asset.bin"));
+        QCOMPARE(Server_->AskedFor(AssetPath("beta", package)), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("beta", "SHA256SUMS")), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("beta", "SHA256SUMS.minisig")), 1);
+        QVERIFY(DownloadError().isEmpty());
+    }
+
+    // The sums and the signature of v9.9.9, served under `beta` for the beta
+    // that is offered: the signature is good, and it says another version.
+    void TheSignedFilesOfAnotherReleaseServedAsABetaFail() {
+        ServeBeta(true);
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpectFailure("the signed comment is");
+        Singleton_->updates()->download();
+        QTRY_COMPARE_WITH_TIMEOUT(DownloadState(), QString("failed"),
+                                  TIMEOUT_MS);
+        QVERIFY(DownloadError().contains("roost v9.9.9 SHA256SUMS"));
+        QVERIFY(
+            DownloadError().contains("roost v" + BETA_BUILD + " SHA256SUMS"));
+        QVERIFY(Attempts().isEmpty());
+    }
+
+    // `beta` is a rolling tag: the offer was A, a push has made the release B,
+    // and the files under `beta` are B's. The download of A fails on the
+    // signature; one new check follows, the offer is B, and B downloads.
+    void AFailedDownloadOfAStaleBetaChecksAgain() {
+        ServeBeta();
+        const QString stale = "9.9.10-beta.20980101.0000";
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Version = stale})));
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(Available(), stale);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        // The push of trunk: the release is B now.
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        Updates& updates = *Singleton_->updates();
+        ExpectFailure("the signed comment is");
+        updates.download();
+        QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
+        // One check for one failure, no more.
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(updates.canDownload(), TIMEOUT_MS);
+        QSignalSpy ready(&updates, &Updates::packageReady);
+        updates.download();
+        QTRY_COMPARE_WITH_TIMEOUT(DownloadState(), QString("ready"),
+                                  TIMEOUT_MS);
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+    }
+
+    // The download of a beta ends with the switch: it is not the offer any
+    // more.
+    void TurningTheSwitchOffCancelsTheDownloadOfABeta() {
+        ServeBeta();
+        Server_->Serve(AssetPath("beta", packageAssetName(BETA_BUILD)),
+                       ReleaseServer::Route::Waiting(
+                           Fixture(packageAssetName(BETA_BUILD).endsWith(".dmg")
+                                       ? "package-macos-beta.bin"
+                                       : "asset.bin")));
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Singleton_->updates()->download();
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QCOMPARE(DownloadState(), QString("downloading"));
+        PatchSettings(BetaOn(false));
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Abandoned(), 1, TIMEOUT_MS);
+        QCOMPARE(DownloadState(), QString());
+        QVERIFY(Attempts().isEmpty());
+        QCOMPARE(Available(), QString());
+        QVERIFY(!Singleton_->updates()->canDownload());
+    }
+
     // The package, SHA256SUMS and its signature are downloaded, checked, and
     // left in a directory of their own; the window is told.
     void AGoodPackageIsReady() {
@@ -1594,6 +2052,27 @@ private slots:
         // The package is deleted with the window.
         CloseWindow();
         QVERIFY(Attempts().isEmpty());
+    }
+
+    // "Install and restart" of a beta: the package is the one under the tag
+    // `beta`, and the bundle in it is the offered beta by its RoostVersion.
+    void TheClickInstallsABetaAndRestarts() {
+        ServeBeta();
+        BootToInstall();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, INSTALL_TIMEOUT_MS);
+        QCOMPARE(InstalledMarker(), QByteArray("new"));
+        QCOMPARE(Relaunched_, QStringList{Installed()});
+        QCOMPARE(Trashed_.size(), 1);
+        QCOMPARE(StripText(),
+                 QString("Installing roost v%1...").arg(BETA_BUILD));
+        QCOMPARE(
+            Server_->AskedFor(AssetPath("beta", packageAssetName(BETA_BUILD))),
+            1);
     }
 
     // While the package comes, the strip says so with the share received, the

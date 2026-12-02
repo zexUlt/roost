@@ -23,8 +23,9 @@ struct InstallRequest {
     // Its line of the signed SHA256SUMS (hex): the package is checked against
     // it once more right before it is used.
     QByteArray Digest;
-    // The version the package is offered as, "X.Y.Z": what the installed
-    // thing must say it is.
+    // The version the package is offered as, "X.Y.Z" or, of a beta,
+    // "X.Y.Z-beta.YYYYMMDD.HHMM": what the installed thing must say it is (the
+    // RoostVersion of a bundle, else its short version).
     QString Version;
     // What is replaced: installTarget().
     QString Target;

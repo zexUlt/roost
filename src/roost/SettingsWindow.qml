@@ -122,6 +122,11 @@ ApplicationWindow {
     readonly property var focusPresets: ["base", "contrast", "custom"]
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
+    // settings.updates.beta as stored; off unless it is true. The switch is
+    // shown where CI publishes a beta package (macOS arm64) only; the key is
+    // read everywhere.
+    readonly property bool updatesBeta: settingsDocument.updates?.beta === true
+    readonly property bool betaBuildsAvailable: Roost.updates?.betaAvailable === true
     // The loaded and the skipped plugins, by name: the rows of the Plugins page.
     // It changes with the plugin list only, not with the document, so that the
     // rows (and the keyboard on one) stay when a switch is written. It is empty
@@ -541,6 +546,7 @@ ApplicationWindow {
         // it (and says so in its problems), not an empty box.
         focusPresetBox.currentIndex = Math.max(0, focusPresets.indexOf(focusColor.preset ?? "base"));
         updatesCheckSwitch.checked = updatesCheck;
+        updatesBetaSwitch.checked = updatesBeta;
         for (let at = 0; at < pluginRows.count; ++at) {
             pluginRows.itemAt(at).sync();
         }
@@ -1931,6 +1937,29 @@ ApplicationWindow {
 
                     SettingHelp {
                         text: "Look for a new version of roost."
+                    }
+
+                    FieldRow {
+                        objectName: "updatesBetaRow"
+                        visible: root.betaBuildsAvailable
+                        label: "Beta builds"
+
+                        FormSwitch {
+                            id: updatesBetaSwitch
+
+                            objectName: "updatesBetaSwitch"
+                            checked: false
+                            onToggled: root.patchSettings({
+                                "updates": {
+                                    "beta": checked
+                                }
+                            })
+                        }
+                    }
+
+                    SettingHelp {
+                        visible: root.betaBuildsAvailable
+                        text: "Also offer test builds of trunk."
                     }
                 }
 

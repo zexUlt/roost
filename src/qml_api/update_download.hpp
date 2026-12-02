@@ -33,6 +33,9 @@ public:
     // checked by the caller. The directory of the attempt is made under `Root`.
     struct Request {
         QString Root;
+        // "vX.Y.Z" (a beta too: "vX.Y.Z-beta.D.T"): the version the trusted
+        // comment of the signature must say. Not the tag of the release the
+        // files are served under; the URLs say where.
         QString Tag;
         QString PackageName;
         QUrl PackageUrl;

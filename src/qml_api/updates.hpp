@@ -67,7 +67,12 @@ std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
 // "X.Y.Z".
 QString packageAssetName(const QString& version);
 
-// Where the assets of the release `tag` ("vX.Y.Z") are downloaded from, with
+// Whether CI publishes a beta package for this build: the rolling `beta`
+// release holds the macOS arm64 .dmg only (ci.yml, job `beta`).
+bool betaPackageExists();
+
+// Where the assets of the release `tag` ("vX.Y.Z", or "beta" for the rolling
+// prerelease of betas) are downloaded from, with
 // the closing slash: the repository's, or, in a test, the one of the server
 // that ROOST_TEST_UPDATES_URL names.
 QString assetUrlPrefix(const QString& tag);
@@ -106,7 +111,9 @@ struct UpdateAsset {
 // Only the click starts it.
 //
 // follow() takes the document `settings` (key updates.check, default true:
-// false cancels a request in flight and makes no more), followState() the
+// false cancels a request in flight and makes no more; key updates.beta,
+// default false: true also asks for the rolling prerelease `beta` and offers
+// it when it is newer than this build), followState() the
 // document `updates` ({dismissed}); the singleton calls both as it does for
 // the theme (RoostSingleton::setApi). Both are C++ only.
 class Updates : public QObject {
@@ -117,6 +124,11 @@ class Updates : public QObject {
     Q_PROPERTY(QString url READ url NOTIFY changed)
     // Whether the check is on: settings.updates.check.
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
+    // Whether beta builds are offered: settings.updates.beta.
+    Q_PROPERTY(bool beta READ beta NOTIFY changed)
+    // Whether a beta package exists for this build; the window hides the
+    // switch where none does.
+    Q_PROPERTY(bool betaAvailable READ betaAvailable NOTIFY changed)
     // The settings of this feature that are not valid, one text each; the
     // window shows them in the strip of problems like the font ones.
     Q_PROPERTY(QStringList problems READ problems NOTIFY changed)
@@ -146,6 +158,13 @@ public:
     // Takes effect at the next follow() that turns the check on.
     void setInterval(std::chrono::milliseconds interval) {
         Interval_ = interval;
+    }
+
+    // For tests: the version this build is, "X.Y.Z" or "X.Y.Z-beta.D.T"
+    // (VersionString() otherwise), so that a case does not depend on the
+    // version the test binary was built as.
+    void setRunningVersion(const QString& version) {
+        RunningVersion_ = version;
     }
 
     // For tests: what install() replaces (installTarget() otherwise), how the
@@ -180,6 +199,14 @@ public:
     QString available() const;
     QString url() const { return available().isEmpty() ? QString() : Url_; }
     bool enabled() const { return Enabled_; }
+    bool beta() const { return BetaEnabled_; }
+    bool betaAvailable() const { return BetaAvailable_; }
+    // For tests: whether this build has a beta package (betaPackageExists()
+    // otherwise).
+    void setBetaAvailable(bool available) {
+        BetaAvailable_ = available;
+        emit changed();
+    }
     const QStringList& problems() const { return Problems_; }
     bool canDownload() const;
     QString downloadState() const;
@@ -216,10 +243,19 @@ private:
     void cancelCheck();
     void onReply(QNetworkReply* reply);
     void readAnswer(QNetworkReply& reply);
+    void readBetaAnswer(QNetworkReply& reply);
     // Writes a warning for a failure that the last one was not.
     void failed(const QString& reason);
+    void betaFailed(const QString& reason);
     void succeeded(const QString& version, const QString& url,
                    const QList<UpdateAsset>& assets);
+    void betaSucceeded(const QString& version, const QString& url,
+                       const QList<UpdateAsset>& assets);
+    // Picks the offer among the answers of the channels (Latest_, Url_ and
+    // Assets_) and says `changed` if it moved.
+    void chooseOffer();
+    // The version of this build: the override of a test, else VersionString().
+    std::optional<ReleaseVersion> running() const;
     std::optional<UpdateDownload::Request> downloadRequest();
     // A download is of the release that was offered; but not while it is being
     // installed.
@@ -233,23 +269,42 @@ private:
 
     QNetworkAccessManager Manager_;
     UpdateDownload Download_;
+    // The state last seen by onDownloadChanged: a failure is acted on once.
+    UpdateDownload::EState DownloadState_ = UpdateDownload::EState::None;
     QTimer Timer_;
     QPointer<QNetworkReply> Reply_;
+    // The request for the beta release: with Reply_ it is one round, and
+    // checked() says the end of the last of them.
+    QPointer<QNetworkReply> BetaReply_;
     api::Api* Api_ = nullptr;
     std::chrono::milliseconds Interval_;
     bool Enabled_ = false;
+    bool BetaEnabled_ = false;
+    bool BetaAvailable_ = betaPackageExists();
+    QString RunningVersion_;
     // Whether the document `updates` is read: an offer waits for it, or a
     // dismissed version would flash at the start.
     bool StateKnown_ = false;
     QStringList Problems_;
-    // The newest release the last answer offered, if it was newer than this
-    // one; "X.Y.Z" and its page.
+    // What a channel answered last, newer than this build or not: the latest
+    // release and the beta one. "X.Y.Z" (or "X.Y.Z-beta.D.T"), its page and its
+    // assets; empty version when the channel has nothing to offer. A failed
+    // request leaves the answer as it was.
+    struct Answer {
+        QString Version;
+        QString Url;
+        QList<UpdateAsset> Assets;
+    };
+    Answer Stable_;
+    Answer Beta_;
+    // The offer chosen among them: the highest version that is newer than this
+    // build, its page and its assets.
     QString Latest_;
     QString Url_;
-    // The assets of that release.
     QList<UpdateAsset> Assets_;
     QString Dismissed_;
     QString LastFailure_;
+    QString LastBetaFailure_;
     EInstall Phase_ = EInstall::Idle;
     QString InstallError_;
     QString InstallTarget_;

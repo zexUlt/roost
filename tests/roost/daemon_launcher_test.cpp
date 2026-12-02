@@ -214,15 +214,27 @@ private slots:
         connect(
             &launcher, &DaemonLauncher::StartingChanged, this,
             [&log](bool starting) { log.append(starting ? "begin" : "end"); });
-        QSignalSpy noListener(&api, &api::Api::NoListener);
+        // Reports that came inside an attempt and started nothing. How many
+        // reports fit in an attempt depends on the speed of the machine, so
+        // the test waits for them instead of comparing the counts. The
+        // launcher connected to NoListener in its constructor, before this
+        // lambda, and both are direct calls in one thread: its slot (and the
+        // start it may count) has run when this one does.
+        int insideAttempt = 0;
+        int startsSeen = 0;
+        connect(&api, &api::Api::NoListener, this,
+                [&insideAttempt, &startsSeen, &launcher, this] {
+                    const int now = Starts_.load();
+                    if (now == startsSeen && launcher.Starting()) {
+                        ++insideAttempt;
+                    }
+                    startsSeen = now;
+                });
         api.Connect(Socket());
-        QTRY_VERIFY_WITH_TIMEOUT(noListener.size() >= 10, TIMEOUT_MS);
-        QVERIFY(launcher.Starting() || log.size() >= 2);
-        // Many reports, and the starts are one per attempt.
+        QTRY_VERIFY_WITH_TIMEOUT(insideAttempt >= 5, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(log.size() >= 4, TIMEOUT_MS);
         const int starts = Starts_.load();
         QVERIFY(starts >= 2);
-        QVERIFY(noListener.size() > starts * 5);
         for (int i = 0; i < log.size(); ++i) {
             QCOMPARE(log.at(i), i % 2 == 0 ? QString("begin") : QString("end"));
         }
