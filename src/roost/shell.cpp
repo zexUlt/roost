@@ -259,6 +259,12 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
         // A refusal is followed by a Disconnected; the refusal is what the
         // window shows until Retry or a connection.
         if (Connection_ != QLatin1String("refused")) {
+            if (Launcher_ != nullptr &&
+                Connection_ == QLatin1String("connected")) {
+                // A restart that failed while connected is over with this
+                // connection: it is not the reason of a start that follows.
+                Launcher_->ClearFailure();
+            }
             SetConnection(QStringLiteral("disconnected"), why);
         }
     });
@@ -1168,7 +1174,11 @@ void Shell::SetConnection(const QString& state, const QString& message) {
             }
         }
     } else if (Launcher_ != nullptr && IsWaiting()) {
-        if (!Launcher_->Failure().isEmpty()) {
+        if (Launcher_->Restarting()) {
+            // The old roostd goes after the click of the Plugins page: its
+            // connection ends, which is not a loss to report.
+            shown = QStringLiteral("restarting");
+        } else if (!Launcher_->Failure().isEmpty()) {
             shown = QStringLiteral("startFailed");
             shownMessage = Launcher_->Failure();
         } else if (Launcher_->Starting()) {
@@ -1181,9 +1191,10 @@ void Shell::SetConnection(const QString& state, const QString& message) {
     // What the Plugins page of the settings window says of a restart it asked
     // for (the same launcher, the same restart as the banner's).
     Root_.setProperty("daemonRestartable", Launcher_ != nullptr);
+    // Only a restart the user asked for: a roostd that died and is started
+    // again says "Starting roostd…" in the strip, not here.
     Root_.setProperty("daemonRestarting",
-                      Launcher_ != nullptr &&
-                          (Launcher_->Restarting() || Launcher_->Starting()));
+                      Launcher_ != nullptr && Launcher_->RestartRequested());
     Root_.setProperty("daemonFailure",
                       Launcher_ != nullptr ? Launcher_->Failure() : QString());
     // The placeholders of the empty slots tell the state of the connection.

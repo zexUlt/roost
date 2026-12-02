@@ -46,11 +46,13 @@ namespace roost {
 // "connected", "disconnected", "refused", "starting" while the launcher has a
 // roostd coming up and "startFailed" (the message is why) after a start that
 // failed, both only while the window is not connected, and "restarting" while
-// the launcher waits for the old roostd of a refusal to go),
+// the launcher waits for the old roostd to go: of a refusal, or of a restart
+// from the Plugins page, whose connection ends meanwhile),
 // `connectionMessage`, `restartOffered` (the refusal is VersionMismatch, from
 // roostd or for a roostd of another version than the window's, and there is a
-// launcher), `daemonRestartable` (there is a launcher), `daemonRestarting` (it
-// waits for the old roostd to go or has the new one coming up) and
+// launcher), `daemonRestartable` (there is a launcher), `daemonRestarting` (a
+// restart the user asked for waits for the old roostd to go or has the new one
+// coming up; not an auto-start) and
 // `daemonFailure` (why its last start or restart failed, else empty; the
 // Plugins page of the settings window says them), `problems` (a list of
 // strings) and `layoutTree`; it gives the signals `retryRequested()`,

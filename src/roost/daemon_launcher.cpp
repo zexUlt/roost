@@ -214,16 +214,32 @@ void DaemonLauncher::PollStop() {
         probe.unlock();
         StopPoll_.stop();
         SetRestarting(false);
+        // The start that follows is the user's restart, until it ends.
+        FromRestart_ = true;
         if (BeginStart()) {
             emit Restarted();
         }
         return;
     }
+    // The lock is held, but by another roostd than the one that was stopped
+    // (the second window's restart, an auto-start): the old one is gone and
+    // somebody else has started the new one. Nothing to start, nothing failed.
+    qint64 holder = 0;
+    QString host;
+    QString application;
+    if (probe.getLockInfo(&holder, &host, &application) && holder > 1 &&
+        holder != StopPid_) {
+        StopPoll_.stop();
+        SetRestarting(false);
+        return;
+    }
     if (StopClock_.hasExpired(StopTimeout_.count())) {
         StopPoll_.stop();
+        // The window may be connected (the Plugins page, which reconnects by
+        // itself) or refused (the banner's Retry): no button is named here.
         FailRestart(
             QStringLiteral("roostd (pid %1) did not exit in %2 s; stop "
-                           "it yourself and press Retry")
+                           "it yourself")
                 .arg(StopPid_)
                 .arg(std::chrono::duration<double>(StopTimeout_).count(), 0,
                      'g', 3));
@@ -260,11 +276,14 @@ void DaemonLauncher::SetStarting(bool starting) {
         Timeout_.start();
     } else {
         Timeout_.stop();
+        FromRestart_ = false;
     }
     if (std::exchange(Starting_, starting) != starting) {
         emit StartingChanged(starting);
     }
 }
+
+void DaemonLauncher::ClearFailure() { SetFailure({}); }
 
 void DaemonLauncher::SetFailure(QString failure) {
     if (Failure_ != failure) {

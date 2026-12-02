@@ -461,9 +461,57 @@ private slots:
                                  TIMEOUT_MS);
         QCOMPARE(Connection(), QString("refused"));
         QVERIFY(Visible("restartButton"));
+        // The text fits a window that is connected too (the Plugins page has
+        // no Retry); the refusal's own text says to press it.
+        QVERIFY2(!Launcher_->Failure().contains("Retry"),
+                 qPrintable(Launcher_->Failure()));
         QTest::qWait(QUIET_MS);
         QVERIFY(OldAlive());
         QCOMPARE(Starts_, 0);
+    }
+
+    // Another roostd takes the lock while the window waits for the old one to
+    // go (the second window's restart, an auto-start): the old one is gone, so
+    // the restart ends without a failure and nothing is started. The lock is
+    // made to name another pid while the helper still holds it, so that the
+    // moment between the release and the next poll need not be hit.
+    void ARoostdOfAnotherPidTakingTheLockEndsTheRestartQuietly() {
+        StartOld({"--ignore-term"});
+        Boot(true, 400ms);
+        WaitRefused();
+        Click("restartButton");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
+        // The other roostd: its own socket, a live process of the test.
+        QProcess other;
+        other.setProgram(Helper(QString(protocol::DAEMON_APPLICATION_NAME)));
+        other.setArguments({Dir_->filePath("run/other.sock")});
+        other.start();
+        QVERIFY(other.waitForStarted(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(other.canReadLine(), TIMEOUT_MS);
+        QCOMPARE(other.readLine().trimmed(), QByteArray("ready"));
+        QVERIFY(other.processId() > 1);
+        QFile file(Lock());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QList<QByteArray> lines = file.readAll().split('\n');
+        file.close();
+        QVERIFY(lines.size() >= 3);
+        QCOMPARE(lines[0].toLongLong(), Old_->processId());
+        lines[0] = QByteArray::number(other.processId());
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(lines.join('\n'));
+        file.close();
+
+        QTRY_VERIFY_WITH_TIMEOUT(!Launcher_->Restarting(), TIMEOUT_MS);
+        // Past the stop timeout (400 ms): the failure of a roostd that stays
+        // does not come.
+        QTest::qWait(QUIET_MS);
+        QVERIFY2(Launcher_->Failure().isEmpty(),
+                 qPrintable(Launcher_->Failure()));
+        QVERIFY2(!BannerText().contains("did not exit"),
+                 qPrintable(BannerText()));
+        QCOMPARE(Starts_, 0);
+        other.kill();
+        other.waitForFinished(TIMEOUT_MS);
     }
 };
 

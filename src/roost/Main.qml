@@ -21,8 +21,9 @@ ApplicationWindow {
     // restarting roostd (there is a launcher); written by C++.
     property bool restartOffered: false
     // For the Plugins page of the settings window: there is a launcher that
-    // can restart roostd; it is stopping the old one or has the new one coming
-    // up; why its last start or restart failed. Written by C++.
+    // can restart roostd; a restart the user asked for is stopping the old one
+    // or has the new one coming up; why its last start or restart failed.
+    // Written by C++.
     property bool daemonRestartable: false
     property bool daemonRestarting: false
     property string daemonFailure: ""

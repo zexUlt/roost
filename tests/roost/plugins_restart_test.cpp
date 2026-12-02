@@ -20,6 +20,8 @@
 #include <QTest>
 #include <QVariantMap>
 
+#include <signal.h>
+
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -250,6 +252,44 @@ private:
 
     qint64 RoostdPid() { return testing::DetachedDaemons::PidOf(Lock()); }
 
+    // The end of a restart as the page knows it: the document is read again
+    // and the new `plugins.list` says that `id` is skipped, with the rows made.
+    // The callout is only gone for good after this: before it the page has no
+    // rows, and a callout that is not there says nothing.
+    void WaitPluginsRead(const QString& id) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SettingsWindow()->property("documentKnown").toBool() &&
+                SettingsWindow()
+                    ->property("pluginsSkipped")
+                    .toStringList()
+                    .contains(id) &&
+                Find("pluginSwitch") != nullptr,
+            TIMEOUT_MS);
+    }
+
+    // The text of the strip of the main window ("Starting roostd…" and so on).
+    QString StripText() {
+        return Root()
+            ->findChild<QQuickItem*>("connectionText")
+            ->property("text")
+            .toString();
+    }
+
+    // The lock as another program leaves it: the pid, the application, the
+    // host; here the application is not roostd.
+    void MakeTheLockForeign(qint64 pid) {
+        QFile file(Lock());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QList<QByteArray> lines = file.readAll().split('\n');
+        file.close();
+        QVERIFY(lines.size() >= 3);
+        QCOMPARE(lines[0].toLongLong(), pid);
+        lines[1] = "not-roostd";
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(lines.join('\n'));
+        file.close();
+    }
+
     QTemporaryDir* Dir_ = nullptr;
     std::unique_ptr<QTemporaryDir> Owned_;
     std::unique_ptr<testing::DetachedDaemons> Daemons_;
@@ -377,12 +417,11 @@ private slots:
             RoostdPid() > 1 && RoostdPid() != oldPid && Api_->IsConnected(),
             TIMEOUT_MS);
         QCOMPARE(Starts_, 2);
-        QTRY_VERIFY_WITH_TIMEOUT(!CalloutShown(), TIMEOUT_MS);
-        QCOMPARE(SkippedByRoostd(), QStringList{"alpha"});
-        QTRY_VERIFY_WITH_TIMEOUT(Find("pluginSwitch") != nullptr &&
-                                     !SwitchIsOn("alpha") && SwitchIsOn("beta"),
+        WaitPluginsRead("alpha");
+        QTRY_VERIFY_WITH_TIMEOUT(!SwitchIsOn("alpha") && SwitchIsOn("beta"),
                                  TIMEOUT_MS);
         QVERIFY(!CalloutShown());
+        QCOMPARE(SkippedByRoostd(), QStringList{"alpha"});
     }
 
     // While the old roostd goes and the new one comes up the callout says so,
@@ -407,10 +446,64 @@ private slots:
         QVERIFY2(DaemonLauncher::StartDetached(*Held_, error),
                  qPrintable(error));
         QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!CalloutShown(), TIMEOUT_MS);
+        WaitPluginsRead("alpha");
+        QTRY_VERIFY_WITH_TIMEOUT(!SwitchIsOn("alpha"), TIMEOUT_MS);
+        QVERIFY(!CalloutShown());
+    }
+
+    // The old roostd goes after the click, and its connection ends meanwhile:
+    // the strip of the main window says what happens, not that the window lost
+    // roostd.
+    void TheStripSaysRestartingWhileTheOldRoostdGoes() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+
+        struct Seen {
+            bool Restarting;
+            QString Connection;
+            QString Strip;
+        };
+        std::vector<Seen> seen;
+        QObject context;
+        // After the shell's own slot: what the strip shows is read then.
+        connect(Api_.get(), &api::Api::Disconnected, &context,
+                [&](const QString&) {
+                    seen.push_back(
+                        {Launcher_->Restarting(), Connection(), StripText()});
+                });
+        ClickRestart();
+
+        QTRY_VERIFY_WITH_TIMEOUT(!seen.empty(), TIMEOUT_MS);
+        QVERIFY(seen.front().Restarting);
+        QCOMPARE(seen.front().Connection, QString("restarting"));
+        QCOMPARE(seen.front().Strip, RESTARTING);
         QTRY_VERIFY_WITH_TIMEOUT(
-            Find("pluginSwitch") != nullptr && !SwitchIsOn("alpha"),
+            RoostdPid() > 1 && RoostdPid() != oldPid && Api_->IsConnected(),
             TIMEOUT_MS);
+    }
+
+    // A roostd that dies and is started again by the window is not a restart
+    // that the user asked for: the Plugins page, with nothing pending, shows no
+    // callout for it (the strip says "Starting roostd…").
+    void AnAutoStartIsNotAnAskedRestart() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        QVERIFY(!CalloutShown());
+        HoldStart_ = true;
+        QVERIFY(::kill(static_cast<pid_t>(oldPid), SIGTERM) == 0);
+
+        QTRY_VERIFY_WITH_TIMEOUT(Starts_ == 2 && Launcher_->Starting(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Connection(), QString("starting"));
+        QVERIFY(!Root()->property("daemonRestarting").toBool());
+        QVERIFY(!CalloutShown());
     }
 
     // A restart that the launcher refuses (the lock is of another program):
@@ -420,17 +513,7 @@ private slots:
         OpenPluginsPage();
         const qint64 oldPid = RoostdPid();
         QVERIFY(oldPid > 1);
-        // The lock as another program leaves it: pid, application, host.
-        QFile file(Lock());
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QList<QByteArray> lines = file.readAll().split('\n');
-        file.close();
-        QVERIFY(lines.size() >= 3);
-        QCOMPARE(lines[0].toLongLong(), oldPid);
-        lines[1] = "not-roostd";
-        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        file.write(lines.join('\n'));
-        file.close();
+        MakeTheLockForeign(oldPid);
 
         SetPluginOn("alpha", false);
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
@@ -448,6 +531,48 @@ private slots:
         QVERIFY(Api_->IsConnected());
         QCOMPARE(Starts_, 1);
         QVERIFY(testing::SaveSnapshot(SettingsWindow(), "failed"));
+    }
+
+    // The failure of a restart is about that connection: when roostd goes by
+    // itself the strip says "Starting roostd…", not "Could not restart", and
+    // after the new roostd answers a later callout does not carry the failure.
+    void AFailedRestartIsForgottenWhenTheConnectionDrops() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        MakeTheLockForeign(oldPid);
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+        ClickRestart();
+        QTRY_VERIFY_WITH_TIMEOUT(CalloutLine("pluginsRestartFailure")
+                                     .contains("Could not restart roostd"),
+                                 TIMEOUT_MS);
+
+        HoldStart_ = true;
+        QVERIFY(::kill(static_cast<pid_t>(oldPid), SIGTERM) == 0);
+        QTRY_VERIFY_WITH_TIMEOUT(Starts_ == 2 && Launcher_->Starting(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Connection(), QString("starting"));
+        QCOMPARE(StripText(), QString("Starting roostd…"));
+        QVERIFY2(Launcher_->Failure().isEmpty(),
+                 qPrintable(Launcher_->Failure()));
+        QVERIFY(Root()->property("daemonFailure").toString().isEmpty());
+
+        HoldStart_ = false;
+        QString error;
+        QVERIFY2(DaemonLauncher::StartDetached(*Held_, error),
+                 qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
+        WaitPluginsRead("alpha");
+        // A later callout, for another plugin.
+        SetPluginOn("beta", false);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            CalloutText(), QString("Beta turns off when roostd restarts."),
+            TIMEOUT_MS);
+        QVERIFY2(CalloutLine("pluginsRestartFailure").isEmpty(),
+                 qPrintable(CalloutLine("pluginsRestartFailure")));
     }
 
     // --no-spawn: nothing could start the new roostd, so the button is there

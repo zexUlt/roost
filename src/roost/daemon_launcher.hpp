@@ -112,6 +112,18 @@ public:
     // Whether Restart() is waiting for the old roostd to go.
     bool Restarting() const { return Restarting_; }
 
+    // Whether the user's restart is not over: Restart() waits for the old
+    // roostd, or the roostd it started has not answered yet. An auto-start
+    // (roostd died) is not one.
+    bool RestartRequested() const {
+        return Restarting_ || (FromRestart_ && Starting_);
+    }
+
+    // Forgets the failure. The window calls it when a connection that was up
+    // drops: a failure of a restart asked while connected is then over, and
+    // must not come back as the reason of a later start.
+    void ClearFailure();
+
     // Replaces the roostd of `socketPath`, which refused the window (another
     // version) or that the window is connected to (a plugin switch that waits
     // for it); `peerPid` is the pid of the process that answered, as the
@@ -122,7 +134,10 @@ public:
     // not this process); else Failure() says why and nothing is killed. Then,
     // without blocking, waits up to the stop timeout for the lock to be
     // released (roostd closes the socket before it releases the lock); if it is
-    // not, Failure() says so (no SIGKILL). When it is, starts roostd as
+    // not, Failure() says so (no SIGKILL). If the lock is taken by another pid
+    // than the stopped one (another window started the new roostd), the old
+    // one is gone: the restart ends, nothing is started, no failure. When the
+    // lock is free, starts roostd as
     // OnNoListener does (same in-flight guard and failure texts) and emits
     // Restarted(): the Api has to connect again. Does nothing while a restart
     // waits.
@@ -162,6 +177,8 @@ private:
     QElapsedTimer StopClock_;
     bool Restarting_ = false;
     bool Starting_ = false;
+    // The start in flight is the one that a Restart() makes.
+    bool FromRestart_ = false;
     QString Failure_;
 };
 
