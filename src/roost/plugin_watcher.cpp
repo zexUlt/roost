@@ -176,9 +176,11 @@ void PluginWatcher::Sync() {
             missing.append(path);
         }
     }
-    for (const QString& path : missing) {
+    for (const QString& path : wanted) {
         // A path already seen keeps its signature: its own event is yet to
-        // come, and it must find the change.
+        // come, and it must find the change. A watched path that Qt has kept
+        // from before has none yet: OnPathChanged takes a path without a
+        // signature for one that is no longer watched.
         if (!Seen_.contains(path)) {
             Seen_.insert(path, SignatureOf(path));
         }
@@ -251,18 +253,22 @@ void PluginWatcher::StartTimer(const QString& pluginId) {
 void PluginWatcher::OnPathChanged(const QString& path) {
     const Signature now = SignatureOf(path);
     const auto seen = Seen_.find(path);
-    if (seen != Seen_.end()) {
-        if (seen.value() == now) {
-            // Qt may have dropped the path (inotify does on rename and
-            // delete) with nothing else to show for it: bring it back.
-            if (!Watcher_.files().contains(path) &&
-                !Watcher_.directories().contains(path)) {
-                Sync();
-            }
-            return;
-        }
-        seen.value() = now;
+    if (seen == Seen_.end()) {
+        // Every path that is watched has a signature (Sync). This one is gone
+        // from them: its event was queued before a reload dropped it, and the
+        // reload has read what the event is about.
+        return;
     }
+    if (seen.value() == now) {
+        // Qt may have dropped the path (inotify does on rename and
+        // delete) with nothing else to show for it: bring it back.
+        if (!Watcher_.files().contains(path) &&
+            !Watcher_.directories().contains(path)) {
+            Sync();
+        }
+        return;
+    }
+    seen.value() = now;
     for (const QString& id : AffectedBy(path, Loader_.PluginDirectories())) {
         StartTimer(id);
     }

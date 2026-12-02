@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QJSEngine>
 #include <QJSValue>
 #include <QJsonArray>
@@ -704,6 +705,37 @@ Item {
         QVERIFY(EditInPlace("a-one", "p.qml", Panel("v3")));
         QVERIFY(WaitReloads(afterBack + 1));
         QCOMPARE(TagOf(Loader_->CreatePanel("a-one.p")), QString("v3"));
+    }
+
+    // The events of the paths a deletion took away may come after the reload
+    // that the first of them made: Qt delivers them from its own thread, and
+    // on a loaded machine they are more than a debounce apart. They must not
+    // reload the plugin again. The late events are sent by hand, so that the
+    // order does not depend on the speed of the machine.
+    void TheLateEventsOfADeletedPluginDirectoryDoNotReloadItAgain() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
+                          {{"p.qml", Panel("v1")}}));
+        QVERIFY(Boot());
+
+        ExpectProblemWarning("a-one");
+        QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
+        QVERIFY(WaitReloads(1));
+
+        auto* qtWatcher = Watcher_->findChild<QFileSystemWatcher*>();
+        QVERIFY(qtWatcher != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            qtWatcher, "fileChanged", Qt::DirectConnection,
+            Q_ARG(QString, PathOf("a-one", "p.qml"))));
+        QVERIFY(QMetaObject::invokeMethod(qtWatcher, "directoryChanged",
+                                          Qt::DirectConnection,
+                                          Q_ARG(QString, PathOf("a-one", ""))));
+        // The timer of a change is started in the call above: nothing is
+        // pending, so there is nothing to wait for.
+        for (const QTimer* timer : Timers()) {
+            QVERIFY(!timer->isActive());
+        }
+        QCOMPARE(Reloaded_->count(), 1);
     }
 
     void ANewTopLevelSubdirectoryWithAFileIsPickedUp() {
