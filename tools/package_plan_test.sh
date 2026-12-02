@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Holds the version of a beta in tools/package_plan.sh (BETA=true) to a table, on
 # a throwaway repository with the tags of each case: the patch is the one the
-# next release would get, and a beta is no release.
+# next release would get, and a beta is no release. Also that a schedule event
+# fails: a release is made on demand only.
 #
 # Usage: tools/package_plan_test.sh
 set -uo pipefail
@@ -75,6 +76,11 @@ expect_old() {
     [ "$got" = "$want" ] || fail "$name" "$want" "$got"
 }
 expect_old "a beta on a commit before the newest tag" 0.9.2 BETA=true
+
+# There is no night run: a schedule event is no plan.
+if (cd "$repo" && EVENT=schedule REF=refs/heads/trunk tools/package_plan.sh >/dev/null 2>&1); then
+    fail "EVENT=schedule" "exit status 1" "exit status 0"
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures case(s) failed" >&2

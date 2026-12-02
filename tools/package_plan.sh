@@ -3,30 +3,28 @@
 # the job `changes` calls it and a person runs it locally against any commit.
 #
 # Outputs
-#   needed   the packaging jobs run (true | false)
+#   needed   the packaging jobs run (true | false; always true: every event
+#            that reaches the plan is packaged)
 #   release  this run tags a release and makes its draft (true | false)
 #   version  the version of the app of this run, empty when none is planned
 #   patch    its patch, passed to the build as -DROOST_VERSION_PATCH
 #   last     the newest v* tag reachable from HEAD (release runs; may be empty)
 #
 # Input, from the environment
-#   EVENT    schedule | push | workflow_dispatch (github.event_name)
+#   EVENT    push | workflow_dispatch (github.event_name); schedule fails: there
+#            is no night run, a release is made on demand
 #   REF      github.ref: refs/tags/vX.Y.Z on a tag, refs/heads/trunk otherwise
 #   RELEASE  the dispatch input `release` (true | false)
 #   DRAFT    the dispatch input `draft_release` (true | false)
-#   BASE     the head of the last other run of the workflow on trunk, or empty
-#   PREV_NIGHT_SHA  a commit on which an earlier schedule run (not this run)
-#            ended with failure, or empty
-#   PREV_NIGHT_RED  true when PREV_NIGHT_SHA is set
 #   BETA     true for a beta build of ci.yml (a trunk push), default false
 #   HEAD_REV the commit to plan for, default HEAD
 #
 # The rules
 #   - A tag vX.Y.Z is the version: X.Y must be the MAJOR.MINOR of CMakeLists.txt,
 #     the patch goes to the build. Always packaged.
-#   - The night (schedule) and a dispatch with release=true plan a release: it
-#     is made when some product change lies between the newest v* tag reachable
-#     from HEAD and HEAD, and HEAD has no v* tag yet (no tag at all: made). A
+#   - Only a dispatch with release=true plans a release: it is made when some
+#     product change lies between the newest v* tag reachable from HEAD and
+#     HEAD, and HEAD has no v* tag yet (no tag at all: made). A
 #     product change is any file outside docs/, tests/, .claude/, .github/ and
 #     *.md, and .github/workflows/package.yml (the Qt and zig versions live
 #     there). Its version is MAJOR.MINOR of CMakeLists.txt (read from HEAD) and
@@ -35,17 +33,9 @@
 #     vMAJOR.MINOR.* fails the plan: a run on an old commit must not tag a
 #     higher patch on a commit before an existing tag. (A tag off the history
 #     of HEAD, e.g. on a fix branch, is no obstacle.)
-#   - A red night is not retried on the same commit: when any earlier night
-#     (PREV_NIGHT_*) ended red on this very HEAD, the night makes no release;
-#     a release after the fix, or a dispatch with release=true, makes it.
 #   - A dispatch with draft_release=true (the dry run) plans that version and
 #     the last tag (for the notes) too, makes no release. release and
 #     draft_release together fail.
-#   - Only the night is ever skipped: without a release it is skipped when no
-#     file but documentation and its tooling (docs/, .claude/, *.md, issue
-#     templates) changed since BASE, whatever the run at BASE ended with. A
-#     release makes it needed anyway: a red night followed by a docs-only day
-#     must not leave the product change without a release.
 #   - BETA=true plans the version of a dry run, whatever the event: the one the
 #     next release would get (the rule above: MAJOR.MINOR of CMakeLists.txt,
 #     the highest patch of vMAJOR.MINOR.* plus one), with no ancestor check, no
@@ -53,17 +43,18 @@
 #     BETA and RELEASE together fail, like RELEASE and DRAFT.
 #   - Any other event is packaged, with no version planned (the patch is 0).
 #
-# Usage: EVENT=schedule BASE=<sha> tools/package_plan.sh
+# Usage: EVENT=workflow_dispatch RELEASE=true tools/package_plan.sh
 set -euo pipefail
 
-event=${EVENT:?EVENT is required (schedule, push or workflow_dispatch)}
+event=${EVENT:?EVENT is required (push or workflow_dispatch)}
+if [ "$event" = schedule ]; then
+    echo "::error::EVENT=schedule: there is no night run, a release is made on demand: gh workflow run package.yml --ref trunk -f release=true" >&2
+    exit 1
+fi
 ref=${REF:-refs/heads/trunk}
 release_input=${RELEASE:-false}
 draft_input=${DRAFT:-false}
 beta_input=${BETA:-false}
-base=${BASE:-}
-prev_night_sha=${PREV_NIGHT_SHA:-}
-prev_night_red=${PREV_NIGHT_RED:-false}
 head_rev=${HEAD_REV:-HEAD}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -135,7 +126,7 @@ else
         fail "beta and release together: a beta is no release"
     fi
     wants_release=false
-    if [ "$event" = schedule ] || { [ "$event" = workflow_dispatch ] && [ "$release_input" = true ]; }; then
+    if [ "$event" = workflow_dispatch ] && [ "$release_input" = true ]; then
         wants_release=true
         [ "$ref" = refs/heads/trunk ] || fail "a release is made on trunk only, this run is on $ref"
     fi
@@ -158,37 +149,16 @@ else
         else
             why="no product change since $last"
         fi
-        if [ "$release" = true ] && [ "$event" = schedule ] &&
-            [ "$prev_night_red" = true ] && [ "$prev_night_sha" = "$head" ]; then
-            release=false
-            why="the night on this commit was red (a release after the fix, or a dispatch with release=true)"
-        fi
         echo "release $release: $why" >&2
     fi
 
-    # The version of a release, of a dry run (the version the night would make) and
+    # The version of a release, of a dry run (the version a release would make) and
     # of a beta.
     if [ "$release" = true ] || [ "$draft_input" = true ] || [ "$beta_input" = true ]; then
         plan_release_version
     fi
 
-    if [ "$event" = schedule ] && [ "$release" != true ]; then
-        # The base of the night is the head of the last other run on trunk.
-        if [ -z "$base" ] || ! git_ cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "base ${base:-none} (not found or not in history) head $head: needed" >&2
-        else
-            files=$(git_ diff --no-renames --name-only "$base" "$head" |
-                grep -v -E '^(docs/|\.claude/|\.github/ISSUE_TEMPLATE/)|\.md$' || true)
-            if [ -n "$files" ]; then
-                echo "base $base head $head: needed, first of the files: $(echo "$files" | head -n 5 | paste -sd' ' -)" >&2
-            else
-                echo "base $base head $head: not needed, no change reaches a package" >&2
-                needed=false
-            fi
-        fi
-    else
-        echo "event $event: packaged" >&2
-    fi
+    echo "event $event: packaged" >&2
 fi
 
 printf 'needed=%s\nrelease=%s\nversion=%s\npatch=%s\nlast=%s\n' \
