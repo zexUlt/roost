@@ -196,7 +196,7 @@ LogResume LogModel::ResumeCursors() const {
         for (const LogLine& line : Lines_) {
             if (static_cast<int>(line.Origin) == i) {
                 cursor.What = LogResume::Kind::Line;
-                cursor.Inode = line.Inode;
+                cursor.File = line.File;
                 cursor.Offset = line.Offset;
                 cursor.OrderMs = line.OrderMs;
                 break;
@@ -320,10 +320,10 @@ void LogModel::Prepend(std::vector<LogLine>&& lines) {
     }
 }
 
-void LogModel::Truncate(Source source) {
+void LogModel::Truncate(Source source, const FileKey& file) {
     beginResetModel();
-    std::erase_if(Lines_, [this, source](const LogLine& line) {
-        if (line.Origin != source) {
+    std::erase_if(Lines_, [this, source, &file](const LogLine& line) {
+        if (line.Origin != source || line.File != file) {
             return false;
         }
         Forget(line);
@@ -378,8 +378,9 @@ void LogModel::Apply(const LogBatch& batch) {
             break;
         case LogBatch::Type::Live:
             for (int i = 0; i < SOURCE_COUNT; ++i) {
-                if (batch.Truncated[static_cast<size_t>(i)]) {
-                    Truncate(static_cast<Source>(i));
+                for (const FileKey& file :
+                     batch.Truncated[static_cast<size_t>(i)]) {
+                    Truncate(static_cast<Source>(i), file);
                 }
             }
             Append(std::move(copy.Lines));

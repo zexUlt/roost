@@ -3,7 +3,6 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QHash>
-#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QThread>
@@ -11,7 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
-#include <memory>
+#include <vector>
 
 #include "logs/model/log_line.hpp"
 #include "logs/reader/log_reader.hpp"
@@ -141,7 +140,6 @@ private:
     void MaybeStart();
     void Apply(const LogBatch& batch);
     void ApplyFilter();
-    void SetFlags(const LogBatch& batch);
     // The sequence number of the first line in the ring; the line of
     // sequence s is Lines_[s - FirstSeq_].
     const LogLine& Line(std::int64_t seq) const {
@@ -156,7 +154,8 @@ private:
     void Append(std::vector<LogLine>&& lines);
     void Prepend(std::vector<LogLine>&& lines);
     void DropOldest(size_t count);
-    void Truncate(Source source);
+    // Takes out the lines of `file`, a file of `source` that got shorter.
+    void Truncate(Source source, const FileKey& file);
 
     QString Directory_;
     bool Shown_ = false;

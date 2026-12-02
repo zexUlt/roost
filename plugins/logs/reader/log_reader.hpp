@@ -49,7 +49,7 @@ struct LogResume {
     enum class Kind : quint8 {
         // Where the reader is is right.
         Keep,
-        // Just before the line at (Inode, Offset), the oldest one of the
+        // Just before the line at (File, Offset), the oldest one of the
         // source the model kept.
         Line,
         // The model kept no line of the source, but dropped some: from the end
@@ -58,7 +58,7 @@ struct LogResume {
     };
     struct Cursor {
         Kind What = Kind::Keep;
-        quint64 Inode = 0;
+        FileKey File;
         qint64 Offset = 0;
         // The order key of that line.
         qint64 OrderMs = 0;
@@ -82,9 +82,10 @@ struct LogBatch {
 
     Type Kind = Type::Live;
     std::vector<LogLine> Lines;
-    // A file that got shorter was read again from 0: the lines the GUI has of
-    // that source are no longer in the file. Live only.
-    std::array<bool, SOURCE_COUNT> Truncated{};
+    // The files that got shorter and were read again from 0: the lines the GUI
+    // has of those files are no longer in them. Lines of another file of the
+    // same source (`.1`) stay. Live only.
+    std::array<std::vector<FileKey>, SOURCE_COUNT> Truncated;
     // There are lines older than the oldest one handed out. Initial and
     // Older only.
     bool OlderLeft = false;
@@ -112,9 +113,11 @@ struct LogBatch {
 // end through its descriptor, then the new file from 0; one that got shorter
 // is read again from 0. A file that was replaced goes on being followed for as
 // long as it is `<file>.1`: a window that is still running keeps writing to it.
-// While hidden it does not poll or read; when shown again it reads what
-// accumulated, unless that is more than SCAN_BUDGET_BYTES: then it starts over
-// as at the first start, with an Initial batch of the newest lines.
+// Likewise a `<file>.1` that is there at the start (a window rotates the log
+// when it starts): it is followed from its last newline, what is before is
+// history. While hidden it does not poll or read; when shown again it reads
+// what accumulated, unless that is more than SCAN_BUDGET_BYTES: then it starts
+// over as at the first start, with an Initial batch of the newest lines.
 //
 // A batch goes out at most every BATCH_MS, and only one at a time: the next
 // waits for Acknowledge, and lines that arrive meanwhile are joined into it.
@@ -163,6 +166,11 @@ private:
 
     // The backward reader of a source.
     void PrepareLive(SourceState& state);
+    // Opens the file at the path for both readers.
+    void OpenLive(SourceState& state);
+    // Takes `<file>.1`, if there is one, as the file that was rotated away,
+    // followed from its last newline: what it has before is history.
+    void TakeRotated(SourceState& state);
     bool Advance(SourceState& state);
     bool ReadChunk(SourceState& state);
     void Cross(SourceState& state);
@@ -175,7 +183,9 @@ private:
     // The follower of a source.
     void Poll();
     void ReadLive(SourceState& state, std::vector<LogLine>& lines,
-                  bool& truncated);
+                  std::vector<FileKey>& truncated);
+    // Reads one file into `lines`, merging by time with what is there: each
+    // file is in order, the files of a source are not one after another.
     void ReadFrom(SourceState& state, int fd, qint64& offset,
                   std::vector<LogLine>& lines);
     void ReadOld(SourceState& state, std::vector<LogLine>& lines);

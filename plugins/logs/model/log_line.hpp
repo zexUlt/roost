@@ -26,6 +26,16 @@ QString LevelLetter(Level level);
 // The level of a letter, None for anything else.
 Level LevelFromLetter(QStringView letter);
 
+// A file as the system knows it: the device and the inode. A rotation is
+// another file at the same path, and an inode alone may be the same number on
+// another device.
+struct FileKey {
+    quint64 Device = 0;
+    quint64 Inode = 0;
+
+    bool operator==(const FileKey&) const = default;
+};
+
 // One record of a log file, as ParseLogLine reads it.
 struct LogLine {
     // Milliseconds since the epoch, or -1 for a line with no time.
@@ -41,11 +51,12 @@ struct LogLine {
     // line, or for a raw line the time of its neighbour in the same file. Not
     // shown anywhere.
     qint64 OrderMs = 0;
-    // Where the reader found the line: the inode of the file and the offset of
-    // the line in it. The model hands them back so that the reader can go on
-    // from the oldest line the model kept (LogResume). 0 for a line that did
-    // not come from a file.
-    quint64 Inode = 0;
+    // Where the reader found the line: the file and the offset of the line in
+    // it. The model hands them back so that the reader can go on from the
+    // oldest line the model kept (LogResume), and takes the lines of a
+    // truncated file out by the file. Zero for a line that did not come from a
+    // file.
+    FileKey File;
     qint64 Offset = 0;
 };
 

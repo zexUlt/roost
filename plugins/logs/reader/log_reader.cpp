@@ -19,15 +19,13 @@ namespace roost::logs {
 
 namespace {
 
+using FileId = FileKey;
+
 // A file as the system knows it: a rotation is another one at the same path.
-struct FileId {
-    dev_t Device = 0;
-    ino_t Inode = 0;
-
-    bool operator==(const FileId&) const = default;
-};
-
-FileId IdOf(const struct stat& info) { return {info.st_dev, info.st_ino}; }
+FileId IdOf(const struct stat& info) {
+    return {static_cast<quint64>(info.st_dev),
+            static_cast<quint64>(info.st_ino)};
+}
 
 int OpenFile(const QString& path) {
     int fd = -1;
@@ -74,6 +72,26 @@ bool ReadAt(int fd, qint64 offset, qint64 count, QByteArray& out) {
         done += got;
     }
     return true;
+}
+
+// Where the complete lines of the file end: just after its last newline, 0 if
+// it has none. -1 if it cannot be read.
+qint64 EndOfLastLine(int fd, qint64 size, qsizetype chunk) {
+    QByteArray block;
+    qint64 end = size;
+    while (end > 0) {
+        const qint64 count = std::min<qint64>(chunk, end);
+        block.clear();
+        if (!ReadAt(fd, end - count, count, block)) {
+            return -1;
+        }
+        const qsizetype newline = block.lastIndexOf('\n');
+        if (newline >= 0) {
+            return end - count + newline + 1;
+        }
+        end -= count;
+    }
+    return 0;
 }
 
 // Lines in [0, end) of `buffer`, split at newlines, without the empty ones.
@@ -297,8 +315,7 @@ void LogReader::Resume(SourceState& state, const LogResume::Cursor& cursor) {
             continue;
         }
         struct stat info{};
-        const bool found = ::fstat(fd, &info) == 0 &&
-                           static_cast<quint64>(info.st_ino) == cursor.Inode;
+        const bool found = ::fstat(fd, &info) == 0 && IdOf(info) == cursor.File;
         ::close(fd);
         if (!found) {
             continue;
@@ -318,10 +335,42 @@ void LogReader::Resume(SourceState& state, const LogResume::Cursor& cursor) {
     state.Seg.reset();
 }
 
+void LogReader::PrepareLive(SourceState& state) {
+    OpenLive(state);
+    TakeRotated(state);
+}
+
+// Takes `<file>.1` as the file that was rotated away, if it is there and is
+// not the open file: a window rotates the log when it starts, so the file that
+// an older window still writes to is `.1` from the first poll. Its complete
+// lines are history, the backward reader gets them; the follower starts after
+// them.
+void LogReader::TakeRotated(SourceState& state) {
+    state.CloseOld();
+    const int fd = OpenFile(state.Path + QStringLiteral(".1"));
+    if (fd < 0) {
+        return;
+    }
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 ||
+        (state.Fd >= 0 && IdOf(info) == state.LiveId)) {
+        ::close(fd);
+        return;
+    }
+    const qint64 end = EndOfLastLine(fd, info.st_size, Options_.ChunkBytes);
+    if (end < 0) {
+        ::close(fd);
+        return;
+    }
+    state.OldFd = fd;
+    state.OldId = IdOf(info);
+    state.OldOffset = end;
+}
+
 // Opens the file for both readers and finds where its complete lines end.
 // What follows the last newline is a line still being written: the follower
 // starts there.
-void LogReader::PrepareLive(SourceState& state) {
+void LogReader::OpenLive(SourceState& state) {
     const int fd = OpenFile(state.Path);
     if (fd < 0) {
         return;
@@ -364,7 +413,7 @@ bool LogReader::Advance(SourceState& state) {
                     continue;
                 }
                 LogLine parsed = ParseLogLine(line, state.Id);
-                parsed.Inode = static_cast<quint64>(segment.Id.Inode);
+                parsed.File = segment.Id;
                 parsed.Offset = segment.Pos + before + 1;
                 if (parsed.Severity == Level::None) {
                     parsed.OrderMs = state.NewerMs;
@@ -487,10 +536,8 @@ void LogReader::Poll() {
     LogBatch batch;
     bool any = false;
     for (int i = 0; i < SOURCE_COUNT; ++i) {
-        bool truncated = false;
-        ReadLive(*Sources_[i], read[i], truncated);
-        batch.Truncated[i] = truncated;
-        any = any || truncated || !read[i].empty();
+        ReadLive(*Sources_[i], read[i], batch.Truncated[i]);
+        any = any || !batch.Truncated[i].empty() || !read[i].empty();
     }
     if (any) {
         std::ranges::merge(read[0], read[1], std::back_inserter(batch.Lines),
@@ -502,11 +549,13 @@ void LogReader::Poll() {
     emit Polled();
 }
 
-// New lines of the source: what the file that was rotated away has beyond its
-// offset, what the open file has beyond Offset, then, if the path leads to
-// another file (a rotation), that one from 0.
+// New lines of the source, by time: what the file that was rotated away has
+// beyond its offset, what the open file has beyond Offset, then, if the path
+// leads to another file (a rotation), that one from 0. The lines of each file
+// are in order, the files together are merged (what the old window writes to
+// `.1` is newer than the start of the new file).
 void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
-                         bool& truncated) {
+                         std::vector<FileKey>& truncated) {
     ReadOld(state, lines);
     if (state.Fd >= 0) {
         // The path is looked at before the old file is read to its end, so
@@ -521,7 +570,7 @@ void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
             state.Offset = 0;
             state.Seg.reset();
             state.Head.reset();
-            truncated = true;
+            truncated.push_back(state.LiveId);
         }
         ReadFrom(state, state.Fd, state.Offset, lines);
         if (!moved) {
@@ -590,6 +639,7 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
     }
     const qint64 size = info.st_size;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    std::vector<LogLine> run;
     QByteArray buffer;
     qint64 position = offset;
     while (position < size) {
@@ -604,20 +654,29 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
         const qsizetype end = buffer.lastIndexOf('\n') + 1;
         ForEachLine(buffer, end, [&](QByteArrayView line) {
             LogLine parsed = ParseLogLine(line, state.Id);
-            parsed.Inode = static_cast<quint64>(info.st_ino);
+            parsed.File = IdOf(info);
             parsed.Offset = offset + (line.data() - buffer.constData());
             if (parsed.Severity == Level::None) {
                 parsed.OrderMs = now;
             }
-            lines.push_back(std::move(parsed));
+            run.push_back(std::move(parsed));
         });
         offset += end;
         buffer.remove(0, end);
         // A flood keeps only what the model would keep.
-        if (lines.size() > static_cast<size_t>(Options_.MaxLines) * 2) {
-            lines.erase(lines.begin(), lines.end() - Options_.MaxLines);
+        if (run.size() > static_cast<size_t>(Options_.MaxLines) * 2) {
+            run.erase(run.begin(), run.end() - Options_.MaxLines);
         }
     }
+    // This file's lines are in order and so are those already in `lines`
+    // (another file's): merge, stable, so equal times keep their order.
+    const auto middle = static_cast<std::ptrdiff_t>(lines.size());
+    lines.insert(lines.end(), std::make_move_iterator(run.begin()),
+                 std::make_move_iterator(run.end()));
+    std::ranges::inplace_merge(lines, lines.begin() + middle,
+                               [](const LogLine& a, const LogLine& b) {
+                                   return a.OrderMs < b.OrderMs;
+                               });
     if (lines.size() > static_cast<size_t>(Options_.MaxLines)) {
         lines.erase(lines.begin(), lines.end() - Options_.MaxLines);
     }
@@ -628,12 +687,14 @@ void LogReader::Enqueue(LogBatch batch) {
         Outbox_.back().Kind == LogBatch::Type::Live) {
         LogBatch& waiting = Outbox_.back();
         for (int i = 0; i < SOURCE_COUNT; ++i) {
-            if (batch.Truncated[i]) {
-                // What waits of that file is not in it any more.
-                std::erase_if(waiting.Lines, [i](const LogLine& line) {
-                    return static_cast<int>(line.Origin) == i;
+            for (const FileKey& file : batch.Truncated[i]) {
+                // What waits of that file is not in it any more; what waits of
+                // the source's other file (`.1`) is.
+                std::erase_if(waiting.Lines, [i, &file](const LogLine& line) {
+                    return static_cast<int>(line.Origin) == i &&
+                           line.File == file;
                 });
-                waiting.Truncated[i] = true;
+                waiting.Truncated[i].push_back(file);
             }
         }
         waiting.Lines.insert(waiting.Lines.end(),

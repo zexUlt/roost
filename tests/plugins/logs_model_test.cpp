@@ -5,6 +5,7 @@
 // through every case.
 
 #include <QAbstractItemModelTester>
+#include <QFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -12,6 +13,7 @@
 
 #include <memory>
 
+#include "core/log_file.hpp"
 #include "logs/qml_types/log_model.hpp"
 #include "plugins/logs_fixture.hpp"
 
@@ -344,6 +346,9 @@ private slots:
         LogReaderOptions options;
         options.ScanBudgetBytes = 32 * 1024;
         options.ChunkBytes = 4096;
+        // No poll but the one of showing: the append cannot be read in parts
+        // as Live lines by a poll between the hiding and the showing.
+        options.PollMs = 3600 * 1000;
         LogModel& model = MakeModelWith(options);
         model.setShown(true);
         QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
@@ -481,6 +486,31 @@ private slots:
         expected.sort();
         actual.sort();
         QCOMPARE(actual, expected);
+    }
+
+    // The log was rotated and a window still writes to `.1`; the new file then
+    // gets shorter: its lines go, those of `.1` stay.
+    void ATruncatedFileTakesOutOnlyItsOwnLinesNotThoseOfDotOne() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        QFile window(Path());
+        QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
+        LogModel& model = ShowModelPolledByHand(100, 50);
+        QCOMPARE(model.total(), 10);
+
+        QVERIFY(roost::RotateLog(Path()).has_value());
+        QVERIFY(WriteFile(Path(), Numbered("b", 20, 2)));
+        QCOMPARE(window.write(Numbered("a", 30, 2)),
+                 qint64(Numbered("a", 30, 2).size()));
+        QVERIFY(window.flush());
+        PollNow(model);
+        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 14, TIMEOUT_MS);
+
+        QVERIFY(WriteFile(Path(), Numbered("c", 40, 1)));
+        PollNow(model);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Column(model, "text"),
+            Texts("a", 0, 10) + Texts("a", 30, 2) + Texts("c", 40, 1),
+            TIMEOUT_MS);
     }
 
     void HiddenAndShownAgainTheModelCatchesUp() {

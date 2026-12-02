@@ -445,6 +445,105 @@ private slots:
         QVERIFY(!LinesFrom(collector, seen).contains(TextOf("a", 13)));
     }
 
+    // A window rotates the log when it starts, so the panel of a new window
+    // starts after a rotation: the older window goes on writing to `.1`, and
+    // those lines must arrive, while what `.1` had at the start is history.
+    void ADotOneThatIsThereAtTheStartIsFollowed() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        QFile window(Path());
+        QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
+        QVERIFY(roost::RotateLog(Path()).has_value());
+        QVERIFY(WriteFile(Path(), Numbered("b", 20, 2)));
+        RunningReader reader(Options());
+        Collector collector(&*reader, true);
+        Start(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+        // Both files are history, in order of time.
+        QCOMPARE(TextsOf(collector.Batches().at(0)),
+                 Texts("a", 0, 10) + Texts("b", 20, 2));
+
+        QCOMPARE(window.write(Numbered("a", 30, 3)),
+                 qint64(Numbered("a", 30, 3).size()));
+        QVERIFY(window.flush());
+        QTRY_COMPARE_WITH_TIMEOUT(LinesFrom(collector, 1), Texts("a", 30, 3),
+                                  TIMEOUT_MS);
+        QCOMPARE(collector.Batches().at(1).Kind, LogBatch::Type::Live);
+        // Only the lines that were written after the start.
+        QCOMPARE(collector.Batches().size(), 2);
+    }
+
+    // The window shown again after a long hidden stretch starts over, and goes
+    // on following `.1`.
+    void ADotOneIsFollowedAfterTheReaderStartsOver() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        QFile window(Path());
+        QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
+        LogReaderOptions options = Options();
+        options.ChunkBytes = 4096;
+        options.ScanBudgetBytes = 64 * 1024;
+        options.PollMs = 3600 * 1000;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        QSignalSpy polled(&*reader, &LogReader::Polled);
+        Start(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        // The log is rotated under the reader: it follows `.1` from now on.
+        QVERIFY(roost::RotateLog(Path()).has_value());
+        QVERIFY(WriteFile(Path(), Numbered("b", 20, 2)));
+        SetShown(reader, false);
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
+        QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("b", 20, 2));
+
+        // More than the budget while hidden: it starts over.
+        SetShown(reader, false);
+        const QByteArray flood = Numbered("b", 22, 3000);
+        QVERIFY(flood.size() > options.ScanBudgetBytes);
+        QVERIFY(AppendFile(Path(), flood));
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 3, TIMEOUT_MS);
+        QCOMPARE(collector.Batches().at(2).Kind, LogBatch::Type::Initial);
+
+        // The old window writes to `.1` still.
+        QCOMPARE(window.write(Numbered("a", 30, 2)),
+                 qint64(Numbered("a", 30, 2).size()));
+        QVERIFY(window.flush());
+        SetShown(reader, false);
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 4, TIMEOUT_MS);
+        QCOMPARE(collector.Batches().at(3).Kind, LogBatch::Type::Live);
+        QCOMPARE(TextsOf(collector.Batches().at(3)), Texts("a", 30, 2));
+    }
+
+    // What the old window wrote to `.1` is newer than the start of the new
+    // file: one poll has both, and the batch is in order of time, across two
+    // sources too.
+    void ALiveBatchOfTheTwoFilesAndTwoSourcesIsInOrderOfTime() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        QVERIFY(WriteFile(Path("roostd.log"), Numbered("d", 0, 10)));
+        QFile window(Path());
+        QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
+        LogReaderOptions options = Options();
+        options.PollMs = 3600 * 1000;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        QVERIFY(roost::RotateLog(Path()).has_value());
+        QVERIFY(WriteFile(Path(), Numbered("b", 20, 2) + Numbered("b", 30, 1)));
+        QCOMPARE(window.write(Numbered("a", 25, 2)),
+                 qint64(Numbered("a", 25, 2).size()));
+        QVERIFY(window.flush());
+        QVERIFY(AppendFile(Path("roostd.log"), Numbered("d", 22, 2)));
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
+        QCOMPARE(TextsOf(collector.Batches().at(1)),
+                 Texts("b", 20, 2) + Texts("d", 22, 2) + Texts("a", 25, 2) +
+                     Texts("b", 30, 1));
+    }
+
     // More was written while hidden than a first page: the reader does not
     // read it all on show, it starts over at the end of the files.
     void MoreThanAPageWrittenWhileHiddenIsSkippedToTheEnd() {
@@ -499,7 +598,7 @@ private slots:
         QCOMPARE(kept.Text, TextOf("a", 95));
         LogResume resume;
         resume.Sources[static_cast<size_t>(Source::Roost)] = {
-            LogResume::Kind::Line, kept.Inode, kept.Offset, kept.OrderMs};
+            LogResume::Kind::Line, kept.File, kept.Offset, kept.OrderMs};
         QMetaObject::invokeMethod(&*reader, &LogReader::LoadOlder,
                                   Qt::QueuedConnection, LogFilter{}, 20,
                                   resume);
@@ -525,10 +624,50 @@ private slots:
             const LogBatch& batch = collector.Batches().at(i);
             roostTruncated =
                 roostTruncated ||
-                batch.Truncated[static_cast<size_t>(Source::Roost)];
-            QVERIFY(!batch.Truncated[static_cast<size_t>(Source::Roostd)]);
+                !batch.Truncated[static_cast<size_t>(Source::Roost)].empty();
+            QVERIFY(
+                batch.Truncated[static_cast<size_t>(Source::Roostd)].empty());
         }
         QVERIFY(roostTruncated);
+    }
+
+    // The new file got shorter while `.1` is followed: only the lines of the
+    // new file that wait to be sent go, those of `.1` stay.
+    void ATruncationTakesOutOnlyTheLinesOfThatFileFromWhatWaits() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        QFile window(Path());
+        QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
+        LogReaderOptions options = Options();
+        options.PollMs = 3600 * 1000;
+        RunningReader reader(options);
+        // The first batch is not acknowledged: what follows waits and joins.
+        Collector collector(&*reader, false);
+        QSignalSpy polled(&*reader, &LogReader::Polled);
+        Start(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        // A rotation, a new file, and a line of the old window in `.1`.
+        QVERIFY(roost::RotateLog(Path()).has_value());
+        QVERIFY(WriteFile(Path(), Numbered("b", 20, 2)));
+        QCOMPARE(window.write(Numbered("a", 30, 2)),
+                 qint64(Numbered("a", 30, 2).size()));
+        QVERIFY(window.flush());
+        SetShown(reader, false);
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(polled.count(), 1, TIMEOUT_MS);
+
+        // The new file gets shorter, by a poll of its own.
+        QVERIFY(WriteFile(Path(), Numbered("c", 40, 1)));
+        SetShown(reader, false);
+        SetShown(reader, true);
+        QTRY_COMPARE_WITH_TIMEOUT(polled.count(), 2, TIMEOUT_MS);
+
+        collector.Acknowledge();
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
+        const LogBatch& batch = collector.Batches().at(1);
+        QCOMPARE(TextsOf(batch), Texts("a", 30, 2) + Texts("c", 40, 1));
+        QCOMPARE(batch.Truncated[static_cast<size_t>(Source::Roost)].size(),
+                 size_t(1));
     }
 
     void NothingIsPolledOrReadWhileHidden() {
