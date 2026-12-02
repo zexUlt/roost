@@ -116,6 +116,34 @@ private slots:
         QCOMPARE(PREVIOUS_MESSAGES, QStringList{QStringLiteral("both")});
     }
 
+    // Without a sink the records go where they went, and are counted all the
+    // same (roostd without --log); a sink that comes later keeps the count.
+    void CountingLeavesTheRecordsToThePreviousHandler() {
+        const quint64 warnings = InstalledLogCounts().Warnings();
+        const quint64 errors = InstalledLogCounts().Errors();
+        InstallLogCounting();
+
+        qWarning("seen");
+        qCritical("seen too");
+        qInfo("not counted");
+
+        QCOMPARE(InstalledLogCounts().Warnings(), warnings + 1);
+        QCOMPARE(InstalledLogCounts().Errors(), errors + 1);
+        QCOMPARE(PREVIOUS_MESSAGES,
+                 (QStringList{"seen", "seen too", "not counted"}));
+
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const int fd = OpenLog(dir.filePath("roostd.log"));
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        ::close(fd);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+        qWarning("after");
+        QCOMPARE(InstalledLogCounts().Warnings(), warnings + 2);
+    }
+
     // Copies of one descriptor share the offset and O_APPEND: a write through
     // the sink after the file was cut lands at its end, not past a hole.
     void DuplicateKeepsAppendMode() {

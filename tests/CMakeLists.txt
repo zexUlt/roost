@@ -482,6 +482,12 @@ roost_add_qt_test(keymap_service_test roostd/keymap_service_test.cpp roost_test_
 target_compile_definitions(keymap_service_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(keymap_service_test roostd)
+# logs.counts: the service over a Server of this process, and the real roostd
+# counting its own warnings.
+roost_add_qt_test(log_counts_service_test roostd/log_counts_service_test.cpp roostd_lib roost_test_helpers)
+target_compile_definitions(log_counts_service_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(log_counts_service_test roostd)
 
 # The window comes up and renders a frame under the offscreen platform.
 add_test(NAME roost_smoke COMMAND roost --no-spawn --smoke)
