@@ -223,14 +223,18 @@ void DaemonLauncher::PollStop() {
     }
     // The lock is held, but by another roostd than the one that was stopped
     // (the second window's restart, an auto-start): the old one is gone and
-    // somebody else has started the new one. Nothing to start, nothing failed.
+    // somebody else has started the new one. Nothing to start, nothing failed;
+    // a refused window still has to connect to it (Restarted). The probe of
+    // another window holds the lock for a moment too: that is not a roostd.
     qint64 holder = 0;
     QString host;
     QString application;
     if (probe.getLockInfo(&holder, &host, &application) && holder > 1 &&
-        holder != StopPid_) {
+        holder != StopPid_ &&
+        application == QLatin1String(protocol::DAEMON_APPLICATION_NAME)) {
         StopPoll_.stop();
         SetRestarting(false);
+        emit Restarted();
         return;
     }
     if (StopClock_.hasExpired(StopTimeout_.count())) {

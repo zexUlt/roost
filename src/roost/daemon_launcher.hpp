@@ -134,10 +134,12 @@ public:
     // not this process); else Failure() says why and nothing is killed. Then,
     // without blocking, waits up to the stop timeout for the lock to be
     // released (roostd closes the socket before it releases the lock); if it is
-    // not, Failure() says so (no SIGKILL). If the lock is taken by another pid
-    // than the stopped one (another window started the new roostd), the old
-    // one is gone: the restart ends, nothing is started, no failure. When the
-    // lock is free, starts roostd as
+    // not, Failure() says so (no SIGKILL). If the lock is taken by another
+    // roostd than the stopped one (another window started the new one), the
+    // old one is gone: the restart ends, nothing is started, no failure, and
+    // Restarted() is emitted (a refused window connects to the new roostd). A
+    // holder that is not roostd (the probe of another window) is waited out.
+    // When the lock is free, starts roostd as
     // OnNoListener does (same in-flight guard and failure texts) and emits
     // Restarted(): the Api has to connect again. Does nothing while a restart
     // waits.

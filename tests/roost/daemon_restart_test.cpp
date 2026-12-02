@@ -13,6 +13,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -496,12 +497,17 @@ private slots:
         file.close();
         QVERIFY(lines.size() >= 3);
         QCOMPARE(lines[0].toLongLong(), Old_->processId());
+        QCOMPARE(lines[1], QByteArray(protocol::DAEMON_APPLICATION_NAME));
         lines[0] = QByteArray::number(other.processId());
+        QSignalSpy restarted(Launcher_.get(), &DaemonLauncher::Restarted);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write(lines.join('\n'));
         file.close();
 
         QTRY_VERIFY_WITH_TIMEOUT(!Launcher_->Restarting(), TIMEOUT_MS);
+        // The refused window is told to connect to the new roostd: no Retry
+        // by hand.
+        QCOMPARE(restarted.count(), 1);
         // Past the stop timeout (400 ms): the failure of a roostd that stays
         // does not come.
         QTest::qWait(QUIET_MS);
@@ -509,6 +515,47 @@ private slots:
                  qPrintable(Launcher_->Failure()));
         QVERIFY2(!BannerText().contains("did not exit"),
                  qPrintable(BannerText()));
+        QCOMPARE(Starts_, 0);
+        other.kill();
+        other.waitForFinished(TIMEOUT_MS);
+    }
+
+    // The lock names another pid, but of a program that is not roostd (the
+    // probe of another window holds it for a moment): the old roostd is not
+    // taken for gone, and one that stays still fails the restart.
+    void ALockOfAnotherProgramIsNotTakenForTheNewRoostd() {
+        StartOld({"--ignore-term"});
+        Boot(true, 400ms);
+        WaitRefused();
+        Click("restartButton");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
+        QFile file(Lock());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QList<QByteArray> lines = file.readAll().split('\n');
+        file.close();
+        QVERIFY(lines.size() >= 3);
+        // A live process the test started: cleanup stops what the lock names,
+        // so the lock must not name the test itself.
+        QProcess other;
+        other.setProgram(Helper(QString(protocol::DAEMON_APPLICATION_NAME)));
+        other.setArguments({Dir_->filePath("run/other.sock")});
+        other.start();
+        QVERIFY(other.waitForStarted(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(other.canReadLine(), TIMEOUT_MS);
+        QCOMPARE(other.readLine().trimmed(), QByteArray("ready"));
+        QVERIFY(other.processId() > 1);
+        lines[0] = QByteArray::number(other.processId());
+        // The application name of a window, not of roostd.
+        lines[1] = QByteArray("roost");
+        QSignalSpy restarted(Launcher_.get(), &DaemonLauncher::Restarted);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(lines.join('\n'));
+        file.close();
+
+        QTRY_VERIFY_WITH_TIMEOUT(Launcher_->Failure().contains("did not exit"),
+                                 TIMEOUT_MS);
+        QVERIFY(!Launcher_->Restarting());
+        QCOMPARE(restarted.count(), 0);
         QCOMPARE(Starts_, 0);
         other.kill();
         other.waitForFinished(TIMEOUT_MS);
