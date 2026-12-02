@@ -19,12 +19,14 @@ enum class LogPassOn {
 // handler are never taken down by the process itself: the sink is on the heap
 // and nothing deletes it at exit, so a thread that logs while the process ends
 // finds both valid. Only UninstallLogHandler (tests) removes them, and no
-// thread may log meanwhile. A second call replaces the first. The message
-// pattern is the caller's to set (InstallLogMessagePattern).
+// thread may log meanwhile. A second call replaces the first through
+// UninstallLogHandler, which deletes the old sink: the same holds, no thread
+// may log meanwhile (the processes call it once). The message pattern is the
+// caller's to set (InstallLogMessagePattern).
 void InstallLogHandler(LogSink sink, LogPassOn passOn);
 
-// How many warnings and errors the handler has counted, from the first message
-// of the process; they stay when the handler is removed.
+// How many warnings and errors the handler has counted since it was first
+// installed; they stay when the handler is removed.
 const LogCounter& InstalledLogCounts();
 
 // Puts the previous handler back and closes the sink. For tests.

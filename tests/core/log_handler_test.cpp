@@ -56,15 +56,19 @@ private:
                       O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     }
 
+    // QTest's own handler, put back after each test: ignoreMessage and
+    // failOnWarning work through it.
+    QtMessageHandler TestHandler_ = nullptr;
+
 private slots:
     void init() {
         PREVIOUS_MESSAGES.clear();
-        qInstallMessageHandler(&CollectingHandler);
+        TestHandler_ = qInstallMessageHandler(&CollectingHandler);
     }
 
     void cleanup() {
         UninstallLogHandler();
-        qInstallMessageHandler(nullptr);
+        qInstallMessageHandler(TestHandler_);
     }
 
     void RecordGoesToTheDescriptorAndNowhereElse() {
