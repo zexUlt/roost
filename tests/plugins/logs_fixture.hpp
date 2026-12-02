@@ -49,7 +49,7 @@ public:
     RunningReader(const RunningReader&) = delete;
     RunningReader& operator=(const RunningReader&) = delete;
 
-    LogReader* operator->() { return Reader_.get(); }
+    LogReader* operator->() { return Reader_; }
     LogReader& operator*() { return *Reader_; }
 
     // Returns when the thread has run what was sent to it before.
@@ -57,7 +57,8 @@ public:
 
 private:
     QThread Thread_;
-    std::unique_ptr<LogReader> Reader_;
+    // Lives in Thread_; deleted by it when it ends.
+    LogReader* Reader_;
 };
 
 // The batches of a reader, in the order they came. Acknowledges each one

@@ -122,11 +122,28 @@ struct LogReader::SourceState {
     int Fd = -1;
     FileId LiveId;
     qint64 Offset = 0;
+    // The file that was at the path before a rotation, while it is `.1`: a
+    // window that is still running keeps writing to it.
+    int OldFd = -1;
+    FileId OldId;
+    qint64 OldOffset = 0;
 
-    ~SourceState() {
+    void CloseOld() {
+        if (OldFd >= 0) {
+            ::close(OldFd);
+            OldFd = -1;
+        }
+    }
+    void CloseLive() {
         if (Fd >= 0) {
             ::close(Fd);
+            Fd = -1;
         }
+    }
+
+    ~SourceState() {
+        CloseLive();
+        CloseOld();
     }
 };
 
@@ -179,7 +196,17 @@ void LogReader::SetShown(bool shown) {
         return;
     }
     if (shown) {
-        Poll();
+        qint64 backlog = 0;
+        for (const auto& state : Sources_) {
+            backlog += Backlog(*state);
+        }
+        if (backlog > Options_.ScanBudgetBytes) {
+            // More than a first page came while hidden: not read through.
+            Restart();
+            emit Polled();
+        } else {
+            Poll();
+        }
         PollTimer_.start();
     } else {
         PollTimer_.stop();
@@ -187,9 +214,12 @@ void LogReader::SetShown(bool shown) {
     Polling_ = PollTimer_.isActive();
 }
 
-void LogReader::LoadOlder(LogFilter filter, int room) {
+void LogReader::LoadOlder(LogFilter filter, int room, LogResume resume) {
     if (!Started_) {
         return;
+    }
+    for (int i = 0; i < SOURCE_COUNT; ++i) {
+        Resume(*Sources_[i], resume.Sources[static_cast<size_t>(i)]);
     }
     Enqueue(Pull(filter, Options_.PageLines, room, LogBatch::Type::Older));
 }
@@ -197,6 +227,95 @@ void LogReader::LoadOlder(LogFilter filter, int room) {
 void LogReader::Acknowledge() {
     InFlight_ = false;
     TrySend();
+}
+
+// What the files of the source have that was not read: the follower's file
+// beyond its offset, the file that was rotated away beyond its own, and a new
+// file at the path.
+qint64 LogReader::Backlog(const SourceState& state) const {
+    const auto beyond = [](int fd, qint64 offset) -> qint64 {
+        struct stat info{};
+        if (fd < 0 || ::fstat(fd, &info) != 0) {
+            return 0;
+        }
+        return std::max<qint64>(0, info.st_size - offset);
+    };
+    qint64 total =
+        beyond(state.Fd, state.Offset) + beyond(state.OldFd, state.OldOffset);
+    struct stat path{};
+    if (::stat(QFile::encodeName(state.Path).constData(), &path) == 0 &&
+        (state.Fd < 0 || IdOf(path) != state.LiveId)) {
+        total += path.st_size;
+    }
+    return total;
+}
+
+// Starts over as at the first start: the files are looked at again from their
+// ends and the newest page goes out as an Initial batch, which the GUI takes
+// instead of what it has.
+void LogReader::Restart() {
+    for (auto& state : Sources_) {
+        state->CloseLive();
+        state->CloseOld();
+        state->Seg.reset();
+        state->Head.reset();
+        state->Crossed = false;
+        state->NewerMs = std::numeric_limits<qint64>::max();
+        state->Offset = 0;
+        PrepareLive(*state);
+    }
+    Enqueue(Pull(LogFilter{}, Options_.PageLines, Options_.MaxLines,
+                 LogBatch::Type::Initial));
+}
+
+// Puts the backward reader of the source just before the oldest line the model
+// kept, if the model says it dropped older ones that were handed out.
+void LogReader::Resume(SourceState& state, const LogResume::Cursor& cursor) {
+    switch (cursor.What) {
+        case LogResume::Kind::Keep:
+            return;
+        case LogResume::Kind::End:
+            state.Head.reset();
+            state.Seg.reset();
+            state.Crossed = false;
+            state.NewerMs = std::numeric_limits<qint64>::max();
+            if (state.Fd >= 0) {
+                SourceState::Segment segment;
+                segment.Id = state.LiveId;
+                segment.Pos = state.Offset;
+                segment.Main = true;
+                state.Seg = std::move(segment);
+            }
+            return;
+        case LogResume::Kind::Line:
+            break;
+    }
+    for (const QString& candidate :
+         {state.Path, state.Path + QStringLiteral(".1")}) {
+        const int fd = OpenFile(candidate);
+        if (fd < 0) {
+            continue;
+        }
+        struct stat info{};
+        const bool found = ::fstat(fd, &info) == 0 &&
+                           static_cast<quint64>(info.st_ino) == cursor.Inode;
+        ::close(fd);
+        if (!found) {
+            continue;
+        }
+        SourceState::Segment segment;
+        segment.Id = IdOf(info);
+        segment.Pos = cursor.Offset;
+        segment.Main = candidate == state.Path;
+        state.Head.reset();
+        state.Seg = std::move(segment);
+        state.Crossed = !state.Seg->Main;
+        state.NewerMs = cursor.OrderMs;
+        return;
+    }
+    // The file is gone: nothing older can be read for this source.
+    state.Head.reset();
+    state.Seg.reset();
 }
 
 // Opens the file for both readers and finds where its complete lines end.
@@ -245,6 +364,8 @@ bool LogReader::Advance(SourceState& state) {
                     continue;
                 }
                 LogLine parsed = ParseLogLine(line, state.Id);
+                parsed.Inode = static_cast<quint64>(segment.Id.Inode);
+                parsed.Offset = segment.Pos + before + 1;
                 if (parsed.Severity == Level::None) {
                     parsed.OrderMs = state.NewerMs;
                 } else {
@@ -381,10 +502,12 @@ void LogReader::Poll() {
     emit Polled();
 }
 
-// New lines of the source: what the open file has beyond Offset, then, if the
-// path leads to another file (a rotation), that one from 0.
+// New lines of the source: what the file that was rotated away has beyond its
+// offset, what the open file has beyond Offset, then, if the path leads to
+// another file (a rotation), that one from 0.
 void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
                          bool& truncated) {
+    ReadOld(state, lines);
     if (state.Fd >= 0) {
         // The path is looked at before the old file is read to its end, so
         // that what was written to it before the rotation is not lost.
@@ -400,11 +523,28 @@ void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
             state.Head.reset();
             truncated = true;
         }
-        ReadFrom(state, state.Fd, lines);
+        ReadFrom(state, state.Fd, state.Offset, lines);
         if (!moved) {
             return;
         }
-        ::close(state.Fd);
+        // The file is `.1` now, and whoever writes to it goes on: keep it,
+        // instead of an older one, for as long as it is there.
+        state.CloseOld();
+        const int renamed = OpenFile(state.Path + QStringLiteral(".1"));
+        struct stat rotated{};
+        const bool isRotated = renamed >= 0 &&
+                               ::fstat(renamed, &rotated) == 0 &&
+                               IdOf(rotated) == state.LiveId;
+        if (renamed >= 0) {
+            ::close(renamed);
+        }
+        if (isRotated) {
+            state.OldFd = state.Fd;
+            state.OldId = state.LiveId;
+            state.OldOffset = state.Offset;
+        } else {
+            ::close(state.Fd);
+        }
         state.Fd = -1;
     }
     const int fd = OpenFile(state.Path);
@@ -419,20 +559,39 @@ void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
     state.Fd = fd;
     state.LiveId = IdOf(info);
     state.Offset = 0;
-    ReadFrom(state, fd, lines);
+    ReadFrom(state, fd, state.Offset, lines);
 }
 
-// Reads from Offset to the last newline of what the file has now.
-void LogReader::ReadFrom(SourceState& state, int fd,
+// The file that was rotated away: what it has beyond its offset, and let it go
+// once `.1` is another file or none.
+void LogReader::ReadOld(SourceState& state, std::vector<LogLine>& lines) {
+    if (state.OldFd < 0) {
+        return;
+    }
+    ReadFrom(state, state.OldFd, state.OldOffset, lines);
+    const int rotated = OpenFile(state.Path + QStringLiteral(".1"));
+    struct stat info{};
+    const bool still = rotated >= 0 && ::fstat(rotated, &info) == 0 &&
+                       IdOf(info) == state.OldId;
+    if (rotated >= 0) {
+        ::close(rotated);
+    }
+    if (!still) {
+        state.CloseOld();
+    }
+}
+
+// Reads from `offset` to the last newline of what the file has now.
+void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
                          std::vector<LogLine>& lines) {
     struct stat info{};
-    if (::fstat(fd, &info) != 0 || info.st_size <= state.Offset) {
+    if (::fstat(fd, &info) != 0 || info.st_size <= offset) {
         return;
     }
     const qint64 size = info.st_size;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QByteArray buffer;
-    qint64 position = state.Offset;
+    qint64 position = offset;
     while (position < size) {
         const qint64 count =
             std::min<qint64>(Options_.ChunkBytes, size - position);
@@ -445,12 +604,14 @@ void LogReader::ReadFrom(SourceState& state, int fd,
         const qsizetype end = buffer.lastIndexOf('\n') + 1;
         ForEachLine(buffer, end, [&](QByteArrayView line) {
             LogLine parsed = ParseLogLine(line, state.Id);
+            parsed.Inode = static_cast<quint64>(info.st_ino);
+            parsed.Offset = offset + (line.data() - buffer.constData());
             if (parsed.Severity == Level::None) {
                 parsed.OrderMs = now;
             }
             lines.push_back(std::move(parsed));
         });
-        state.Offset += end;
+        offset += end;
         buffer.remove(0, end);
         // A flood keeps only what the model would keep.
         if (lines.size() > static_cast<size_t>(Options_.MaxLines) * 2) {

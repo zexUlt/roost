@@ -55,8 +55,12 @@ bool AppendFile(const QString& path, const QByteArray& content) {
 }
 
 RunningReader::RunningReader(const LogReaderOptions& options)
-    : Reader_(std::make_unique<LogReader>(options)) {
+    : Reader_(new LogReader(options)) {
     Reader_->moveToThread(&Thread_);
+    // As the model does: the thread deletes the reader when it ends. Its timers
+    // can only be stopped in that thread.
+    QObject::connect(&Thread_, &QThread::finished, Reader_,
+                     &QObject::deleteLater);
     Thread_.start();
 }
 
@@ -66,7 +70,7 @@ RunningReader::~RunningReader() {
 }
 
 void RunningReader::Sync() {
-    QMetaObject::invokeMethod(Reader_.get(), &LogReader::Sync,
+    QMetaObject::invokeMethod(Reader_, &LogReader::Sync,
                               Qt::BlockingQueuedConnection);
 }
 

@@ -2,12 +2,13 @@
 
 #include <QAbstractListModel>
 #include <QDateTime>
+#include <QHash>
 #include <QPointer>
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QThread>
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -32,6 +33,8 @@ namespace roost::logs {
 // step each: new lines at the end (the oldest drop out of a full ring), older
 // pages at the front by loadOlder(), a truncated file takes its lines out.
 // Rows change by inserts and removes, a change of the filter is a reset.
+// `categories` are those of the lines in the ring: a category goes when its
+// last line leaves the ring.
 class LogModel : public QAbstractListModel {
     Q_OBJECT
     // The directory of roost.log and roostd.log. Read when the reader starts.
@@ -50,7 +53,7 @@ class LogModel : public QAbstractListModel {
         QString category READ category WRITE setCategory NOTIFY categoryChanged)
     // A case-insensitive part of the text; empty for any.
     Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged)
-    // The categories seen in the lines so far, sorted.
+    // The categories of the lines in the ring, sorted.
     Q_PROPERTY(QStringList categories READ categories NOTIFY categoriesChanged)
     // The lines in the ring, whether or not they pass the filter.
     Q_PROPERTY(int total READ total NOTIFY totalChanged)
@@ -145,6 +148,11 @@ private:
         return Lines_[static_cast<size_t>(seq - FirstSeq_)];
     }
     void Note(const LogLine& line);
+    void Forget(const LogLine& line);
+    // Notes that the line leaves the ring at its old end, with the reader
+    // already past it.
+    void DropFromFront(const LogLine& line);
+    LogResume ResumeCursors() const;
     void Append(std::vector<LogLine>&& lines);
     void Prepend(std::vector<LogLine>&& lines);
     void DropOldest(size_t count);
@@ -167,8 +175,13 @@ private:
     std::int64_t FirstSeq_ = 0;
     // The sequence numbers of the lines that pass the filter, ascending.
     std::deque<std::int64_t> Visible_;
-    QSet<QString> Categories_;
+    // The categories of the lines in the ring, and how many lines have each.
+    QHash<QString, int> Categories_;
     QStringList CategoryList_;
+    // A line of the source left the ring at its old end, or was cut from an
+    // older page, after the reader handed it out: the reader's cursor of the
+    // source is behind it and must go back before the next older page.
+    std::array<bool, SOURCE_COUNT> Dropped_{};
 };
 
 }  // namespace roost::logs

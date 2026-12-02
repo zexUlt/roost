@@ -41,6 +41,12 @@ struct LogLine {
     // line, or for a raw line the time of its neighbour in the same file. Not
     // shown anywhere.
     qint64 OrderMs = 0;
+    // Where the reader found the line: the inode of the file and the offset of
+    // the line in it. The model hands them back so that the reader can go on
+    // from the oldest line the model kept (LogResume). 0 for a line that did
+    // not come from a file.
+    quint64 Inode = 0;
+    qint64 Offset = 0;
 };
 
 // Reads one line of a log file, without its newline, written by the pattern of

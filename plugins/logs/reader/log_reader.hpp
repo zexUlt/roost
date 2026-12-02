@@ -40,10 +40,39 @@ struct LogReaderOptions {
     int MaxLines = RING_LINES;
 };
 
+// Where the backward reader of each source goes on from, when the model has
+// dropped lines that the reader has already handed out (the ring filled while
+// an older page was on its way, or a truncation freed room after the oldest
+// lines were dropped): the cursor goes back to the oldest line the model kept,
+// so that the next older page leaves no hole.
+struct LogResume {
+    enum class Kind : quint8 {
+        // Where the reader is is right.
+        Keep,
+        // Just before the line at (Inode, Offset), the oldest one of the
+        // source the model kept.
+        Line,
+        // The model kept no line of the source, but dropped some: from the end
+        // of the file.
+        End,
+    };
+    struct Cursor {
+        Kind What = Kind::Keep;
+        quint64 Inode = 0;
+        qint64 Offset = 0;
+        // The order key of that line.
+        qint64 OrderMs = 0;
+    };
+    std::array<Cursor, SOURCE_COUNT> Sources;
+};
+
 // What the reader hands to the GUI: lines oldest first.
 struct LogBatch {
     enum class Type : quint8 {
-        // The first page, the newest lines of both files.
+        // The first page, the newest lines of both files. The GUI starts over
+        // with it, also when it comes later: the reader jumped to the end of
+        // the files because more than a first page had been written while the
+        // log was hidden.
         Initial,
         // A page older than the lines the GUI holds.
         Older,
@@ -81,7 +110,11 @@ struct LogBatch {
 // While shown it polls every POLL_MS: fstat, read to the last newline. A file
 // that was replaced (another inode at the path: a rotation) is read to the
 // end through its descriptor, then the new file from 0; one that got shorter
-// is read again from 0. While hidden it does not poll or read.
+// is read again from 0. A file that was replaced goes on being followed for as
+// long as it is `<file>.1`: a window that is still running keeps writing to it.
+// While hidden it does not poll or read; when shown again it reads what
+// accumulated, unless that is more than SCAN_BUDGET_BYTES: then it starts over
+// as at the first start, with an Initial batch of the newest lines.
 //
 // A batch goes out at most every BATCH_MS, and only one at a time: the next
 // waits for Acknowledge, and lines that arrive meanwhile are joined into it.
@@ -112,7 +145,8 @@ public slots:
     void SetShown(bool shown);
     // The next page of older lines: up to PAGE_LINES lines that match the
     // filter, but no more lines than `room` altogether.
-    void LoadOlder(roost::logs::LogFilter filter, int room);
+    void LoadOlder(roost::logs::LogFilter filter, int room,
+                   roost::logs::LogResume resume);
     // The GUI has applied the batch it was sent.
     void Acknowledge();
     // Returns when the slots called before it have run; for a call that
@@ -134,12 +168,19 @@ private:
     void Cross(SourceState& state);
     LogBatch Pull(const LogFilter& filter, int goal, int room,
                   LogBatch::Type type);
+    void Resume(SourceState& state, const LogResume::Cursor& cursor);
+    // Starts over at the end of the files, as at the first start.
+    void Restart();
 
     // The follower of a source.
     void Poll();
     void ReadLive(SourceState& state, std::vector<LogLine>& lines,
                   bool& truncated);
-    void ReadFrom(SourceState& state, int fd, std::vector<LogLine>& lines);
+    void ReadFrom(SourceState& state, int fd, qint64& offset,
+                  std::vector<LogLine>& lines);
+    void ReadOld(SourceState& state, std::vector<LogLine>& lines);
+    // Bytes that the files have beyond what was read.
+    qint64 Backlog(const SourceState& state) const;
 
     void Enqueue(LogBatch batch);
     void TrySend();
@@ -164,3 +205,4 @@ private:
 
 Q_DECLARE_METATYPE(roost::logs::LogBatch)
 Q_DECLARE_METATYPE(roost::logs::LogFilter)
+Q_DECLARE_METATYPE(roost::logs::LogResume)

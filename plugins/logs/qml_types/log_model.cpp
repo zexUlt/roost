@@ -16,6 +16,7 @@ Level FilterLevel(const QString& letter) { return LevelFromLetter(letter); }
 LogModel::LogModel(QObject* parent) : QAbstractListModel(parent) {
     qRegisterMetaType<LogBatch>();
     qRegisterMetaType<LogFilter>();
+    qRegisterMetaType<LogResume>();
     Thread_.setObjectName(QStringLiteral("roost-log-reader"));
 }
 
@@ -174,14 +175,55 @@ void LogModel::loadOlder() {
     LoadingOlder_ = true;
     emit loadingOlderChanged();
     const int room = ReaderOptions_.MaxLines - static_cast<int>(Lines_.size());
+    // The reader goes back to what the ring kept; from there the page that
+    // comes is contiguous with it, until the next drop.
     QMetaObject::invokeMethod(Reader_, &LogReader::LoadOlder,
-                              Qt::QueuedConnection, Filter_, room);
+                              Qt::QueuedConnection, Filter_, room,
+                              ResumeCursors());
+    Dropped_ = {};
+}
+
+// For each source that lost lines at the old end: the oldest line of it that
+// is still in the ring, or the end of its file if none is.
+LogResume LogModel::ResumeCursors() const {
+    LogResume resume;
+    for (int i = 0; i < SOURCE_COUNT; ++i) {
+        if (!Dropped_[static_cast<size_t>(i)]) {
+            continue;
+        }
+        LogResume::Cursor& cursor = resume.Sources[static_cast<size_t>(i)];
+        cursor.What = LogResume::Kind::End;
+        for (const LogLine& line : Lines_) {
+            if (static_cast<int>(line.Origin) == i) {
+                cursor.What = LogResume::Kind::Line;
+                cursor.Inode = line.Inode;
+                cursor.Offset = line.Offset;
+                cursor.OrderMs = line.OrderMs;
+                break;
+            }
+        }
+    }
+    return resume;
 }
 
 void LogModel::Note(const LogLine& line) {
     if (!line.Category.isEmpty()) {
-        Categories_.insert(line.Category);
+        ++Categories_[line.Category];
     }
+}
+
+void LogModel::Forget(const LogLine& line) {
+    if (line.Category.isEmpty()) {
+        return;
+    }
+    const auto it = Categories_.find(line.Category);
+    if (it != Categories_.end() && --it.value() <= 0) {
+        Categories_.erase(it);
+    }
+}
+
+void LogModel::DropFromFront(const LogLine& line) {
+    Dropped_[static_cast<size_t>(line.Origin)] = true;
 }
 
 void LogModel::ApplyFilter() {
@@ -207,6 +249,10 @@ void LogModel::DropOldest(size_t count) {
         beginRemoveRows({}, 0, visible - 1);
         Visible_.erase(Visible_.begin(), end);
         endRemoveRows();
+    }
+    for (size_t i = 0; i < count; ++i) {
+        Forget(Lines_[i]);
+        DropFromFront(Lines_[i]);
     }
     Lines_.erase(Lines_.begin(),
                  Lines_.begin() + static_cast<std::ptrdiff_t>(count));
@@ -248,6 +294,9 @@ void LogModel::Prepend(std::vector<LogLine>&& lines) {
     const size_t room = capacity > Lines_.size() ? capacity - Lines_.size() : 0;
     if (lines.size() > room) {
         // The newest of the page touch the lines we have; the rest has no room.
+        for (size_t i = 0; i + room < lines.size(); ++i) {
+            DropFromFront(lines[i]);
+        }
         lines.erase(lines.begin(),
                     lines.end() - static_cast<std::ptrdiff_t>(room));
     }
@@ -273,9 +322,15 @@ void LogModel::Prepend(std::vector<LogLine>&& lines) {
 
 void LogModel::Truncate(Source source) {
     beginResetModel();
-    std::erase_if(Lines_, [source](const LogLine& line) {
-        return line.Origin == source;
+    std::erase_if(Lines_, [this, source](const LogLine& line) {
+        if (line.Origin != source) {
+            return false;
+        }
+        Forget(line);
+        return true;
     });
+    // The reader has no older lines of a file that was read again.
+    Dropped_[static_cast<size_t>(source)] = false;
     Visible_.clear();
     for (size_t i = 0; i < Lines_.size(); ++i) {
         if (Filter_.Matches(Lines_[i])) {
@@ -296,6 +351,7 @@ void LogModel::Apply(const LogBatch& batch) {
             Lines_.clear();
             Visible_.clear();
             Categories_.clear();
+            Dropped_ = {};
             FirstSeq_ = 0;
             std::vector<LogLine> lines = std::move(copy.Lines);
             const size_t capacity =
@@ -349,7 +405,7 @@ void LogModel::Apply(const LogBatch& batch) {
     if (total() != totalBefore) {
         emit totalChanged();
     }
-    CategoryList_ = Categories_.values();
+    CategoryList_ = Categories_.keys();
     CategoryList_.sort();
     if (CategoryList_ != categoriesBefore) {
         emit categoriesChanged();
