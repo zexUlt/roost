@@ -63,6 +63,7 @@ qt_add_qml_module(roost_shell
         Main.qml MenuRow.qml
         MenuSeparatorRow.qml PanelCard.qml PanelMenu.qml PanelSlot.qml RoostMenu.qml
         SessionMain.qml SettingsWindow.qml SplitNode.qml TabNode.qml ToolbarButton.qml
+        UpdateStatus.qml
     SOURCES about_info.cpp about_info.hpp
             bug_report_controller.cpp bug_report_controller.hpp
             key_chords.cpp key_chords.hpp
