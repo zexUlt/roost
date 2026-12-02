@@ -1,0 +1,696 @@
+// The state of the bottom area in `layout.json` (06-panels.md, 08-state.md):
+// the optional key `bottomPanel: {open, panel, height}`, written by its own
+// `store.patch` when the area opens, closes or switches panel and at the end of
+// a divider drag, read once at the start. The real window (Main.qml), the real
+// loader and roost::BottomPanels against the real roostd; fixture plugins
+// contribute the panels, a status item calls Roost.bottomPanel as a plugin
+// would. ROOST_CONFIG is roostd's own temporary tree, so the real settings of
+// the user are never read. The pure reading of the key is the first cases.
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <memory>
+
+#include "api/api.hpp"
+#include "api/api_test_support.hpp"
+#include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
+#include "helpers/window_teardown.hpp"
+#include "qml_api/bottom_panel.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "roost/bottom_panels.hpp"
+#include "roost/controls_style.hpp"
+#include "roost/layout_model.hpp"
+#include "roost/plugin_loader.hpp"
+#include "roost/status_items.hpp"
+
+using namespace roost;
+using namespace roost::api_test;
+
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+bool WriteFile(const QString& path, const QByteArray& content) {
+    QFile file(path);
+    return QDir().mkpath(QFileInfo(path).absolutePath()) &&
+           file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           file.write(content) == content.size();
+}
+
+const QByteArray PANEL_QML = R"(
+import QtQuick
+Item {
+    property bool shown: false
+}
+)";
+
+// What a plugin does to open the area: a status item that calls the API.
+const QByteArray DRIVER_QML = R"(
+import QtQuick
+import Roost.Api
+Item {
+    objectName: "driver"
+    implicitWidth: 10
+    function open(id) { Roost.bottomPanel.open(id); }
+    function close() { Roost.bottomPanel.close(); }
+}
+)";
+
+QQuickItem* FindByName(QQuickItem* root, const QString& name) {
+    if (root->objectName() == name) {
+        return root;
+    }
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = FindByName(child, name)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+QJsonObject Entry(const QString& id) {
+    return {{"id", id}, {"qml", "qml/p.qml"}, {"title", id}};
+}
+
+}  // namespace
+
+// One window of roost over a roostd: its own Api, engine, loader and the
+// controller of the bottom area.
+struct StateWindow {
+    std::unique_ptr<api::Api> Api = std::make_unique<api::Api>();
+    std::unique_ptr<QQmlApplicationEngine> Engine =
+        std::make_unique<QQmlApplicationEngine>();
+    RoostSingleton* Singleton = nullptr;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives;
+    std::unique_ptr<PluginLoader> Loader;
+    std::unique_ptr<StatusItems> Items;
+    std::unique_ptr<BottomPanels> Panels;
+
+    ~StateWindow() {
+        // As main() does: the controllers and the loader before the engine.
+        Panels.reset();
+        Items.reset();
+        Loader.reset();
+        Natives.reset();
+        testing::QuiesceWindows(Engine->rootObjects());
+        Engine.reset();
+        Api.reset();
+    }
+
+    QObject* Root() const { return Engine->rootObjects().first(); }
+    QQuickWindow* Window() const { return qobject_cast<QQuickWindow*>(Root()); }
+    QQuickItem* Area() const {
+        return Root()->findChild<QQuickItem*>("bottomPanelArea");
+    }
+    QString Current() const { return Singleton->bottomPanel()->current(); }
+    QQuickItem* Driver() const {
+        return FindByName(Window()->contentItem(), "driver");
+    }
+    bool Call(const char* method, const QString& id = QString()) const {
+        QQuickItem* driver = Driver();
+        if (driver == nullptr) {
+            return false;
+        }
+        if (id.isNull()) {
+            return QMetaObject::invokeMethod(driver, method);
+        }
+        return QMetaObject::invokeMethod(driver, method, Q_ARG(QVariant, id));
+    }
+    // The area is shown with the panel `fullId` in its body.
+    bool Shows(const QString& fullId) const {
+        QQuickItem* area = Area();
+        return area != nullptr && area->isVisible() && Current() == fullId &&
+               area->property("panel").toMap().value("fullId").toString() ==
+                   fullId &&
+               area->height() > 0;
+    }
+    double Dragged() const {
+        return Area()->property("draggedHeight").toDouble();
+    }
+    QPoint HandleCenter() const {
+        QQuickItem* handle = FindByName(Area(), "bottomPanelHandle");
+        return handle
+            ->mapToScene(QPointF(handle->width() / 2, handle->height() / 2))
+            .toPoint();
+    }
+    // A drag of the divider from where it is to the y of the window, in steps.
+    void DragTo(int y) const {
+        QQuickWindow* quick = Window();
+        const QPoint from = HandleCenter();
+        QTest::mouseMove(quick, from);
+        QTest::mousePress(quick, Qt::LeftButton, Qt::NoModifier, from);
+        const int steps = 4;
+        for (int i = 1; i <= steps; ++i) {
+            QTest::mouseMove(
+                quick, QPoint(from.x(), from.y() + (y - from.y()) * i / steps));
+        }
+        QTest::mouseRelease(quick, Qt::LeftButton, Qt::NoModifier,
+                            QPoint(from.x(), y));
+    }
+};
+
+class BottomPanelStateTest : public QObject {
+    Q_OBJECT
+
+private:
+    std::unique_ptr<testing::RoostdProcess> Daemon_;
+    std::unique_ptr<testing::ScopedEnv> Config_;
+    int Probes_ = 0;
+
+    QString LayoutPath() const {
+        return Daemon_->ConfigPath() + "/layout.json";
+    }
+
+    // The plugin `tools` with the panels `log` and `out`, and the driver.
+    bool AddPlugins(const QStringList& panels = {"log", "out"},
+                    const QString& id = "tools") {
+        QJsonArray entries;
+        for (const QString& panel : panels) {
+            entries.append(Entry(panel));
+        }
+        const QJsonObject manifest{
+            {"id", id},
+            {"version", "0.1.0"},
+            {"api", "0"},
+            {"contributes", QJsonObject{{"bottomPanels", entries}}}};
+        return WriteFile(Daemon_->PluginsPath() + '/' + id + "/qml/p.qml",
+                         PANEL_QML) &&
+               WriteFile(Daemon_->PluginsPath() + '/' + id + "/plugin.json",
+                         QJsonDocument(manifest).toJson());
+    }
+
+    bool AddDriver() {
+        const QJsonObject manifest{
+            {"id", "driver"},
+            {"version", "0.1.0"},
+            {"api", "0"},
+            {"contributes",
+             QJsonObject{
+                 {"statusItems", QJsonArray{QJsonObject{
+                                     {"id", "d"}, {"qml", "qml/d.qml"}}}}}}};
+        return WriteFile(Daemon_->PluginsPath() + "/driver/qml/d.qml",
+                         DRIVER_QML) &&
+               WriteFile(Daemon_->PluginsPath() + "/driver/plugin.json",
+                         QJsonDocument(manifest).toJson());
+    }
+
+    // A layout document written before roostd starts.
+    bool Seed(const QJsonObject& document) {
+        QSaveFile file(LayoutPath());
+        return QDir().mkpath(QFileInfo(LayoutPath()).absolutePath()) &&
+               file.open(QIODevice::WriteOnly) &&
+               file.write(QJsonDocument(document).toJson()) > 0 &&
+               file.commit();
+    }
+
+    // What roostd keeps in layout.json.
+    QJsonObject Stored() const {
+        QFile file(LayoutPath());
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QJsonDocument::fromJson(file.readAll()).object();
+    }
+
+    QJsonObject StoredState() const {
+        return Stored().value("bottomPanel").toObject();
+    }
+
+    // A window against the running roostd, with the loader made after the list
+    // of plugins is there. The state is asked for when the controller is made.
+    std::unique_ptr<StateWindow> OpenWindow() {
+        auto window = std::make_unique<StateWindow>();
+        QSignalSpy connected(window->Api.get(), &api::Api::Connected);
+        window->Singleton = window->Engine->singletonInstance<RoostSingleton*>(
+            "Roost.Api", "Roost");
+        if (window->Singleton == nullptr) {
+            return nullptr;
+        }
+        window->Singleton->setApi(*window->Api);
+        window->Api->Connect(Daemon_->SocketPath());
+        if (connected.isEmpty() && !connected.wait(TIMEOUT_MS)) {
+            return nullptr;
+        }
+        if (!QTest::qWaitFor([&] { return window->Api->Plugins().IsLoaded(); },
+                             TIMEOUT_MS)) {
+            return nullptr;
+        }
+        window->Engine->loadFromModule("Roost.Shell", "Main");
+        if (window->Engine->rootObjects().isEmpty() ||
+            window->Window() == nullptr ||
+            !QTest::qWaitForWindowExposed(window->Window())) {
+            return nullptr;
+        }
+        window->Natives =
+            std::make_unique<roost::sdk_host::NativePlugins>(*window->Api);
+        window->Loader = std::make_unique<PluginLoader>(
+            *window->Engine, window->Api->Plugins(), *window->Singleton,
+            *window->Natives);
+        window->Items =
+            std::make_unique<StatusItems>(*window->Root(), *window->Loader);
+        window->Panels = std::make_unique<BottomPanels>(
+            *window->Root(), *window->Loader, *window->Singleton->bottomPanel(),
+            *window->Api);
+        return window;
+    }
+
+    // A write of the window's own is the last thing roostd has handled when
+    // this returns: the store answers requests and publishes events in the
+    // order it handled them, so what the window had asked for earlier (the
+    // read of the state and what it did) is done.
+    bool Barrier(StateWindow& window) {
+        const int probe = ++Probes_;
+        // The events are published for a document that is warm: after a
+        // reconnect it is until it is read again.
+        if (!WaitFor(window.Api->Store().Get("layout"))) {
+            return false;
+        }
+        QSignalSpy spy(&window.Api->Store(), &api::StoreService::Changed);
+        window.Api->Store().Patch("layout", QJsonObject{{"probe", probe}});
+        return QTest::qWaitFor(
+            [&] {
+                for (const auto& call : spy) {
+                    if (call.at(0).toString() == "layout" &&
+                        call.at(1).toJsonObject().value("probe").toInt() ==
+                            probe) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TIMEOUT_MS);
+    }
+
+    // The events `store.changed` of the layout so far.
+    static QList<QJsonObject> Documents(const QSignalSpy& spy) {
+        QList<QJsonObject> documents;
+        for (const auto& call : spy) {
+            if (call.at(0).toString() == "layout") {
+                documents.append(call.at(1).toJsonObject());
+            }
+        }
+        return documents;
+    }
+
+    // roostd goes and comes back, as a restart of roost and roostd.
+    bool RestartDaemon() {
+        return Daemon_->Stop() && Daemon_->Start(ROOSTD_PATH);
+    }
+
+    // The window is closed, roostd restarted, a new window opened.
+    std::unique_ptr<StateWindow> Restart(std::unique_ptr<StateWindow> window) {
+        window.reset();
+        return RestartDaemon() ? OpenWindow() : nullptr;
+    }
+
+private slots:
+    void initTestCase() { roost::SelectControlsStyle(); }
+
+    void init() {
+        Probes_ = 0;
+        Daemon_ = std::make_unique<testing::RoostdProcess>();
+        QVERIFY(Daemon_->IsValid());
+        Config_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_CONFIG", Daemon_->ConfigPath().toUtf8());
+    }
+
+    void cleanup() {
+        Daemon_.reset();
+        Config_.reset();
+    }
+
+    void ParseReadsTheKeyAndNothingElse_data() {
+        QTest::addColumn<QJsonValue>("document");
+        QTest::addColumn<bool>("open");
+        QTest::addColumn<QString>("panel");
+        QTest::addColumn<double>("height");
+        QTest::addColumn<int>("problems");
+
+        const auto with = [](const QJsonValue& value) {
+            return QJsonValue(
+                QJsonObject{{"version", 1}, {"bottomPanel", value}});
+        };
+        QTest::newRow("no document")
+            << QJsonValue() << false << QString() << -1.0 << 0;
+        QTest::newRow("an old document without the key")
+            << QJsonValue(QJsonObject{{"version", 1}, {"root", QJsonObject{}}})
+            << false << QString() << -1.0 << 0;
+        QTest::newRow("open on a panel at a height")
+            << with(QJsonObject{
+                   {"open", true}, {"panel", "tools.log"}, {"height", 240.5}})
+            << true << "tools.log" << 240.5 << 0;
+        QTest::newRow("closed keeps the panel and the height")
+            << with(QJsonObject{
+                   {"open", false}, {"panel", "tools.log"}, {"height", 200}})
+            << false << "tools.log" << 200.0 << 0;
+        QTest::newRow("no height until a drag")
+            << with(QJsonObject{{"open", true}, {"panel", "tools.log"}}) << true
+            << "tools.log" << -1.0 << 0;
+        QTest::newRow("null is none") << with(QJsonValue(QJsonValue::Null))
+                                      << false << QString() << -1.0 << 0;
+        QTest::newRow("not an object")
+            << with("open") << false << QString() << -1.0 << 1;
+        QTest::newRow("open of another type")
+            << with(QJsonObject{{"open", "yes"}, {"panel", "tools.log"}})
+            << false << "tools.log" << -1.0 << 1;
+        QTest::newRow("open with no panel") << with(QJsonObject{{"open", true}})
+                                            << false << QString() << -1.0 << 1;
+        QTest::newRow("open with a panel of another type")
+            << with(QJsonObject{{"open", true}, {"panel", 5}}) << false
+            << QString() << -1.0 << 1;
+        QTest::newRow("an empty panel")
+            << with(QJsonObject{{"open", true}, {"panel", ""}}) << false
+            << QString() << -1.0 << 1;
+        QTest::newRow("a height that is not positive")
+            << with(QJsonObject{
+                   {"open", true}, {"panel", "tools.log"}, {"height", 0}})
+            << true << "tools.log" << -1.0 << 1;
+        QTest::newRow("a height of another type")
+            << with(QJsonObject{
+                   {"open", true}, {"panel", "tools.log"}, {"height", "tall"}})
+            << true << "tools.log" << -1.0 << 1;
+        QTest::newRow("every field wrong")
+            << with(QJsonObject{{"open", 1}, {"panel", false}, {"height", -3}})
+            << false << QString() << -1.0 << 3;
+    }
+
+    void ParseReadsTheKeyAndNothingElse() {
+        QFETCH(const QJsonValue, document);
+        QFETCH(const bool, open);
+        QFETCH(const QString, panel);
+        QFETCH(const double, height);
+        QFETCH(const int, problems);
+        const BottomPanelState state = ParseBottomPanel(document);
+        QVERIFY(state.Writable);
+        QCOMPARE(state.Open, open);
+        QCOMPARE(state.Panel, panel);
+        QCOMPARE(state.Height.value_or(-1.0), height);
+        QCOMPARE(state.Problems.size(), problems);
+    }
+
+    // A document of another version is not read and not to be written.
+    void ADocumentOfAnotherVersionIsNotWritable() {
+        const BottomPanelState state = ParseBottomPanel(QJsonObject{
+            {"version", 2},
+            {"bottomPanel", QJsonObject{{"open", true}, {"panel", "a.b"}}}});
+        QVERIFY(!state.Writable);
+        QVERIFY(!state.Open);
+        QVERIFY(HasOnlyBottomPanel(QJsonObject{{"bottomPanel", 1}}));
+        QVERIFY(!HasOnlyBottomPanel(QJsonObject{}));
+        QVERIFY(!HasOnlyBottomPanel(
+            QJsonObject{{"bottomPanel", 1}, {"version", 1}}));
+    }
+
+    // Open on a panel, switch, drag, switch back; roostd and the window go and
+    // come back: the area is open on the same panel at the same height.
+    void TheOpenPanelAndTheDraggedHeightSurviveARestart() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
+        QVERIFY(Barrier(*window));
+
+        QVERIFY(window->Call("open", "tools.log"));
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.out"}}), TIMEOUT_MS);
+
+        // The drag: four moves and one write, with the height of the area.
+        QQuickItem* area = window->Area();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            area->height(), area->property("defaultAreaHeight").toDouble(),
+            TIMEOUT_MS);
+        const double before = area->height();
+        window->DragTo(window->HandleCenter().y() - 40);
+        QTRY_COMPARE_WITH_TIMEOUT(area->height(), before + 40, TIMEOUT_MS);
+        const double dragged = area->height();
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("height").toDouble(),
+                                  dragged, TIMEOUT_MS);
+
+        // The barrier: a write per move would be among the events before the
+        // one of the next switch.
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
+                                  QString("tools.log"), TIMEOUT_MS);
+        const QList<QJsonObject> documents = Documents(changed);
+        // The probe, two opens, the drag, the switch.
+        QCOMPARE(documents.size(), 5);
+        QVERIFY(
+            !documents[2].value("bottomPanel").toObject().contains("height"));
+        QCOMPARE(
+            documents[3].value("bottomPanel").toObject(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.out"}, {"height", dragged}}));
+        QCOMPARE(
+            documents[4].value("bottomPanel").toObject(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.log"}, {"height", dragged}}));
+
+        window = Restart(std::move(window));
+        QVERIFY(window != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), dragged,
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Dragged(), dragged);
+        // The restore itself writes nothing: the state is what it was.
+        QVERIFY(Barrier(*window));
+        QCOMPARE(StoredState(), (QJsonObject{{"open", true},
+                                             {"panel", "tools.log"},
+                                             {"height", dragged}}));
+    }
+
+    void TheClosedStateSurvivesARestart() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QVERIFY(window->Call("close"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("open").toBool(true),
+                                  false, TIMEOUT_MS);
+
+        window = Restart(std::move(window));
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        QVERIFY(!window->Root()->property("bottomPanelCurrent").isValid() ||
+                window->Root()->property("bottomPanelCurrent").isNull());
+        QCOMPARE(window->Dragged(), -1.0);
+        QVERIFY(!StoredState().value("open").toBool(true));
+    }
+
+    // A document of before: no key, other state of the window in it. The area
+    // is closed at the default height, nothing is said, and the first write
+    // keeps the rest of the document.
+    void AnOldDocumentWithoutTheKeyReadsAsClosed() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        const QJsonObject old{
+            {"version", 1},
+            {"root", LayoutToJson(DefaultLayout()).value("root")},
+            {"listsHidden", true}};
+        QVERIFY(Seed(old));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        QCOMPARE(window->Dragged(), -1.0);
+
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.out"}}), TIMEOUT_MS);
+        const QJsonObject now = Stored();
+        QCOMPARE(now.value("version"), old.value("version"));
+        QCOMPARE(now.value("root"), old.value("root"));
+        QCOMPARE(now.value("listsHidden"), QJsonValue(true));
+    }
+
+    void AMalformedValueIsIgnoredWithAWarning_data() {
+        QTest::addColumn<QJsonValue>("value");
+        QTest::addColumn<QStringList>("warnings");
+        QTest::addColumn<double>("dragged");
+
+        QTest::newRow("not an object")
+            << QJsonValue("open")
+            << QStringList{"bottomPanel: must be an object"} << -1.0;
+        QTest::newRow("every field wrong")
+            << QJsonValue(
+                   QJsonObject{{"open", "yes"}, {"panel", 5}, {"height", -3}})
+            << QStringList{"bottomPanel\\.open: ", "bottomPanel\\.panel: ",
+                           "bottomPanel\\.height: "}
+            << -1.0;
+        QTest::newRow("open with no panel")
+            << QJsonValue(QJsonObject{{"open", true}, {"height", 200}})
+            << QStringList{"bottomPanel: open with no panel"} << 200.0;
+    }
+
+    void AMalformedValueIsIgnoredWithAWarning() {
+        QFETCH(const QJsonValue, value);
+        QFETCH(const QStringList, warnings);
+        QFETCH(const double, dragged);
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Seed(QJsonObject{{"version", 1}, {"bottomPanel", value}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        for (const QString& warning : warnings) {
+            QTest::ignoreMessage(
+                QtWarningMsg, QRegularExpression("^roost: layout: " + warning));
+        }
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        // A height that is fine applies; a bad one does not.
+        QCOMPARE(window->Dragged(), dragged);
+
+        // The window works, and what it writes next is a good value.
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QJsonObject good{{"open", true}, {"panel", "tools.log"}};
+        if (dragged > 0) {
+            good.insert("height", dragged);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState(), good, TIMEOUT_MS);
+    }
+
+    // The area is closed while its plugin is not loaded; the plugin comes, and
+    // the area opens on the stored panel at the stored height.
+    void TheStoredPanelOpensWhenItsPluginLoadsAfterTheLayout() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        const QJsonObject state{
+            {"open", true}, {"panel", "late.log"}, {"height", 230}};
+        QVERIFY(Seed(QJsonObject{{"version", 1}, {"bottomPanel", state}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        // The height applies before the panel is there; the state is not
+        // touched.
+        QCOMPARE(window->Dragged(), 230.0);
+        QCOMPARE(StoredState(), state);
+
+        QSignalSpy changed(&window->Api->Plugins(),
+                           &api::PluginService::Changed);
+        QSignalSpy reconnected(window->Api.get(), &api::Api::Connected);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddPlugins({"log"}, "late"));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(changed.wait(TIMEOUT_MS * 2) || changed.count() > 0);
+        QVERIFY(reconnected.count() > 0 || reconnected.wait(TIMEOUT_MS));
+
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("late.log"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), 230.0, TIMEOUT_MS);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(StoredState(), state);
+    }
+
+    // A panel that never appears leaves the area closed and the stored state
+    // alone; the user opening another panel is a choice that replaces it, and
+    // the stored panel does not take the area from them if it comes later.
+    void APanelThatNeverAppearsLeavesTheAreaClosedAndTheStateAlone() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        const QJsonObject state{
+            {"open", true}, {"panel", "gone.log"}, {"height", 230}};
+        QVERIFY(Seed(QJsonObject{{"version", 1}, {"bottomPanel", state}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        QCOMPARE(StoredState(), state);
+
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.out"}, {"height", 230}}),
+            TIMEOUT_MS);
+
+        // The plugin of the old state comes: the area stays on the user's
+        // panel.
+        QSignalSpy changed(&window->Api->Plugins(),
+                           &api::PluginService::Changed);
+        QSignalSpy reconnected(window->Api.get(), &api::Api::Connected);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddPlugins({"log"}, "gone"));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(changed.wait(TIMEOUT_MS * 2) || changed.count() > 0);
+        QVERIFY(reconnected.count() > 0 || reconnected.wait(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Panels->Ids().contains("gone.log"),
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Current(), QString("tools.out"));
+    }
+
+    // roostd is gone: the area still opens, closes and drags, nothing is
+    // written, nothing is said; what is stored stays as it was.
+    void WithoutRoostdNothingIsWrittenAndNothingBreaks() {
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+
+        QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(lost.wait(TIMEOUT_MS) || lost.count() > 0);
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        window->DragTo(window->HandleCenter().y() - 20);
+        QVERIFY(window->Call("close"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(StoredState(),
+                 (QJsonObject{{"open", true}, {"panel", "tools.log"}}));
+    }
+};
+
+QTEST_MAIN(BottomPanelStateTest)
+#include "bottom_panel_state_test.moc"

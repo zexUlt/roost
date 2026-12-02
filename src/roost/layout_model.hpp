@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
 #include <vector>
 
 namespace roost {
@@ -140,5 +141,34 @@ LayoutParseResult ParseLayout(const QJsonValue& document,
 
 // The document `{version, root}` of a tree.
 QJsonObject LayoutToJson(const Layout& layout);
+
+// The state of the bottom area (06-panels.md), the optional top-level key
+// `bottomPanel: {open, panel, height}` of the layout document. It is not a
+// part of `Layout`: the layout edits and their undo do not touch it, and it is
+// written by its own patch (roost::BottomPanels).
+struct BottomPanelState {
+    // The area was open, on `Panel` (the full id).
+    bool Open = false;
+    QString Panel;
+    // The height the user dragged the area to; none until a drag.
+    std::optional<double> Height;
+    // What was wrong, one line each; the parts that were wrong are as if
+    // missing.
+    QStringList Problems;
+    // False when the document has a version this roost does not know: the
+    // state is none and the stored document must not be written.
+    bool Writable = true;
+};
+
+// Reads the key of a stored document. Never fails: no document, no key or a
+// key of another type is a closed area at the default height; a field of
+// another type is as missing, with a line in `Problems`. An open area with no
+// usable panel is closed.
+BottomPanelState ParseBottomPanel(const QJsonValue& document);
+
+// Whether the document holds nothing but the state of the bottom area (what
+// a window writes before its first layout edit): it is no layout, and not a
+// broken one.
+bool HasOnlyBottomPanel(const QJsonObject& document);
 
 }  // namespace roost

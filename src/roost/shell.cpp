@@ -791,7 +791,10 @@ void Shell::TrySettle() {
     // No document is the default layout, and says nothing about itself.
     LayoutParseResult parsed{
         .Tree = standard.Tree, .Problems = standard.Problems, .Writable = true};
-    if (LayoutDocument_.isObject() && !LayoutDocument_.toObject().isEmpty()) {
+    // A document that holds only the state of the bottom area (written before
+    // the first layout edit) is no layout, as an empty one.
+    if (LayoutDocument_.isObject() && !LayoutDocument_.toObject().isEmpty() &&
+        !HasOnlyBottomPanel(LayoutDocument_.toObject())) {
         parsed = ParseLayout(LayoutDocument_, known, standard.Tree);
     }
     LayoutSettled_ = true;

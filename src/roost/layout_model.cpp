@@ -568,4 +568,69 @@ QJsonObject LayoutToJson(const Layout& layout) {
     return document;
 }
 
+BottomPanelState ParseBottomPanel(const QJsonValue& document) {
+    BottomPanelState state;
+    if (!document.isObject()) {
+        return state;
+    }
+    const QJsonObject object = document.toObject();
+    const QJsonValue version = object.value("version");
+    if (!version.isUndefined() &&
+        !(IsWholeNumber(version) && version.toInt() == LAYOUT_VERSION)) {
+        state.Writable = false;
+        return state;
+    }
+    const QJsonValue value = object.value("bottomPanel");
+    if (value.isUndefined() || value.isNull()) {
+        return state;
+    }
+    if (!value.isObject()) {
+        state.Problems.append(
+            QStringLiteral("bottomPanel: must be an object; the area is "
+                           "closed"));
+        return state;
+    }
+    const QJsonObject fields = value.toObject();
+    const QJsonValue open = fields.value("open");
+    if (open.isBool()) {
+        state.Open = open.toBool();
+    } else if (!open.isUndefined() && !open.isNull()) {
+        state.Problems.append(
+            QStringLiteral("bottomPanel.open: must be true or false; the "
+                           "area is closed"));
+    }
+    const QJsonValue panel = fields.value("panel");
+    if (panel.isString() && !panel.toString().isEmpty()) {
+        state.Panel = panel.toString();
+    } else if (!panel.isUndefined() && !panel.isNull()) {
+        state.Problems.append(
+            QStringLiteral("bottomPanel.panel: must be the id of a panel; "
+                           "ignored"));
+    }
+    if (state.Open && state.Panel.isEmpty()) {
+        state.Open = false;
+        if (panel.isUndefined() || panel.isNull()) {
+            state.Problems.append(
+                QStringLiteral("bottomPanel: open with no panel; the area is "
+                               "closed"));
+        }
+    }
+    const QJsonValue height = fields.value("height");
+    if (height.isDouble() && std::isfinite(height.toDouble()) &&
+        height.toDouble() > 0) {
+        state.Height = height.toDouble();
+    } else if (!height.isUndefined() && !height.isNull()) {
+        state.Problems.append(
+            QStringLiteral("bottomPanel.height: must be a positive number; "
+                           "the default height is used"));
+    }
+    return state;
+}
+
+bool HasOnlyBottomPanel(const QJsonObject& document) {
+    QJsonObject rest = document;
+    rest.remove("bottomPanel");
+    return document.contains("bottomPanel") && rest.isEmpty();
+}
+
 }  // namespace roost
