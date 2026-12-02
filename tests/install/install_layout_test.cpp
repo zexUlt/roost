@@ -226,6 +226,9 @@ private:
     QString SessionsModuleDir() const {
         return PluginsDir() + "/sessions/qml/RoostSessions";
     }
+    QString LogsModuleDir() const {
+        return PluginsDir() + "/logs/qml/RoostLogs";
+    }
 
     // Files and links that make up the install, relative to the prefix.
     QSet<QString> ExpectedFiles() const {
@@ -238,6 +241,10 @@ private:
         QSet<QString> files{
             plugins + "/claude/plugin.json",
             plugins + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
+            plugins + "/logs/plugin.json",
+            plugins + "/logs/qml/RoostLogs/qmldir",
+            plugins + "/logs/qml/RoostLogs/logs_qml.qmltypes",
+            plugins + "/logs/qml/RoostLogs/" + LOGS_MODULE_FILE,
             plugins + "/codex/plugin.json",
             plugins + "/codex/backend/" + CODEX_ADAPTER_FILE,
             plugins + "/notifications/plugin.json",
@@ -270,6 +277,7 @@ private:
                     NOTIFICATIONS_BACKEND_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
+                QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     NOTIFICATIONS_LIBRARY_FILE,
             });
@@ -397,12 +405,14 @@ private slots:
         const QString library =
             PluginsDir() + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE;
         const QString module = SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE;
+        const QString logsModule = LogsModuleDir() + "/" + LOGS_MODULE_FILE;
         if (!IS_MACOS) {
             QVERIFY(!QFileInfo(adapter).isSymLink());
             QVERIFY(!QFileInfo(codex).isSymLink());
             QVERIFY(!QFileInfo(notifications).isSymLink());
             QVERIFY(!QFileInfo(library).isSymLink());
             QVERIFY(!QFileInfo(module).isSymLink());
+            QVERIFY(!QFileInfo(logsModule).isSymLink());
             return;
         }
         struct Link {
@@ -418,6 +428,8 @@ private slots:
                           NOTIFICATIONS_LIBRARY_FILE},
             {module,
              Path("roost.app/Contents/PlugIns/roost/") + SESSIONS_MODULE_FILE},
+            {logsModule,
+             Path("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE},
         };
         for (const Link& link : links) {
             QVERIFY2(QFileInfo(link.Path).isSymLink(), qPrintable(link.Path));
@@ -568,6 +580,11 @@ private slots:
                                SESSIONS_MODULE_FILE
                          : SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE,
                      MODULE_RUN_PATH);
+        CheckRunPath(tool,
+                     IS_MACOS ? Path("roost.app/Contents/PlugIns/roost/") +
+                                    LOGS_MODULE_FILE
+                              : LogsModuleDir() + "/" + LOGS_MODULE_FILE,
+                     MODULE_RUN_PATH);
     }
 
     // The installed roostd, with nothing in the environment that names the
@@ -644,7 +661,7 @@ private slots:
                      qPrintable(directory));
         }
         ids.sort();
-        QCOMPARE(ids, (QStringList{"claude", "codex", "notifications",
+        QCOMPARE(ids, (QStringList{"claude", "codex", "logs", "notifications",
                                    "sessions", "shell", "terminal"}));
 
         // The adapter is started from its place in the plugin directory (on

@@ -269,7 +269,7 @@ target_compile_definitions(sdk_install_test PRIVATE
     C_COMPILER="${CMAKE_C_COMPILER}"
     MAKE_PROGRAM="${CMAKE_MAKE_PROGRAM}")
 add_dependencies(sdk_install_test roost roostd claude-adapter codex-adapter
-    notifications-backend notifications_library sessions_qml)
+    notifications-backend notifications_library sessions_qml logs_qml)
 # `cmake --install` writes install_manifest_<component>.txt into the build
 # directory: this test and install_layout_test both install `roost` there.
 set_tests_properties(sdk_install_test PROPERTIES RESOURCE_LOCK install_build_dir)
@@ -1369,9 +1369,10 @@ target_compile_definitions(install_layout_test PRIVATE
     NOTIFICATIONS_BACKEND_FILE="$<TARGET_FILE_NAME:notifications-backend>"
     NOTIFICATIONS_LIBRARY_FILE="$<TARGET_FILE_NAME:notifications_library>"
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
+    LOGS_MODULE_FILE="$<TARGET_FILE_NAME:logs_qml>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(install_layout_test roost roostd claude-adapter codex-adapter
-    notifications-backend notifications_library sessions_qml)
+    notifications-backend notifications_library sessions_qml logs_qml)
 # The manifest of the install in the build directory, shared with sdk_install_test.
 set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_dir)
 
@@ -1572,3 +1573,34 @@ target_compile_definitions(updates_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(updates_test roostd fake_tui claude-adapter sessions_qml)
+
+# The plugin logs: the reader of roost.log and roostd.log and the model over it,
+# on real files in temporary directories. The fixture is the lines of the log
+# format, the files and the reader in its thread.
+add_library(roost_test_logs_fixture STATIC plugins/logs_fixture.cpp)
+target_include_directories(roost_test_logs_fixture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(roost_test_logs_fixture PUBLIC logs_lib roost_core Qt6::Test)
+
+# The plugin's parser of a line against FormatLogLine, the real formatter.
+roost_add_qt_test(logs_parse_test plugins/logs_parse_test.cpp roost_test_logs_fixture)
+
+# The reader on real files: the first page, older pages across `.1`, the
+# budget, appends, rotation, truncation, hidden, one batch in flight.
+roost_add_qt_test(logs_reader_test plugins/logs_reader_test.cpp roost_test_logs_fixture)
+
+# The model: lazy start, roles, the ring, the filters, older pages.
+roost_add_qt_test(logs_model_test plugins/logs_model_test.cpp roost_test_logs_fixture)
+
+# The built plugin as the window gets it: its manifest through the real
+# LoadManifest, and the module RoostLogs loaded from the plugin directory (the
+# test does not link the library of the model: the module has its own copy).
+roost_add_qt_test(logs_module_test plugins/logs_module_test.cpp
+    roostd_lib Qt6::Qml)
+target_compile_definitions(logs_module_test PRIVATE
+    LOGS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/logs"
+    LOGS_QML_IMPORT_PATH="${PROJECT_BINARY_DIR}/roost-plugins/logs/qml")
+add_dependencies(logs_module_test logs_qml)
+
+# The reader runs in a thread of its own and hands batches to the model through
+# queued signals (Qt's queue, so not threads_std).
+set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)

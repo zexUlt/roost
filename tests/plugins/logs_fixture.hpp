@@ -1,0 +1,83 @@
+#pragma once
+
+// What the tests of the log plugin share: lines of the log format, files in a
+// temporary directory, and the reader running in a thread of its own.
+
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QThread>
+#include <QtLogging>
+
+#include <memory>
+
+#include "logs/reader/log_reader.hpp"
+
+namespace roost::logs::test {
+
+// The time of the first line of the fixture files, and the step between two.
+constexpr qint64 BASE_MS = 1760000000000;
+constexpr qint64 STEP_MS = 1000;
+
+// A line as Qt's message pattern writes it, through the formatter of roost
+// (FormatLogLine), with the time of now. Installs the pattern.
+QByteArray Formatted(QtMsgType type, const char* category, const QString& text);
+
+// A line of the same format with the time of line `n` of the fixture: written
+// by hand, so that the order of lines in two files is known.
+QByteArray LineAt(int n, char level, const QString& category,
+                  const QString& text, int pid = 4242);
+
+// `count` lines from number `first`, "<tag> <number>" in the category
+// "test.<tag>", one level per line from D to F in turn; each ends with a
+// newline.
+QByteArray Numbered(const QString& tag, int first, int count);
+
+// The text of line n of Numbered.
+QString TextOf(const QString& tag, int n);
+
+bool WriteFile(const QString& path, const QByteArray& content);
+bool AppendFile(const QString& path, const QByteArray& content);
+
+// The reader in a thread of its own, as the model runs it. Stops the thread
+// when it goes.
+class RunningReader {
+public:
+    explicit RunningReader(const LogReaderOptions& options);
+    ~RunningReader();
+
+    RunningReader(const RunningReader&) = delete;
+    RunningReader& operator=(const RunningReader&) = delete;
+
+    LogReader* operator->() { return Reader_.get(); }
+    LogReader& operator*() { return *Reader_; }
+
+    // Returns when the thread has run what was sent to it before.
+    void Sync();
+
+private:
+    QThread Thread_;
+    std::unique_ptr<LogReader> Reader_;
+};
+
+// The batches of a reader, in the order they came. Acknowledges each one
+// unless told not to.
+class Collector : public QObject {
+    Q_OBJECT
+
+public:
+    Collector(LogReader* reader, bool acknowledge);
+
+    const QList<LogBatch>& Batches() const { return Batches_; }
+    // The texts of the lines of batch `index`.
+    QStringList Texts(int index) const;
+    void Acknowledge();
+    void Clear() { Batches_.clear(); }
+
+private:
+    LogReader* Reader_;
+    bool Acknowledge_;
+    QList<LogBatch> Batches_;
+};
+
+}  // namespace roost::logs::test
