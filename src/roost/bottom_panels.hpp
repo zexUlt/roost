@@ -40,21 +40,21 @@ namespace roost {
 //
 // The state is kept in the `layout` document under the optional key
 // `bottomPanel: {open, panel, height}` (08-state.md, layout_model.hpp), outside
-// the layout and its undo, as `listsHidden` is kept. It is read once, when the
-// It is read when the connection is up (`Api::Connected`, the controller is
-// made before that): the state applies once per session, the height the user
-// dragged to goes to the area, and the area opens on `panel` as soon as the
-// loader has that panel; the panel waits for the first list of plugins only,
-// and one that is not in it is forgotten (the stored state is left as it is,
-// until the user opens a panel). A read that failed with the connection is
-// asked again at the next one; what the user did before the read, or while
-// roostd was away, is written after it instead of the stored state being
-// applied. It is written by its own `store.patch` when the user opens, closes
-// or switches the panel and, with the height only, when a drag of the divider
-// ends while the area is open (`dragFinished` of the area), not before the
-// document is read and not without a connection. What the plugins do (a plugin
-// that goes or is loaded again closes the area, and opens it again) is not the
-// user's choice and is not written.
+// the layout and its undo, as `listsHidden` is kept. It is read when the
+// connection is up (`Api::Connected`, the controller is made before that): the
+// state applies once per session, the height the user dragged to goes to the
+// area, and the area opens on `panel` as soon as the loader has that panel; the
+// panel waits for the first list of plugins only, and one that is not in it is
+// forgotten (the stored state is left as it is, until the user opens a panel).
+// A read that failed with the connection is asked again at the next one; what
+// the user did before the read, or while roostd was away, is written after it
+// instead of the stored state being applied. It is written by its own
+// `store.patch` when the user opens, closes or switches the panel and, with the
+// height only, when a drag of the divider ends while the area is open
+// (`dragFinished` of the area), not before the document is read and not without
+// a connection. What the plugins do (a plugin that goes or is loaded again
+// closes the area, and opens it again) is not the user's choice and is not
+// written.
 //
 // It must be destroyed before the loader and the engine: its destructor gives
 // the instances back to the loader.

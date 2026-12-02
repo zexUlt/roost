@@ -871,6 +871,9 @@ private slots:
         QVERIFY(window->Call("close"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("open").toBool(true),
                                   false, TIMEOUT_MS);
+        // roostd writes the file before it sends the change: the barrier
+        // takes the change of the close in before the count.
+        QVERIFY(Barrier(*window));
         const qsizetype written = Documents(changed).size();
         QVERIFY(QMetaObject::invokeMethod(window->Area(), "dragFinished"));
         QVERIFY(Barrier(*window));
