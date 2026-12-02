@@ -6,8 +6,10 @@
 // image without roost.app, a copy of another version or one without its
 // executable, a copy whose code signature is missing or broken, a directory
 // that is not writable, a rename that fails (before and in the middle of the
-// swap), an image that has a link for roost.app, a copy that fails. The Trash
-// that refuses, and where the bundle is that the window may replace.
+// swap), an image that has a link for roost.app, a copy that fails, a bundle
+// with something at its top level besides Contents. The directory of the
+// bundle keeps its identity (device and inode) across a swap and a failed one.
+// The Trash that refuses, and where the bundle is that the window may replace.
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -18,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -173,6 +176,22 @@ QString Rename(const QString& from, const QString& to) {
                : QStringLiteral("rename failed");
 }
 
+// The identity of a directory, which a rename of it, or a replacement by
+// another one at the same path, would change: device and inode.
+struct Identity {
+    dev_t Device = 0;
+    ino_t Inode = 0;
+    bool operator==(const Identity&) const = default;
+};
+
+Identity IdentityOf(const QString& path) {
+    struct stat info{};
+    if (::stat(path.toLocal8Bit().constData(), &info) != 0) {
+        return {};
+    }
+    return {.Device = info.st_dev, .Inode = info.st_ino};
+}
+
 QByteArray Digest(const QString& path) {
     return QCryptographicHash::hash(Read(path), QCryptographicHash::Sha256)
         .toHex();
@@ -242,6 +261,8 @@ private:
 
     void CheckUnchanged() {
         QCOMPARE(Apps(), QStringList{"roost.app"});
+        // The same directory, not another one at the same path.
+        QVERIFY(TargetId_ == IdentityOf(Target()));
         QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
                  QByteArray("old"));
         // The image is detached and its mount point is gone.
@@ -253,6 +274,7 @@ private:
 
     std::unique_ptr<QTemporaryDir> Images_;
     std::unique_ptr<QTemporaryDir> Dir_;
+    Identity TargetId_;
 
 private slots:
     void initTestCase() {
@@ -303,6 +325,8 @@ private slots:
         Dir_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Dir_->isValid());
         MakeBundle(Target(), BundleSpec{"0.0.1", "old", true, false});
+        TargetId_ = IdentityOf(Target());
+        QVERIFY(TargetId_.Inode != 0);
     }
 
     void cleanup() {
@@ -333,6 +357,11 @@ private slots:
         QVERIFY(QDir(Dir_->filePath("cache"))
                     .entryList({"mount-*"}, QDir::Dirs)
                     .isEmpty());
+        // The directory is the one the Dock holds, with the new Contents in it.
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QCOMPARE(QDir(Target()).entryList(QDir::AllEntries | QDir::Hidden |
+                                          QDir::NoDotAndDotDot),
+                 QStringList{"Contents"});
         // The old bundle is in the Trash, whole, not deleted.
         QVERIFY(!done->Old.startsWith(Applications()));
         QVERIFY(done->Old.startsWith(Trash() + "/"));
@@ -402,6 +431,7 @@ private slots:
         QVERIFY(done->Old.startsWith(Applications() + "/roost-old-"));
         QCOMPARE(Read(done->Old + "/Contents/Resources/marker.txt"),
                  QByteArray("old"));
+        QVERIFY(TargetId_ == IdentityOf(Target()));
         QCOMPARE(Apps().size(), 2);
         QVERIFY(!MountedUnder(Dir_->path()));
     }
@@ -533,6 +563,32 @@ private slots:
         CheckUnchanged();
     }
 
+    void ATopLevelEntryBesidesContentsIsRefused_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("file") << "stray.txt";
+        QTest::newRow("hidden") << ".stray";
+    }
+
+    void ATopLevelEntryBesidesContentsIsRefused() {
+        // A bundle of ours has only Contents; what else is there is not ours
+        // to drop, and nothing is changed.
+        QFETCH(QString, name);
+        Write(Target() + "/" + name, "mine", false);
+        const InstallRequest request = Request(Images_->filePath("good.dmg"));
+        const auto done = installPackage(request);
+        QVERIFY(!done);
+        QVERIFY2(done.error().contains("more than a Contents directory") &&
+                     done.error().contains(name) &&
+                     done.error().contains("drag roost.app into"),
+                 qUtf8Printable(done.error()));
+        QVERIFY(QFileInfo::exists(Target() + "/" + name));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("old"));
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QVERIFY(!MountedUnder(Dir_->path()));
+        QCOMPARE(Apps(), QStringList{"roost.app"});
+    }
+
     void ARenameThatFailsLeavesTheOldBundle_data() {
         QTest::addColumn<int>("failFrom");
         QTest::addColumn<QString>("message");
@@ -580,14 +636,17 @@ private slots:
         QVERIFY(!done);
         QVERIFY2(done.error().contains("could not be put back"),
                  qUtf8Printable(done.error()));
-        // The old bundle is where the message says, whole; the new one is
-        // gone.
+        // The old Contents is where the message says, whole; the new one is
+        // gone. The directory of the target is the same, without a Contents.
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QVERIFY(!QFileInfo::exists(Target() + "/Contents"));
         const QStringList left =
             QDir(Applications())
                 .entryList({"roost-old-*"}, QDir::Dirs | QDir::NoDotAndDotDot);
         QCOMPARE(left.size(), 1);
         const QString old = Applications() + "/" + left.first();
-        QVERIFY2(done.error().contains(old), qUtf8Printable(done.error()));
+        QVERIFY2(done.error().contains(old + "/Contents"),
+                 qUtf8Printable(done.error()));
         QCOMPARE(Read(old + "/Contents/Resources/marker.txt"),
                  QByteArray("old"));
         QVERIFY(QDir(Applications())

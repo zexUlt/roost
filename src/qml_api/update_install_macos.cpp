@@ -1,8 +1,9 @@
 // The installer of macOS (design/17-updates.md): the .dmg is mounted read-only
 // at a directory of ours, roost.app is copied with ditto next to the running
 // bundle under a temporary name, the image is detached, the copy is checked,
-// and the two bundles trade places by rename. Every step before the swap
-// leaves the running bundle alone; a failed swap puts it back.
+// and the Contents of the two bundles trade places by rename: the directory of
+// the running bundle stays. Every step before the swap leaves the running
+// bundle alone; a failed swap puts it back.
 
 #include <QCoreApplication>
 #include <QDir>
@@ -333,27 +334,62 @@ std::expected<InstallDone, QString> installPackage(
                 .arg(fresh, signature.error(), target));
     }
 
-    if (const QString why = rename(target, old); !why.isEmpty()) {
+    // The swap keeps the directory `target` itself (the Dock holds its item as
+    // a reference to that directory, so a new directory at the same path would
+    // split the item in two) and trades only what is inside it. A bundle made
+    // by us has nothing at its top level but Contents, and so has the copy;
+    // anything else there is not ours to drop or to carry over: refuse, with
+    // nothing changed.
+    const QStringList topLevel = QDir(target).entryList(
+        QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    const QFileInfo contentsInfo(target + QStringLiteral("/Contents"));
+    if (topLevel != QStringList{QStringLiteral("Contents")} ||
+        contentsInfo.isSymLink() || !contentsInfo.isDir()) {
         dropFresh();
         return std::unexpected(
-            QStringLiteral("cannot move %1 to %2: %3; %1 is unchanged")
-                .arg(target, old, why));
+            QStringLiteral("cannot update %1: it has more than a Contents "
+                           "directory (%2). %3")
+                .arg(target, topLevel.join(QStringLiteral(", ")),
+                     manualSteps(directory)));
     }
-    if (const QString why = rename(fresh, target); !why.isEmpty()) {
-        const QString back = rename(old, target);
+
+    const QString contents = target + QStringLiteral("/Contents");
+    const QString oldContents = old + QStringLiteral("/Contents");
+    // The old bundle: a directory of its own, made empty, that the old Contents
+    // is moved into, and that goes to the Trash.
+    if (!QDir().mkdir(old)) {
+        dropFresh();
+        return std::unexpected(
+            QStringLiteral("cannot make %1; %2 is unchanged").arg(old, target));
+    }
+    if (const QString why = rename(contents, oldContents); !why.isEmpty()) {
+        QDir().rmdir(old);
+        dropFresh();
+        return std::unexpected(
+            QStringLiteral("cannot move %1 to %2: %3; %4 is unchanged")
+                .arg(contents, oldContents, why, target));
+    }
+    if (const QString why =
+            rename(fresh + QStringLiteral("/Contents"), contents);
+        !why.isEmpty()) {
+        const QString back = rename(oldContents, contents);
         dropFresh();
         if (back.isEmpty()) {
+            // Nothing is in `old` any more: rmdir, never a recursive delete.
+            QDir().rmdir(old);
             return std::unexpected(
-                QStringLiteral("cannot move %1 to %2: %3; the old %2 is back "
-                               "in place")
-                    .arg(fresh, target, why));
+                QStringLiteral("cannot move the new Contents to %1: %2; the "
+                               "old %1 is back in place")
+                    .arg(contents, why));
         }
         return std::unexpected(
-            QStringLiteral("cannot move %1 to %2: %3, and the old version "
-                           "could not be put back (%4): it is at %5, move it "
-                           "to %2 by hand")
-                .arg(fresh, target, why, back, old));
+            QStringLiteral("cannot move the new Contents to %1: %2, and the "
+                           "old version could not be put back (%3): it is at "
+                           "%4, move it to %1 by hand")
+                .arg(contents, why, back, oldContents));
     }
+    // What is left of the copy is its empty directory.
+    dropFresh();
 
     // The old bundle goes to the Trash by the system's API, not deleted: the
     // user keeps what they had. If the Trash refuses it, it stays where it is:
