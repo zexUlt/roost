@@ -295,6 +295,16 @@ private:
         QVERIFY(writing.result());
     }
 
+    // The window has read the `updates` document: its own read went out at
+    // the connection, and the answers of one connection come in order, so the
+    // answer to a read of the test comes after it.
+    void WaitUntilUpdatesDocumentIsRead() {
+        const QFuture<rpc::Result> reading =
+            Api_->Store().Get(QStringLiteral("updates"));
+        QTRY_VERIFY_WITH_TIMEOUT(reading.isFinished(), TIMEOUT_MS);
+        QVERIFY(reading.result());
+    }
+
     QJsonObject StoredUpdates() {
         return QJsonDocument::fromJson(
                    ReadFile(Dir_->filePath("config/updates.json")))
@@ -342,9 +352,9 @@ private:
                layout->y() >= strip->y() + strip->height();
     }
 
-    // Whether the item under the point of the window is `item` or its child.
+    // Whether the item under the point of its window is `item` or its child.
     bool PointBelongsTo(const QQuickItem* item, const QPointF& scenePoint) {
-        QQuickItem* under = Window()->contentItem();
+        QQuickItem* under = item->window()->contentItem();
         while (true) {
             const QPointF local = under->mapFromScene(scenePoint);
             QQuickItem* child = under->childAt(local.x(), local.y());
@@ -672,7 +682,8 @@ private:
             window->isExposed() && item->isVisible() && item->width() > 0 &&
                 item->height() > 0 &&
                 QRectF(QPointF(0, 0), QSizeF(window->size()))
-                    .contains(centre()),
+                    .contains(centre()) &&
+                PointBelongsTo(item, centre()),
             TIMEOUT_MS);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           centre().toPoint());
@@ -1281,6 +1292,26 @@ private slots:
         QVERIFY(!updates.canInstall());
     }
 
+    // The other case: the check is on and the document is read, and the
+    // release is not newer than this build.
+    void TheNewestIsEmptyWithoutANewerRelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitUntilUpdatesDocumentIsRead();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QVERIFY(updates.enabled());
+        QCOMPARE(updates.property("newest").toString(), QString());
+        QVERIFY(updates.url().isEmpty());
+        QVERIFY(!updates.canDownload());
+        QVERIFY(!updates.canInstall());
+    }
+
     // The Updates page offers the install of a newer release, with the text of
     // the strip, and keeps doing so after the strip is dismissed; its button
     // installs.
@@ -1341,6 +1372,12 @@ private slots:
     void TheUpdatesPageHasNoOfferWithoutANewerRelease() {
         Serve(200, Release("v0.0.1"));
         BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The document is read, so the empty `newest` is "nothing newer", not
+        // "not read yet".
+        WaitUntilUpdatesDocumentIsRead();
         if (QTest::currentTestFailed()) {
             return;
         }

@@ -2005,7 +2005,7 @@ ApplicationWindow {
                     }
 
                     SettingHelp {
-                        visible: Roost.updates.newest !== "" || Roost.updates.installBusy
+                        visible: Roost.updates.newest !== ""
                         text: "A newer roost is out. Dismissing it in the window does not hide it here."
                     }
                 }
