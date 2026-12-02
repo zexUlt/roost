@@ -7,6 +7,7 @@ add_library(roost_core STATIC
     ghostty_result.cpp
     key_chord.cpp
     log_file.cpp
+    log_sink.cpp
     protocol.cpp
     pty.cpp
     rpc.cpp
