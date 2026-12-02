@@ -2119,31 +2119,10 @@ ApplicationWindow {
                                 }
                             })
                         }
-
-                        FormButton {
-                            objectName: "updatesCheckNowButton"
-                            // Not off while a round runs: a press then asks for
-                            // nothing (checkNow), and the button keeps the
-                            // keyboard focus a disabled one would lose.
-                            enabled: Roost.updates.enabled
-                            text: "Check now"
-                            onClicked: Roost.updates.checkNow()
-                        }
                     }
 
                     SettingHelp {
                         text: "Look for a new version of roost."
-                    }
-
-                    // What the round of the check found; "Checking..." while one
-                    // runs. Always in the layout, empty when there is nothing to
-                    // say, so that the page does not jump.
-                    SettingHelp {
-                        objectName: "updatesCheckResult"
-                        text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
-
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
                     }
 
                     FieldRow {
@@ -2167,6 +2146,36 @@ ApplicationWindow {
                     SettingHelp {
                         visible: root.betaBuildsAvailable
                         text: "Also offer test builds of trunk."
+                    }
+
+                    // The check, under both switches: a round asks for the
+                    // release and, with "Beta builds" on, for the beta too. On
+                    // its left what the round found; "Checking..." while one
+                    // runs. The line is always in the layout, empty when there
+                    // is nothing to say, so that the page does not jump.
+                    RowLayout {
+                        objectName: "updatesCheckRow"
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        SettingHelp {
+                            objectName: "updatesCheckResult"
+                            text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
+
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                        }
+
+                        FormButton {
+                            objectName: "updatesCheckNowButton"
+                            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                            // Not off while a round runs: a press then asks for
+                            // nothing (checkNow), and the button keeps the
+                            // keyboard focus a disabled one would lose.
+                            enabled: Roost.updates.enabled
+                            text: "Check Updates"
+                            onClicked: Roost.updates.checkNow()
+                        }
                     }
 
                     // A newer release, shown whether the strip of the window
