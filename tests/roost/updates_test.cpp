@@ -295,6 +295,16 @@ private:
         QVERIFY(writing.result());
     }
 
+    // The window has read the `updates` document: its own read went out at
+    // the connection, and the answers of one connection come in order, so the
+    // answer to a read of the test comes after it.
+    void WaitUntilUpdatesDocumentIsRead() {
+        const QFuture<rpc::Result> reading =
+            Api_->Store().Get(QStringLiteral("updates"));
+        QTRY_VERIFY_WITH_TIMEOUT(reading.isFinished(), TIMEOUT_MS);
+        QVERIFY(reading.result());
+    }
+
     QJsonObject StoredUpdates() {
         return QJsonDocument::fromJson(
                    ReadFile(Dir_->filePath("config/updates.json")))
@@ -342,9 +352,9 @@ private:
                layout->y() >= strip->y() + strip->height();
     }
 
-    // Whether the item under the point of the window is `item` or its child.
+    // Whether the item under the point of its window is `item` or its child.
     bool PointBelongsTo(const QQuickItem* item, const QPointF& scenePoint) {
-        QQuickItem* under = Window()->contentItem();
+        QQuickItem* under = item->window()->contentItem();
         while (true) {
             const QPointF local = under->mapFromScene(scenePoint);
             QQuickItem* child = under->childAt(local.x(), local.y());
@@ -623,6 +633,60 @@ private:
         QVERIFY(QFile::setPermissions(InstalledAppImage(),
                                       QFile::ReadOwner | QFile::WriteOwner));
         BootToInstallAt(InstalledAppImage());
+    }
+
+    // The window that can install, on whatever this platform installs: the
+    // bundle of macOS, the AppImage of Linux.
+    void BootToInstallHere() {
+#ifdef Q_OS_MACOS
+        BootToInstall();
+#else
+        BootToInstallAppImage();
+#endif
+    }
+
+    // The limit of a wait for the end of an install on this platform.
+    static int InstallWaitMs() {
+#ifdef Q_OS_MACOS
+        return INSTALL_TIMEOUT_MS;
+#else
+        return TIMEOUT_MS;
+#endif
+    }
+
+    // The page of the Updates category of the settings window, open; the
+    // window does not open a browser (releaseOpened is still said).
+    QQuickItem* OpenUpdatesPage() {
+        QMetaObject::invokeMethod(
+            Root(), "openSettings",
+            Q_ARG(QVariant, QVariant(QVariantMap{{"category", "updates"}})));
+        QQuickItem* const page = Root()->findChild<QQuickItem*>("updatesPage");
+        if (page == nullptr || page->window() == nullptr) {
+            return nullptr;
+        }
+        page->window()->setProperty("opensUrls", false);
+        return page;
+    }
+
+    // A click on the item of the settings window, once the item is shown and
+    // inside the window.
+    void ClickInSettings(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QQuickWindow* const window = item->window();
+        QVERIFY(window != nullptr);
+        const auto centre = [item] {
+            return item->mapToScene(
+                QPointF(item->width() / 2, item->height() / 2));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->isExposed() && item->isVisible() && item->width() > 0 &&
+                item->height() > 0 &&
+                QRectF(QPointF(0, 0), QSizeF(window->size()))
+                    .contains(centre()) &&
+                PointBelongsTo(item, centre()),
+            TIMEOUT_MS);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          centre().toPoint());
     }
 
     void BootToInstallAt(const QString& target) {
@@ -1177,6 +1241,154 @@ private slots:
             QJsonObject{{"dismissed", Text({Running().Major + 1, 0, 0})}});
         QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+    }
+
+    // Dismiss hides the strip, not the update: `available` is empty, `newest`
+    // is still the version, and the page, the download and the install go on
+    // following it.
+    void ADismissedUpdateCanStillBeInstalled() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), QString("9.9.9"));
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        QVERIFY(updates.canInstall());
+
+        ClickItem(Strip()->findChild<QQuickItem*>("updateDismissButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), QString());
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        QCOMPARE(updates.url(), RELEASE_PAGE);
+        QVERIFY(updates.canDownload());
+        QVERIFY(updates.canInstall());
+
+        // The installer sees the install: nothing was fetched before it.
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 0);
+        updates.install();
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
+        QCOMPARE(Relaunched_.size(), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+    }
+
+    // `newest` follows the check and the state of dismissals, not Dismiss: it
+    // is empty while the check is off and while there is nothing newer.
+    void TheNewestIsEmptyWithoutANewerReleaseOrACheck() {
+        ServeRelease();
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        SetCheck(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.enabled(), TIMEOUT_MS);
+        QCOMPARE(updates.property("newest").toString(), QString());
+        QVERIFY(updates.url().isEmpty());
+        QVERIFY(!updates.canDownload());
+        QVERIFY(!updates.canInstall());
+    }
+
+    // The other case: the check is on and the document is read, and the
+    // release is not newer than this build.
+    void TheNewestIsEmptyWithoutANewerRelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitUntilUpdatesDocumentIsRead();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QVERIFY(updates.enabled());
+        QCOMPARE(updates.property("newest").toString(), QString());
+        QVERIFY(updates.url().isEmpty());
+        QVERIFY(!updates.canDownload());
+        QVERIFY(!updates.canInstall());
+    }
+
+    // The Updates page offers the install of a newer release, with the text of
+    // the strip, and keeps doing so after the strip is dismissed; its button
+    // installs.
+    void TheUpdatesPageOffersTheInstallAlsoAfterDismiss() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        const auto find = [page](const char* name) {
+            return page->findChild<QQuickItem*>(name);
+        };
+        QQuickItem* const row = find("updatesOfferRow");
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), TIMEOUT_MS);
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("roost v9.9.9 is out"));
+        QCOMPARE(
+            find("updatesOfferText")->property("text"),
+            Strip()->findChild<QQuickItem*>("updateText")->property("text"));
+        QTRY_VERIFY_WITH_TIMEOUT(find("updatesInstallButton")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(find("updatesInstallButton")->isEnabled());
+        QCOMPARE(find("updatesInstallButton")->property("text").toString(),
+                 QString("Install and restart"));
+        QVERIFY(find("updatesReleaseButton")->isVisible());
+
+        // Dismiss in the window hides the strip, and the row stays.
+        ClickItem(Strip()->findChild<QQuickItem*>("updateDismissButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+        QVERIFY(row->isVisible());
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("roost v9.9.9 is out"));
+        QVERIFY(find("updatesInstallButton")->isVisible());
+
+        // The release page goes out by the window's signal, no browser.
+        QSignalSpy opened(page->window(), SIGNAL(releaseOpened(QUrl)));
+        ClickInSettings(find("updatesReleaseButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, TIMEOUT_MS);
+        QCOMPARE(opened.first().at(0).toUrl(), QUrl(RELEASE_PAGE));
+
+        // The button installs: the installer of the case sees it.
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 0);
+        ClickInSettings(find("updatesInstallButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
+        QCOMPARE(Relaunched_.size(), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+        // The install ended the window: the row says so, as the strip does.
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("Installing roost v9.9.9..."));
+        QVERIFY(!find("updatesInstallButton")->isEnabled());
+    }
+
+    // No newer release: the row is not there.
+    void TheUpdatesPageHasNoOfferWithoutANewerRelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The document is read, so the empty `newest` is "nothing newer", not
+        // "not read yet".
+        WaitUntilUpdatesDocumentIsRead();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible(), TIMEOUT_MS);
+        const QQuickItem* const row =
+            page->findChild<QQuickItem*>("updatesOfferRow");
+        QVERIFY(row != nullptr && !row->isVisible());
+        QCOMPARE(Singleton_->updates()->property("newest").toString(),
+                 QString());
     }
 
     // ---- the download of a package --------------------------------------

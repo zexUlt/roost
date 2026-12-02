@@ -744,7 +744,7 @@ private slots:
                  QString("working · /work/alpha"));
     }
 
-    void ACategoryHeaderIsInItsColourAndAFoldedOneCountsItsUnread() {
+    void ACategoryHeaderHasABarAndATintAndAFoldedOneCountsItsUnread() {
         FailOnWarnings();
         BootWith(
             Document({{"categories", QJsonObject{{KeyOf(GAMMA), "Ops"}}},
@@ -758,12 +758,24 @@ private slots:
         // The header of the category is the row before its session.
         const int ops = ViewRowOf(GAMMA) - 1;
         QCOMPARE(Role(ops, "category").toString(), QString("Ops"));
-        // The name is secondary; the colour of the category is the dot.
+        // The name is in the text colour and the group font; the colour of the
+        // category is a bar at the left and a faint tint of the row.
         QCOMPARE(InRow(ops, "headerTitle")->property("color").value<QColor>(),
-                 QColor("#5a6a7a"));
-        QVERIFY(InRow(ops, "categoryMark")->isVisible());
-        QCOMPARE(InRow(ops, "categoryMark")->property("color").value<QColor>(),
+                 QColor("#18232e"));
+        QCOMPARE(FontOf(InRow(ops, "headerTitle")),
+                 Singleton_->theme()->groupFont());
+        QVERIFY(InRow(ops, "categoryBar")->isVisible());
+        QCOMPARE(InRow(ops, "categoryBar")->property("color").value<QColor>(),
                  QColor("#008700"));
+        QVERIFY(InRow(ops, "headerTint")->isVisible());
+        // The colour of the category at a tenth of its strength.
+        QCOMPARE(InRow(ops, "headerTint")->property("color").value<QColor>(),
+                 QColor("#008700"));
+        QCOMPARE(InRow(ops, "headerTint")->opacity(), 0.1);
+        // The bar is left of the name.
+        QVERIFY(InRow(ops, "categoryBar")->x() +
+                    InRow(ops, "categoryBar")->width() <=
+                InRow(ops, "headerTitle")->x());
         // An unfolded header shows no count of unread.
         QVERIFY(!InRow(ops, "headerUnread")->isVisible());
 
@@ -780,8 +792,77 @@ private slots:
         const int none = ViewRowOf(ALPHA) - 1;
         QCOMPARE(Role(none, "category").toString(), QString());
         QCOMPARE(InRow(none, "headerTitle")->property("color").value<QColor>(),
-                 QColor("#5a6a7a"));
-        QVERIFY(!InRow(none, "categoryMark")->isVisible());
+                 QColor("#18232e"));
+        QCOMPARE(FontOf(InRow(none, "headerTitle")),
+                 Singleton_->theme()->groupFont());
+        QVERIFY(!InRow(none, "categoryBar")->isVisible());
+        QVERIFY(!InRow(none, "headerTint")->isVisible());
+    }
+
+    void TheHeaderUnderTheCursorHasNoTintAndItsBarIsRightOfTheRing() {
+        FailOnWarnings();
+        BootWith(Document({{"categories", QJsonObject{{KeyOf(GAMMA), "Ops"}}},
+                           {"colors", QJsonObject{{"Ops", 2}}}}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int ops = ViewRowOf(GAMMA) - 1;
+        QCOMPARE(Role(ops, "category").toString(), QString("Ops"));
+        // The cursor is on a session: the header has its tint and the bar at
+        // the edge, no ring.
+        QVERIFY(InRow(ops, "headerTint")->isVisible());
+        QVERIFY(!InRow(ops, "cursorRing")->isVisible());
+        QCOMPARE(InRow(ops, "categoryBar")->x(), 1.0);
+
+        // Folded, the header is a stop: the cursor goes on it.
+        MoveTo(GAMMA);
+        Press(Qt::Key_Z);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(InRow(ops, "cursorRing")->isVisible(),
+                                 TIMEOUT_MS);
+        // The row keeps the ground of the cursor, no tint over it, and the
+        // bar does not lie under the ring.
+        QTRY_VERIFY_WITH_TIMEOUT(!InRow(ops, "headerTint")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(InRow(ops, "categoryBar")->isVisible());
+        QVERIFY(InRow(ops, "categoryBar")->x() >=
+                Singleton_->theme()->cursorRingWidth());
+
+        // The cursor moves away: the tint is back, the ring is gone and the
+        // bar is at the edge again.
+        Press(Qt::Key_Down);
+        QTRY_VERIFY_WITH_TIMEOUT(Cursor() != ON_HEADER, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(InRow(ops, "headerTint")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(!InRow(ops, "cursorRing")->isVisible());
+        QCOMPARE(InRow(ops, "categoryBar")->x(), 1.0);
+    }
+
+    void TheTintOfTheFirstUnpinnedHeaderStartsBelowTheLine() {
+        FailOnWarnings();
+        // Ops is pinned, Dev is the first unpinned; both have a colour.
+        BootWith(Document({{"categories", QJsonObject{{KeyOf(GAMMA), "Ops"},
+                                                      {KeyOf(DELTA), "Dev"}}},
+                           {"colors", QJsonObject{{"Ops", 2}, {"Dev", 3}}},
+                           {"pinned", QJsonArray{"Ops"}}}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int dev = ViewRowOf(DELTA) - 1;
+        QCOMPARE(Role(dev, "category").toString(), QString("Dev"));
+        QTRY_VERIFY_WITH_TIMEOUT(InRow(dev, "pinnedRule")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(InRow(dev, "headerTint")->isVisible());
+        const QQuickItem* rule = InRow(dev, "pinnedRule");
+        const QQuickItem* tint = InRow(dev, "headerTint");
+        QVERIFY(tint->y() >= rule->y() + rule->height());
+        // The tint reaches the bottom of the row.
+        QCOMPARE(tint->y() + tint->height(), ViewItem(dev)->height());
+        // The header of the pinned category has no line and its tint starts at
+        // the top.
+        const int ops = ViewRowOf(GAMMA) - 1;
+        QVERIFY(!InRow(ops, "pinnedRule")->isVisible());
+        QCOMPARE(InRow(ops, "headerTint")->y(), 0.0);
     }
 
     void AListThatCannotBeWrittenShowsItsProblem() {

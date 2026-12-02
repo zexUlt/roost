@@ -446,27 +446,10 @@ ApplicationWindow {
                 anchors.margins: 4
                 spacing: 8
 
-                Label {
+                UpdateStatus {
                     objectName: "updateText"
-                    // The text below is the error of the install: the same
-                    // order of the cases.
-                    readonly property bool failed: Roost.updates.installState !== "installing" && !Roost.updates.installBusy && Roost.updates.installError !== ""
 
                     Layout.fillWidth: true
-                    text: {
-                        const updates = Roost.updates;
-                        if (updates.installState === "installing")
-                            return "Installing roost v" + updates.installVersion + "...";
-                        if (updates.installBusy)
-                            return "Downloading roost v" + updates.installVersion + ": " + Math.round(updates.downloadProgress * 100) + "%";
-                        if (updates.installError !== "")
-                            return updates.installError;
-                        return "roost v" + updates.available + " is out";
-                    }
-                    color: failed ? Roost.theme.error : Roost.theme.attention
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 4
-                    elide: Text.ElideRight
                 }
 
                 Button {

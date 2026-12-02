@@ -551,8 +551,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), family, TIMEOUT_MS);
         QCOMPARE(theme->uiFont().family(), family);
         for (const QFont& font :
-             {theme->titleFont(), theme->headingFont(), theme->rowFont(),
-              theme->metaFont(), theme->smallFont()}) {
+             {theme->titleFont(), theme->headingFont(), theme->groupFont(),
+              theme->rowFont(), theme->metaFont(), theme->smallFont()}) {
             QCOMPARE(font.family(), family);
         }
         QTRY_COMPARE_WITH_TIMEOUT(familyOf(title), family, TIMEOUT_MS);
