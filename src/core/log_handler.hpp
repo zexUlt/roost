@@ -1,0 +1,33 @@
+#pragma once
+
+#include "core/log_sink.hpp"
+
+namespace roost {
+
+// What happens to a message after the sink has it.
+enum class LogPassOn {
+    // Nothing: the sink is where the message ends up (roostd, whose fd 2 is its
+    // log file).
+    No,
+    // The handler that was installed before goes on with it, stderr by default
+    // (the window, whose log file is not its stderr).
+    ToPreviousHandler,
+};
+
+// Installs a Qt message handler that counts every message and writes its line
+// (FormatLogLine) to `sink`, then does what `passOn` says. The sink and the
+// handler are never taken down by the process itself: the sink is on the heap
+// and nothing deletes it at exit, so a thread that logs while the process ends
+// finds both valid. Only UninstallLogHandler (tests) removes them, and no
+// thread may log meanwhile. A second call replaces the first. The message
+// pattern is the caller's to set (InstallLogMessagePattern).
+void InstallLogHandler(LogSink sink, LogPassOn passOn);
+
+// How many warnings and errors the handler has counted, from the first message
+// of the process; they stay when the handler is removed.
+const LogCounter& InstalledLogCounts();
+
+// Puts the previous handler back and closes the sink. For tests.
+void UninstallLogHandler();
+
+}  // namespace roost

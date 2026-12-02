@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -462,6 +463,60 @@ private slots:
                       QFileDevice::ReadOther | QFileDevice::WriteOther),
                  QFileDevice::Permissions());
         QVERIFY(!QFile::exists(log + ".1"));
+
+        daemon->terminate();
+        QVERIFY(daemon->waitForFinished(TIMEOUT_MS));
+    }
+
+    // roostd's own records carry what the window's do: time, pid, level.
+    void LogLinesAreInTheFormatOfTheWindowLog() {
+        const QString log = LogPath();
+        const auto daemon = Launch({"--log", log});
+        QVERIFY(daemon->waitForStarted(TIMEOUT_MS));
+        QVERIFY(Greets(SocketPath()));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ReadFile(log).contains("roostd: listening on "), TIMEOUT_MS);
+
+        const QRegularExpression listening(
+            QStringLiteral(R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=%1 I )"
+                           R"(roostd: listening on %2$)")
+                .arg(daemon->processId())
+                .arg(QRegularExpression::escape(SocketPath())),
+            QRegularExpression::MultilineOption);
+        QVERIFY2(listening.match(QString::fromUtf8(ReadFile(log))).hasMatch(),
+                 ReadFile(log).constData());
+        // Written once: the handler does not also send it to stderr, which is
+        // the file.
+        QCOMPARE(ReadFile(log).count("listening on "), 1);
+
+        daemon->terminate();
+        QVERIFY(daemon->waitForFinished(TIMEOUT_MS));
+    }
+
+    // The file is opened for appending, and backends share its description: a
+    // write after the file was cut lands at the end, not past a hole of NULs.
+    void LogFileIsAppendedTo() {
+        QVERIFY(AddFixturePlugin());
+        const QString log = LogPath();
+        const auto daemon = Launch({"--log", log});
+        QVERIFY(daemon->waitForStarted(TIMEOUT_MS));
+        QVERIFY(Greets(SocketPath()));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ReadFile(log).contains("roostd: listening on "), TIMEOUT_MS);
+        RpcClient client;
+        QFuture<rpc::Result> hello = client.Connect(SocketPath());
+        QVERIFY(
+            QTest::qWaitFor([&] { return hello.isFinished(); }, TIMEOUT_MS));
+        QVERIFY(hello.result());
+
+        QCOMPARE(::truncate(QFile::encodeName(log).constData(), 0), 0);
+        QVERIFY(
+            Call(client, "commands.run",
+                 {{"command", "fixture.stderr"}, {"args", "after the cut"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(ReadFile(log).contains("after the cut\n"),
+                                 TIMEOUT_MS);
+        QVERIFY2(ReadFile(log).startsWith("after the cut\n"),
+                 ReadFile(log).toHex().constData());
 
         daemon->terminate();
         QVERIFY(daemon->waitForFinished(TIMEOUT_MS));

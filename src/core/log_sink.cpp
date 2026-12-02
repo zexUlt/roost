@@ -98,6 +98,17 @@ std::expected<LogSink, QString> LogSink::Open(const QString& path,
     return LogSink(fd);
 }
 
+std::expected<LogSink, QString> LogSink::Duplicate(int fd) {
+    const int copy = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (copy < 0) {
+        return std::unexpected(
+            QStringLiteral("cannot duplicate descriptor %1: %2")
+                .arg(fd)
+                .arg(QString::fromLocal8Bit(std::strerror(errno))));
+    }
+    return LogSink(copy);
+}
+
 LogSink::LogSink(LogSink&& other) noexcept
     : Fd_(std::exchange(other.Fd_, -1)) {}
 
