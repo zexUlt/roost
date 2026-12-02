@@ -34,7 +34,10 @@ namespace roost {
 // A deleted file is one reload (the panel that needs it becomes a problem of
 // the loader); the file written again is another. A deleted plugin directory
 // is one reload too (all its panels become problems); when it is made again,
-// the event of its parent starts the reload that brings the plugin back.
+// the event of its parent starts the reload that brings the plugin back. A
+// re-scan (Sync) that finds a plugin directory appeared or gone starts that
+// reload itself, so that a scan which runs before the event of the parent does
+// not hide the change from it.
 //
 // The set of watched paths follows the loader (PluginsChanged). The total is
 // capped at MaxPaths (each path costs a file descriptor on macOS): directories

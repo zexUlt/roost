@@ -738,6 +738,131 @@ Item {
         QCOMPARE(Reloaded_->count(), 1);
     }
 
+    // A scan (Sync) that runs after the directory is made again and before
+    // the event of its parent must not take the new state as seen: the event
+    // would then find no change, and the plugin would stay unloaded. The scan
+    // is the one a reload of another plugin makes (OnQuiet), and it must leave
+    // the timer it starts for the first plugin running. The events and the
+    // timer are fired by hand and nothing runs between them, so the order does
+    // not depend on the speed of the machine.
+    void AScanBeforeTheParentEventDoesNotHideAPluginDirectoryMadeAgain() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
+                          {{"p.qml", Panel("v1")}}));
+        QVERIFY(AddPlugin("b-two", {Entry("p", "q.qml")},
+                          {{"q.qml", Panel("q1")}}));
+        QVERIFY(Boot());
+
+        ExpectProblemWarning("a-one");
+        QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
+        QVERIFY(WaitReloads(1));
+        QCOMPARE(Loader_->Problems().size(), 1);
+        for (const QTimer* timer : Timers()) {
+            QVERIFY(!timer->isActive());
+        }
+
+        auto* qtWatcher = Watcher_->findChild<QFileSystemWatcher*>();
+        QVERIFY(qtWatcher != nullptr);
+        QVERIFY(QDir().mkpath(PathOf("a-one", "")));
+        QVERIFY(EditInPlace("a-one", "p.qml", Panel("v2")));
+
+        // The other plugin changes: its event starts its timer, and the timer
+        // is fired here, so that OnQuiet of b-two scans before the event of
+        // the parent of a-one.
+        QVERIFY(EditInPlace("b-two", "q.qml", Panel("q2")));
+        QVERIFY(QMetaObject::invokeMethod(
+            qtWatcher, "fileChanged", Qt::DirectConnection,
+            Q_ARG(QString, PathOf("b-two", "q.qml"))));
+        QTimer* quietOfB = nullptr;
+        for (QTimer* timer : Timers()) {
+            if (timer->isActive()) {
+                QVERIFY(quietOfB == nullptr);
+                quietOfB = timer;
+            }
+        }
+        QVERIFY(quietOfB != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(quietOfB, "timeout",
+                                          Qt::DirectConnection));
+        QCOMPARE(Reloaded_->count(), 2);
+        QCOMPARE(LastReloaded(), QString("b-two"));
+
+        // Then the event of the parent, which is what brings the plugin back.
+        QVERIFY(QMetaObject::invokeMethod(
+            qtWatcher, "directoryChanged", Qt::DirectConnection,
+            Q_ARG(QString, Daemon_->PluginsPath())));
+
+        QVERIFY(WaitReloads(3));
+        QCOMPARE(LastReloaded(), QString("a-one"));
+        QVERIFY(Loader_->Problems().isEmpty());
+        QCOMPARE(TagOf(Loader_->CreatePanel("a-one.p")), QString("v2"));
+    }
+
+    // A scan that finds nothing changed starts no reload, also after a
+    // deletion: the late events of the deleted directory and further scans
+    // leave nothing pending.
+    void AScanThatFindsNoChangeStartsNoReload() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
+                          {{"p.qml", Panel("v1")}}));
+        QVERIFY(Boot());
+        const auto scan = [&] {
+            return QMetaObject::invokeMethod(Loader_.get(), "PluginsChanged",
+                                             Qt::DirectConnection);
+        };
+        const auto nothingPending = [&] {
+            for (const QTimer* timer : Timers()) {
+                if (timer->isActive()) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        QVERIFY(scan());
+        QVERIFY(nothingPending());
+
+        ExpectProblemWarning("a-one");
+        QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
+        QVERIFY(WaitReloads(1));
+        QVERIFY(scan());
+        auto* qtWatcher = Watcher_->findChild<QFileSystemWatcher*>();
+        QVERIFY(qtWatcher != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            qtWatcher, "directoryChanged", Qt::DirectConnection,
+            Q_ARG(QString, Daemon_->PluginsPath())));
+        QVERIFY(scan());
+        QVERIFY(nothingPending());
+        QCOMPARE(Reloaded_->count(), 1);
+    }
+
+    // A scan keeps the signature of a path whose event is yet to come: the
+    // event finds the edit, and the scan does not report it before.
+    void AScanBetweenAnEditAndItsEventKeepsTheEdit() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
+                          {{"p.qml", Panel("v1")}}));
+        // Long: the timer is seen pending.
+        QVERIFY(Boot(10s));
+        const auto pending = [&] {
+            for (const QTimer* timer : Timers()) {
+                if (timer->isActive()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        QVERIFY(EditInPlace("a-one", "p.qml", Panel("v2")));
+        QVERIFY(QMetaObject::invokeMethod(Loader_.get(), "PluginsChanged",
+                                          Qt::DirectConnection));
+        QVERIFY(!pending());
+        auto* qtWatcher = Watcher_->findChild<QFileSystemWatcher*>();
+        QVERIFY(qtWatcher != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            qtWatcher, "fileChanged", Qt::DirectConnection,
+            Q_ARG(QString, PathOf("a-one", "p.qml"))));
+        QVERIFY(pending());
+    }
+
     void ANewTopLevelSubdirectoryWithAFileIsPickedUp() {
         QTest::failOnWarning(roost::testing::WarningFilter());
         const QByteArray helperV1 =
