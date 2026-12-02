@@ -25,6 +25,12 @@ enum class LogPassOn {
 // caller's to set (InstallLogMessagePattern).
 void InstallLogHandler(LogSink sink, LogPassOn passOn);
 
+// Counts every message and leaves the rest to the handler that was installed
+// before (stderr by default): no sink, no line of its own. For a process whose
+// records go where they went before and still have to be counted (roostd
+// without --log). Taken down by UninstallLogHandler, as InstallLogHandler is.
+void InstallLogCounting();
+
 // How many warnings and errors the handler has counted since it was first
 // installed; they stay when the handler is removed.
 const LogCounter& InstalledLogCounts();

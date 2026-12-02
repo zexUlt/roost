@@ -1,5 +1,6 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QSocketNotifier>
 
@@ -21,6 +22,7 @@
 #include "core/version.hpp"
 #include "roostd/dump.hpp"
 #include "roostd/keymap_service.hpp"
+#include "roostd/log_counts_service.hpp"
 #include "roostd/manifest.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
@@ -106,7 +108,12 @@ void LogInTheWindowsFormat() {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    const qint64 startedMs = QDateTime::currentMSecsSinceEpoch();
     roost::OpenClosedStdio();
+    // Every record of roostd's own is counted from here on, with or without
+    // --log (logs.counts): the records go where they went, until --log
+    // replaces this with the handler that writes the log file.
+    roost::InstallLogCounting();
     // Before anything that can log: Qt reads the pattern at its first message.
     if (NamesLogOption(argc, argv)) {
         roost::InstallLogMessagePattern();
@@ -188,6 +195,10 @@ int main(int argc, char* argv[]) {
 
     // Gone before the plugins, whose registry it reads.
     roost::KeymapService keymap(*config, server, plugins.Registry());
+
+    // Gone before the server, whose method it registers.
+    roost::LogCountsService logCounts(server, roost::InstalledLogCounts(),
+                                      startedMs);
 
     // Gone before the plugins.
     roost::SessionChannels sessions(server, plugins);
