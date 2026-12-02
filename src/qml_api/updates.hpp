@@ -87,11 +87,15 @@ struct UpdateAsset {
 // The window asks the GitHub API once it has read the settings, then every 24
 // hours; it installs nothing.
 //
-// `available` is the version ("0.4.0", no "v") of the newest release that is
-// newer than this one and than the one the user dismissed; empty when there is
-// none, while the state of dismissals is not read, and while the check is off.
-// `url` is the page of that release. Both are read-only to QML; `dismiss()`
-// hides the offer until a newer version comes.
+// `newest` is the version ("0.4.0", no "v") of the newest release that is newer
+// than this one; empty when there is none, while the state of dismissals is not
+// read, and while the check is off. `available` is the same version unless the
+// user has dismissed it (or a newer one) with `dismiss()`: the strip of the
+// window follows it and is hidden by Dismiss. What the user can do with the
+// release (`url`, `canDownload`, `download()`, `canInstall`, `install()`)
+// follows `newest`, so that a dismissed offer can still be installed from the
+// settings. `url` is the page of that release. All are read-only to QML;
+// `dismiss()` hides the offer in `available` until a newer version comes.
 //
 // The package of the offered release is fetched and checked by download()
 // (design/17-updates.md): `downloadState` is "" (nothing), "downloading",
@@ -121,6 +125,8 @@ class Updates : public QObject {
     QML_ANONYMOUS
 
     Q_PROPERTY(QString available READ available NOTIFY changed)
+    // The newest release that is newer than this build, dismissed or not.
+    Q_PROPERTY(QString newest READ newest NOTIFY changed)
     Q_PROPERTY(QString url READ url NOTIFY changed)
     // Whether the check is on: settings.updates.check.
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
@@ -132,8 +138,8 @@ class Updates : public QObject {
     // The settings of this feature that are not valid, one text each; the
     // window shows them in the strip of problems like the font ones.
     Q_PROPERTY(QStringList problems READ problems NOTIFY changed)
-    // Whether download() can fetch a package: an offer is shown, and this
-    // platform has a package (macOS and Linux do).
+    // Whether download() can fetch a package: a newer release is out (`newest`,
+    // dismissed or not), and this platform has a package (macOS and Linux do).
     Q_PROPERTY(bool canDownload READ canDownload NOTIFY changed)
     Q_PROPERTY(QString downloadState READ downloadState NOTIFY changed)
     Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY changed)
@@ -187,17 +193,18 @@ public:
     void followState(const QJsonObject& document);
 
     Q_INVOKABLE void dismiss();
-    // Downloads the package of the offered release and checks it. Nothing
-    // happens without an offer or while a download runs.
+    // Downloads the package of the newest release and checks it. Nothing
+    // happens without a newer release or while a download runs.
     Q_INVOKABLE void download();
     // "Install and restart": downloads the package if it is not there, installs
-    // it, starts the new version and quits. Nothing happens without an offer,
-    // on a platform or run that cannot install, or while an install is under
-    // way.
+    // it, starts the new version and quits. Nothing happens without a newer
+    // release (a dismissed one counts), on a platform or run that cannot
+    // install, or while an install is under way.
     Q_INVOKABLE void install();
 
     QString available() const;
-    QString url() const { return available().isEmpty() ? QString() : Url_; }
+    QString newest() const;
+    QString url() const { return newest().isEmpty() ? QString() : Url_; }
     bool enabled() const { return Enabled_; }
     bool beta() const { return BetaEnabled_; }
     bool betaAvailable() const { return BetaAvailable_; }
