@@ -95,13 +95,21 @@ void PluginWatcher::Sync() {
     QStringList files;
     QStringList parents;
     QSet<QString> pluginDirectories;
-    for (const QString& declared : plugins) {
-        const QString directory = CleanDirectory(declared);
+    for (auto plugin = plugins.begin(); plugin != plugins.end(); ++plugin) {
+        const QString directory = CleanDirectory(plugin.value());
         if (directory.isEmpty()) {
             continue;
         }
         pluginDirectories.insert(directory);
-        Present_.insert(directory, QFileInfo(directory).isDir());
+        // A directory that appeared or went away since the last look is a
+        // change the event of its parent has yet to report. Recording it here
+        // would make that event find nothing: the plugin starts its reload now.
+        const bool present = QFileInfo(directory).isDir();
+        const auto known = Present_.find(directory);
+        if (known != Present_.end() && known.value() != present) {
+            StartTimer(plugin.key());
+        }
+        Present_.insert(directory, present);
         Collect(directory, directories, files);
         // The parent shows a plugin directory that is deleted and made again.
         const QString parent = ParentOf(directory);
