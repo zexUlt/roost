@@ -85,7 +85,8 @@ struct PluginManifest {
     std::optional<PluginNative> Native;
     QJsonObject Contributes;
     // `window.preload`: the window loads the plugin before roostd answers
-    // plugins.list (design 05-plugins.md). Never with a Backend.
+    // plugins.list (design 05-plugins.md). Never with a Backend or a
+    // Native->Library.
     bool Preload = false;
 };
 
@@ -106,7 +107,7 @@ bool SdkVersionLoads(int hostMajor, int hostMinor, int declaredMajor,
 // the SDK is one that SdkVersionLoads accepts for the SDK of roost. A
 // keybinding names a command of the same plugin. A plugin with agents has a
 // backend to serve them. "window" is an object; its "preload" is a boolean, and
-// true only in a plugin without a backend.
+// true only in a plugin without a backend and without "native.library".
 std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
                                                      const QString& directory);
 

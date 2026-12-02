@@ -159,6 +159,17 @@ private slots:
         QVERIFY(manifest->Preload);
     }
 
+    // A library cannot be unloaded, so preload false is the only one that goes
+    // with it.
+    void PreloadFalseGoesWithANativeLibrary() {
+        const auto manifest = ParseManifest(
+            Json(With(With(Minimal(), "native", Library("lib/libfoo", SDK)),
+                      "window", QJsonObject{{"preload", false}})),
+            DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->Preload);
+    }
+
     // A backend is roostd's, so a plugin with one may declare preload false.
     void PreloadFalseGoesWithABackend() {
         const auto manifest = ParseManifest(
@@ -844,6 +855,12 @@ private slots:
         QTest::newRow("preload with a backend")
             << window(QJsonObject{{"preload", true}}, true)
             << "\"window.preload\" is not allowed in a plugin with a backend";
+        QTest::newRow("preload with a native library")
+            << Json(With(
+                   With(Minimal(), "window", QJsonObject{{"preload", true}}),
+                   "native", Library("lib/libfoo", SDK)))
+            << "\"window.preload\" is not allowed in a plugin with "
+               "\"native.library\"";
         QTest::newRow("panels as string")
             << contributes("panels", "x") << "contributes.panels";
         QTest::newRow("settings as number")
@@ -998,6 +1015,14 @@ private slots:
         QFETCH(QStringList, expected);
         const ScopedEnv path("ROOST_PLUGINS_PATH", variable);
         QCOMPARE(PluginSearchPath("/config", "/bundled"), expected);
+    }
+
+    // The same directory named twice is listed once, where it first comes.
+    void BuiltInPathListsEachDirectoryOnce() {
+        const ScopedEnv path("ROOST_PLUGINS_PATH",
+                             QByteArray("/a:/b:/a/:/b/../b:/c:/a"));
+        QCOMPARE(BuiltInPluginsPath("/bundled"),
+                 (QStringList{"/a", "/b", "/c"}));
     }
 
     // What the window preloads from: no directory of the user's.

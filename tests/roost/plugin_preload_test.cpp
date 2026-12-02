@@ -150,9 +150,10 @@ class PluginPreloadTest : public QObject {
 private:
     // The window made as main() makes it: the loader is made with no list
     // from roostd, preloads from `bundled` (ROOST_PLUGINS_PATH decides if it is
-    // set), and the controller of the items is made after.
+    // set), and the controller of the items is made after. With `preload`
+    // false the loader is made and Preload is left to the test.
     std::unique_ptr<PreloadWindow> OpenWindow(
-        const QString& bundled = QString()) {
+        const QString& bundled = QString(), bool preload = true) {
         auto window = std::make_unique<PreloadWindow>();
         using namespace std::chrono_literals;
         window->Api = std::make_unique<api::Api>(
@@ -178,7 +179,9 @@ private:
         window->Loader = std::make_unique<PluginLoader>(
             *window->Engine, window->Api->Plugins(), *window->Singleton,
             *window->Natives);
-        window->Loader->Preload(bundled);
+        if (preload) {
+            window->Loader->Preload(bundled);
+        }
         window->Items =
             std::make_unique<StatusItems>(*window->Root(), *window->Loader);
         return window;
@@ -377,6 +380,125 @@ private slots:
         QVERIFY(window->Item("mine") == nullptr);
         QVERIFY(window->Item("shipped") != nullptr);
         QCOMPARE(window->Items->Ids(), QStringList{"shipped/it"});
+    }
+
+    // ROOST_PLUGINS_PATH names the user's plugin directory (roostd then
+    // searches it as a built-in one): the window drops it from what it
+    // preloads from, with a warning, and still preloads from the other entries.
+    void TheUsersDirectoryNamedByThePathIsNotPreloadedFrom() {
+        const QString user = Daemon_->ConfigPath() + "/plugins";
+        QTemporaryDir builtIn;
+        QVERIFY(builtIn.isValid());
+        QVERIFY(AddPlugin(user, "mine", "mine", PRELOAD));
+        QVERIFY(AddPlugin(builtIn.path(), "shipped", "shipped", PRELOAD));
+        // Written the way a user may: a trailing slash.
+        PluginsPath_.reset();
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH", (user + "/:" + builtIn.path()).toUtf8());
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^roost: preload: .*/config/plugins is the "
+                               "user's plugin directory"));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+
+        QVERIFY(window->Item("mine") == nullptr);
+        QVERIFY(window->Item("shipped") != nullptr);
+        QCOMPARE(window->Items->Ids(), QStringList{"shipped/it"});
+    }
+
+    // A list that came before Preload is the truth: the plugin that the
+    // settings disable is not loaded by a Preload that comes late, though the
+    // loader has nothing loaded.
+    void APreloadAfterTheListLoadsNothing() {
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "pre", "pre", PRELOAD));
+        QVERIFY(WriteFile(
+            Daemon_->ConfigPath() + "/settings.json",
+            QJsonDocument(
+                QJsonObject{
+                    {"plugins", QJsonObject{{"disabled", QJsonArray{"pre"}}}}})
+                .toJson()));
+        auto window = OpenWindow(QString(), false);
+        QVERIFY(window != nullptr);
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+        QVERIFY(window->Loader->PluginDirectories().isEmpty());
+
+        window->Loader->Preload(QString());
+
+        QVERIFY(window->Item("pre") == nullptr);
+        QVERIFY(window->Loader->PluginDirectories().isEmpty());
+    }
+
+    // An earlier plugin with the id hides a later one, preloaded or not, as in
+    // roostd: the plugin that does not preload comes first here, so the later
+    // one with the same id and `preload` is not loaded.
+    void TheFirstPluginWithAnIdWinsEvenWithoutPreload() {
+        QTemporaryDir first;
+        QTemporaryDir second;
+        QVERIFY(first.isValid());
+        QVERIFY(second.isValid());
+        QVERIFY(AddPlugin(first.path(), "same", "first"));
+        QVERIFY(AddPlugin(second.path(), "same", "second", PRELOAD));
+        PluginsPath_.reset();
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH",
+            (first.path() + ":" + second.path()).toUtf8());
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+
+        QVERIFY(window->Item("second") == nullptr);
+        QVERIFY(window->Item("first") == nullptr);
+        QVERIFY(window->Loader->PluginDirectories().isEmpty());
+        QVERIFY(window->Items->Ids().isEmpty());
+    }
+
+    // roostd never answers: the attempts to connect go on and the preloaded
+    // plugin stays the same instance through them. Each attempt that finds
+    // nobody says NoListener, so the test waits for the attempts and not for a
+    // time.
+    void ThePreloadedPluginStaysWhileRoostdDoesNotAnswer() {
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "pre", "pre", PRELOAD));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QPointer<QQuickItem> item = window->Item("pre");
+        QVERIFY(!item.isNull());
+        QSignalSpy attempts(window->Api.get(), &api::Api::NoListener);
+        QSignalSpy destroyed(window->Loader.get(),
+                             &PluginLoader::PanelAboutToBeDestroyed);
+
+        QTRY_VERIFY_WITH_TIMEOUT(attempts.count() >= 5, TIMEOUT_MS);
+
+        QVERIFY(!window->Api->Plugins().IsLoaded());
+        QCOMPARE(destroyed.count(), 0);
+        QVERIFY(!item.isNull());
+        QCOMPARE(window->Item("pre"), item.data());
+        QCOMPARE(window->Items->Ids(), QStringList{"pre/it"});
+    }
+
+    // roostd goes away after the first list and comes back: the second list is
+    // the same as the first, and the preloaded plugin is still the instance
+    // that was made before roostd answered.
+    void ThePreloadedPluginSurvivesARestartOfRoostd() {
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "pre", "pre", PRELOAD));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QPointer<QQuickItem> item = window->Item("pre");
+        QVERIFY(!item.isNull());
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+        QCOMPARE(window->Item("pre"), item.data());
+        QSignalSpy lists(&window->Api->Plugins(), &api::PluginService::Changed);
+        QSignalSpy destroyed(window->Loader.get(),
+                             &PluginLoader::PanelAboutToBeDestroyed);
+
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Api->IsConnected(), TIMEOUT_MS);
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QTRY_COMPARE_WITH_TIMEOUT(lists.count(), 1, TIMEOUT_MS * 2);
+
+        QCOMPARE(destroyed.count(), 0);
+        QVERIFY(!item.isNull());
+        QCOMPARE(window->Item("pre"), item.data());
+        QCOMPARE(window->Items->Ids(), QStringList{"pre/it"});
     }
 
     // Nothing to preload, and a window with no list from roostd: no plugin.

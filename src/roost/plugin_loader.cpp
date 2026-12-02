@@ -161,10 +161,21 @@ void PluginLoader::Preload(const QString& bundledDirectory) {
     if (Plugins_.IsLoaded() || !Loaded_.empty()) {
         return;
     }
+    QStringList path = BuiltInPluginsPath(bundledDirectory);
+    // ROOST_PLUGINS_PATH may name the user's plugin directory (roostd searches
+    // it then as a built-in one); the window never preloads from it.
+    if (const auto config = ConfigDirectory()) {
+        const QString user = QDir::cleanPath(*config + "/plugins");
+        if (path.removeAll(user) > 0) {
+            qWarning(
+                "roost: preload: %s is the user's plugin directory and is not "
+                "preloaded from",
+                qUtf8Printable(user));
+        }
+    }
     std::vector<Declared> declared;
     QSet<QString> seen;
-    for (const QString& directory :
-         FindPluginDirectories(BuiltInPluginsPath(bundledDirectory))) {
+    for (const QString& directory : FindPluginDirectories(path)) {
         const auto manifest = LoadManifest(directory);
         if (!manifest) {
             // roostd reports the same manifest in the problems of plugins.list

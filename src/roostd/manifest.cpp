@@ -543,6 +543,16 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
     if (auto native = ParseNative(root.value("native"), manifest); !native) {
         return std::unexpected(native.error());
     }
+    // A native library loaded into the window cannot be unloaded when the
+    // plugin is disabled or replaced, and a preloaded plugin is exactly the
+    // one the first list may drop.
+    if (manifest.Preload && manifest.Native &&
+        !manifest.Native->Library.isEmpty()) {
+        return std::unexpected(QStringLiteral(
+            "\"window.preload\" is not allowed in a plugin with "
+            "\"native.library\": a library loaded into the window cannot be "
+            "unloaded when the plugin is disabled or replaced"));
+    }
     if (auto commands =
             ParseCommands(manifest.Contributes.value("commands"), manifest);
         !commands) {
@@ -635,6 +645,8 @@ QStringList BuiltInPluginsPath(const QString& bundledDirectory) {
             path.append(QDir::cleanPath(entry));
         }
     }
+    // A directory named twice is listed where it first comes.
+    path.removeDuplicates();
     // A variable without an absolute entry is as good as unset.
     if (path.isEmpty() && !bundledDirectory.isEmpty()) {
         path.append(QDir::cleanPath(bundledDirectory));

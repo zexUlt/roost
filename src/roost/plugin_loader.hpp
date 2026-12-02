@@ -146,13 +146,14 @@ public:
 
     // Loads the plugins that ask for it before roostd has answered: those of
     // BuiltInPluginsPath(bundledDirectory) (ROOST_PLUGINS_PATH, or the bundled
-    // directory; never the user's plugin directory) whose manifest has
-    // `window.preload`, in the order roostd would load them, the first of an
-    // id winning. Does nothing once the list is there (it is the truth) or
-    // something is loaded. A manifest that does not hold is logged and left
-    // out (roostd reports it in its list too); a plugin that is not preloaded
-    // is not touched. Emits the signals of a load. Call it before the objects
-    // that read the loader are made, or after: both see the plugins.
+    // directory; never the user's plugin directory, even if the variable names
+    // it) whose manifest has `window.preload`, in the order roostd would load
+    // them, the first of an id winning. Does nothing once the list is there (it
+    // is the truth) or something is loaded. A manifest that does not hold is
+    // logged and left out (roostd reports it in its list too); a plugin that is
+    // not preloaded is not touched. Emits the signals of a load. Call it before
+    // the objects that read the loader are made, or after: both see the
+    // plugins.
     void Preload(const QString& bundledDirectory);
 
     // The ids of the panel types that can be created, in load order of their
