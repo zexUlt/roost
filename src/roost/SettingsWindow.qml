@@ -40,6 +40,15 @@ ApplicationWindow {
     // shows rows nor writes (a switch would replace the stored ids with its
     // own, the note would compare the running set with nothing).
     property bool documentKnown: false
+    // `plugins.disabled` as the user wants it, while the document does not say
+    // it yet: a click is built on it, not on the document (older), or it would
+    // replace the one before. Only one write of it is in flight; clicks in the
+    // meantime only change this, and the answer sends it if it differs from
+    // what was sent. Null when there is none; dropped at the answer and at each
+    // read.
+    property var pendingDisabled: null
+    // A write of `plugins.disabled` that roostd has not answered.
+    property bool disabledWriteOpen: false
     property var keymap: []
     // The plugins as `plugins.list` says them: the commands and the keys that
     // they contribute.
@@ -127,10 +136,13 @@ ApplicationWindow {
     // settings.plugins.disabled as roostd reads it: the ids, when it is an
     // array of strings; else nothing is switched off.
     readonly property var storedDisabled: readDisabled(settingsDocument)
+    // What the switches, the note and the next click go by: the list that the
+    // user wants while it is not the document's yet, else the document's.
+    readonly property var effectiveDisabled: pendingDisabled ?? storedDisabled
     // The plugins whose state in the document is not the one that runs: the ids
     // that go off and the ids that come on at the next start of roostd.
-    readonly property var turningOff: pluginIds.filter(id => storedDisabled.includes(id) && !pluginsSkipped.includes(id))
-    readonly property var turningOn: pluginIds.filter(id => !storedDisabled.includes(id) && pluginsSkipped.includes(id))
+    readonly property var turningOff: pluginIds.filter(id => effectiveDisabled.includes(id) && !pluginsSkipped.includes(id))
+    readonly property var turningOn: pluginIds.filter(id => !effectiveDisabled.includes(id) && pluginsSkipped.includes(id))
     readonly property string platformName: Qt.platform.os === "osx" ? "mac" : "linux"
     readonly property string otherPlatformName: platformName === "mac" ? "linux" : "mac"
     // The rows of the keys: one for each command and each (args, when) that
@@ -284,7 +296,7 @@ ApplicationWindow {
 
     // The plugin is on in the document.
     function pluginOn(id) {
-        return !storedDisabled.includes(id);
+        return !effectiveDisabled.includes(id);
     }
 
     // Switches a plugin on or off in the document: one `store.patch` of
@@ -296,16 +308,42 @@ ApplicationWindow {
         if (!documentKnown || (!on && requiredPlugins.includes(id))) {
             return;
         }
-        const ids = storedDisabled.filter((one, at) => one !== id && storedDisabled.indexOf(one) === at);
+        const held = effectiveDisabled;
+        const ids = held.filter((one, at) => one !== id && held.indexOf(one) === at);
         if (!on) {
             ids.push(id);
         }
+        pendingDisabled = ids;
+        if (!disabledWriteOpen) {
+            writeDisabled();
+        }
+    }
+
+    // Sends `pendingDisabled`: the one write of it in flight.
+    function writeDisabled() {
+        const ids = pendingDisabled;
         const stored = settingsDocument.plugins;
         const others = (typeof stored === "object" && stored !== null && !Array.isArray(stored)) ? Object.keys(stored).filter(k => k !== "disabled") : [];
+        disabledWriteOpen = true;
+        const generation = readGeneration;
         patchSettings({
             "plugins": (ids.length === 0 && others.length === 0) ? null : {
                 "disabled": ids.length === 0 ? null : ids
             }
+        }, err => {
+            // An answer of a connection that went: its writes were dropped.
+            if (generation !== readGeneration) {
+                return;
+            }
+            disabledWriteOpen = false;
+            // The user went on while it was out: that is the one write more.
+            // Else the document is the truth: its `store.changed` came before
+            // this answer, and after a failure it is what is stored.
+            if (pendingDisabled !== null && !sameArgs(pendingDisabled, ids)) {
+                writeDisabled();
+                return;
+            }
+            pendingDisabled = null;
         });
     }
 
@@ -343,11 +381,20 @@ ApplicationWindow {
     }
 
     // Writes one key of the settings document: the patch is what changed.
-    function patchSettings(patch) {
+    function patchSettings(patch, done) {
         if (Roost.store === null) {
+            // The write cannot go: an answer is still due to the caller.
+            if (done) {
+                done({
+                    "message": "Not connected to roostd"
+                });
+            }
             return;
         }
         Roost.store.patch("settings", patch, err => {
+            if (done) {
+                done(err);
+            }
             error = err ? err.message : "";
             if (err) {
                 // The write did not happen: the fields show what is stored.
@@ -1071,6 +1118,8 @@ ApplicationWindow {
         // The document held is of the connection that went (or of none yet)
         // until the answer of this read; applyDocument knows it again.
         documentKnown = false;
+        pendingDisabled = null;
+        disabledWriteOpen = false;
         if (!Roost.connected) {
             readError = "Not connected to roostd; the settings are read when it is.";
             return;
