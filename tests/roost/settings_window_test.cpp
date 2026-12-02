@@ -3010,12 +3010,15 @@ private slots:
         QCOMPARE(::kill(pid, SIGKILL), 0);
         QVERIFY(Daemon_->Stop());
         QVERIFY(StartDaemon());
+        // The write closes only when the window sees the connection go (the
+        // read of the new one drops it); until then the switch and the
+        // document of the old connection already look as awaited.
         QTRY_VERIFY_WITH_TIMEOUT(
-            window->Object->property("documentKnown").toBool() &&
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("documentKnown").toBool() &&
                 PluginSwitch(*window, "alpha") != nullptr &&
                 PluginSwitch(*window, "alpha")->property("checked").toBool(),
             TIMEOUT_MS);
-        QVERIFY(!window->Object->property("disabledWriteOpen").toBool());
         QVERIFY(window->Object->property("pendingDisabled").isNull());
         QVERIFY(RestartNote(*window).isEmpty());
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
