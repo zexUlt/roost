@@ -382,20 +382,44 @@ private:
         return sum;
     }
 
+    // The height of the window as Main.qml declares it.
+    static constexpr int WINDOW_HEIGHT = 600;
+
+    // Whether the card and its list have the layout that a window of this
+    // height gives, and no other: the overlay has the window's height, the
+    // card is as high as its parts and maxHeight make it (CommandPalette.qml),
+    // and the list has what the card leaves after the fixed parts, never less
+    // than its one row. A height that only passes a threshold is not this: a
+    // window that is still small gives a list of two rows and more.
+    bool PaletteLayoutIsFinal(const QQuickItem* list, int windowHeight) {
+        const auto* const overlay =
+            Palette()->property("parent").value<QQuickItem*>();
+        if (overlay == nullptr || overlay->height() != windowHeight) {
+            return false;
+        }
+        const qreal content = list->property("contentHeight").toReal();
+        const qreal card = std::round(std::min(
+            ContentHeight(), Palette()->property("maxHeight").toReal()));
+        const qreal fixedParts = ContentHeight() - content;
+        const qreal rowHeight = Palette()->property("rowHeight").toReal();
+        const qreal listHeight =
+            std::max(card - fixedParts, std::min(rowHeight, content));
+        return std::abs(Card()->height() - card) < 0.5 &&
+               std::abs(list->height() - listHeight) < 1;
+    }
+
     // The palette opened by its key, as the user does; the field has the
-    // keyboard.
-    void OpenByKey() {
+    // keyboard. The tests read the rows in view, so it returns when the
+    // layout is final for a window of windowHeight.
+    void OpenByKey(int windowHeight = WINDOW_HEIGHT) {
         QVERIFY(!IsOpen());
         Press(Qt::Key_P, PALETTE_MODIFIERS);
         QTRY_VERIFY_WITH_TIMEOUT(IsOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
-        // The layout gives the list its height on a later frame than the
-        // popup shows; the tests read the rows in view.
-        const auto* const list =
-            Descendant(Palette()->property("contentItem").value<QQuickItem*>(),
-                       "paletteList");
+        const auto* const list = PaletteItem("paletteList");
         QVERIFY(list != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(list->height() > 0, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PaletteLayoutIsFinal(list, windowHeight),
+                                 TIMEOUT_MS);
     }
 
     // Saves a picture of the window as <case>-<step>.png when asked to
@@ -1155,12 +1179,10 @@ private slots:
         }
         Window()->resize(Window()->width(), 300);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->height(), 300, TIMEOUT_MS);
-        OpenByKey();
+        OpenByKey(300);
         if (QTest::currentTestFailed()) {
             return;
         }
-        const auto* const list = PaletteItem("paletteList");
-        QTRY_VERIFY_WITH_TIMEOUT(list->height() >= 47, TIMEOUT_MS);
         const int rows = Model()->rowCount();
         QVERIFY(rows > 3);
         for (int step = 1; step < rows; ++step) {

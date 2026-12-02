@@ -230,11 +230,12 @@ void Notifier::OnRemoved(const QJsonObject& removed) {
 
 void Notifier::ApplyDocument(const QJsonObject& document) {
     const QJsonValue settings = document.value(QStringLiteral("settings"));
-    if (SettingsRead_ && *SettingsRead_ == settings) {
-        return;
+    if (!SettingsRead_ || *SettingsRead_ != settings) {
+        SettingsRead_ = settings;
+        Settings_ = ParseSettings(settings);
     }
-    SettingsRead_ = settings;
-    Settings_ = ParseSettings(settings);
+    // Also for a document whose settings are the same: the result of a
+    // command that was removed while it ran arrives after the change.
     ForgetResultsOfRemovedCommands(document.value(QStringLiteral("results")));
 }
 

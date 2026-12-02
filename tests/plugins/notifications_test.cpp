@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -862,6 +863,61 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             !Results().contains("one") && Results().contains("two"),
             TIMEOUT_MS);
+    }
+
+    void TheResultOfACommandThatEndsAfterItsRemovalIsDropped() {
+        // Two at a time: "two" must run while "one" is held.
+        const ScopedEnv together("ROOST_NOTIFICATIONS_TEST_MAX_RUNNING", "2");
+        QVERIFY(Start());
+        // A command that logs, then holds until its gate is opened.
+        const QString gateOne = Path("gate-one");
+        const QString gateTwo = Path("gate-two");
+        const auto held = [this](const QString& name, const QString& gate) {
+            QJsonObject command = Command(name, {"blocked"});
+            command.insert("run",
+                           LogCommand(name) +
+                               QStringLiteral("; while [ ! -e '%1' ]; do sleep "
+                                              "0.05; done")
+                                   .arg(gate));
+            return command;
+        };
+        const auto open = [](const QString& gate) {
+            static_cast<void>(QFile(gate).open(QIODevice::WriteOnly));
+        };
+        // A test that fails early must not leave the loops running.
+        const QScopeGuard gates([&] {
+            open(gateOne);
+            open(gateTwo);
+        });
+
+        PutSettings({{"commands", QJsonArray{held("one", gateOne)}}});
+        Reports({Report("s1", "working"), Report("s1", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("one.log"), QStringList{"blocked:s1"},
+                                  TIMEOUT_MS);
+
+        // The command is gone while it runs. "two" runs only under the new
+        // settings, so its line in two.log is the sign that the change is
+        // applied: "one" is held until then, else its result could come before
+        // the change and be dropped by the change alone, without the fix. The
+        // run of "two" for s3 waits in the queue behind both.
+        PutSettings({{"commands", QJsonArray{held("two", gateTwo)}}});
+        Reports({Report("s2", "working"), Report("s2", "blocked"),
+                 Report("s3", "working"), Report("s3", "blocked")});
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("two.log"), QStringList{"blocked:s2"},
+                                  TIMEOUT_MS);
+
+        // The run of s3 starts when "one" ends, and the runner hands the
+        // result of "one" to the notifier in the same call: the line of s3 is
+        // after the result of "one" is taken. The result of "two" is written
+        // only when its gate is open, so after it. Both go to the store in
+        // that order, and "nothing more of one" is checked after them.
+        open(gateOne);
+        QTRY_COMPARE_WITH_TIMEOUT(Lines("two.log"),
+                                  (QStringList{"blocked:s2", "blocked:s3"}),
+                                  TIMEOUT_MS);
+        open(gateTwo);
+        QTRY_VERIFY_WITH_TIMEOUT(Results().contains("two"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Results().contains("one"), TIMEOUT_MS);
     }
 
     void ABadFieldIsSkippedAndTheRestWorks() {
