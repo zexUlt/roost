@@ -68,6 +68,9 @@ qt_add_qml_module(roost_shell
             bug_report_controller.cpp bug_report_controller.hpp
             key_chords.cpp key_chords.hpp
             palette_model.cpp palette_model.hpp
+    # Pictures of the window, next to the QML that names them relatively
+    # (SettingsWindow.qml: "icons/warning.svg"). SVG: qsvg is in both packages.
+    RESOURCES icons/warning.svg
     NO_CACHEGEN
 )
 target_link_libraries(roost_shell PUBLIC roost_app Qt6::Quick)

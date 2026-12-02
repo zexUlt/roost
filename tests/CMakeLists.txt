@@ -1445,6 +1445,16 @@ target_compile_definitions(daemon_restart_test PRIVATE
     REFUSING_DAEMON_PATH="$<TARGET_FILE:refusing_daemon>")
 add_dependencies(daemon_restart_test roostd refusing_daemon)
 
+# The callout of the Plugins page for a switch that waits for roostd, and its
+# Restart roostd button: the real window, launcher and roostd, in a temporary
+# tree; the roostd that is stopped is the one the test started.
+roost_add_qt_test(plugins_restart_test roost/plugins_restart_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugins_restart_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(plugins_restart_test roostd)
+
 # The bug report: the zip writer with the system's unzip, then the dialog of the
 # window (toolbar button or Help menu, shortcut, Create) in Main.qml, offscreen; no roostd.
 roost_add_qt_test(bug_report_test roost/bug_report_test.cpp roost_app)

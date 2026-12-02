@@ -10,6 +10,7 @@
 
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
+#include "core/version.hpp"
 #include "helpers/refusing_server.hpp"
 
 using namespace roost;
@@ -49,6 +50,27 @@ private slots:
         QCOMPARE(data.value(QLatin1String(protocol::PEER_PID_KEY)).toInteger(),
                  QCoreApplication::applicationPid());
         QCOMPARE(data.value(QStringLiteral("ghosttyVt")).toString(),
+                 QString(testing::RefusingServer::GHOSTTY_VT));
+    }
+
+    // The answer that is accepted carries it too: the window restarts the
+    // roostd that it is connected to, and signals only this process.
+    void AnAcceptedHelloCarriesThePeerPid() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        testing::RefusingServer server;
+        server.SetAnswerWithVersion(QString::fromStdString(VersionString()));
+        QVERIFY(server.Listen(dir.filePath("peer.sock")));
+        RpcClient client;
+        auto hello = client.Connect(dir.filePath("peer.sock"));
+        QTRY_VERIFY(hello.isFinished());
+        const auto result = hello.result();
+        QVERIFY(result);
+        const QJsonObject answer = result->toObject();
+        QCOMPARE(
+            answer.value(QLatin1String(protocol::PEER_PID_KEY)).toInteger(),
+            QCoreApplication::applicationPid());
+        QCOMPARE(answer.value(QStringLiteral("ghosttyVt")).toString(),
                  QString(testing::RefusingServer::GHOSTTY_VT));
     }
 };

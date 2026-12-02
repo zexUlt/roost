@@ -62,8 +62,10 @@ public:
 
     // The pid of the process that accepted the connection, as the system
     // tells it (LOCAL_PEERPID on macOS, SO_PEERCRED on Linux); 0 before the
-    // socket connects or if it is not known. A refused hello carries it in
-    // the `data` of its error under protocol::PEER_PID_KEY.
+    // socket connects or if it is not known. The client puts it into the
+    // `hello` answer, as the accepted one or the error `data`, under
+    // protocol::PEER_PID_KEY; it is the client's own addition, nothing of it
+    // is on the wire.
     qint64 PeerPid() const { return PeerPid_; }
 
 signals:

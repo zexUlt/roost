@@ -195,8 +195,18 @@ ApplicationWindow {
     readonly property string shownKey: categories.some(c => c.key === currentKey) ? currentKey : "appearance"
     readonly property int categoryIndex: categories.findIndex(c => c.key === shownKey)
 
+    // Written by Main.qml from the shell: the window can restart roostd (it has
+    // the launcher that restarts it for the banner of a refused connection);
+    // that restart is under way, or the new roostd is coming up; why the last
+    // start or restart failed, else empty.
+    property bool restartable: false
+    property bool restarting: false
+    property string restartFailure: ""
+
     // The user pressed "Open keymap.json".
     signal keymapFileRequested(url file)
+    // The user pressed "Restart roostd" in the callout of the Plugins page.
+    signal restartRequested
     // The user pressed "Release page" of the Updates page.
     signal releaseOpened(url page)
 
@@ -360,6 +370,29 @@ ApplicationWindow {
             }
             pendingDisabled = null;
         });
+    }
+
+    // The names of the plugins as one phrase: "A", "A and B", "A, B and C".
+    function nameList(ids) {
+        const names = ids.map(id => pluginName(id));
+        if (names.length < 2) {
+            return names.join("");
+        }
+        return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+    }
+
+    // What the callout of the Plugins page says about the plugins that wait for
+    // a restart of roostd: "Codex turns off when roostd restarts.", "Codex turns
+    // off and Gemini turns on when roostd restarts.".
+    function pluginChangeText() {
+        const parts = [];
+        if (turningOff.length > 0) {
+            parts.push(nameList(turningOff) + (turningOff.length > 1 ? " turn off" : " turns off"));
+        }
+        if (turningOn.length > 0) {
+            parts.push(nameList(turningOn) + (turningOn.length > 1 ? " turn on" : " turns on"));
+        }
+        return parts.join(" and ") + " when roostd restarts.";
     }
 
     // What a row of the Plugins page says under its switch.
@@ -2141,13 +2174,93 @@ ApplicationWindow {
                         text: "A plugin that is off is not loaded. A change applies after roostd restarts."
                     }
 
-                    Label {
-                        objectName: "pluginsRestartNote"
+                    // The plugins that wait for a restart of roostd, in the
+                    // colours of the banner of the main window (18-style.md).
+                    // It stays while the restart runs: the page has no rows
+                    // then (the document is read again), so the callout is
+                    // not tied to them.
+                    Rectangle {
+                        objectName: "pluginsRestartCallout"
                         Layout.fillWidth: true
-                        visible: root.turningOff.length + root.turningOn.length > 0
-                        wrapMode: Text.Wrap
-                        color: Roost.theme.warning
-                        text: ["After roostd restarts:"].concat(root.turningOff.length > 0 ? ["off: " + root.turningOff.map(id => root.pluginName(id)).join(", ") + "."] : [], root.turningOn.length > 0 ? ["on: " + root.turningOn.map(id => root.pluginName(id)).join(", ") + "."] : []).join(" ")
+                        visible: root.turningOff.length + root.turningOn.length > 0 || root.restarting
+                        implicitHeight: calloutRow.implicitHeight + 16
+                        radius: Roost.theme.radiusControl
+                        color: Roost.theme.bannerBackground
+
+                        // A warning sign, the texts, and the button at the
+                        // right edge.
+                        RowLayout {
+                            id: calloutRow
+
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 10
+
+                            // Tabler Icons' alert-triangle (THIRD_PARTY_LICENSES),
+                            // its colours in the file: it reads on any theme.
+                            Image {
+                                objectName: "pluginsRestartSign"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.preferredWidth: 24
+                                Layout.preferredHeight: 24
+                                source: "icons/warning.svg"
+                                sourceSize: Qt.size(24, 24)
+                                fillMode: Image.PreserveAspectFit
+                            }
+
+                            ColumnLayout {
+                                id: calloutColumn
+
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignTop
+                                spacing: 8
+
+                                Label {
+                                    objectName: "pluginsRestartText"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: root.restarting ? "Restarting roostd…" : root.pluginChangeText()
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartCost"
+                                    Layout.fillWidth: true
+                                    visible: !root.restarting
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex, Gemini). Claude sessions keep running and the window reconnects to them."
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartFailure"
+                                    Layout.fillWidth: true
+                                    visible: root.restartFailure !== "" && !root.restarting
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.error
+                                    text: root.restartFailure
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartHint"
+                                    Layout.fillWidth: true
+                                    visible: !root.restartable
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: "This window does not start roostd (--no-spawn), so it cannot restart it. Stop roostd and start it again yourself."
+                                }
+                            }
+
+                            FormButton {
+                                objectName: "pluginsRestartButton"
+                                Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                                // Not while the switch is being written: roostd
+                                // would go before the file has the change.
+                                enabled: root.restartable && !root.restarting && root.pendingDisabled === null
+                                text: "Restart roostd"
+                                onClicked: root.restartRequested()
+                            }
+                        }
                     }
 
                     Repeater {

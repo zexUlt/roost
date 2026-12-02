@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -203,11 +204,15 @@ private slots:
         QVERIFY(WaitFor(hello));
         const rpc::Result result = hello.result();
         QVERIFY(result);
+        // The versions are what roostd sends; `peerPid` is added by the client
+        // (the pid of the peer of the socket: this process, the server runs
+        // in it), nothing of it is on the wire.
         QCOMPARE(result->toObject(),
                  (QJsonObject{
                      {"protocol", protocol::VERSION},
                      {"ghosttyVt", QString::fromStdString(GhosttyVtVersion())},
                      {"roostd", QString::fromStdString(VersionString())},
+                     {"peerPid", QCoreApplication::applicationPid()},
                  }));
         QVERIFY(client.IsConnected());
     }
