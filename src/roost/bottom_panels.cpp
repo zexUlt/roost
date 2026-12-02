@@ -26,6 +26,12 @@ BottomPanels::BottomPanels(QObject& window, PluginLoader& loader,
         connect(area, SIGNAL(dragFinished()), this, SLOT(OnDragFinished()));
     }
     connect(&Store_, &api::Api::Connected, this, &BottomPanels::ReadState);
+    connect(&Store_, &api::Api::Disconnected, this,
+            &BottomPanels::OnDisconnected);
+    // After the loader's own slot (it is made before this): the list is in.
+    connect(&Store_.Plugins(), &api::PluginService::Changed, this,
+            &BottomPanels::OnPluginsChanged);
+    ListApplied_ = Store_.Plugins().IsLoaded();
     Write();
     ReadState();
 }
@@ -34,6 +40,7 @@ BottomPanels::~BottomPanels() {
     disconnect(&Loader_, nullptr, this, nullptr);
     disconnect(&Api_, nullptr, this, nullptr);
     disconnect(&Store_, nullptr, this, nullptr);
+    disconnect(&Store_.Plugins(), nullptr, this, nullptr);
     Api_.SetPreparer({});
     QList<Entry> entries = std::move(Entries_);
     Entries_.clear();
@@ -114,6 +121,7 @@ void BottomPanels::OnCurrentChanged() {
     if (Quiet_ == 0) {
         // The user's choice, which the stored one does not outlive.
         Pending_.clear();
+        Chosen_ = true;
         Persist();
     }
 }
@@ -197,9 +205,10 @@ void BottomPanels::ReadState() {
         .then(this, [this](rpc::Result answer) {
             if (!answer) {
                 // Not written over: what is stored may be fine.
+                // Not asked again until the next connection.
                 qWarning(
                     "roost: the state of the bottom panel could not be read "
-                    "(%s); it is not kept",
+                    "(%s); it is read again at the next connection",
                     qPrintable(answer.error().Message));
                 return;
             }
@@ -216,21 +225,51 @@ void BottomPanels::ReadState() {
 }
 
 void BottomPanels::ApplyState(const BottomPanelState& state) {
+    // Applied once: the read after a reconnect only finds out whether the
+    // document is writable, and what the user did while roostd was away is
+    // written.
+    if (std::exchange(Applied_, true)) {
+        if (Chosen_) {
+            Persist();
+        }
+        return;
+    }
     QQuickItem* area = Area();
     const bool dragged =
         area != nullptr && area->property("draggedHeight").toDouble() >= 0;
-    // What the user did before the answer came is not undone by it.
-    const bool chosen = !Api_.current().isEmpty() || dragged;
     if (state.Height && area != nullptr && !dragged) {
         area->setProperty("draggedHeight", *state.Height);
+    }
+    // What the user did before the answer came (or while roostd was away) is
+    // not undone by it: it is what is written now.
+    if (Chosen_) {
+        Persist();
+        return;
     }
     if (state.Open) {
         Pending_ = state.Panel;
         TryRestore();
+        // Waits for the first list only: a panel that the list does not have
+        // is not opened by a plugin that is enabled hours later.
+        if (ListApplied_) {
+            Pending_.clear();
+        }
     }
-    if (chosen) {
-        Persist();
-    }
+}
+
+void BottomPanels::OnDisconnected() {
+    // What was asked is lost with the connection, and what was read may be
+    // stale: the state is read again when it is back, and not written until
+    // then.
+    StateRequested_ = false;
+    StateWritable_ = false;
+    ListApplied_ = false;
+}
+
+void BottomPanels::OnPluginsChanged() {
+    ListApplied_ = true;
+    TryRestore();
+    Pending_.clear();
 }
 
 void BottomPanels::TryRestore() {
@@ -247,15 +286,19 @@ void BottomPanels::TryRestore() {
     }
 }
 
-void BottomPanels::Persist() {
+void BottomPanels::Persist(bool heightOnly) {
     if (Quiet_ > 0 || !StateWritable_ || !Store_.IsConnected()) {
         return;
     }
+    Chosen_ = false;
     const QString current = Api_.current();
-    QJsonObject state{{QStringLiteral("open"), !current.isEmpty()}};
-    // A closed area keeps the panel it had.
-    if (!current.isEmpty()) {
-        state.insert(QStringLiteral("panel"), current);
+    QJsonObject state;
+    if (!heightOnly) {
+        state.insert(QStringLiteral("open"), !current.isEmpty());
+        // A closed area keeps the panel it had.
+        if (!current.isEmpty()) {
+            state.insert(QStringLiteral("panel"), current);
+        }
     }
     // No height is none: null takes a stored one that was not usable away.
     QJsonValue height = QJsonValue::Null;
@@ -278,6 +321,15 @@ void BottomPanels::Persist() {
         });
 }
 
-void BottomPanels::OnDragFinished() { Persist(); }
+void BottomPanels::OnDragFinished() {
+    // A plugin that closed the area in the middle of the drag cancels it: that
+    // is not the user's choice, and what the user dragged is not an open
+    // area's.
+    if (Api_.current().isEmpty() || Quiet_ > 0) {
+        return;
+    }
+    Chosen_ = true;
+    Persist(true);
+}
 
 }  // namespace roost

@@ -20,9 +20,12 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 
+#include <csignal>
+#include <functional>
 #include <memory>
 
 #include "api/api.hpp"
@@ -149,8 +152,9 @@ struct StateWindow {
             ->mapToScene(QPointF(handle->width() / 2, handle->height() / 2))
             .toPoint();
     }
-    // A drag of the divider from where it is to the y of the window, in steps.
-    void DragTo(int y) const {
+    // A drag of the divider from where it is to the y of the window, in steps:
+    // the press and the moves, and then the release.
+    void DragBegin(int y) const {
         QQuickWindow* quick = Window();
         const QPoint from = HandleCenter();
         QTest::mouseMove(quick, from);
@@ -160,8 +164,14 @@ struct StateWindow {
             QTest::mouseMove(
                 quick, QPoint(from.x(), from.y() + (y - from.y()) * i / steps));
         }
-        QTest::mouseRelease(quick, Qt::LeftButton, Qt::NoModifier,
-                            QPoint(from.x(), y));
+    }
+    void DragEnd(int y) const {
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier,
+                            QPoint(HandleCenter().x(), y));
+    }
+    void DragTo(int y) const {
+        DragBegin(y);
+        DragEnd(y);
     }
 };
 
@@ -232,9 +242,17 @@ private:
         return Stored().value("bottomPanel").toObject();
     }
 
-    // A window against the running roostd, with the loader made after the list
-    // of plugins is there. The state is asked for when the controller is made.
-    std::unique_ptr<StateWindow> OpenWindow() {
+    // A window against the running roostd, made in the order of main(): the
+    // connection is started and not waited for, the window, the loader and the
+    // controller are made while it is not up, so that the state is read when
+    // `Api::Connected` says it is. `before` runs just before the controller is
+    // made (what it connects to a signal of the Api or the loader is called
+    // before the controller's own slot); `settle` waits for the connection,
+    // the list of plugins and the status item, else the window is returned as
+    // main() has it at that point.
+    std::unique_ptr<StateWindow> OpenWindow(
+        const std::function<void(StateWindow&)>& before = {},
+        bool settle = true) {
         auto window = std::make_unique<StateWindow>();
         QSignalSpy connected(window->Api.get(), &api::Api::Connected);
         window->Singleton = window->Engine->singletonInstance<RoostSingleton*>(
@@ -244,17 +262,9 @@ private:
         }
         window->Singleton->setApi(*window->Api);
         window->Api->Connect(Daemon_->SocketPath());
-        if (connected.isEmpty() && !connected.wait(TIMEOUT_MS)) {
-            return nullptr;
-        }
-        if (!QTest::qWaitFor([&] { return window->Api->Plugins().IsLoaded(); },
-                             TIMEOUT_MS)) {
-            return nullptr;
-        }
         window->Engine->loadFromModule("Roost.Shell", "Main");
         if (window->Engine->rootObjects().isEmpty() ||
-            window->Window() == nullptr ||
-            !QTest::qWaitForWindowExposed(window->Window())) {
+            window->Window() == nullptr) {
             return nullptr;
         }
         window->Natives =
@@ -264,9 +274,30 @@ private:
             *window->Natives);
         window->Items =
             std::make_unique<StatusItems>(*window->Root(), *window->Loader);
+        if (before) {
+            before(*window);
+        }
         window->Panels = std::make_unique<BottomPanels>(
             *window->Root(), *window->Loader, *window->Singleton->bottomPanel(),
             *window->Api);
+        // The point of the order: nothing of roostd is there yet.
+        if (window->Api->IsConnected() || window->Api->Plugins().IsLoaded() ||
+            !connected.isEmpty()) {
+            return nullptr;
+        }
+        if (!settle) {
+            return window;
+        }
+        if (!QTest::qWaitForWindowExposed(window->Window()) ||
+            !(!connected.isEmpty() || connected.wait(TIMEOUT_MS)) ||
+            !QTest::qWaitFor(
+                [&] {
+                    return window->Api->Plugins().IsLoaded() &&
+                           window->Driver() != nullptr;
+                },
+                TIMEOUT_MS)) {
+            return nullptr;
+        }
         return window;
     }
 
@@ -587,9 +618,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(StoredState(), good, TIMEOUT_MS);
     }
 
-    // The area is closed while its plugin is not loaded; the plugin comes, and
-    // the area opens on the stored panel at the stored height.
-    void TheStoredPanelOpensWhenItsPluginLoadsAfterTheLayout() {
+    // The stored panel waits for the first list of plugins and no longer: its
+    // plugin is not there, the area stays closed, and a plugin that comes later
+    // (here with roostd started again) does not open the area by itself. The
+    // stored state is not touched.
+    void ThePanelOfAPluginThatLoadsLaterDoesNotOpenTheAreaByItself() {
         QTest::failOnWarning(QRegularExpression("^roost:"));
         QVERIFY(AddPlugins());
         QVERIFY(AddDriver());
@@ -607,19 +640,242 @@ private slots:
         QCOMPARE(window->Dragged(), 230.0);
         QCOMPARE(StoredState(), state);
 
-        QSignalSpy changed(&window->Api->Plugins(),
-                           &api::PluginService::Changed);
         QSignalSpy reconnected(window->Api.get(), &api::Api::Connected);
         QVERIFY(Daemon_->Stop());
         QVERIFY(AddPlugins({"log"}, "late"));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
-        QVERIFY(changed.wait(TIMEOUT_MS * 2) || changed.count() > 0);
         QVERIFY(reconnected.count() > 0 || reconnected.wait(TIMEOUT_MS));
-
-        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("late.log"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), 230.0, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Panels->Ids().contains("late.log"),
+                                 TIMEOUT_MS);
+        // The state is read again after the connection is back; what the
+        // window did with it is done when the barrier answers.
         QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
         QCOMPARE(StoredState(), state);
+    }
+
+    // The user opened a panel before the stored state came: the stored one
+    // does not take the area from them, its height applies, and the choice is
+    // what is written. The window is made as main() makes it, so the state
+    // is read when the connection is up; the user's open is made when the
+    // loader has the panels, and the answer of the read comes after the list
+    // of plugins (it was asked for later).
+    void AChoiceMadeBeforeTheStoredStateArrivesIsNotTakenAway() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(
+            Seed(QJsonObject{{"version", 1},
+                             {"bottomPanel", QJsonObject{{"open", true},
+                                                         {"panel", "tools.log"},
+                                                         {"height", 230}}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        bool opened = false;
+        bool stateWasNotThere = false;
+        auto window = OpenWindow([&](StateWindow& made) {
+            StateWindow* raw = &made;
+            QObject::connect(
+                made.Loader.get(), &PluginLoader::BottomPanelsChanged,
+                made.Api.get(), [&, raw] {
+                    if (opened || raw->Panels == nullptr ||
+                        !raw->Panels->Ids().contains("tools.out")) {
+                        return;
+                    }
+                    opened = true;
+                    // The height of the stored state is applied with it.
+                    stateWasNotThere = raw->Dragged() < 0;
+                    raw->Singleton->bottomPanel()->open("tools.out");
+                });
+        });
+        QVERIFY(window != nullptr);
+        QVERIFY(opened);
+        QVERIFY(stateWasNotThere);
+        QVERIFY(Barrier(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        QCOMPARE(window->Current(), QString("tools.out"));
+        QCOMPARE(window->Dragged(), 230.0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.out"}, {"height", 230}}),
+            TIMEOUT_MS);
+    }
+
+    // roostd goes while the read of the state is in flight (it is stopped, so
+    // that the request is not answered, and killed): the read failed, and it
+    // is asked again when the connection is back, so that the state applies
+    // and the writes are possible.
+    void AReadThatFailedIsAskedAgainAtTheNextConnection() {
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(
+            Seed(QJsonObject{{"version", 1},
+                             {"bottomPanel", QJsonObject{{"open", true},
+                                                         {"panel", "tools.out"},
+                                                         {"height", 230}}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        bool stopped = false;
+        // Before the controller's own slot: roostd is stopped before the
+        // request of the state is sent.
+        auto window = OpenWindow(
+            [&](StateWindow& made) {
+                QObject::connect(
+                    made.Api.get(), &api::Api::Connected, made.Api.get(),
+                    [&, pid] { stopped = ::kill(pid, SIGSTOP) == 0; });
+            },
+            false);
+        QVERIFY(window != nullptr);
+        QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+        QSignalSpy back(window->Api.get(), &api::Api::Connected);
+        QTRY_VERIFY_WITH_TIMEOUT(stopped, TIMEOUT_MS);
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^roost: the state of the bottom panel could "
+                               "not be read"));
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(lost.wait(TIMEOUT_MS) || lost.count() > 0);
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(back.count() > 0 || back.wait(TIMEOUT_MS));
+        QVERIFY(QTest::qWaitForWindowExposed(window->Window()));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), 230.0, TIMEOUT_MS);
+
+        // The writes are possible: a switch is written.
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Driver() != nullptr, TIMEOUT_MS);
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.log"}, {"height", 230}}),
+            TIMEOUT_MS);
+    }
+
+    // The user changes the area while roostd is away: it is not written then,
+    // and when roostd is back, the choice is written after the state is read
+    // (the stored one is not applied over it), the area stays as the user left
+    // it.
+    void AChoiceMadeWhileRoostdIsAwayIsWrittenWhenItIsBack() {
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+
+        // Closed while it is away.
+        {
+            QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+            QSignalSpy back(window->Api.get(), &api::Api::Connected);
+            QVERIFY(Daemon_->Stop());
+            QVERIFY(lost.wait(TIMEOUT_MS) || lost.count() > 0);
+            QVERIFY(window->Call("close"));
+            QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+            QVERIFY(Daemon_->Start(ROOSTD_PATH));
+            QVERIFY(back.count() > 0 || back.wait(TIMEOUT_MS));
+            QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("open").toBool(true),
+                                      false, TIMEOUT_MS);
+            QVERIFY(Barrier(*window));
+            QCOMPARE(window->Current(), QString());
+            QVERIFY(!window->Area()->isVisible());
+        }
+        // Another panel, opened while it is away.
+        {
+            QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+            QSignalSpy back(window->Api.get(), &api::Api::Connected);
+            QVERIFY(Daemon_->Stop());
+            QVERIFY(lost.wait(TIMEOUT_MS) || lost.count() > 0);
+            QVERIFY(window->Call("open", "tools.out"));
+            QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
+            QVERIFY(Daemon_->Start(ROOSTD_PATH));
+            QVERIFY(back.count() > 0 || back.wait(TIMEOUT_MS));
+            QTRY_COMPARE_WITH_TIMEOUT(
+                StoredState(),
+                (QJsonObject{{"open", true}, {"panel", "tools.out"}}),
+                TIMEOUT_MS);
+            QVERIFY(Barrier(*window));
+            QCOMPARE(window->Current(), QString("tools.out"));
+        }
+        // Back to normal: the next switch is written as it is.
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
+                                  QString("tools.log"), TIMEOUT_MS);
+    }
+
+    // The area is closed by its plugin in the middle of a drag of the divider
+    // (the plugin is loaded again, the area closes and opens again): the drag
+    // is canceled, and that is not a choice of the user, nothing is written.
+    void APluginThatClosesTheAreaInTheMiddleOfADragWritesNothing() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        QQuickItem* area = window->Area();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            area->height(), area->property("defaultAreaHeight").toDouble(),
+            TIMEOUT_MS);
+
+        const int y = window->HandleCenter().y() - 30;
+        window->DragBegin(y);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Dragged() > 0, true, TIMEOUT_MS);
+        QSignalSpy canceled(window->Area(), SIGNAL(dragFinished()));
+        window->Loader->Reload("tools");
+        window->DragEnd(y);
+        // The drag did end by the area going: the signal is the one the
+        // controller answers.
+        QCOMPARE(canceled.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(StoredState(),
+                 (QJsonObject{{"open", true}, {"panel", "tools.log"}}));
+    }
+
+    // The end of a drag writes the height only, and only while the area is
+    // open: the signal of a drag that ends with the area closed writes nothing.
+    void TheEndOfADragWritesOnlyTheHeightOfAnOpenArea() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
+        window->Area()->setProperty("draggedHeight", 250);
+        QVERIFY(QMetaObject::invokeMethod(window->Area(), "dragFinished"));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("height").toDouble(),
+                                  250.0, TIMEOUT_MS);
+
+        // The area is closed now.
+        QVERIFY(window->Call("close"));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("open").toBool(true),
+                                  false, TIMEOUT_MS);
+        const qsizetype written = Documents(changed).size();
+        QVERIFY(QMetaObject::invokeMethod(window->Area(), "dragFinished"));
+        QVERIFY(Barrier(*window));
+        // The barrier's own write is the one more document.
+        QCOMPARE(Documents(changed).size(), written + 1);
     }
 
     // A panel that never appears leaves the area closed and the stored state
