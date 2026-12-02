@@ -134,7 +134,7 @@ private:
         QList<std::pair<QString, QRectF>> parts;
         for (const char* name :
              {"agentIcon", "sessionTitle", "unreadDot", "headerTitle",
-              "categoryMark", "pinMark", "headerUnread", "headerCount"}) {
+              "pinMark", "headerUnread", "headerCount"}) {
             auto* part = row->findChild<QQuickItem*>(name);
             if (part == nullptr || !part->isVisible() || part->width() <= 0) {
                 continue;
@@ -177,11 +177,54 @@ private:
         }
         QVERIFY(checked > 4);
         // The case shows every kind of part, or it checks nothing.
-        for (const char* name :
-             {"agentIcon", "sessionTitle", "unreadDot", "headerTitle",
-              "categoryMark", "pinMark", "headerCount"}) {
+        for (const char* name : {"agentIcon", "sessionTitle", "unreadDot",
+                                 "headerTitle", "pinMark", "headerCount"}) {
             QVERIFY2(seen.contains(QString::fromLatin1(name)), name);
         }
+    }
+
+    // The header of a category with a colour in a narrow panel: the bar is
+    // left of the title, the title is cut before the marks at the right (it
+    // is long enough to need it) and never goes under them.
+    void VerifyColouredHeaderTitleElidesBeforeTheMarks() {
+        int checked = 0;
+        for (int index = 0; index < ModelOf("list")->rowCount(); ++index) {
+            QQuickItem* row = RowAt(index);
+            if (row == nullptr) {
+                continue;
+            }
+            auto* bar = row->findChild<QQuickItem*>("categoryBar");
+            auto* title = row->findChild<QQuickItem*>("headerTitle");
+            if (bar == nullptr || !bar->isVisible() || title == nullptr ||
+                !title->isVisible()) {
+                continue;
+            }
+            const auto box = [row](const QQuickItem* part) {
+                return QRectF(part->mapToItem(row, QPointF(0, 0)),
+                              QSizeF(part->width(), part->height()));
+            };
+            QVERIFY(box(bar).right() <= box(title).left());
+            QVERIFY2(title->property("truncated").toBool(),
+                     "the long name must be cut in the narrow panel");
+            // The leftmost of the marks at the right.
+            double marksLeft = row->width();
+            for (const char* name :
+                 {"pinMark", "headerUnread", "headerCount"}) {
+                auto* mark = row->findChild<QQuickItem*>(name);
+                if (mark != nullptr && mark->isVisible() && mark->width() > 0) {
+                    marksLeft = qMin(marksLeft, box(mark).left());
+                }
+            }
+            QVERIFY(marksLeft < row->width());
+            QVERIFY2(box(title).right() <= marksLeft,
+                     qPrintable(QStringLiteral("row %1: title ends at %2, "
+                                               "marks start at %3")
+                                    .arg(index)
+                                    .arg(box(title).right())
+                                    .arg(marksLeft)));
+            ++checked;
+        }
+        QVERIFY(checked > 0);
     }
 
 private slots:
@@ -237,6 +280,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             ModelOf("list")->rowCount() > 4 && RowAt(5) != nullptr, TIMEOUT_MS);
         VerifyRowsDoNotOverlap();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        VerifyColouredHeaderTitleElidesBeforeTheMarks();
         if (QTest::currentTestFailed()) {
             return;
         }

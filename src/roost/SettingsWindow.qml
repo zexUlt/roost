@@ -33,6 +33,9 @@ ApplicationWindow {
     // Whether the button opens the file with the system. A test turns it off;
     // keymapFileRequested follows either way.
     property bool opensFiles: true
+    // Whether "Release page" opens the browser. A test turns it off;
+    // releaseOpened follows either way.
+    property bool opensUrls: true
     // The document `settings` as last seen, and the keys of the table.
     property var settingsDocument: ({})
     // The document has been read (or heard) once: until then `settingsDocument`
@@ -194,6 +197,8 @@ ApplicationWindow {
 
     // The user pressed "Open keymap.json".
     signal keymapFileRequested(url file)
+    // The user pressed "Release page" of the Updates page.
+    signal releaseOpened(url page)
 
     // Shows the window, or raises the one that is shown. `target` is the
     // args of shell.settings: {category: "appearance"|"keys"|"updates"|"plugins"} or
@@ -2052,7 +2057,10 @@ ApplicationWindow {
 
                         FormButton {
                             objectName: "updatesCheckNowButton"
-                            enabled: Roost.updates.enabled && !Roost.updates.checking
+                            // Not off while a round runs: a press then asks for
+                            // nothing (checkNow), and the button keeps the
+                            // keyboard focus a disabled one would lose.
+                            enabled: Roost.updates.enabled
                             text: "Check now"
                             onClicked: Roost.updates.checkNow()
                         }
@@ -2062,12 +2070,15 @@ ApplicationWindow {
                         text: "Look for a new version of roost."
                     }
 
-                    // What the round of the check found, as the strip would say
-                    // it; "Checking..." while one runs.
+                    // What the round of the check found; "Checking..." while one
+                    // runs. Always in the layout, empty when there is nothing to
+                    // say, so that the page does not jump.
                     SettingHelp {
                         objectName: "updatesCheckResult"
-                        visible: text !== ""
                         text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
+
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                     }
 
                     FieldRow {
@@ -2091,6 +2102,48 @@ ApplicationWindow {
                     SettingHelp {
                         visible: root.betaBuildsAvailable
                         text: "Also offer test builds of trunk."
+                    }
+
+                    // A newer release, shown whether the strip of the window
+                    // was dismissed or not (design/17-updates.md). An install in
+                    // work keeps the row, as it keeps the strip.
+                    FieldRow {
+                        objectName: "updatesOfferRow"
+                        visible: Roost.updates.newest !== "" || Roost.updates.installBusy
+                        label: "Update"
+
+                        UpdateStatus {
+                            objectName: "updatesOfferText"
+
+                            Layout.fillWidth: true
+                        }
+
+                        FormButton {
+                            objectName: "updatesInstallButton"
+                            visible: Roost.updates.canInstall
+                            enabled: !Roost.updates.installBusy
+                            primary: true
+                            text: "Install and restart"
+                            onClicked: Roost.updates.install()
+                        }
+
+                        FormButton {
+                            objectName: "updatesReleaseButton"
+                            visible: Roost.updates.url !== ""
+                            text: "Release page"
+                            onClicked: {
+                                const page = Roost.updates.url;
+                                root.releaseOpened(page);
+                                if (root.opensUrls) {
+                                    Qt.openUrlExternally(page);
+                                }
+                            }
+                        }
+                    }
+
+                    SettingHelp {
+                        visible: Roost.updates.newest !== ""
+                        text: "A newer roost is out. Dismissing it in the window does not hide it here."
                     }
                 }
 

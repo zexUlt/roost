@@ -9,6 +9,7 @@
 // by the real minisign, tests/fixtures/updates) and a case changes one thing
 // in what it serves.
 
+#include <QAccessible>
 #include <QColor>
 #include <QDir>
 #include <QJsonArray>
@@ -18,6 +19,7 @@
 #include <QProcess>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSemaphore>
@@ -293,6 +295,16 @@ private:
             Api_->Store().Patch(QStringLiteral("settings"), patch);
         QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
         QVERIFY(writing.result());
+    }
+
+    // The window has read the `updates` document: its own read went out at
+    // the connection, and the answers of one connection come in order, so the
+    // answer to a read of the test comes after it.
+    void WaitUntilUpdatesDocumentIsRead() {
+        const QFuture<rpc::Result> reading =
+            Api_->Store().Get(QStringLiteral("updates"));
+        QTRY_VERIFY_WITH_TIMEOUT(reading.isFinished(), TIMEOUT_MS);
+        QVERIFY(reading.result());
     }
 
     QJsonObject StoredUpdates() {
@@ -625,7 +637,27 @@ private:
         BootToInstallAt(InstalledAppImage());
     }
 
-    // The page of the Updates category of the settings window, open.
+    // The window that can install, on whatever this platform installs: the
+    // bundle of macOS, the AppImage of Linux.
+    void BootToInstallHere() {
+#ifdef Q_OS_MACOS
+        BootToInstall();
+#else
+        BootToInstallAppImage();
+#endif
+    }
+
+    // The limit of a wait for the end of an install on this platform.
+    static int InstallWaitMs() {
+#ifdef Q_OS_MACOS
+        return INSTALL_TIMEOUT_MS;
+#else
+        return TIMEOUT_MS;
+#endif
+    }
+
+    // The page of the Updates category of the settings window, open; the
+    // window does not open a browser (releaseOpened is still said).
     QQuickItem* OpenUpdatesPage() {
         QMetaObject::invokeMethod(
             Root(), "openSettings",
@@ -634,6 +666,7 @@ private:
         if (page == nullptr || page->window() == nullptr) {
             return nullptr;
         }
+        page->window()->setProperty("opensUrls", false);
         return page;
     }
 
@@ -648,8 +681,8 @@ private:
                 QPointF(item->width() / 2, item->height() / 2));
         };
         QTRY_VERIFY_WITH_TIMEOUT(
-            window->isExposed() && item->isVisible() && item->isEnabled() &&
-                item->width() > 0 && item->height() > 0 &&
+            window->isExposed() && item->isVisible() && item->width() > 0 &&
+                item->height() > 0 &&
                 QRectF(QPointF(0, 0), QSizeF(window->size()))
                     .contains(centre()) &&
                 PointBelongsTo(item, centre()),
@@ -1104,7 +1137,7 @@ private slots:
 
     // "Check now" asks at once, without the timer (24 hours here): a release
     // that came after the check of the start is offered in the strip and in the
-    // page.
+    // page, by the offer row; the line of the result does not say it again.
     void CheckNowFindsARelease() {
         Serve(200, Release("v0.0.1"));
         BootAndWaitForTheFirstRound();
@@ -1119,17 +1152,34 @@ private slots:
         QVERIFY(!StripShown());
 
         Server_->Answer(200, Release("v9.9.9"));
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
         ClickInSettings(button);
         QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
         QCOMPARE(Available(), QString("9.9.9"));
         QCOMPARE(StripText(), QString("roost v9.9.9 is out"));
-        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page),
-                                  QString("roost v9.9.9 is out"), TIMEOUT_MS);
+        // The round has ended, and the page says it once: in the offer row.
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, TIMEOUT_MS);
+        QVERIFY(!Checking());
+        QQuickItem* const row = page->findChild<QQuickItem*>("updatesOfferRow");
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), TIMEOUT_MS);
+        QCOMPARE(page->findChild<QQuickItem*>("updatesOfferText")
+                     ->property("text")
+                     .toString(),
+                 QString("roost v9.9.9 is out"));
+        QCOMPARE(CheckResultText(page), QString());
         QCOMPARE(Server_->Requests(), 2);
+
+        // Dismiss in the window leaves the row, and the line stays empty.
+        ClickItem(Strip()->findChild<QQuickItem*>("updateDismissButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+        QVERIFY(row->isVisible());
+        QCOMPARE(CheckResultText(page), QString());
     }
 
     // With nothing newer the page says so, and says "Checking..." while the
-    // request is out; the button is off for that time.
+    // request is out; the button stays on for that time (a press then asks for
+    // nothing), so that it keeps the keyboard focus.
     void CheckNowSaysUpToDate() {
         Serve(200, Release("v0.0.1"));
         BootAndWaitForTheFirstRound();
@@ -1150,7 +1200,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking..."),
                                   TIMEOUT_MS);
-        QVERIFY(!button->isEnabled());
+        QVERIFY(button->isEnabled());
 
         QSignalSpy checked(Singleton_->updates(), &Updates::checked);
         Server_->Hold(false);
@@ -1158,7 +1208,7 @@ private slots:
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Up to date"),
                                   TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(button->isEnabled());
         QVERIFY(!StripShown());
         QCOMPARE(Server_->Requests(), 2);
     }
@@ -1187,8 +1237,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
     }
 
-    // The button is off while the check is off, and a call of it then asks for
-    // nothing.
+    // The button is off while the check is off, and a click or a call of it
+    // then starts no round.
     void CheckNowIsOffWhileTheCheckIsOff() {
         Serve(200, Release("v0.0.1"));
         BootAndWaitForTheFirstRound();
@@ -1204,15 +1254,21 @@ private slots:
         SetCheck(false);
         QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
         QCOMPARE(CheckResultText(page), QString());
+        // A round starts in the call itself (its request is made there, so
+        // `checking` is true on return): that it is not is read at once, with
+        // nothing to wait for.
+        ClickInSettings(button);
+        QVERIFY(!Checking());
         QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
+        QVERIFY(!Checking());
+        QCOMPARE(CheckResultText(page), QString());
 
-        // Turning it on is the one request that follows: the call above made
-        // none.
+        // Turned on, the check runs a round of its own and the button is on.
         QSignalSpy checked(Singleton_->updates(), &Updates::checked);
         SetCheck(true);
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
-        QCOMPARE(Server_->Requests(), 2);
+        QCOMPARE(checked.count(), 1);
     }
 
     // A click or a call in the middle of a round starts no second one.
@@ -1229,8 +1285,10 @@ private slots:
         QVERIFY(page != nullptr);
         QQuickItem* const button = CheckNowButton(page);
         QVERIFY(button != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
-        // The button cannot be pressed; the call is what a script would do.
+        // The button is on while the round runs: a press is ignored.
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(Checking());
+        ClickInSettings(button);
         QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
         QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
 
@@ -1238,7 +1296,7 @@ private slots:
         Server_->Hold(false);
         Server_->ReleaseHeld();
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
-        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(button->isEnabled());
         // A call after the round is a round: after it the server has seen two
         // requests, and no more (a second one of the calls above would be the
         // third).
@@ -1275,9 +1333,207 @@ private slots:
         QCOMPARE(Available(), BETA_BUILD);
         QCOMPARE(Server_->AskedFor("/releases/latest"), 2);
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
-        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page),
-                                  QString("roost v%1 is out").arg(BETA_BUILD),
+        // The offer row names it; the line of the result does not.
+        QQuickItem* const row = page->findChild<QQuickItem*>("updatesOfferRow");
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(row->isVisible() && !Checking(), TIMEOUT_MS);
+        QCOMPARE(page->findChild<QQuickItem*>("updatesOfferText")
+                     ->property("text")
+                     .toString(),
+                 QString("roost v%1 is out").arg(BETA_BUILD));
+        QCOMPARE(CheckResultText(page), QString());
+    }
+
+    // The button that has the keyboard keeps it through the round it starts: a
+    // button that is off for the round would lose the focus, and the focus
+    // would not come back.
+    void CheckNowKeepsTheKeyboardFocusThroughTheRound() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+
+        // What Tab does: the focus comes to the button.
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+
+        Server_->Hold(true);
+        QTest::keyClick(button->window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QVERIFY(Checking());
+        QVERIFY(button->hasActiveFocus());
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!Checking(), TIMEOUT_MS);
+        QVERIFY(button->hasActiveFocus());
+        QCOMPARE(Server_->AskedFor("/releases/latest"), 2);
+    }
+
+    // The line of the result stays in the layout, empty, so that the page does
+    // not jump when it fills and empties; a screen reader reads its text.
+    void TheCheckResultLineKeepsItsPlaceAndIsRead() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const line =
+            page->findChild<QQuickItem*>("updatesCheckResult");
+        QVERIFY(line != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Up to date"),
                                   TIMEOUT_MS);
+
+        const auto pageHeight = [page] {
+            return page->property("implicitHeight").toReal();
+        };
+        const qreal filledPageHeight = pageHeight();
+        const qreal filledHeight = line->height();
+        QVERIFY(filledHeight > 0);
+        QAccessibleInterface* const reader =
+            QAccessible::queryAccessibleInterface(line);
+        QVERIFY(reader != nullptr);
+        QCOMPARE(reader->role(), QAccessible::StaticText);
+        QCOMPARE(reader->text(QAccessible::Name), QString("Up to date"));
+
+        // Off: the line is empty and keeps its place.
+        QSignalSpy frames(page->window(), &QQuickWindow::frameSwapped);
+        SetCheck(false);
+        QTRY_COMPARE_WITH_TIMEOUT(line->property("text").toString(), QString(),
+                                  TIMEOUT_MS);
+        // Two frames after the change: the layout has been polished.
+        QTRY_VERIFY_WITH_TIMEOUT(frames.count() >= 2, TIMEOUT_MS);
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->height(), filledHeight);
+        QCOMPARE(pageHeight(), filledPageHeight);
+        QCOMPARE(reader->text(QAccessible::Name), QString());
+    }
+
+    // The beta channel turned off while its request is the last of the round
+    // ends the round (the request is dropped, nothing else will end it).
+    void TurningTheBetaOffInTheMiddleOfARoundEndsTheRound() {
+        Serve(200, Release("v9.9.9"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Waiting(BetaRelease()));
+        WriteSettings(BetaOn());
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The beta request waits; the strip is shown, so the answer of the
+        // latest release has been read: the beta request is the last one out.
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QVERIFY(Checking());
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        PatchSettings({{"updates", QJsonObject{{"beta", false}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Abandoned(), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, TIMEOUT_MS);
+        QVERIFY(!Checking());
+        QCOMPARE(Available(), QString("9.9.9"));
+    }
+
+    // The beta turned off while the request for the latest release is still
+    // out drops the beta request only: the round ends with the other one.
+    void TurningTheBetaOffWhileTheLatestIsOutDoesNotEndTheRound() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Hold(true);
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Waiting(BetaRelease()));
+        WriteSettings(BetaOn());
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 2, TIMEOUT_MS);
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        PatchSettings({{"updates", QJsonObject{{"beta", false}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Abandoned(), 1, TIMEOUT_MS);
+        QVERIFY(Checking());
+        QCOMPARE(checked.count(), 0);
+
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, TIMEOUT_MS);
+        QVERIFY(!Checking());
+    }
+
+    // The beta turned on while the request for the latest release is out asks
+    // for the beta, and the round ends once, with both answers.
+    void TurningTheBetaOnInTheMiddleOfARoundAsksForItAndEndsOnce() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Hold(true);
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        PatchSettings({{"updates", QJsonObject{{"beta", true}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->AskedFor("/releases/tags/beta"), 1,
+                                  TIMEOUT_MS);
+        // The beta answer is read (the strip offers it); the round is not over.
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QVERIFY(Checking());
+        QCOMPARE(checked.count(), 0);
+
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, TIMEOUT_MS);
+        QVERIFY(!Checking());
+        QCOMPARE(Available(), BETA_BUILD);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+    }
+
+    // The check turned off in the middle of a round drops both requests and
+    // leaves no line behind: the round does not end, no result comes.
+    void TurningTheCheckOffInTheMiddleOfARoundLeavesNoResult() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Hold(true);
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Waiting(BetaRelease()));
+        WriteSettings(BetaOn());
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 2, TIMEOUT_MS);
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking..."),
+                                  TIMEOUT_MS);
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        SetCheck(false);
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Abandoned(), 2, TIMEOUT_MS);
+        QVERIFY(!Checking());
+        QCOMPARE(CheckResultText(page), QString());
+        QCOMPARE(checked.count(), 0);
+
+        // On again: a round of its own, and its result.
+        Server_->Hold(false);
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Failing(404, "{}"));
+        SetCheck(true);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Up to date"),
+                                  TIMEOUT_MS);
+        QCOMPARE(checked.count(), 1);
     }
 
     // A settings document that cannot be read leaves the check on.
@@ -1414,6 +1670,154 @@ private slots:
             QJsonObject{{"dismissed", Text({Running().Major + 1, 0, 0})}});
         QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+    }
+
+    // Dismiss hides the strip, not the update: `available` is empty, `newest`
+    // is still the version, and the page, the download and the install go on
+    // following it.
+    void ADismissedUpdateCanStillBeInstalled() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), QString("9.9.9"));
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        QVERIFY(updates.canInstall());
+
+        ClickItem(Strip()->findChild<QQuickItem*>("updateDismissButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), QString());
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        QCOMPARE(updates.url(), RELEASE_PAGE);
+        QVERIFY(updates.canDownload());
+        QVERIFY(updates.canInstall());
+
+        // The installer sees the install: nothing was fetched before it.
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 0);
+        updates.install();
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
+        QCOMPARE(Relaunched_.size(), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+    }
+
+    // `newest` follows the check and the state of dismissals, not Dismiss: it
+    // is empty while the check is off and while there is nothing newer.
+    void TheNewestIsEmptyWithoutANewerReleaseOrACheck() {
+        ServeRelease();
+        BootWithOffer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QCOMPARE(updates.property("newest").toString(), QString("9.9.9"));
+        SetCheck(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.enabled(), TIMEOUT_MS);
+        QCOMPARE(updates.property("newest").toString(), QString());
+        QVERIFY(updates.url().isEmpty());
+        QVERIFY(!updates.canDownload());
+        QVERIFY(!updates.canInstall());
+    }
+
+    // The other case: the check is on and the document is read, and the
+    // release is not newer than this build.
+    void TheNewestIsEmptyWithoutANewerRelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitUntilUpdatesDocumentIsRead();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates& updates = *Singleton_->updates();
+        QVERIFY(updates.enabled());
+        QCOMPARE(updates.property("newest").toString(), QString());
+        QVERIFY(updates.url().isEmpty());
+        QVERIFY(!updates.canDownload());
+        QVERIFY(!updates.canInstall());
+    }
+
+    // The Updates page offers the install of a newer release, with the text of
+    // the strip, and keeps doing so after the strip is dismissed; its button
+    // installs.
+    void TheUpdatesPageOffersTheInstallAlsoAfterDismiss() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        const auto find = [page](const char* name) {
+            return page->findChild<QQuickItem*>(name);
+        };
+        QQuickItem* const row = find("updatesOfferRow");
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), TIMEOUT_MS);
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("roost v9.9.9 is out"));
+        QCOMPARE(
+            find("updatesOfferText")->property("text"),
+            Strip()->findChild<QQuickItem*>("updateText")->property("text"));
+        QTRY_VERIFY_WITH_TIMEOUT(find("updatesInstallButton")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(find("updatesInstallButton")->isEnabled());
+        QCOMPARE(find("updatesInstallButton")->property("text").toString(),
+                 QString("Install and restart"));
+        QVERIFY(find("updatesReleaseButton")->isVisible());
+
+        // Dismiss in the window hides the strip, and the row stays.
+        ClickItem(Strip()->findChild<QQuickItem*>("updateDismissButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!StripShown(), TIMEOUT_MS);
+        QVERIFY(row->isVisible());
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("roost v9.9.9 is out"));
+        QVERIFY(find("updatesInstallButton")->isVisible());
+
+        // The release page goes out by the window's signal, no browser.
+        QSignalSpy opened(page->window(), SIGNAL(releaseOpened(QUrl)));
+        ClickInSettings(find("updatesReleaseButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, TIMEOUT_MS);
+        QCOMPARE(opened.first().at(0).toUrl(), QUrl(RELEASE_PAGE));
+
+        // The button installs: the installer of the case sees it.
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 0);
+        ClickInSettings(find("updatesInstallButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
+        QCOMPARE(Relaunched_.size(), 1);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+        // The install ended the window: the row says so, as the strip does.
+        QCOMPARE(find("updatesOfferText")->property("text").toString(),
+                 QString("Installing roost v9.9.9..."));
+        QVERIFY(!find("updatesInstallButton")->isEnabled());
+    }
+
+    // No newer release: the row is not there.
+    void TheUpdatesPageHasNoOfferWithoutANewerRelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndAnswer();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The document is read, so the empty `newest` is "nothing newer", not
+        // "not read yet".
+        WaitUntilUpdatesDocumentIsRead();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible(), TIMEOUT_MS);
+        const QQuickItem* const row =
+            page->findChild<QQuickItem*>("updatesOfferRow");
+        QVERIFY(row != nullptr && !row->isVisible());
+        QCOMPARE(Singleton_->updates()->property("newest").toString(),
+                 QString());
     }
 
     // ---- the download of a package --------------------------------------

@@ -223,9 +223,19 @@ std::optional<ReleaseVersion> Updates::running() const {
                                      : parseReleaseVersion(RunningVersion_);
 }
 
+// The offer of the strip: the newest release, unless the user dismissed it.
 QString Updates::available() const {
-    if (!Enabled_ || !StateKnown_ || Latest_.isEmpty() ||
-        !isNewer(Latest_, Dismissed_)) {
+    if (newest().isEmpty() || !isNewer(Latest_, Dismissed_)) {
+        return {};
+    }
+    return Latest_;
+}
+
+// The newest release newer than this build, whether dismissed or not. What can
+// be done with it (the page, download(), install()) follows this, not
+// `available`: Dismiss hides the strip, it does not take the update away.
+QString Updates::newest() const {
+    if (!Enabled_ || !StateKnown_ || Latest_.isEmpty()) {
         return {};
     }
     return Latest_;
@@ -330,6 +340,8 @@ void Updates::checkNow() {
 }
 
 void Updates::dismiss() {
+    // The strip's offer, not `newest`: dismissing what is already dismissed
+    // writes nothing.
     const QString version = available();
     if (version.isEmpty() || installBusy()) {
         return;
@@ -351,7 +363,8 @@ void Updates::dismiss() {
 }
 
 bool Updates::canDownload() const {
-    return !available().isEmpty() && !packageAssetName(Latest_).isEmpty();
+    // `newest`, not `available`: a dismissed update can still be installed.
+    return !newest().isEmpty() && !packageAssetName(Latest_).isEmpty();
 }
 
 QString Updates::downloadState() const {
@@ -629,6 +642,7 @@ void Updates::startCheck() {
         // The round shows as `checking`; the line of the last result goes while
         // it runs.
         CheckResult_.clear();
+        CheckFound_ = false;
         emit changed();
     }
 }
@@ -646,6 +660,7 @@ void Updates::cancelCheck() {
         reply->deleteLater();
     }
     CheckResult_.clear();
+    CheckFound_ = false;
 }
 
 void Updates::endRound() {
@@ -654,10 +669,12 @@ void Updates::endRound() {
     const QString failure = !LastFailure_.isEmpty()
                                 ? LastFailure_
                                 : (BetaEnabled_ ? LastBetaFailure_ : QString());
+    CheckFound_ = false;
     if (!failure.isEmpty()) {
         CheckResult_ = QStringLiteral("Check failed: %1").arg(failure);
     } else if (!Latest_.isEmpty()) {
         CheckResult_ = QStringLiteral("roost v%1 is out").arg(Latest_);
+        CheckFound_ = true;
     } else {
         CheckResult_ = QStringLiteral("Up to date");
     }
