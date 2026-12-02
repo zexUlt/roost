@@ -15,7 +15,10 @@
 namespace roost {
 
 RoostSingleton::RoostSingleton(QJSEngine& engine)
-    : Engine_(engine), Theme_(new Theme(this)), Updates_(new Updates(this)) {}
+    : Engine_(engine),
+      Theme_(new Theme(this)),
+      Updates_(new Updates(this)),
+      BottomPanel_(new BottomPanel(this)) {}
 
 RoostSingleton* RoostSingleton::create(QQmlEngine* /*qmlEngine*/,
                                        QJSEngine* jsEngine) {

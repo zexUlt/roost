@@ -17,6 +17,7 @@
 #include "core/version.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/terminal_item.hpp"
+#include "roost/bottom_panels.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/daemon_launcher.hpp"
 #include "roost/key_matcher.hpp"
@@ -249,6 +250,8 @@ int main(int argc, char* argv[]) {
     std::optional<roost::SettingsPages> settingsPages;
     // The items of the status bar; goes before the loader too.
     std::optional<roost::StatusItems> statusItems;
+    // The panel of the bottom area; goes before the loader too.
+    std::optional<roost::BottomPanels> bottomPanels;
     std::optional<roost::PluginWatcher> watcher;
     // The key presses of the window against the keymap table (design.md §16);
     // it uses the services of `api`, which outlives it.
@@ -300,6 +303,8 @@ int main(int argc, char* argv[]) {
             settingsPages.emplace(*window, *loader);
         }
         statusItems.emplace(*engine.rootObjects().first(), *loader);
+        bottomPanels.emplace(*engine.rootObjects().first(), *loader,
+                             *roostSingleton->bottomPanel());
         if (parser.isSet(devOption)) {
             watcher.emplace(*loader);
         }

@@ -11,6 +11,7 @@
 #include <Qt>
 
 #include "api/api.hpp"
+#include "qml_api/bottom_panel.hpp"
 #include "qml_api/bus_adapter.hpp"
 #include "qml_api/calling_context.hpp"
 #include "qml_api/commands_adapter.hpp"
@@ -42,6 +43,9 @@ class RoostSingleton : public QObject {
     // Whether a newer release is out (design/17-updates.md). Present before
     // setApi, and idle without an API.
     Q_PROPERTY(roost::Updates* updates READ updates CONSTANT)
+    // The panel of the bottom area of the window (06-panels.md). Present
+    // before setApi; without the window's controller open() only warns.
+    Q_PROPERTY(roost::BottomPanel* bottomPanel READ bottomPanel CONSTANT)
     // Whether the window is connected to roostd now.
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     // Whether the window has the keymap table (design.md §16). False before
@@ -67,6 +71,7 @@ public:
     BusAdapter* bus() const { return Bus_; }
     Theme* theme() const { return Theme_; }
     Updates* updates() const { return Updates_; }
+    BottomPanel* bottomPanel() const { return BottomPanel_; }
     bool connected() const { return Connected_; }
     bool keymapLoaded() const { return KeymapLoaded_; }
     const QStringList& keymapProblems() const { return KeymapProblems_; }
@@ -168,6 +173,7 @@ private:
     BusAdapter* Bus_ = nullptr;
     Theme* Theme_ = nullptr;
     Updates* Updates_ = nullptr;
+    BottomPanel* BottomPanel_ = nullptr;
     bool Connected_ = false;
     bool KeymapLoaded_ = false;
     QStringList KeymapProblems_;

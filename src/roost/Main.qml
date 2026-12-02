@@ -55,6 +55,12 @@ ApplicationWindow {
     // The bar is hidden while it is empty.
     property var statusItems: []
 
+    // The panel that the bottom area shows (`contributes.bottomPanels`):
+    // {pluginId, id, fullId, title, item}, or null while the area is closed;
+    // written by C++ (roost::BottomPanels). `Roost.bottomPanel` is how QML opens
+    // and closes it.
+    property var bottomPanelCurrent: null
+
     // The layout tree (see LayoutView.qml), written by C++; null before it.
     property var layoutTree: null
     // The panel types that are lists of sessions (an output `selected` of type
@@ -498,6 +504,7 @@ ApplicationWindow {
             Layout.margins: Roost.theme.windowMargin
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.verticalStretchFactor: 1
             Layout.minimumWidth: layoutView.minimumWidth
             Layout.minimumHeight: layoutView.minimumHeight
             tree: root.layoutTree
@@ -509,6 +516,16 @@ ApplicationWindow {
             panelsWithInputs: root.panelsWithInputs
             canUndo: root.canUndo
             onLayoutEdit: (action, args) => root.layoutEdit(action, args)
+        }
+
+        // Under the layout, hidden by default: the panel that a plugin
+        // contributes (`contributes.bottomPanels`) and `Roost.bottomPanel`
+        // shows.
+        BottomPanelArea {
+            objectName: "bottomPanelArea"
+            above: layoutView
+            panel: root.bottomPanelCurrent
+            onCloseRequested: Roost.bottomPanel.close()
         }
 
         Rectangle {

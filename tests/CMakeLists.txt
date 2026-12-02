@@ -1486,6 +1486,16 @@ target_compile_definitions(status_bar_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(status_bar_test roostd)
 
+# The bottom area of the window, `contributes.bottomPanels` and
+# `Roost.bottomPanel`: fixture plugins in the plugins directory of the real
+# roostd, the real window.
+roost_add_qt_test(bottom_panel_test roost/bottom_panel_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(bottom_panel_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(bottom_panel_test roostd)
+
 # The settings page of the notifications plugin: the real plugin (page and
 # backend) and the real window against the real roostd.
 roost_add_qt_test(notifications_settings_test roost/notifications_settings_test.cpp
