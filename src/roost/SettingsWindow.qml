@@ -2160,10 +2160,6 @@ ApplicationWindow {
 
                         SettingHelp {
                             objectName: "updatesCheckResult"
-                            // Takes the room the button leaves and asks for
-                            // none: the row must not widen the window.
-                            Layout.minimumWidth: 0
-                            Layout.preferredWidth: 0
                             text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
 
                             Accessible.role: Accessible.StaticText
