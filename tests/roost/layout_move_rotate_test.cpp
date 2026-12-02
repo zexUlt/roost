@@ -12,6 +12,7 @@
 #include <QQmlExtensionPlugin>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimer>
 
 #include <optional>
 
@@ -224,7 +225,19 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(instance) != nullptr &&
                                      SlotByInstance(instance)->width() > 80,
                                  TIMEOUT_MS);
+        // After an edit the view returns the keyboard to a panel by itself, in
+        // later turns of the loop (`returnKeyboard`, then `pendingFocus`). A
+        // turn that comes after the menu is open takes the keyboard from it,
+        // and Escape does not close the menu. So the panel takes the keyboard
+        // first (`returnKeyboard` leaves a keyboard that is in a panel), and
+        // the call that was already made is waited for.
+        Focus(instance);
+        QObject* view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
         QQuickItem* slot = SlotByInstance(instance);
+        QVERIFY(slot != nullptr);
         QTest::mouseMove(Window(), slot->mapToScene(QPointF(40, 40)).toPoint());
         QTest::mouseClick(Window(), Qt::RightButton, Qt::NoModifier,
                           slot->mapToScene(QPointF(40, 40)).toPoint());
@@ -811,6 +824,9 @@ private slots:
             ShownLeaves(tree.Root, shown);
             for (const QString& instance : shown) {
                 OpenMenuOn(instance);
+                if (QTest::currentTestFailed()) {
+                    return;
+                }
                 for (const auto& move : moves) {
                     QQuickItem* row = Named(move.Item);
                     QVERIFY2(row != nullptr, move.Item);
@@ -833,6 +849,9 @@ private slots:
                 QVERIFY2(rotate->isEnabled() == turns,
                          qPrintable(instance + " menuRotate"));
                 CloseMenu();
+                if (QTest::currentTestFailed()) {
+                    return;
+                }
             }
         }
         // The only panel has nothing to turn.
@@ -840,6 +859,37 @@ private slots:
         OpenMenuOn("list");
         QVERIFY(!On("menuRotate"));
         QVERIFY(!On("menuMoveLeft"));
+    }
+
+    // After an edit the view returns the keyboard to a panel by itself, in
+    // two turns of the loop (`returnKeyboard`, then `applyPendingFocus`), when
+    // it finds the keyboard nowhere. A test that clicks without letting the
+    // loop run may open the menu between the turns: the second one then takes
+    // the keyboard from the menu, and Escape does not close it.
+    void TheMenuIsClosedByEscapeWhenTheViewReturnsTheKeyboardLate() {
+        BootWith(Nested());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !view->property("lastFocused").toString().isEmpty(), TIMEOUT_MS);
+        // The keyboard is nowhere, and the view is asked to return it in the
+        // next turn.
+        Window()->contentItem()->forceActiveFocus();
+        for (QQuickItem* item = Window()->activeFocusItem(); item != nullptr;
+             item = item->parentItem()) {
+            QVERIFY(item->objectName() != "panelSlot");
+        }
+        QTimer::singleShot(0, this, [view] {
+            QMetaObject::invokeMethod(view, "returnKeyboard");
+        });
+        OpenMenuOn("terminal");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        CloseMenu();
     }
 
     void TheMenuEditsKeepThePanelsThatCollapseAndThatTurn() {
