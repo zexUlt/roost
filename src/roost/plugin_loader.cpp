@@ -44,6 +44,13 @@ QString StatusProblemName(const QString& id = QString()) {
                         : QStringLiteral("(status) ") + id;
 }
 
+// The name of a bottom panel in a problem: the id after the prefix, or the
+// prefix alone.
+QString BottomProblemName(const QString& id = QString()) {
+    return id.isEmpty() ? QStringLiteral("(bottom)")
+                        : QStringLiteral("(bottom) ") + id;
+}
+
 }  // namespace
 
 PluginLoader::PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
@@ -112,6 +119,21 @@ std::vector<PluginLoader::StatusItemInfo> PluginLoader::StatusItems() const {
                                  std::tie(b.Align, b.Order, b.Plugin, b.Id);
                       });
     return items;
+}
+
+std::vector<PluginLoader::BottomPanelInfo> PluginLoader::BottomPanels() const {
+    std::vector<BottomPanelInfo> panels;
+    for (const auto& plugin : Loaded_) {
+        if (plugin->Unloading) {
+            continue;
+        }
+        for (const BottomType& type : plugin->BottomPanels) {
+            if (!type.Disabled) {
+                panels.push_back({plugin->Id, type.Id, type.Title});
+            }
+        }
+    }
+    return panels;
 }
 
 std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
@@ -235,6 +257,7 @@ void PluginLoader::OnPluginsChanged() {
         emit PluginsChanged();
         emit SettingsPagesChanged();
         emit StatusItemsChanged();
+        emit BottomPanelsChanged();
     }
 }
 
@@ -278,6 +301,7 @@ void PluginLoader::Reload(const QString& pluginId) {
     emit PanelTypesChanged();
     emit SettingsPagesChanged();
     emit StatusItemsChanged();
+    emit BottomPanelsChanged();
 }
 
 QMap<QString, QString> PluginLoader::PluginDirectories() const {
@@ -355,6 +379,7 @@ void PluginLoader::LoadQml(Plugin& plugin) {
     }
     LoadSettings(plugin);
     LoadStatusItems(plugin);
+    LoadBottomPanels(plugin);
 }
 
 QString PluginLoader::LoadNative(const Plugin& plugin) {
@@ -524,6 +549,94 @@ void PluginLoader::LoadStatusItem(Plugin& plugin, const QJsonValue& entry) {
     type.Order = order;
     type.Component = std::move(component);
     plugin.StatusItems.push_back(std::move(type));
+}
+
+void PluginLoader::LoadBottomPanels(Plugin& plugin) {
+    const QJsonValue panels = plugin.Contributes.value("bottomPanels");
+    if (panels.isUndefined()) {
+        return;
+    }
+    if (!panels.isArray()) {
+        AddProblem(plugin.Id, BottomProblemName(),
+                   QStringLiteral("\"bottomPanels\" must be an array"));
+        return;
+    }
+    for (const QJsonValue& entry : panels.toArray()) {
+        LoadBottomPanel(plugin, entry);
+    }
+}
+
+void PluginLoader::LoadBottomPanel(Plugin& plugin, const QJsonValue& entry) {
+    if (!entry.isObject()) {
+        AddProblem(plugin.Id, BottomProblemName(),
+                   QStringLiteral("a bottom panel entry must be an object"));
+        return;
+    }
+    const QJsonObject panel = entry.toObject();
+    const QJsonValue idValue = panel.value("id");
+    if (!idValue.isString() || idValue.toString().isEmpty()) {
+        AddProblem(plugin.Id, BottomProblemName(),
+                   QStringLiteral("\"id\" must be a non-empty string"));
+        return;
+    }
+    const QString id = idValue.toString();
+    const QString name = BottomProblemName(id);
+    if (id.contains(u'.') || !Store::IsValidPluginId(id)) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("bottom panel id must be a name of "
+                                  "lowercase letters, digits, '_' and '-', "
+                                  "without '.'"));
+        return;
+    }
+    // Apart from the panel ids and the status item ids, which the set also
+    // holds.
+    const QString claim = QStringLiteral("bottom:") + id;
+    if (plugin.Claimed.contains(claim)) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("bottom panel id is declared twice in the "
+                                  "plugin"));
+        return;
+    }
+    plugin.Claimed.insert(claim);
+    const QJsonValue qml = panel.value("qml");
+    if (!qml.isString() || qml.toString().isEmpty()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("\"qml\" must be a non-empty string"));
+        return;
+    }
+    const QJsonValue title = panel.value("title");
+    if (!title.isString() || title.toString().isEmpty()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("\"title\" must be a non-empty string"));
+        return;
+    }
+    const QString path = InsidePlugin(plugin.Directory, qml.toString());
+    if (path.isEmpty()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("\"qml\" must be a path inside the plugin "
+                                  "directory"));
+        return;
+    }
+    if (!QFileInfo(path).isFile()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("file %1 does not exist").arg(path));
+        return;
+    }
+    auto component = std::make_unique<QQmlComponent>(
+        &Engine_, QUrl::fromLocalFile(path), QQmlComponent::PreferSynchronous);
+    if (component->status() != QQmlComponent::Ready) {
+        QString message = component->errorString().trimmed();
+        if (message.isEmpty()) {
+            message = QStringLiteral("the component is not ready");
+        }
+        AddProblem(plugin.Id, name, message);
+        return;
+    }
+    BottomType type;
+    type.Id = id;
+    type.Title = title.toString();
+    type.Component = std::move(component);
+    plugin.BottomPanels.push_back(std::move(type));
 }
 
 void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
@@ -726,6 +839,35 @@ QQuickItem* PluginLoader::CreateStatusItem(const QString& pluginId,
     return nullptr;
 }
 
+QQuickItem* PluginLoader::CreateBottomPanel(const QString& fullId) {
+    for (const auto& plugin : Loaded_) {
+        if (plugin->Unloading || !fullId.startsWith(plugin->Id + u'.')) {
+            continue;
+        }
+        // A plugin id may hold a dot (a and a.b): the name is what is left.
+        const QString name = fullId.mid(plugin->Id.size() + 1);
+        for (BottomType& type : plugin->BottomPanels) {
+            if (type.Id != name || type.Disabled) {
+                continue;
+            }
+            QString error;
+            QQuickItem* item =
+                Instantiate(*plugin, *type.Component, QString(),
+                            QStringLiteral("bottom panel"), error);
+            if (item != nullptr) {
+                return item;
+            }
+            type.Disabled = true;
+            AddProblem(plugin->Id, BottomProblemName(name), error);
+            ProblemsDirty_ = false;
+            emit ProblemsChanged();
+            emit BottomPanelsChanged();
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
 void PluginLoader::DestroyPanel(QQuickItem* panel) {
     if (panel == nullptr) {
         return;
@@ -768,6 +910,7 @@ void PluginLoader::Unload(Plugin& plugin) {
     plugin.Panels.clear();
     plugin.Settings.reset();
     plugin.StatusItems.clear();
+    plugin.BottomPanels.clear();
     plugin.Context.reset();
     // Last: the instances and the context are gone, so nothing of the plugin's
     // QML calls it; then its subscriptions and calls, then shutdown.

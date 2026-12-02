@@ -1,6 +1,8 @@
 # The window's controllers that are not QML types; shared by the executable and
 # the tests.
 add_library(roost_app STATIC
+    bottom_panels.cpp
+    bottom_panels.hpp
     bug_report.cpp
     bug_report.hpp
     controls_style.cpp
@@ -60,7 +62,7 @@ qt_add_library(roost_shell STATIC)
 qt_add_qml_module(roost_shell
     URI Roost.Shell
     VERSION 1.0
-    QML_FILES AboutWindow.qml BugReportDialog.qml CommandPalette.qml ConfirmDialog.qml FormButton.qml
+    QML_FILES AboutWindow.qml BottomPanelArea.qml BugReportDialog.qml CommandPalette.qml ConfirmDialog.qml FormButton.qml
         FormComboBox.qml FormField.qml FormSwitch.qml KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
         Main.qml MenuRow.qml
         MenuSeparatorRow.qml PanelCard.qml PanelMenu.qml PanelSlot.qml RoostMenu.qml

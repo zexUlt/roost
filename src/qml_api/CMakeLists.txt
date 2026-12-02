@@ -8,6 +8,8 @@ qt_add_qml_module(roost_qml_api
     URI Roost.Api
     VERSION 1.0
     SOURCES
+        bottom_panel.cpp
+        bottom_panel.hpp
         bus_adapter.cpp
         bus_adapter.hpp
         calling_context.cpp

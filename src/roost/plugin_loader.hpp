@@ -62,6 +62,17 @@ namespace roost {
 // StatusItems() gives them in the order of the bar: left before right, then
 // `order`, then the plugin id, then the item id.
 //
+// The manifest key `contributes.bottomPanels` lists the panels of the bottom
+// area of the window (06-panels.md): `[{id, qml, title}]`. `id` is a name as a
+// panel's (relative to the plugin, unique among its bottom panels); the full id
+// the API uses is "<plugin id>.<id>", as the full id of a panel type. `qml` is
+// a path inside the plugin directory, `title` a non-empty string for the header
+// of the area. Each is loaded like a panel and made on request
+// (CreateBottomPanel); the root is an Item. An entry that does not hold, or
+// does not compile, is a problem with the panel name "(bottom) <id>"
+// ("(bottom)" without a usable id) and the others load. BottomPanels() gives
+// them in the order of load of the plugins, then of the manifest.
+//
 // A plugin that declares `native.qmlImportPath` gets that directory on the
 // import path of the engine, so its panels can import the QML module in it.
 // The directories of the plugins go after every path the engine had, in load
@@ -178,6 +189,31 @@ public:
     QQuickItem* CreateStatusItem(const QString& pluginId,
                                  const QString& itemId);
 
+    // A bottom panel that can be created, as the manifest declares it.
+    struct BottomPanelInfo {
+        QString Plugin;
+        QString Id;
+        QString Title;
+        // "<plugin id>.<id>": what Roost.bottomPanel takes.
+        QString FullId() const { return Plugin + u'.' + Id; }
+    };
+
+    // The bottom panels that can be created, in load order of their plugins,
+    // then in the order of the manifest.
+    std::vector<BottomPanelInfo> BottomPanels() const;
+
+    // A new instance of the bottom panel with the full id, or nullptr: the
+    // panel is unknown, its plugin is being unloaded or it is disabled, or the
+    // creation failed (the root is not a QQuickItem, or the component could not
+    // make it). A failure is a problem and disables the panel until its plugin
+    // is loaded again (BottomPanelsChanged). Made as CreatePanel makes a panel:
+    // its own QQmlContext, registered as the owner of its one-shot calls, the
+    // properties `pluginId` and `instanceId` (empty) set before
+    // Component.onCompleted when the root has them. It is torn down with
+    // DestroyPanel, and with the plugin: PanelAboutToBeDestroyed is emitted
+    // for it too.
+    QQuickItem* CreateBottomPanel(const QString& fullId);
+
     // A new instance of the settings page of the plugin, or nullptr: the
     // plugin is unknown, being unloaded or has no page, or the creation
     // failed (the root is not a QQuickItem, or the component could not make
@@ -233,6 +269,11 @@ signals:
     // and once per Reload, after the other signals; also when CreateStatusItem
     // disables an item.
     void StatusItemsChanged();
+    // The set of the bottom panels that can be created changed, or a plugin was
+    // loaded again (its instances are gone). Once per list that PluginService
+    // gave and once per Reload, after the other signals; also when
+    // CreateBottomPanel disables a panel.
+    void BottomPanelsChanged();
     // Before an instance is deleted, with the item alive. Also while a plugin
     // is unloaded. The slot must be direct: after the signal the item is gone.
     void PanelAboutToBeDestroyed(QQuickItem* panel);
@@ -252,6 +293,15 @@ private:
         QString Id;
         QString Align;
         int Order = 0;
+        // Null when the component could not be made.
+        std::unique_ptr<QQmlComponent> Component;
+        // The creation failed once; until the plugin is loaded again.
+        bool Disabled = false;
+    };
+
+    struct BottomType {
+        QString Id;
+        QString Title;
         // Null when the component could not be made.
         std::unique_ptr<QQmlComponent> Component;
         // The creation failed once; until the plugin is loaded again.
@@ -278,6 +328,7 @@ private:
         // again.
         bool SettingsDisabled = false;
         std::vector<StatusType> StatusItems;
+        std::vector<BottomType> BottomPanels;
         std::vector<Instance> Instances;
         // The ids this plugin has taken so far while loading.
         QSet<QString> Claimed;
@@ -316,6 +367,8 @@ private:
     void LoadSettings(Plugin& plugin);
     void LoadStatusItems(Plugin& plugin);
     void LoadStatusItem(Plugin& plugin, const QJsonValue& entry);
+    void LoadBottomPanels(Plugin& plugin);
+    void LoadBottomPanel(Plugin& plugin, const QJsonValue& entry);
     // Makes an instance of the component for the plugin and records it in
     // Instances; nullptr with the reason in `error`.
     // `what` names the kind in the message ("panel", "settings page").
