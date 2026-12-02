@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 #include <expected>
@@ -51,6 +52,12 @@ bool IsFunctionKey(const QString& key);
 // Ctrl or Alt, and not F1 to F24. Shift alone does not count: Shift+J types a
 // letter.
 bool IsBareKey(const KeyChord& chord);
+
+// The keys of a chord text as written, one string for each: "Cmd+Shift+="
+// is {"Cmd", "Shift", "="}, "Cmd++" is {"Cmd", "+"}, "+" is {"+"}. '+'
+// separates the keys and is a key at the end, as ParseKeyChord reads it. The
+// parts are trimmed and the empty ones dropped; the text is not checked.
+QStringList SplitKeyChordText(const QString& text);
 
 // The normal text: modifiers in the order Cmd, Ctrl, Alt, Shift, then the
 // key. ParseKeyChord(WriteKeyChord(chord)) is `chord`.
