@@ -30,7 +30,8 @@ namespace roost {
 // The fonts are tokens too, but they come from the settings and not from a
 // theme: terminalFont (the terminals' font) and uiFont (the font of the
 // window), both `font` values. follow() reads settings.terminalFont
-// {family, size} and settings.uiFontSize; what they leave out is the system
+// {family, size}, settings.uiFont {family} and settings.uiFontSize; what they
+// leave out is the system
 // monospace font at its size of today and the application's default font. The
 // type scale (titleFont, ... smallFont) is uiFont at a ratio of its size.
 //
@@ -114,9 +115,9 @@ class Theme : public QObject {
     Q_PROPERTY(int focusRingWidth READ focusRingWidth CONSTANT)
     Q_PROPERTY(int cursorRingWidth READ cursorRingWidth CONSTANT)
     // The type scale: uiFont at a ratio of its size (and at a weight), so it
-    // follows settings.uiFontSize like uiFont. The title of a panel, the title
-    // of the terminal, a row and a button, the meta line and the filters, the
-    // small meta line.
+    // follows settings.uiFont and settings.uiFontSize like uiFont. The title of
+    // a panel, the title of the terminal, a row and a button, the meta line and
+    // the filters, the small meta line.
     Q_PROPERTY(QFont titleFont READ titleFont NOTIFY changed)
     Q_PROPERTY(QFont headingFont READ headingFont NOTIFY changed)
     Q_PROPERTY(QFont groupFont READ groupFont NOTIFY changed)
@@ -125,7 +126,8 @@ class Theme : public QObject {
     Q_PROPERTY(QFont smallFont READ smallFont NOTIFY changed)
     // The font of the terminals; the default is DefaultTerminalFont().
     Q_PROPERTY(QFont terminalFont READ terminalFont NOTIFY changed)
-    // The font of the window: the application's default font, at the size of
+    // The font of the window: the application's default font, or the family of
+    // settings.uiFont (the terminal's, for "Same as terminal"), at the size of
     // settings.uiFontSize if there is one. The window (Main.qml) takes it as
     // its `font`, which the Controls and the Labels below it inherit; a plain
     // Text does not, so the panels use Label.
@@ -250,9 +252,16 @@ public:
     // settings (InstalledMonospaceFamilies): built at each call, so QML calls
     // it when the list opens.
     Q_INVOKABLE static QStringList monospaceFamilies();
+    // The families the window font can be set to: all installed ones, not only
+    // the monospace, without the hidden ones (a name that starts with a dot).
+    Q_INVOKABLE static QStringList fontFamilies();
     // Whether the family is one of them (IsInstalledMonospaceFamily); the
     // generic "monospace" is not.
     Q_INVOKABLE static bool isMonospaceFamily(const QString& family);
+    // Whether the window font takes the family: the check followFonts makes
+    // (QFontDatabase::hasFamily, so the case does not matter and a hidden
+    // family counts), not membership in fontFamilies().
+    Q_INVOKABLE static bool hasFontFamily(const QString& family);
     QFont titleFont() const;
     QFont headingFont() const;
     QFont groupFont() const;

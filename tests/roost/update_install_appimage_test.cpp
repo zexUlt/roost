@@ -116,7 +116,8 @@ private slots:
                                           .Version = "9.9.9",
                                           .Target = AppImage_,
                                           .Rename = {},
-                                          .Trash = {}});
+                                          .Trash = {},
+                                          .Swap = {}});
         QVERIFY2(done.has_value(), qPrintable(done ? QString() : done.error()));
         QVERIFY(done->Old.isEmpty());
         QCOMPARE(Read(AppImage_), NEW_CONTENT);
@@ -133,7 +134,8 @@ private slots:
                                           .Version = "9.9.9",
                                           .Target = AppImage_,
                                           .Rename = {},
-                                          .Trash = {}});
+                                          .Trash = {},
+                                          .Swap = {}});
         QVERIFY(!done.has_value());
         QVERIFY(done.error().contains("SHA256SUMS"));
         QCOMPARE(Read(AppImage_), OLD_CONTENT);

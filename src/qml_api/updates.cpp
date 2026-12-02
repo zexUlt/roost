@@ -513,7 +513,8 @@ void Updates::startInstall() {
                                  .Version = InstallVersion_,
                                  .Target = InstallTarget_,
                                  .Rename = {},
-                                 .Trash = Trash_};
+                                 .Trash = Trash_,
+                                 .Swap = {}};
     // The install copies and swaps a bundle of some tens of megabytes: not on
     // the thread of the window.
     auto promise =

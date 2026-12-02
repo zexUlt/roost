@@ -259,6 +259,21 @@ private:
                            QRectF(0, 0, scroll->width(), scroll->height()))
                        .contains(middle());
         };
+        // The window that is not the active one (a second window was opened
+        // after it) does not follow its keyboard focus with the form: the form
+        // is scrolled to the item here.
+        if (scroll != nullptr && !visible()) {
+            auto* const flick =
+                scroll->property("contentItem").value<QQuickItem*>();
+            auto* const content =
+                flick->property("contentItem").value<QQuickItem*>();
+            const qreal top = item->mapToItem(content, QPointF(0, 0)).y();
+            const qreal room = flick->height() - item->height();
+            const qreal most =
+                flick->property("contentHeight").toReal() - flick->height();
+            flick->setProperty("contentY", std::clamp(top - room / 2, 0.0,
+                                                      std::max(0.0, most)));
+        }
         if (!QTest::qWaitFor(visible, TIMEOUT_MS)) {
             return {-1, -1};
         }
