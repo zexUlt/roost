@@ -23,7 +23,9 @@
 #include <QTest>
 
 #include <sys/stat.h>
+#ifdef Q_OS_MACOS
 #include <sys/stdio.h>
+#endif
 #include <unistd.h>
 
 #include <cerrno>
@@ -183,12 +185,19 @@ QString Rename(const QString& from, const QString& to) {
 // The swap of a volume that has none (a non-APFS one), as renamex_np says it.
 int NoSwap(const QString&, const QString&) { return ENOTSUP; }
 
-// The system's swap of two directories, atomic.
+// The system's swap of two directories, atomic; only macOS has it (the test
+// is skipped elsewhere).
 int SystemSwap(const QString& first, const QString& second) {
+#ifdef Q_OS_MACOS
     return ::renamex_np(first.toLocal8Bit().constData(),
                         second.toLocal8Bit().constData(), RENAME_SWAP) == 0
                ? 0
                : errno;
+#else
+    Q_UNUSED(first);
+    Q_UNUSED(second);
+    return ENOTSUP;
+#endif
 }
 
 // The identity of a directory, which a rename of it, or a replacement by
