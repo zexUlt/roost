@@ -1,0 +1,477 @@
+// The callout of the Plugins page of the settings window (SettingsWindow.qml)
+// for a plugin switch that waits for a restart of roostd, and its Restart
+// roostd button. The window is the real one (Main.qml, the shell, the Api), the
+// launcher is the real one and starts the real roostd, detached, in the
+// temporary tree of the case (ROOST_SOCKET, ROOST_CONFIG, ROOST_PLUGINS_PATH
+// and HOME are temporary); the roostd that the button stops is that one, found
+// by the lock (DetachedDaemons), never another.
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QVariantMap>
+
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "api/api.hpp"
+#include "helpers/detached_daemons.hpp"
+#include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "roost/controls_style.hpp"
+#include "roost/daemon_launcher.hpp"
+#include "roost/plugin_loader.hpp"
+#include "roost/shell.hpp"
+
+using namespace roost;
+using namespace std::chrono_literals;
+
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+constexpr int TIMEOUT_MS = 20000;
+
+const QString TURNS_OFF =
+    QStringLiteral("Alpha turns off when roostd restarts.");
+const QString RESTARTING = QStringLiteral("Restarting roostd…");
+
+bool WriteFile(const QString& path, const QByteArray& content) {
+    QFile file(path);
+    return QDir().mkpath(QFileInfo(path).absolutePath()) &&
+           file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           file.write(content) == content.size();
+}
+
+// The first item under `parent` with the name, null when there is none.
+QQuickItem* FindItem(QQuickItem* parent, const QString& name) {
+    if (parent == nullptr) {
+        return nullptr;
+    }
+    for (QQuickItem* child : parent->childItems()) {
+        if (child->objectName() == name) {
+            return child;
+        }
+        if (QQuickItem* found = FindItem(child, name)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+// Whether an item under `parent` has a `text` that contains `part`.
+bool AnyTextContains(QQuickItem* parent, const QString& part) {
+    for (QQuickItem* child : parent->childItems()) {
+        if (child->property("text").toString().contains(part) ||
+            AnyTextContains(child, part)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+class PluginsRestartTest : public QObject {
+    Q_OBJECT
+
+private:
+    // Short: the path of a socket is limited (104 bytes on macOS).
+    QString Socket() const { return Dir_->filePath("r/d.sock"); }
+    QString Lock() const { return Socket() + ".lock"; }
+
+    DaemonLauncher::Command RoostdCommand() const {
+        return {QStringLiteral(ROOSTD_PATH),
+                {"--log", Dir_->filePath("r/roostd.log")},
+                Dir_->filePath("r/roostd.start.log")};
+    }
+
+    // The window of Main.qml over the real launcher (none without one), the
+    // real Api and the shell; the launcher starts roostd, as the window does
+    // when nobody listens. `StartFunction` counts the starts and can hold one
+    // or refuse it.
+    void Boot(bool withLauncher = true) {
+        Api_ = std::make_unique<api::Api>(api::ApiOptions{
+            .FirstReconnectDelay = 20ms, .MaxReconnectDelay = 40ms});
+        if (withLauncher) {
+            Launcher_ = std::make_unique<DaemonLauncher>(
+                *Api_, RoostdCommand(), 15s,
+                [this](const DaemonLauncher::Command& toStart, QString& error) {
+                    ++Starts_;
+                    if (RefuseStart_) {
+                        error = QStringLiteral("refused by the test");
+                        return false;
+                    }
+                    if (HoldStart_) {
+                        Held_ = toStart;
+                        return true;
+                    }
+                    return DaemonLauncher::StartDetached(toStart, error);
+                });
+        }
+        Engine_ = std::make_unique<QQmlApplicationEngine>();
+        Singleton_ =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(Singleton_ != nullptr);
+        Singleton_->setApi(*Api_);
+        Engine_->loadFromModule("Roost.Shell", "Main");
+        QVERIFY(!Engine_->rootObjects().isEmpty());
+        Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
+        Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
+                                                 *Singleton_, *Natives_);
+        Shell_ =
+            std::make_unique<Shell>(*Engine_->rootObjects().first(), *Loader_,
+                                    *Api_, Socket(), Launcher_.get());
+        Api_->Connect(Socket());
+    }
+
+    QObject* Root() { return Engine_->rootObjects().first(); }
+    QString Connection() { return Root()->property("connection").toString(); }
+
+    QQuickWindow* SettingsWindow() {
+        return qobject_cast<QQuickWindow*>(
+            Root()->findChild<QObject*>("settingsWindow"));
+    }
+    QQuickItem* Find(const QString& name) {
+        return FindItem(SettingsWindow()->contentItem(), name);
+    }
+
+    // The Plugins page, open, with the rows of the plugins.
+    void OpenPluginsPage() {
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("connected"),
+                                  TIMEOUT_MS);
+        const QVariant target = QVariantMap{{"category", "plugins"}};
+        QVERIFY(QMetaObject::invokeMethod(Root(), "openSettings",
+                                          Q_ARG(QVariant, target)));
+        QVERIFY(QTest::qWaitForWindowExposed(SettingsWindow()));
+        QTRY_VERIFY_WITH_TIMEOUT(Find("pluginSwitch") != nullptr, TIMEOUT_MS);
+    }
+
+    bool CalloutShown() {
+        QQuickItem* callout = Find("pluginsRestartCallout");
+        return callout != nullptr && callout->isVisible();
+    }
+    QString CalloutText() {
+        return CalloutShown()
+                   ? Find("pluginsRestartText")->property("text").toString()
+                   : QString();
+    }
+    // A line of the callout, empty while it is not shown.
+    QString CalloutLine(const char* name) {
+        QQuickItem* line = Find(name);
+        return CalloutShown() && line->isVisible()
+                   ? line->property("text").toString()
+                   : QString();
+    }
+    QQuickItem* RestartButton() { return Find("pluginsRestartButton"); }
+
+    // What a user does with the switch of a plugin: the function that the
+    // switch calls.
+    void SetPluginOn(const QString& id, bool on) {
+        QVERIFY(QMetaObject::invokeMethod(
+            Root()->findChild<QObject*>("settingsWindow"), "setPluginOn",
+            Q_ARG(QVariant, id), Q_ARG(QVariant, on)));
+    }
+
+    // The button is there and not disabled: the change is written, and roostd
+    // is not being restarted.
+    void WaitRestartable() {
+        QTRY_VERIFY_WITH_TIMEOUT(RestartButton() != nullptr &&
+                                     RestartButton()->isVisible() &&
+                                     RestartButton()->isEnabled(),
+                                 TIMEOUT_MS);
+    }
+
+    void ClickRestart() {
+        QQuickItem* button = RestartButton();
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->width() > 0 && button->height() > 0,
+                                 TIMEOUT_MS);
+        QTest::mouseClick(
+            SettingsWindow(), Qt::LeftButton, Qt::NoModifier,
+            button
+                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
+                .toPoint());
+    }
+
+    // The ids that roostd skipped at its start, as `plugins.list` says them.
+    QStringList SkippedByRoostd() {
+        const QFuture<rpc::Result> list = Api_->Plugins().List();
+        if (!QTest::qWaitFor([&] { return list.isFinished(); }, TIMEOUT_MS) ||
+            !list.result()) {
+            QTest::qFail("plugins.list was not answered", __FILE__, __LINE__);
+            return {};
+        }
+        QStringList ids;
+        for (const QJsonValue& id :
+             list.result()->toObject().value("disabled").toArray()) {
+            ids.append(id.toString());
+        }
+        return ids;
+    }
+
+    bool SwitchIsOn(const QString& id) {
+        for (QQuickItem* row : Rows()) {
+            if (row->property("modelData").toString() == id) {
+                return FindItem(row, "pluginSwitch")
+                    ->property("checked")
+                    .toBool();
+            }
+        }
+        return false;
+    }
+    QList<QQuickItem*> Rows() {
+        QList<QQuickItem*> rows;
+        const std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+            for (QQuickItem* child : item->childItems()) {
+                if (child->objectName() == "pluginRow") {
+                    rows.append(child);
+                }
+                walk(child);
+            }
+        };
+        walk(SettingsWindow()->contentItem());
+        return rows;
+    }
+
+    qint64 RoostdPid() { return testing::DetachedDaemons::PidOf(Lock()); }
+
+    QTemporaryDir* Dir_ = nullptr;
+    std::unique_ptr<QTemporaryDir> Owned_;
+    std::unique_ptr<testing::DetachedDaemons> Daemons_;
+    std::vector<std::unique_ptr<testing::ScopedEnv>> Env_;
+    std::unique_ptr<api::Api> Api_;
+    std::unique_ptr<DaemonLauncher> Launcher_;
+    std::unique_ptr<QQmlApplicationEngine> Engine_;
+    RoostSingleton* Singleton_ = nullptr;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives_;
+    std::unique_ptr<PluginLoader> Loader_;
+    std::unique_ptr<Shell> Shell_;
+    int Starts_ = 0;
+    bool HoldStart_ = false;
+    bool RefuseStart_ = false;
+    std::optional<DaemonLauncher::Command> Held_;
+
+private slots:
+    void initTestCase() { roost::SelectControlsStyle(); }
+
+    void init() {
+        Owned_ = std::make_unique<QTemporaryDir>();
+        Dir_ = Owned_.get();
+        QVERIFY(Dir_->isValid());
+        for (const char* name : {"r", "home", "config"}) {
+            QVERIFY(QDir(Dir_->path()).mkpath(name));
+        }
+        // roostd refuses a socket directory that is open to other users.
+        QVERIFY(QFile::setPermissions(
+            Dir_->filePath("r"),
+            QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        // The manifests only: three plugins that roostd loads, `shell` being
+        // the one the window cannot do without.
+        for (const auto& [id, name] :
+             {std::pair{"alpha", "Alpha"}, std::pair{"beta", "Beta"},
+              std::pair{"shell", "Shell"}}) {
+            QVERIFY(WriteFile(
+                Dir_->filePath(QString("plugins/%1/plugin.json").arg(id)),
+                QJsonDocument(QJsonObject{{"id", id},
+                                          {"name", name},
+                                          {"version", "0.1.0"},
+                                          {"api", "0"},
+                                          {"contributes", QJsonObject{}}})
+                    .toJson()));
+        }
+        QVERIFY(WriteFile(Dir_->filePath("config/settings.json"), "{}"));
+        // Never the real ~/.config/roost: the roostd the window starts reads
+        // these.
+        Env_.clear();
+        for (const auto& [name, value] :
+             {std::pair{"ROOST_SOCKET", Socket()},
+              std::pair{"ROOST_CONFIG", Dir_->filePath("config")},
+              std::pair{"ROOST_PLUGINS_PATH", Dir_->filePath("plugins")},
+              std::pair{"HOME", Dir_->filePath("home")}}) {
+            Env_.push_back(
+                std::make_unique<testing::ScopedEnv>(name, value.toUtf8()));
+        }
+        Starts_ = 0;
+        HoldStart_ = false;
+        RefuseStart_ = false;
+        Held_.reset();
+        Daemons_ =
+            std::make_unique<testing::DetachedDaemons>(QStringList{Lock()});
+    }
+
+    void cleanup() {
+        // The shell before the loader, the loader before the engine.
+        Shell_.reset();
+        Loader_.reset();
+        Natives_.reset();
+        Engine_.reset();
+        Singleton_ = nullptr;
+        Launcher_.reset();
+        Api_.reset();
+        Daemons_.reset();
+        Env_.clear();
+        Owned_.reset();
+    }
+
+    // A switch that waits for roostd: the callout names the plugin, says what a
+    // restart costs and has the button; the line of the old note is gone.
+    void TurningAPluginOffShowsTheCalloutWithTheButton() {
+        Boot();
+        OpenPluginsPage();
+        QVERIFY(!CalloutShown());
+
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        QVERIFY2(CalloutLine("pluginsRestartCost")
+                     .contains("Claude sessions keep running"),
+                 qPrintable(CalloutLine("pluginsRestartCost")));
+        WaitRestartable();
+        QCOMPARE(RestartButton()->property("text").toString(),
+                 QString("Restart roostd"));
+        QVERIFY(CalloutLine("pluginsRestartFailure").isEmpty());
+        QVERIFY(CalloutLine("pluginsRestartHint").isEmpty());
+        // The line that this callout replaces.
+        QVERIFY(Find("pluginsRestartNote") == nullptr);
+        QVERIFY(!AnyTextContains(SettingsWindow()->contentItem(),
+                                 "After roostd restarts"));
+        QVERIFY(testing::SaveSnapshot(SettingsWindow(), "callout"));
+
+        // Back to the running set: nothing waits for a restart.
+        SetPluginOn("alpha", true);
+        QTRY_VERIFY_WITH_TIMEOUT(!CalloutShown(), TIMEOUT_MS);
+    }
+
+    // The button restarts the roostd of the window: the old one is gone, the
+    // new one runs without the plugin, and the callout goes.
+    void TheButtonRestartsRoostdAndThePluginIsOff() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        QCOMPARE(Starts_, 1);
+        QVERIFY(SkippedByRoostd().isEmpty());
+
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+        ClickRestart();
+
+        QTRY_VERIFY_WITH_TIMEOUT(!testing::DetachedDaemons::IsAlive(oldPid),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            RoostdPid() > 1 && RoostdPid() != oldPid && Api_->IsConnected(),
+            TIMEOUT_MS);
+        QCOMPARE(Starts_, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!CalloutShown(), TIMEOUT_MS);
+        QCOMPARE(SkippedByRoostd(), QStringList{"alpha"});
+        QTRY_VERIFY_WITH_TIMEOUT(Find("pluginSwitch") != nullptr &&
+                                     !SwitchIsOn("alpha") && SwitchIsOn("beta"),
+                                 TIMEOUT_MS);
+        QVERIFY(!CalloutShown());
+    }
+
+    // While the old roostd goes and the new one comes up the callout says so,
+    // and the button waits: the start is held until the test lets it go.
+    void TheCalloutSaysRestartingWhileTheNewRoostdComesUp() {
+        Boot();
+        OpenPluginsPage();
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+        HoldStart_ = true;
+        ClickRestart();
+
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), RESTARTING, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Held_.has_value(), TIMEOUT_MS);
+        QVERIFY(CalloutLine("pluginsRestartCost").isEmpty());
+        QVERIFY(!RestartButton()->isEnabled());
+        QVERIFY(testing::SaveSnapshot(SettingsWindow(), "restarting"));
+
+        HoldStart_ = false;
+        QString error;
+        QVERIFY2(DaemonLauncher::StartDetached(*Held_, error),
+                 qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!CalloutShown(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Find("pluginSwitch") != nullptr && !SwitchIsOn("alpha"),
+            TIMEOUT_MS);
+    }
+
+    // A restart that the launcher refuses (the lock is of another program):
+    // the callout says why and keeps the button; roostd is left alone.
+    void AFailedRestartShowsItsReason() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        // The lock as another program leaves it: pid, application, host.
+        QFile file(Lock());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QList<QByteArray> lines = file.readAll().split('\n');
+        file.close();
+        QVERIFY(lines.size() >= 3);
+        QCOMPARE(lines[0].toLongLong(), oldPid);
+        lines[1] = "not-roostd";
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(lines.join('\n'));
+        file.close();
+
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+        ClickRestart();
+
+        QTRY_VERIFY_WITH_TIMEOUT(CalloutLine("pluginsRestartFailure")
+                                     .contains("Could not restart roostd"),
+                                 TIMEOUT_MS);
+        QVERIFY2(CalloutLine("pluginsRestartFailure").contains("not-roostd"),
+                 qPrintable(CalloutLine("pluginsRestartFailure")));
+        QCOMPARE(CalloutText(), TURNS_OFF);
+        QVERIFY(RestartButton()->isEnabled());
+        QVERIFY(testing::DetachedDaemons::IsAlive(oldPid));
+        QVERIFY(Api_->IsConnected());
+        QCOMPARE(Starts_, 1);
+        QVERIFY(testing::SaveSnapshot(SettingsWindow(), "failed"));
+    }
+
+    // --no-spawn: nothing could start the new roostd, so the button is there
+    // and disabled, and the callout tells how to restart it by hand.
+    void WithoutALauncherTheButtonIsDisabledWithTheHint() {
+        QString error;
+        QVERIFY2(DaemonLauncher::StartDetached(RoostdCommand(), error),
+                 qPrintable(error));
+        Boot(false);
+        OpenPluginsPage();
+        const qint64 pid = RoostdPid();
+        QVERIFY(pid > 1);
+
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CalloutLine("pluginsRestartHint").contains("--no-spawn"),
+            TIMEOUT_MS);
+        QVERIFY(RestartButton()->isVisible());
+        QVERIFY(!RestartButton()->isEnabled());
+        QVERIFY(testing::SaveSnapshot(SettingsWindow(), "no-launcher"));
+        QVERIFY(testing::DetachedDaemons::IsAlive(pid));
+    }
+};
+
+QTEST_MAIN(PluginsRestartTest)
+#include "plugins_restart_test.moc"

@@ -2560,8 +2560,9 @@ private slots:
     // What the page says about the change that waits for a restart: empty
     // while the note is not shown.
     static QString RestartNote(const SettingsWindow& window) {
-        QQuickItem* note = window.Find("pluginsRestartNote");
-        return note != nullptr && note->isVisible()
+        QQuickItem* callout = window.Find("pluginsRestartCallout");
+        QQuickItem* note = window.Find("pluginsRestartText");
+        return callout != nullptr && callout->isVisible() && note != nullptr
                    ? note->property("text").toString()
                    : QString();
     }
@@ -2864,9 +2865,9 @@ private slots:
         QVERIFY(RestartNote(*window).isEmpty());
 
         Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
-        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
-                                  QString("After roostd restarts: off: alpha."),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("alpha turns off when roostd restarts."), TIMEOUT_MS);
         QCOMPARE(RowNote(*window, "alpha"),
                  QString("Goes off when roostd restarts."));
         QVERIFY(RowNote(*window, FIXTURE).isEmpty());
@@ -2874,16 +2875,16 @@ private slots:
         Click(*window, [&] { return PluginSwitch(*window, "beta"); });
         QTRY_COMPARE_WITH_TIMEOUT(
             RestartNote(*window),
-            QString("After roostd restarts: off: alpha. on: beta."),
+            QString("alpha turns off and beta turns on when roostd restarts."),
             TIMEOUT_MS);
         QCOMPARE(RowNote(*window, "beta"),
                  QString("Comes on when roostd restarts."));
         QVERIFY(testing::SaveSnapshot(window->Window(), "restart-note"));
 
         Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
-        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
-                                  QString("After roostd restarts: on: beta."),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("beta turns on when roostd restarts."), TIMEOUT_MS);
         QVERIFY(RowNote(*window, "alpha").isEmpty());
         Click(*window, [&] { return PluginSwitch(*window, "beta"); });
         QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
@@ -2934,7 +2935,8 @@ private slots:
         Click(*window, [&] { return PluginSwitch(*window, "beta"); });
         QTRY_COMPARE_WITH_TIMEOUT(
             RestartNote(*window),
-            QString("After roostd restarts: off: Zulu Tools. on: Able Beta."),
+            QString("Zulu Tools turns off and Able Beta turns on when roostd "
+                    "restarts."),
             TIMEOUT_MS);
     }
 
@@ -2977,7 +2979,7 @@ private slots:
                                           Q_ARG(QVariant, "beta"),
                                           Q_ARG(QVariant, true)));
         const QString both =
-            "After roostd restarts: off: Zulu Tools. on: Able Beta.";
+            "Zulu Tools turns off and Able Beta turns on when roostd restarts.";
         QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window), both, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             Document("settings").value("plugins").toObject().value("disabled"),
@@ -2995,7 +2997,7 @@ private slots:
                                           Q_ARG(QVariant, true)));
         QTRY_COMPARE_WITH_TIMEOUT(
             RestartNote(*window),
-            QString("After roostd restarts: on: Able Beta."), TIMEOUT_MS);
+            QString("Able Beta turns on when roostd restarts."), TIMEOUT_MS);
     }
 
     // Clicks while a write of `plugins.disabled` is out are coalesced: one
@@ -3146,9 +3148,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
                                  TIMEOUT_MS);
         Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
-        QTRY_COMPARE_WITH_TIMEOUT(RestartNote(*window),
-                                  QString("After roostd restarts: off: alpha."),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RestartNote(*window),
+            QString("alpha turns off when roostd restarts."), TIMEOUT_MS);
         // The file is written before roostd goes.
         QTRY_COMPARE_WITH_TIMEOUT(
             Document("settings").value("plugins").toObject().value("disabled"),

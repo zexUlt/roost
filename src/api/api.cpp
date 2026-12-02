@@ -81,6 +81,9 @@ void Api::OnHello(const rpc::Result& hello) {
     }
     RetryTimer_.stop();
     Connected_ = true;
+    PeerPid_ = hello->toObject()
+                   .value(QLatin1String(protocol::PEER_PID_KEY))
+                   .toInteger();
     Reported_ = false;
     Delay_ = Options_.FirstReconnectDelay;
     // In this order: the listeners ask first, so that an event is not missed
@@ -95,6 +98,7 @@ void Api::OnHello(const rpc::Result& hello) {
 
 void Api::OnDisconnected(const QString& reason) {
     Connected_ = false;
+    PeerPid_ = 0;
     if (!std::exchange(RefusalTail_, false) && !Refused_) {
         RetryTimer_.start(Delay_);
         Delay_ = std::min(Delay_ * 2, Options_.MaxReconnectDelay);

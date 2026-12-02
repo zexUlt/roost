@@ -75,6 +75,10 @@ public:
     // was refused.
     qint64 RefusedPeerPid() const { return RefusedPeerPid_; }
 
+    // The pid of the roostd that the window is connected to, as the system
+    // tells it for the connection; 0 while there is none or it is not known.
+    qint64 PeerPid() const { return PeerPid_; }
+
     // The window's own parts, for what is not a by-name method: the terminal
     // panes show sessions through the warm terminals, and the IO thread carries
     // their channels.
@@ -135,6 +139,7 @@ private:
     // Refused: no attempts until Connect is called.
     bool Refused_ = false;
     qint64 RefusedPeerPid_ = 0;
+    qint64 PeerPid_ = 0;
     // A refused hello is always followed by the Disconnected of its client;
     // that one schedules nothing, even if Connect was called in between.
     bool RefusalTail_ = false;

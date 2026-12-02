@@ -271,8 +271,13 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
         connect(Launcher_, &DaemonLauncher::StartingChanged, this, refresh);
         connect(Launcher_, &DaemonLauncher::FailureChanged, this, refresh);
         connect(Launcher_, &DaemonLauncher::RestartingChanged, this, refresh);
-        // The new roostd is coming up: connect as Retry does.
-        connect(Launcher_, &DaemonLauncher::Restarted, this, &Shell::OnRetry);
+        // The new roostd is coming up: after a refusal the Api waits for a
+        // Retry; after a connection that was up it retries by itself.
+        connect(Launcher_, &DaemonLauncher::Restarted, this, [this] {
+            if (Connection_ == QLatin1String("refused")) {
+                OnRetry();
+            }
+        });
     }
     connect(&Root_, SIGNAL(retryRequested()), this, SLOT(OnRetry()));
     connect(&Root_, SIGNAL(restartRequested()), this,
@@ -1128,12 +1133,17 @@ void Shell::OnRetry() {
 }
 
 void Shell::OnRestartRequested() {
-    // The button is there only for this state; a stray signal does nothing.
-    if (Launcher_ == nullptr || Connection_ != QLatin1String("refused") ||
-        !Mismatch_) {
+    // The buttons are there only for these states; a stray signal does
+    // nothing: the banner's, for a roostd that refused the window, and the one
+    // of the Plugins page, for the roostd that the window is connected to.
+    if (Launcher_ == nullptr) {
         return;
     }
-    Launcher_->Restart(SocketPath_, Api_.RefusedPeerPid());
+    if (Connection_ == QLatin1String("refused") && Mismatch_) {
+        Launcher_->Restart(SocketPath_, Api_.RefusedPeerPid());
+    } else if (Connection_ == QLatin1String("connected")) {
+        Launcher_->Restart(SocketPath_, Api_.PeerPid());
+    }
 }
 
 bool Shell::IsWaiting() const {
@@ -1168,6 +1178,14 @@ void Shell::SetConnection(const QString& state, const QString& message) {
     Root_.setProperty("connection", shown);
     Root_.setProperty("connectionMessage", shownMessage);
     Root_.setProperty("restartOffered", offerRestart);
+    // What the Plugins page of the settings window says of a restart it asked
+    // for (the same launcher, the same restart as the banner's).
+    Root_.setProperty("daemonRestartable", Launcher_ != nullptr);
+    Root_.setProperty("daemonRestarting",
+                      Launcher_ != nullptr &&
+                          (Launcher_->Restarting() || Launcher_->Starting()));
+    Root_.setProperty("daemonFailure",
+                      Launcher_ != nullptr ? Launcher_->Failure() : QString());
     // The placeholders of the empty slots tell the state of the connection.
     for (const Slot& slot : Slots_) {
         if (slot.Item && slot.Panel.isNull()) {

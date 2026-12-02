@@ -296,6 +296,15 @@ void RpcClient::Dispatch(const QJsonValue& value, const QByteArray& frame) {
         }
     }
     const QJsonValue answer = result.isUndefined() ? QJsonValue() : result;
+    if (*id == HelloId_ && PeerPid_ > 0 && answer.isObject()) {
+        // Who accepted the connection, as the system knows it: the window may
+        // stop exactly this process (DaemonLauncher::Restart). Nobody reads
+        // the hello answer as text, so it goes without its frame.
+        QJsonObject withPeer = answer.toObject();
+        withPeer.insert(QLatin1String(protocol::PEER_PID_KEY), PeerPid_);
+        Settle(promise, rpc::Value(withPeer));
+        return;
+    }
     Settle(promise, frame.isEmpty() ? rpc::Value(answer)
                                     : rpc::Value::OfResult(answer, frame));
 }

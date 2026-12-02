@@ -20,6 +20,12 @@ ApplicationWindow {
     // Whether the refusal is a version mismatch the window can fix by
     // restarting roostd (there is a launcher); written by C++.
     property bool restartOffered: false
+    // For the Plugins page of the settings window: there is a launcher that
+    // can restart roostd; it is stopping the old one or has the new one coming
+    // up; why its last start or restart failed. Written by C++.
+    property bool daemonRestartable: false
+    property bool daemonRestarting: false
+    property string daemonFailure: ""
     // Strings: the problems of roostd's plugins, of the panels and of links.
     property var problems: []
     // The problems of the keymap table (keymap.json and the keys of the
@@ -36,7 +42,8 @@ ApplicationWindow {
 
     // The Retry button of a refused connection.
     signal retryRequested
-    // The Restart roostd button of a version mismatch.
+    // The Restart roostd button of a version mismatch, and the one of the
+    // Plugins page of the settings window.
     signal restartRequested
     // The user pressed the link of the update line (design/17-updates.md).
     signal releaseOpened(url page)
@@ -601,6 +608,11 @@ ApplicationWindow {
 
     SettingsWindow {
         id: settingsWindow
+
+        restartable: root.daemonRestartable
+        restarting: root.daemonRestarting
+        restartFailure: root.daemonFailure
+        onRestartRequested: root.restartRequested()
     }
 
     AboutWindow {

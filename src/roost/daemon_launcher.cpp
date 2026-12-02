@@ -156,11 +156,10 @@ void DaemonLauncher::Restart(const QString& socketPath, qint64 peerPid) {
     qint64 pid = 0;
     QString host;
     QString application;
-    // The refused connection tells who answered it; the lock only has to
-    // agree. A pid from the lock alone could be another roostd's, or a reused
-    // one.
+    // The connection tells who answered it; the lock only has to agree. A pid
+    // from the lock alone could be another roostd's, or a reused one.
     if (peerPid <= 1 || peerPid == QCoreApplication::applicationPid()) {
-        FailRestart(QStringLiteral("the process that refused the window is "
+        FailRestart(QStringLiteral("the process that answered the window is "
                                    "not known (pid %1)")
                         .arg(peerPid));
         return;
