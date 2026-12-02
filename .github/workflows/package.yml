@@ -12,8 +12,9 @@ name: Package
 #
 # The smoke jobs (smoke-macos, smoke-linux) run the packages on machines that
 # did not build them and have no Qt; the release job makes a draft release of
-# the packages that passed: on a `v*` tag pushed by hand; on the night run and
-# on a dispatch with `release`, when some product change lies after the last
+# the packages that passed: on a `v*` tag pushed by hand; on a dispatch with
+# `release` (gh workflow run package.yml --ref trunk -f release=true), when some
+# product change lies after the last
 # `v*` tag (the run makes the tag itself, once everything is green; a product
 # change is any file outside docs/, tests/, .claude/, .github/ and *.md, and
 # .github/workflows/package.yml, where the Qt and zig versions live); on a
@@ -22,29 +23,16 @@ name: Package
 # failed job `release` finishes its draft. Publishing is a manual step. The
 # plan of a run, its version included, is tools/package_plan.sh.
 #
-# Runs on `v*` tags, on dispatch, on pushes to trunk that change the
-# packaging and once a night on trunk, not on pull requests: a macOS runner
-# per pull request is too much, and a change to packaging proves itself by
-# the dispatch above. The night run exists so that a release is tagged on a
-# trunk commit whose packaging has already passed: a flaky test found by the
-# packaging of the tag itself is too late. The job `changes` skips the
-# night run (and with it every other job) when nothing that reaches a package
-# changed since the last run of this workflow on trunk, whatever that run
-# ended with: a dispatch packages anyway. A night that has a release to make
-# is not skipped: a red night followed by a day of documentation must not
-# leave a product change without a release. But a night does not release on
-# a commit on which any earlier night ended red (that would hide a flaky
-# test): it falls back to the rule above, and a release is made after the
-# fix, or by a dispatch with `release`. Only documentation (docs/, .claude/,
-# *.md, issue templates) does not reach a package. The path list is the files that rarely change and
-# shape a package or its check; the build and the tests of the code run in
-# ci.yml on every pull request. QML of the plugins and the project version
-# are left out: they change often, and the smoke and the version check of a
-# tag catch them.
+# Runs on `v*` tags, on dispatch and on pushes to trunk that change the
+# packaging, not on pull requests: a macOS runner per pull request is too
+# much, and a change to packaging proves itself by the dispatch above. There
+# is no scheduled run: a release is made on demand only. The path list is the
+# files that rarely change and shape a package or its check; the build and the
+# tests of the code run in ci.yml on every pull request. QML of the plugins
+# and the project version are left out: they change often, and the smoke and
+# the version check of a tag catch them.
 # GitHub does not apply path filters to tags.
 on:
-  schedule:
-    - cron: "17 2 * * *"
   push:
     tags: ["v*"]
     branches: [trunk]
@@ -81,13 +69,12 @@ on:
 permissions:
   contents: read
 
-# Runs that may release never overlap (a dispatch during the night would
-# choose the same version). A running one is never cancelled. Only one run
-# waits in the group: a newer pending run replaces (cancels) the older pending
-# one, so of several nights and dispatches queued behind a long run, the last
-# one is made. The night is made again the next day, a dispatch by hand.
+# Runs that may release never overlap (two dispatches would choose the same
+# version). A running one is never cancelled. Only one run waits in the group:
+# a newer pending run replaces (cancels) the older pending one, so of several
+# dispatches queued behind a long run, the last one is made.
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || inputs.release) && format('{0}-release', github.workflow) || format('{0}-{1}', github.workflow, github.ref) }}
+  group: ${{ inputs.release && format('{0}-release', github.workflow) || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: false
 
 # Keep in step with ci.yml.
@@ -102,17 +89,12 @@ defaults:
 
 jobs:
   # Decides whether the jobs below run and what version they build, by
-  # tools/package_plan.sh (its header has the rules). Only a night run can be
-  # skipped: tags, dispatches and pushes always package, and so does a night
-  # that has a release to make, unless an earlier night ended red on this very
-  # commit (then no release, and the night is skipped by the base rule). The
-  # base of a night run is the head of the last other run of this workflow on
-  # trunk (any event, any result).
+  # tools/package_plan.sh (its header has the rules). Tags, dispatches and
+  # pushes always package.
   changes:
     name: changes
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
@@ -129,31 +111,11 @@ jobs:
       - name: Plan
         id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           RELEASE: ${{ inputs.release || 'false' }}
           DRAFT: ${{ inputs.draft_release || 'false' }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
         run: |
-          BASE=
-          PREV_NIGHT_SHA=
-          PREV_NIGHT_RED=false
-          if [ "$EVENT" = schedule ]; then
-            BASE=$(gh api "repos/$REPO/actions/workflows/package.yml/runs?branch=trunk&per_page=20" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].head_sha // empty")
-            # Any earlier night that ended red on this very commit, not only
-            # the last one: a red night followed by a skipped one (success)
-            # must not release the red commit on the third.
-            red=$(gh api "repos/$REPO/actions/workflows/package.yml/runs?branch=trunk&event=schedule&per_page=100" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .head_sha == \"$GITHUB_SHA\" and .conclusion == \"failure\")] | length")
-            if [ "${red:-0}" -gt 0 ]; then
-              PREV_NIGHT_SHA=$GITHUB_SHA
-              PREV_NIGHT_RED=true
-            fi
-          fi
-          export BASE PREV_NIGHT_SHA PREV_NIGHT_RED
           set -o pipefail
           tools/package_plan.sh | tee -a "$GITHUB_OUTPUT"
 
@@ -630,8 +592,7 @@ jobs:
   # A draft release of the packages that passed their smoke: the .dmg, the two
   # AppImages, the SDK archive and SHA256SUMS. Three kinds of run:
   #   - a pushed tag v*: the tag is there, the real key signs;
-  #   - a release (the night, or a dispatch with `release`, planned by the job
-  #     `changes`): the real key signs, and when the assets and the signature
+  #   - a release (a dispatch with `release`, planned by the job `changes`): the real key signs, and when the assets and the signature
   #     are ready the job makes the annotated tag v<version> on this commit
   #     (REST API: git/tags, git/refs) and then the draft. A tag pushed with
   #     GITHUB_TOKEN starts no workflow, so package.yml does not run again on
