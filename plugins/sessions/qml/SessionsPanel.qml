@@ -2153,10 +2153,12 @@ FocusScope {
                 color: Qt.rgba(row.categoryColor.r, row.categoryColor.g, row.categoryColor.b, 0.1)
             }
 
+            // Moved right of the ring while the ring is drawn, as the bar of
+            // the open session.
             Rectangle {
                 objectName: "categoryBar"
                 visible: row.isHeader && row.hasCategoryColor
-                x: 1
+                x: row.ringShown ? 4 : 1
                 y: row.inset
                 width: 4
                 height: parent.height - 2 * row.inset
