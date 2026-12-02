@@ -1444,6 +1444,29 @@ private slots:
         QCOMPARE(Available(), QString("9.9.9"));
     }
 
+    // A round found a beta; the beta is turned off with no round running: the
+    // line of the result does not name the beta that is no longer offered.
+    void TurningTheBetaOffAfterARoundThatFoundItSaysUpToDate() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        WriteSettings(BetaOn());
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Updates* const updates = Singleton_->updates();
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown() && !Checking(), TIMEOUT_MS);
+        QCOMPARE(Available(), BETA_BUILD);
+        // Shown by the offer, not by the line of the result.
+        QCOMPARE(updates->checkResult(), QString());
+
+        PatchSettings({{"updates", QJsonObject{{"beta", false}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(updates->newest(), QString(), TIMEOUT_MS);
+        QVERIFY(!Checking());
+        QCOMPARE(updates->checkResult(), QString("Up to date"));
+    }
+
     // The beta turned off while the request for the latest release is still
     // out drops the beta request only: the round ends with the other one.
     void TurningTheBetaOffWhileTheLatestIsOutDoesNotEndTheRound() {

@@ -301,6 +301,13 @@ void Updates::follow(const QJsonObject& settings) {
         chooseOffer();
         if (endsRound) {
             endRound();
+        } else if (Reply_ == nullptr && CheckFound_) {
+            // No round runs: what the last one found is said again for the
+            // offer that is left, so a beta no longer offered is not named.
+            CheckFound_ = !Latest_.isEmpty();
+            CheckResult_ = CheckFound_
+                               ? QStringLiteral("roost v%1 is out").arg(Latest_)
+                               : QStringLiteral("Up to date");
         }
     }
     if (changedCheck) {
