@@ -5,9 +5,11 @@
 // must leave the old bundle in place: the package changed after the check, an
 // image without roost.app, a copy of another version or one without its
 // executable, a copy whose code signature is missing or broken, a directory
-// that is not writable, a rename that fails (before and in the middle of the
-// swap), an image that has a link for roost.app, a copy that fails, a bundle
-// with something at its top level besides Contents. The directory of the
+// that is not writable (the parent, the bundle, its Contents), the atomic swap
+// and its failure, a volume without it and the renames that fail there (before
+// and in the middle of the swap), an image that has a link for roost.app, a
+// copy that fails, a bundle with something at its top level besides Contents
+// (not .DS_Store) or with a link for Contents. The directory of the
 // bundle keeps its identity (device and inode) across a swap and a failed one.
 // The Trash that refuses, and where the bundle is that the window may replace.
 
@@ -21,8 +23,10 @@
 #include <QTest>
 
 #include <sys/stat.h>
+#include <sys/stdio.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -176,6 +180,17 @@ QString Rename(const QString& from, const QString& to) {
                : QStringLiteral("rename failed");
 }
 
+// The swap of a volume that has none (a non-APFS one), as renamex_np says it.
+int NoSwap(const QString&, const QString&) { return ENOTSUP; }
+
+// The system's swap of two directories, atomic.
+int SystemSwap(const QString& first, const QString& second) {
+    return ::renamex_np(first.toLocal8Bit().constData(),
+                        second.toLocal8Bit().constData(), RENAME_SWAP) == 0
+               ? 0
+               : errno;
+}
+
 // The identity of a directory, which a rename of it, or a replacement by
 // another one at the same path, would change: device and inode.
 struct Identity {
@@ -248,7 +263,8 @@ private:
                 .Version = version,
                 .Target = Target(),
                 .Rename = {},
-                .Trash = [this](const QString& path) { return ToTrash(path); }};
+                .Trash = [this](const QString& path) { return ToTrash(path); },
+                .Swap = {}};
     }
 
     // The Trash of the case, not the user's.
@@ -330,10 +346,12 @@ private slots:
     }
 
     void cleanup() {
-        // A case may have made the directory read-only.
-        QFile::setPermissions(Applications(), QFile::ReadOwner |
-                                                  QFile::WriteOwner |
-                                                  QFile::ExeOwner);
+        // A case may have made the directories read-only.
+        for (const QString& path :
+             {Applications(), Target(), Target() + "/Contents"}) {
+            QFile::setPermissions(
+                path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
         Dir_.reset();
     }
 
@@ -603,6 +621,8 @@ private slots:
         QFETCH(QString, message);
         InstallRequest request = Request(Images_->filePath("good.dmg"));
         int calls = 0;
+        // On a volume without the swap, the two renames are the way.
+        request.Swap = NoSwap;
         // The renames fail from the numbered one on, one after the other,
         // except the put-back of the old bundle (the third), which works.
         request.Rename = [&](const QString& from,
@@ -624,6 +644,7 @@ private slots:
     void ARenameThatFailsAndCannotBePutBackSaysWhereTheOldBundleIs() {
         InstallRequest request = Request(Images_->filePath("good.dmg"));
         int calls = 0;
+        request.Swap = NoSwap;
         request.Rename = [&](const QString& from,
                              const QString& to) -> QString {
             ++calls;
@@ -652,6 +673,168 @@ private slots:
         QVERIFY(QDir(Applications())
                     .entryList({"roost-new-*"}, QDir::Dirs)
                     .isEmpty());
+    }
+
+    // The swap is one step: the directory of the bundle and the Contents of
+    // the copy keep their identity, the old Contents is whole in the Trash, and
+    // the two renames are not used.
+    void TheSwapKeepsTheDirectoryAndTheNewContents() {
+        InstallRequest request = Request(Images_->filePath("good.dmg"));
+        const Identity oldContents = IdentityOf(Target() + "/Contents");
+        Identity newContents;
+        int swaps = 0;
+        QString first;
+        request.Swap = [&](const QString& a, const QString& b) {
+            ++swaps;
+            first = a;
+            newContents = IdentityOf(b);
+            return SystemSwap(a, b);
+        };
+        request.Rename = [](const QString&, const QString&) -> QString {
+            return "must not be used";
+        };
+        const auto done = installPackage(request);
+        QVERIFY2(done.has_value(),
+                 qUtf8Printable(done ? QString() : done.error()));
+        QCOMPARE(swaps, 1);
+        QCOMPARE(first, Target() + "/Contents");
+        QVERIFY(newContents.Inode != 0);
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        // The new Contents is the very directory of the copy, now in place;
+        // the old one is the one that was.
+        QVERIFY(newContents == IdentityOf(Target() + "/Contents"));
+        QVERIFY(oldContents == IdentityOf(done->Old + "/Contents"));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("new"));
+        QCOMPARE(Read(done->Old + "/Contents/Resources/marker.txt"),
+                 QByteArray("old"));
+        QVERIFY(done->Old.startsWith(Trash() + "/"));
+        QCOMPARE(Apps(), QStringList{"roost.app"});
+    }
+
+    // A volume without the swap says so by ENOTSUP or EINVAL: the two renames
+    // do the same.
+    void AVolumeWithoutTheSwapIsInstalledByTwoRenames_data() {
+        QTest::addColumn<int>("error");
+        QTest::newRow("ENOTSUP") << static_cast<int>(ENOTSUP);
+        QTest::newRow("EINVAL") << static_cast<int>(EINVAL);
+    }
+
+    void AVolumeWithoutTheSwapIsInstalledByTwoRenames() {
+        QFETCH(int, error);
+        InstallRequest request = Request(Images_->filePath("good.dmg"));
+        request.Swap = [error](const QString&, const QString&) {
+            return error;
+        };
+        int renames = 0;
+        request.Rename = [&](const QString& from, const QString& to) {
+            ++renames;
+            return Rename(from, to);
+        };
+        const auto done = installPackage(request);
+        QVERIFY2(done.has_value(),
+                 qUtf8Printable(done ? QString() : done.error()));
+        QCOMPARE(renames, 2);
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("new"));
+        QCOMPARE(Read(done->Old + "/Contents/Resources/marker.txt"),
+                 QByteArray("old"));
+        QCOMPARE(Apps(), QStringList{"roost.app"});
+    }
+
+    // Any other failure of the swap is a failure of the swap: nothing moved,
+    // and the two renames are not tried.
+    void ASwapThatFailsChangesNothing() {
+        InstallRequest request = Request(Images_->filePath("good.dmg"));
+        request.Swap = [](const QString&, const QString&) { return EIO; };
+        request.Rename = [](const QString&, const QString&) -> QString {
+            return "must not be used";
+        };
+        const auto done = installPackage(request);
+        QVERIFY(!done);
+        QVERIFY2(done.error().contains("cannot swap") &&
+                     done.error().contains(Target() + " is unchanged"),
+                 qUtf8Printable(done.error()));
+        CheckUnchanged();
+    }
+
+    void ABundleThatIsNotWritableChangesNothing_data() {
+        QTest::addColumn<QString>("relative");
+        QTest::newRow("bundle") << "";
+        QTest::newRow("Contents") << "/Contents";
+    }
+
+    // A directory moved to another parent needs write permission itself: what
+    // /Applications alone allows is not enough. The refusal comes before
+    // anything is touched, and says what to do.
+    void ABundleThatIsNotWritableChangesNothing() {
+        if (::geteuid() == 0) {
+            QSKIP("root writes through directory permissions");
+        }
+        QFETCH(QString, relative);
+        const InstallRequest request = Request(Images_->filePath("good.dmg"));
+        const QString path = Target() + relative;
+        QVERIFY(
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::ExeOwner));
+        const auto done = installPackage(request);
+        QVERIFY(!done);
+        QVERIFY2(
+            done.error().contains(path + " is not writable by you") &&
+                done.error().contains("chown") &&
+                done.error().contains("drag roost.app into " + Applications()),
+            qUtf8Printable(done.error()));
+        CheckUnchanged();
+    }
+
+    // The Finder may write its .DS_Store into the bundle: it is not a reason to
+    // refuse, and it stays.
+    void ADsStoreBesideContentsIsKept() {
+        Write(Target() + "/.DS_Store", "finder", false);
+        const auto done =
+            installPackage(Request(Images_->filePath("good.dmg")));
+        QVERIFY2(done.has_value(),
+                 qUtf8Printable(done ? QString() : done.error()));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("new"));
+        QCOMPARE(Read(Target() + "/.DS_Store"), QByteArray("finder"));
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QCOMPARE(Apps(), QStringList{"roost.app"});
+    }
+
+    // Anything else beside the .DS_Store is still a refusal, and the message
+    // lists the other thing only.
+    void ADsStoreDoesNotExcuseAnotherEntry() {
+        Write(Target() + "/.DS_Store", "finder", false);
+        Write(Target() + "/stray.txt", "mine", false);
+        const auto done =
+            installPackage(Request(Images_->filePath("good.dmg")));
+        QVERIFY(!done);
+        QVERIFY2(done.error().contains("more than a Contents directory") &&
+                     done.error().contains("(Contents, stray.txt)"),
+                 qUtf8Printable(done.error()));
+        QCOMPARE(Read(Target() + "/Contents/Resources/marker.txt"),
+                 QByteArray("old"));
+        QVERIFY(QFileInfo::exists(Target() + "/stray.txt"));
+    }
+
+    // A link for Contents is not a directory of the bundle: its own message,
+    // not the one of a stray entry.
+    void AContentsThatIsALinkIsRefused() {
+        const QString real = Dir_->filePath("real-contents");
+        QVERIFY(QDir().rename(Target() + "/Contents", real));
+        QVERIFY(QFile::link(real, Target() + "/Contents"));
+        const auto done =
+            installPackage(Request(Images_->filePath("good.dmg")));
+        QVERIFY(!done);
+        QVERIFY2(done.error().contains("Contents is a symbolic link") &&
+                     !done.error().contains("more than a Contents"),
+                 qUtf8Printable(done.error()));
+        QVERIFY(QFileInfo(Target() + "/Contents").isSymLink());
+        QCOMPARE(Read(real + "/Resources/marker.txt"), QByteArray("old"));
+        QVERIFY(TargetId_ == IdentityOf(Target()));
+        QVERIFY(!MountedUnder(Dir_->path()));
+        QCOMPARE(Apps(), QStringList{"roost.app"});
     }
 
     void OnlyAnInstalledCopyThatCanBeReplacedIsATarget_data() {

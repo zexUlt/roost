@@ -16,6 +16,7 @@
 
 #include <sys/mount.h>
 #include <sys/param.h>
+#include <sys/stdio.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -85,6 +86,37 @@ QString systemRename(const QString& from, const QString& to) {
         return {};
     }
     return QString::fromLocal8Bit(std::strerror(errno));
+}
+
+// The two paths trade places in one atomic step (APFS, HFS+); 0, or the errno.
+int systemSwap(const QString& first, const QString& second) {
+    return ::renamex_np(first.toLocal8Bit().constData(),
+                        second.toLocal8Bit().constData(), RENAME_SWAP) == 0
+               ? 0
+               : errno;
+}
+
+// A volume without the swap says so by one of these; any other failure is a
+// failure of the swap itself.
+bool swapUnsupported(int error) {
+    return error == ENOTSUP || error == EINVAL || error == ENOSYS;
+}
+
+// The old bundle goes to the Trash by the system's API, not deleted: the user
+// keeps what they had. If the Trash refuses it, it stays where it is: the
+// update is in place, which is what counts.
+InstallDone trashOld(const InstallRequest& request, const QString& old) {
+    const auto trash = request.Trash ? request.Trash : [](const QString& path) {
+        QString inTrash;
+        return QFile::moveToTrash(path, &inTrash) ? inTrash : QString();
+    };
+    if (const QString inTrash = trash(old); !inTrash.isEmpty()) {
+        return InstallDone{.Old = inTrash};
+    }
+    qWarning(
+        "roost: cannot move the old roost.app to the Trash: it stays at %s",
+        qUtf8Printable(old));
+    return InstallDone{.Old = old};
 }
 
 // The image while it is mounted; always detached, at the latest at the end of
@@ -253,6 +285,21 @@ std::expected<InstallDone, QString> installPackage(
             QStringLiteral("cannot update %1: %2 is not writable by you. %3")
                 .arg(target, directory, manualSteps(directory)));
     }
+    // The swap moves the old Contents out of the bundle, and moving a
+    // directory to another parent needs write permission on the directory
+    // itself, which /Applications alone does not give: a bundle of another
+    // user fails here, with nothing changed, not in the middle of the swap.
+    for (const QString& path : {target, target + QStringLiteral("/Contents")}) {
+        const QFileInfo info(path);
+        if (info.exists() && !info.isWritable()) {
+            return std::unexpected(
+                QStringLiteral("cannot update %1: %2 is not writable by you, "
+                               "the bundle probably belongs to another user. "
+                               "Take it over with: sudo chown -R \"$USER\" "
+                               "\"%1\", or update by hand. %3")
+                    .arg(target, path, manualSteps(directory)));
+        }
+    }
 
     // The package sat in the cache since it was verified: once more against
     // its signed line, now that it is about to be used.
@@ -339,12 +386,25 @@ std::expected<InstallDone, QString> installPackage(
     // split the item in two) and trades only what is inside it. A bundle made
     // by us has nothing at its top level but Contents, and so has the copy;
     // anything else there is not ours to drop or to carry over: refuse, with
-    // nothing changed.
-    const QStringList topLevel = QDir(target).entryList(
+    // nothing changed. The Finder may write a .DS_Store there: it stays.
+    QStringList topLevel = QDir(target).entryList(
         QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    topLevel.removeAll(QStringLiteral(".DS_Store"));
     const QFileInfo contentsInfo(target + QStringLiteral("/Contents"));
-    if (topLevel != QStringList{QStringLiteral("Contents")} ||
-        contentsInfo.isSymLink() || !contentsInfo.isDir()) {
+    if (contentsInfo.isSymLink()) {
+        dropFresh();
+        return std::unexpected(
+            QStringLiteral("cannot update %1: its Contents is a symbolic link, "
+                           "not a directory. %2")
+                .arg(target, manualSteps(directory)));
+    }
+    if (!contentsInfo.isDir()) {
+        dropFresh();
+        return std::unexpected(
+            QStringLiteral("cannot update %1: it has no Contents directory. %2")
+                .arg(target, manualSteps(directory)));
+    }
+    if (topLevel != QStringList{QStringLiteral("Contents")}) {
         dropFresh();
         return std::unexpected(
             QStringLiteral("cannot update %1: it has more than a Contents "
@@ -354,6 +414,30 @@ std::expected<InstallDone, QString> installPackage(
     }
 
     const QString contents = target + QStringLiteral("/Contents");
+    const QString freshContents = fresh + QStringLiteral("/Contents");
+
+    // One atomic step: the two Contents trade places, so that `target` has a
+    // Contents at every moment, a crash or a power loss included (the Dock
+    // item of a bundle without one is dead). The old Contents is then in the
+    // directory of the copy.
+    const auto swap = request.Swap ? request.Swap : systemSwap;
+    const int swapped = swap(contents, freshContents);
+    if (swapped == 0) {
+        // The directory of the copy holds the old Contents now: it is the old
+        // bundle, named so. A rename that fails leaves it under its name.
+        const QString oldName = rename(fresh, old);
+        return trashOld(request, oldName.isEmpty() ? old : fresh);
+    }
+    if (!swapUnsupported(swapped)) {
+        dropFresh();
+        return std::unexpected(
+            QStringLiteral("cannot swap %1 with %2: %3; %4 is unchanged")
+                .arg(contents, freshContents,
+                     QString::fromLocal8Bit(std::strerror(swapped)), target));
+    }
+
+    // The volume cannot swap: two renames, the old Contents out and the new one
+    // in, with the old one put back if the second fails.
     const QString oldContents = old + QStringLiteral("/Contents");
     // The old bundle: a directory of its own, made empty, that the old Contents
     // is moved into, and that goes to the Trash.
@@ -369,9 +453,7 @@ std::expected<InstallDone, QString> installPackage(
             QStringLiteral("cannot move %1 to %2: %3; %4 is unchanged")
                 .arg(contents, oldContents, why, target));
     }
-    if (const QString why =
-            rename(fresh + QStringLiteral("/Contents"), contents);
-        !why.isEmpty()) {
+    if (const QString why = rename(freshContents, contents); !why.isEmpty()) {
         const QString back = rename(oldContents, contents);
         dropFresh();
         if (back.isEmpty()) {
@@ -390,21 +472,7 @@ std::expected<InstallDone, QString> installPackage(
     }
     // What is left of the copy is its empty directory.
     dropFresh();
-
-    // The old bundle goes to the Trash by the system's API, not deleted: the
-    // user keeps what they had. If the Trash refuses it, it stays where it is:
-    // the update is in place, which is what counts.
-    const auto trash = request.Trash ? request.Trash : [](const QString& path) {
-        QString inTrash;
-        return QFile::moveToTrash(path, &inTrash) ? inTrash : QString();
-    };
-    if (const QString inTrash = trash(old); !inTrash.isEmpty()) {
-        return InstallDone{.Old = inTrash};
-    }
-    qWarning(
-        "roost: cannot move the old roost.app to the Trash: it stays at %s",
-        qUtf8Printable(old));
-    return InstallDone{.Old = old};
+    return trashOld(request, old);
 }
 
 std::expected<void, QString> relaunch(const QString& target) {

@@ -30,13 +30,19 @@ struct InstallRequest {
     // What is replaced: installTarget().
     QString Target;
     // For tests, which cannot make a disk fail on demand: the renames of the
-    // swap. Returns the reason of a failure, empty on success. Empty function:
-    // the system's rename.
+    // swap on a volume that cannot swap two directories in one step. Returns
+    // the reason of a failure, empty on success. Empty function: the system's
+    // rename.
     std::function<QString(const QString& from, const QString& to)> Rename;
     // For tests, which must not touch the user's Trash: moves the old version
     // away and returns where it went, empty on a failure. Empty function: the
     // system's Trash.
     std::function<QString(const QString& path)> Trash;
+    // For tests: the atomic swap of the old and the new Contents (macOS,
+    // renamex_np with RENAME_SWAP). Returns 0 or the errno of a failure;
+    // ENOTSUP, EINVAL and ENOSYS (a volume without the swap) send the installer
+    // to the two renames of `Rename`. Empty function: the system's swap.
+    std::function<int(const QString& first, const QString& second)> Swap;
 };
 
 // What a successful install left behind.
