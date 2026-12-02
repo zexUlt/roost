@@ -1394,6 +1394,38 @@ ApplicationWindow {
         text: "Reset"
     }
 
+    // A square button with a picture of Tabler Icons (THIRD_PARTY_LICENSES)
+    // instead of a word, 28 by 28 as the ×. The picture is an SVG of strokes
+    // that is made here with the colour of the theme in it (the text of a
+    // FormButton: quiet, `text` under the mouse, `textMuted` when it is off),
+    // so that it follows the theme: QtQuick.Effects and QtQuick.Shapes, which
+    // would tint a file, are not in the Linux package. `paths` is the inside of
+    // the icon's 24 by 24 <svg>. The name for the reader of the screen and the
+    // tip are the caller's.
+    component IconButton: FormButton {
+        id: iconButton
+
+        required property string paths
+        property string tip: ""
+        readonly property color iconColor: !iconButton.enabled ? Roost.theme.textMuted : iconButton.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(iconColor.r * 255) + "," + Math.round(iconColor.g * 255) + "," + Math.round(iconColor.b * 255) + ')" stroke-opacity="' + iconColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + iconButton.paths + "</svg>"
+
+        implicitWidth: 28
+        implicitHeight: 28
+        leftPadding: 0
+        rightPadding: 0
+        ToolTip.visible: iconButton.hovered && iconButton.tip !== ""
+        ToolTip.delay: 600
+        ToolTip.text: iconButton.tip
+
+        contentItem: Image {
+            objectName: "buttonIcon"
+            source: "data:image/svg+xml;utf8," + encodeURIComponent(iconButton.svg)
+            sourceSize: Qt.size(16, 16)
+            fillMode: Image.PreserveAspectFit
+        }
+    }
+
     component FieldRow: RowLayout {
         property alias label: title.text
 
@@ -2444,6 +2476,22 @@ ApplicationWindow {
                         }
                         return widest;
                     }
+                    // The width of the keys column, the same in every row, so
+                    // that the keys start at one x: what the row with most keys
+                    // needs on one line, no more than the page leaves after the
+                    // title (its least), the place of Reset and Add key, and no
+                    // less than the widest chip.
+                    readonly property real keysWidth: {
+                        void keysPage.rowsMade;
+                        let wanted = 0;
+                        let fixed = 0;
+                        for (let at = 0; at < keyRepeater.count; ++at) {
+                            const row = keyRepeater.itemAt(at);
+                            wanted = Math.max(wanted, row ? row.chipsWidth : 0);
+                            fixed = Math.max(fixed, row ? row.fixedWidth : 0);
+                        }
+                        return Math.max(keysPage.chipMinimum, Math.min(wanted, keysPage.width - fixed));
+                    }
                     property int rowsMade: 0
 
                     objectName: "keysPage"
@@ -2534,6 +2582,21 @@ ApplicationWindow {
                                 return widest;
                             }
 
+                            // The keys of the row on one line.
+                            readonly property real chipsWidth: {
+                                let total = 0;
+                                for (let at = 0; at < chips.count; ++at) {
+                                    const chip = chips.itemAt(at);
+                                    total += (chip ? chip.implicitWidth : 0) + (at > 0 ? keysFlow.spacing : 0);
+                                }
+                                return total;
+                            }
+
+                            // What the row has apart from the keys column: the title
+                            // at its least, the place of Reset and Add key, and the
+                            // spaces between the four.
+                            readonly property real fixedWidth: titleColumn.Layout.minimumWidth + resetSlot.implicitWidth + addButton.implicitWidth + 3 * keyRow.spacing
+
                             // The least width of the row is the one its layout asks for
                             // (as Main.qml reads it): the title, the keys, Add key and
                             // the place of Reset keep their widths, with the spaces.
@@ -2543,14 +2606,17 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 12
 
-                            // The same three columns in every row: the title of one
-                            // width, the keys from its end, the buttons at the right.
+                            // The same columns in every row: the text takes what is
+                            // left (180 at the least), the keys column is of one width
+                            // (`keysPage.keysWidth`) and ends where the place of Reset
+                            // begins, Add key stands at the right edge. So the keys
+                            // start at one x, whatever Reset is shown or not.
                             ColumnLayout {
                                 id: titleColumn
 
                                 Layout.preferredWidth: 180
                                 Layout.minimumWidth: 180
-                                Layout.fillWidth: false
+                                Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignTop
                                 spacing: 0
 
@@ -2574,8 +2640,14 @@ ApplicationWindow {
                             Flow {
                                 id: keysFlow
 
+                                // Fills, between its least and its greatest: a
+                                // layout takes the preferred width of what does not
+                                // fill as its least, and the least width of the
+                                // window would follow the width of the page.
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: keysPage.chipMinimum
+                                Layout.preferredWidth: keysPage.keysWidth
+                                Layout.maximumWidth: keysPage.keysWidth
                                 Layout.alignment: Qt.AlignTop
                                 spacing: 8
 
@@ -2592,9 +2664,64 @@ ApplicationWindow {
 
                                         spacing: 4
 
-                                        Label {
+                                        // The key in a keycap for each of its keys, "+"
+                                        // between them. It is one thing to a reader of the
+                                        // screen: the text of the whole key.
+                                        Row {
+                                            id: keyCaps
+
                                             objectName: "keymapKey"
-                                            text: keyChip.modelData.text
+                                            readonly property string text: keyChip.modelData.text
+
+                                            spacing: 4
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: keyCaps.text
+
+                                            Repeater {
+                                                model: keyChords.parts(keyCaps.text)
+
+                                                delegate: Row {
+                                                    id: capPart
+
+                                                    required property int index
+                                                    required property string modelData
+
+                                                    spacing: 4
+
+                                                    Label {
+                                                        objectName: "keymapPlus"
+                                                        anchors.verticalCenter: keycap.verticalCenter
+                                                        visible: capPart.index > 0
+                                                        color: Roost.theme.textMuted
+                                                        text: "+"
+                                                        Accessible.ignored: true
+                                                    }
+
+                                                    Rectangle {
+                                                        id: keycap
+
+                                                        objectName: "keycap"
+                                                        readonly property string text: capPart.modelData
+
+                                                        implicitWidth: Math.max(capText.implicitWidth + 12, implicitHeight)
+                                                        implicitHeight: capText.implicitHeight + 6
+                                                        width: implicitWidth
+                                                        height: implicitHeight
+                                                        radius: Roost.theme.radiusSmall
+                                                        color: Roost.theme.controlBackground
+                                                        border.width: 1
+                                                        border.color: Roost.theme.line
+
+                                                        Label {
+                                                            id: capText
+
+                                                            anchors.centerIn: parent
+                                                            text: keycap.text
+                                                            Accessible.ignored: true
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         Label {
@@ -2641,21 +2768,11 @@ ApplicationWindow {
                                 }
                             }
 
-                            FormButton {
-                                id: addButton
-
-                                objectName: "addKeyButton"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.minimumWidth: implicitWidth
-                                text: "Add key"
-                                enabled: !root.keysWriting
-                                Accessible.name: "Add a key to " + keyRow.modelData.title
-                                onClicked: root.addKey(keyRow.modelData)
-                            }
-
-                            // The place of Reset is kept while it is not shown, so that
-                            // Add key stands at the same x in every row. What is not
-                            // visible takes no click and no Tab and is not announced.
+                            // The place of Reset, left of Add key, is kept while it is
+                            // not shown, so that the keys column starts at the same x
+                            // in every row; it is between the keys and the buttons, not
+                            // at the edge. What is not visible takes no click and no
+                            // Tab and is not announced.
                             Item {
                                 id: resetSlot
 
@@ -2665,16 +2782,34 @@ ApplicationWindow {
                                 implicitWidth: resetKeysButton.implicitWidth
                                 implicitHeight: resetKeysButton.implicitHeight
 
-                                ResetButton {
+                                // Tabler Icons' arrow-back-up: a curved arrow
+                                // that turns back, as "undo".
+                                IconButton {
                                     id: resetKeysButton
 
                                     objectName: "resetKeysButton"
                                     width: parent.width
+                                    paths: '<path d="M9 14l-4 -4l4 -4" /><path d="M5 10h11a4 4 0 1 1 0 8h-1" />'
+                                    tip: "Reset to default keys"
                                     visible: keyRow.modelData.changed
                                     enabled: !root.keysWriting
                                     Accessible.name: "Reset the keys of " + keyRow.modelData.title
                                     onClicked: root.resetKeys(keyRow.modelData)
                                 }
+                            }
+
+                            // Tabler Icons' plus.
+                            IconButton {
+                                id: addButton
+
+                                objectName: "addKeyButton"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.minimumWidth: implicitWidth
+                                paths: '<path d="M12 5l0 14" /><path d="M5 12l14 0" />'
+                                tip: "Add key"
+                                enabled: !root.keysWriting
+                                Accessible.name: "Add a key to " + keyRow.modelData.title
+                                onClicked: root.addKey(keyRow.modelData)
                             }
                         }
                     }

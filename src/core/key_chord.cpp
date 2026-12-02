@@ -112,6 +112,31 @@ std::expected<QString, QString> NormalizeKey(const QString& part,
 
 }  // namespace
 
+QStringList SplitKeyChordText(const QString& text) {
+    const QString trimmed = text.trimmed();
+    // As ParseKeyChord reads it: a bare "+" and a "+" after the separator
+    // are the key.
+    if (trimmed == u"+") {
+        return {trimmed};
+    }
+    QStringList parts;
+    QString last;
+    QString head = trimmed;
+    if (trimmed.endsWith(u"++")) {
+        last = QStringLiteral("+");
+        head = trimmed.chopped(2);
+    }
+    for (const QString& raw : head.split(u'+')) {
+        if (const QString part = raw.trimmed(); !part.isEmpty()) {
+            parts.append(part);
+        }
+    }
+    if (!last.isEmpty()) {
+        parts.append(last);
+    }
+    return parts;
+}
+
 std::expected<KeyChord, QString> ParseKeyChord(const QString& text,
                                                EPlatform platform) {
     const QString trimmed = text.trimmed();

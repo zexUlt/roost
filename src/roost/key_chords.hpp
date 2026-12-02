@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QQmlParserStatus>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 namespace roost {
@@ -42,6 +43,11 @@ public:
     // the normal text. Empty when `text` does not parse. `Ctrl+Shift+N` and
     // `shift+ctrl+n` are one; so are `Ctrl++` and `Ctrl+Shift+=`.
     Q_INVOKABLE QString sameKey(const QString& text) const;
+
+    // The keys of a chord text, each one apart, for the keycaps of a row:
+    // "Cmd+Shift+=" is ["Cmd", "Shift", "="], "Cmd++" is ["Cmd", "+"]. The
+    // text is not checked, and no platform reads it.
+    Q_INVOKABLE QStringList parts(const QString& text) const;
 
     // The binding of the table that holds `chordText` in the panel type
     // `when` (empty: for any panel): {command, args, source, key}, or an

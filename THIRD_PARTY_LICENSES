@@ -79,6 +79,11 @@ Version 3.55.0: the path of icons/filled/alert-triangle.svg, filled in two
 colours, is src/roost/icons/warning.svg, the warning sign of the Restart
 roostd callout on Settings → Plugins. Compiled into roost as a Qt resource.
 
+Version 3.55.0: the paths of icons/outline/plus.svg and
+icons/outline/arrow-back-up.svg are in src/roost/SettingsWindow.qml, the
+"Add key" and "Reset to default keys" buttons of Settings → Keys. Compiled
+into roost as QML.
+
     MIT License
 
     Copyright (c) 2020-2026 Paweł Kuna

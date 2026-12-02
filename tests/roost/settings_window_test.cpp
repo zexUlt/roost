@@ -2425,7 +2425,7 @@ private slots:
             WriteFile(Daemon_->PluginsPath() + "/long-holder/plugin.json",
                       R"({"id": "long-holder", "version": "0.1.0", "api": "0",
                 "contributes": {"commands": [{"id": "long-holder.run",
-                    "title": "A command whose title is longer than a key"}]}})"));
+                    "title": "A command whose title is longer than a key, and so is the note of the row that it takes a key from, wider than any keys column"}]}})"));
         QVERIFY(StartDaemon());
         auto window = OpenWindow();
         QVERIFY(window);
@@ -2511,6 +2511,277 @@ private slots:
                                   QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
     }
 
+    // The window on the Keys page with the keymap.json of the test. HELLO has
+    // its key of the plugin (Ctrl+Alt+J) and those of the file, which takes
+    // Reset with it; OTHER has the one of its plugin and no Reset. `keys` are
+    // those of HELLO, sorted. Null when the page does not come to be so.
+    std::unique_ptr<SettingsWindow> OpenKeysOf(const QByteArray& keymap,
+                                               const QStringList& keys) {
+        KeymapEdited_ = true;
+        if (!Daemon_->Stop()) {
+            return nullptr;
+        }
+        if (!WriteFile(KeymapPath(), keymap) || !StartDaemon()) {
+            return nullptr;
+        }
+        auto window = OpenWindow();
+        if (!window) {
+            return nullptr;
+        }
+        Choose(*window, "keys");
+        const auto shown = [&] {
+            return KeysOf(*window, HELLO) == keys &&
+                   window->FindAll("keymapRow").size() == 2 &&
+                   ButtonOf(*window, HELLO, "resetKeysButton") != nullptr &&
+                   ButtonOf(*window, HELLO, "resetKeysButton")->isVisible() &&
+                   ButtonOf(*window, OTHER, "resetKeysButton") != nullptr &&
+                   !ButtonOf(*window, OTHER, "resetKeysButton")->isVisible();
+        };
+        if (!QTest::qWaitFor(shown, TIMEOUT_MS)) {
+            return nullptr;
+        }
+        WaitForLeastSize(*window);
+        return window;
+    }
+
+    // Ctrl+Shift+= and Ctrl+- besides the key of the plugin.
+    std::unique_ptr<SettingsWindow> OpenKeysWithManyKeys() {
+        return OpenKeysOf(
+            R"([{"key": "Ctrl+Shift+=", "command": "settings-fixture.hello"},)"
+            R"( {"key": "Ctrl+-", "command": "settings-fixture.hello"}])"
+            "\n",
+            {"Ctrl+-", "Ctrl+Alt+J", "Ctrl+Shift+="});
+    }
+
+    // The keys of a binding, each in its keycap, in the order they stand.
+    static QStringList CapsOf(QQuickItem* key) {
+        QStringList caps;
+        for (QQuickItem* cap : FindAll(key, "keycap")) {
+            caps.append(cap->property("text").toString());
+        }
+        return caps;
+    }
+
+    // The "+" between the keycaps of a binding that are shown.
+    static QList<QQuickItem*> PlusesOf(QQuickItem* key) {
+        QList<QQuickItem*> shown;
+        for (QQuickItem* plus : FindAll(key, "keymapPlus")) {
+            if (plus->isVisible()) {
+                shown.append(plus);
+            }
+        }
+        return shown;
+    }
+
+    // The binding of a row with this text, null when there is none.
+    static QQuickItem* KeyOf(const SettingsWindow& window,
+                             const QString& command, const QString& chord) {
+        for (QQuickItem* key : FindAll(KeyRow(window, command), "keymapKey")) {
+            if (key->property("text") == chord) {
+                return key;
+            }
+        }
+        return nullptr;
+    }
+
+    // Add key is at the right edge of the page in every row, the same x,
+    // with Reset shown in the row (HELLO) and without it (OTHER); the text
+    // takes the room that the keys leave, and Reset stands left of Add key,
+    // clear of the keys.
+    void TheButtonsStandAtTheRightEdgeOfThePage() {
+        auto window = OpenKeysWithManyKeys();
+        QVERIFY(window);
+        QQuickItem* page = window->Find("keysPage");
+        for (const int width : {MinimumWidth(*window), 1100}) {
+            ResizeWindow(*window, QSize(width, 700));
+            const auto atTheEdge = [&] {
+                const qreal edge = page->width();
+                QQuickItem* helloAdd = ButtonOf(*window, HELLO, "addKeyButton");
+                QQuickItem* otherAdd = ButtonOf(*window, OTHER, "addKeyButton");
+                return helloAdd != nullptr && otherAdd != nullptr &&
+                       std::abs(InPage(*window, helloAdd).right() - edge) <=
+                           1 &&
+                       std::abs(InPage(*window, otherAdd).right() - edge) <=
+                           1 &&
+                       qFuzzyCompare(InPage(*window, helloAdd).x() + 1,
+                                     InPage(*window, otherAdd).x() + 1);
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(atTheEdge(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
+
+            // Reset is left of Add key and clear of every key of its row.
+            QQuickItem* reset = ButtonOf(*window, HELLO, "resetKeysButton");
+            QQuickItem* add = ButtonOf(*window, HELLO, "addKeyButton");
+            QVERIFY(InPage(*window, reset).right() <=
+                    InPage(*window, add).left());
+            for (const char* name :
+                 {"keymapKey", "keymapSource", "removeKeyButton"}) {
+                for (QQuickItem* item : FindAll(KeyRow(*window, HELLO), name)) {
+                    QVERIFY2(!InPage(*window, item)
+                                  .intersects(InPage(*window, reset)),
+                             name);
+                    QVERIFY2(
+                        !InPage(*window, item).intersects(InPage(*window, add)),
+                        name);
+                }
+            }
+        }
+
+        // With the room the title is not cut at its least width: the text
+        // takes what the keys do not need.
+        ResizeWindow(*window, QSize(1800, 700));
+        QQuickItem* title =
+            FindAll(KeyRow(*window, HELLO), "keymapTitle").first();
+        QTRY_VERIFY_WITH_TIMEOUT(InPage(*window, title).width() > 180,
+                                 TIMEOUT_MS);
+    }
+
+    // Reset that goes away (the keys are as the plugin has them) does not
+    // move Add key.
+    void ResetGoingAwayDoesNotMoveAddKey() {
+        auto window = OpenKeysWithManyKeys();
+        QVERIFY(window);
+        ResizeWindow(*window,
+                     QSize(std::max(MinimumWidth(*window), 1300), 700));
+        QQuickItem* page = window->Find("keysPage");
+        // The page has the room of the window (the window is 1300 wide, the
+        // list of the categories and the margins take the rest).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            page->width() > 1000 && RowsAreInColumns(*window) &&
+                std::abs(
+                    InPage(*window, ButtonOf(*window, HELLO, "addKeyButton"))
+                        .right() -
+                    page->width()) <= 1,
+            TIMEOUT_MS);
+        const qreal before =
+            InPage(*window, ButtonOf(*window, HELLO, "addKeyButton")).x();
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !ButtonOf(*window, HELLO, "resetKeysButton")->isVisible(),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
+        QCOMPARE(InPage(*window, ButtonOf(*window, HELLO, "addKeyButton")).x(),
+                 before);
+        QVERIFY(
+            std::abs(InPage(*window, ButtonOf(*window, HELLO, "addKeyButton"))
+                         .right() -
+                     page->width()) <= 1);
+    }
+
+    // A binding is a keycap for each of its keys with a "+" between two, the
+    // keys "+" and "-" among them; it keeps the text of the whole key, and
+    // the button that takes it off is still one for the binding.
+    void AKeyIsDrawnAsKeycaps() {
+        auto window = OpenKeysWithManyKeys();
+        QVERIFY(window);
+        const auto capsAre = [&](const QString& chord,
+                                 const QStringList& caps) {
+            QQuickItem* key = KeyOf(*window, HELLO, chord);
+            if (key == nullptr || CapsOf(key) != caps ||
+                PlusesOf(key).size() != caps.size() - 1) {
+                return false;
+            }
+            // The plus is between the keycaps, in the order of the key.
+            const QList<QQuickItem*> cells = FindAll(key, "keycap");
+            const QList<QQuickItem*> pluses = PlusesOf(key);
+            for (qsizetype at = 0; at < pluses.size(); ++at) {
+                const QRectF plus = InPage(*window, pluses.at(at));
+                if (InPage(*window, cells.at(at)).right() > plus.left() ||
+                    plus.right() > InPage(*window, cells.at(at + 1)).left()) {
+                    return false;
+                }
+            }
+            return key->property("text") == chord;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            capsAre("Ctrl+Shift+=", {"Ctrl", "Shift", "="}), TIMEOUT_MS);
+        QVERIFY(capsAre("Ctrl+-", {"Ctrl", "-"}));
+        QVERIFY(capsAre("Ctrl+Alt+J", {"Ctrl", "Alt", "J"}));
+        // One mark of the user and one × for each of the three bindings, not
+        // for each keycap.
+        qsizetype marks = 0;
+        for (QQuickItem* mark :
+             FindAll(KeyRow(*window, HELLO), "keymapSource")) {
+            marks += mark->isVisible() ? 1 : 0;
+        }
+        QCOMPARE(marks, 2);
+        QCOMPARE(FindAll(KeyRow(*window, HELLO), "removeKeyButton").size(), 3);
+
+        Click(*window,
+              [&] { return RemoveButtonOf(*window, HELLO, "Ctrl+Shift+="); });
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+-", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+    }
+
+    // The key "+" is a keycap of its own, after the "+" that separates.
+    void ThePlusKeyIsAKeycap() {
+        auto window = OpenKeysOf(
+            R"([{"key": "Ctrl++", "command": "settings-fixture.hello"}])"
+            "\n",
+            {"Ctrl++", "Ctrl+Alt+J"});
+        QVERIFY(window);
+        QQuickItem* key = KeyOf(*window, HELLO, "Ctrl++");
+        QVERIFY(key != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(CapsOf(key), (QStringList{"Ctrl", "+"}),
+                                  TIMEOUT_MS);
+        QCOMPARE(PlusesOf(key).size(), 1);
+        Click(*window,
+              [&] { return RemoveButtonOf(*window, HELLO, "Ctrl++"); });
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+    }
+
+    // The name that a reader of the screen gets for an item.
+    static QString NameOf(QQuickItem* item) {
+        QAccessibleInterface* face =
+            QAccessible::queryAccessibleInterface(item);
+        return face == nullptr ? QString() : face->text(QAccessible::Name);
+    }
+
+    // "Add key" and Reset are pictures, not words, and keep their names for
+    // the reader of the screen and a tip with the words.
+    void TheButtonsAreIcons() {
+        auto window = OpenKeysWithManyKeys();
+        QVERIFY(window);
+        for (const QString& command : {HELLO, OTHER}) {
+            QQuickItem* add = ButtonOf(*window, command, "addKeyButton");
+            QVERIFY(add != nullptr);
+            QCOMPARE(add->property("text").toString(), QString());
+            QCOMPARE(add->width(), 28.0);
+            QCOMPARE(add->height(), 28.0);
+            QCOMPARE(add->property("tip").toString(), QString("Add key"));
+            QVERIFY(NameOf(add).startsWith("Add a key to "));
+            const QList<QQuickItem*> pictures = FindAll(add, "buttonIcon");
+            QVERIFY(pictures.size() == 1);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                pictures.first()->property("status").toInt(), 1, TIMEOUT_MS);
+        }
+        QQuickItem* reset = ButtonOf(*window, HELLO, "resetKeysButton");
+        QCOMPARE(reset->property("text").toString(), QString());
+        QCOMPARE(reset->width(), 28.0);
+        QCOMPARE(reset->height(), 28.0);
+        QCOMPARE(reset->property("tip").toString(),
+                 QString("Reset to default keys"));
+        QVERIFY(NameOf(reset).startsWith("Reset the keys of "));
+        const QList<QQuickItem*> pictures = FindAll(reset, "buttonIcon");
+        QVERIFY(pictures.size() == 1);
+        QTRY_COMPARE_WITH_TIMEOUT(pictures.first()->property("status").toInt(),
+                                  1, TIMEOUT_MS);
+    }
+
+    // The page with keys of the user's and Reset, for a person to look at
+    // (ROOST_TEST_SNAPSHOTS names the directory; without it nothing is saved).
+    void TheKeysPageIsDrawn() {
+        auto window = OpenKeysWithManyKeys();
+        QVERIFY(window);
+        ResizeWindow(*window, QSize(std::max(MinimumWidth(*window), 900), 420));
+        QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "keys"));
+    }
+
     // A key of the user's that is wider than every chip raises the least
     // width of the window, and the chip is not under the buttons at it.
     void TheLeastWidthFollowsAKeyAddedLater() {
@@ -2522,7 +2793,12 @@ private slots:
                                   (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
                                   TIMEOUT_MS);
         WaitForLeastSize(*window);
-        const int before = MinimumWidth(*window);
+        // The least width of the page, not of the window: with the buttons
+        // as small as they are, another page may ask for more.
+        const auto leastOfPage = [&] {
+            return window->Find("keysPage")->property("leastWidth").toInt();
+        };
+        const int before = leastOfPage();
 
         // A long key, made as the user makes it: in the dialog of "Add key".
         QVERIFY(OpenCapture(*window, OTHER));
@@ -2533,7 +2809,7 @@ private slots:
             KeysOf(*window, OTHER),
             (QStringList{"Ctrl+Alt+O", "Ctrl+Alt+Shift+Backspace"}),
             TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(leastOfPage() > before, TIMEOUT_MS);
 
         ResizeWindow(*window,
                      QSize(MinimumWidth(*window), MinimumHeight(*window)));
@@ -2551,9 +2827,9 @@ private slots:
                    add->width() >= add->implicitWidth() &&
                    reset->width() >= reset->implicitWidth() &&
                    InPage(*window, remove).right() <=
-                       InPage(*window, add).left() &&
-                   InPage(*window, add).right() <=
-                       InPage(*window, reset).left();
+                       InPage(*window, reset).left() &&
+                   InPage(*window, reset).right() <=
+                       InPage(*window, add).left();
         };
         QTRY_VERIFY_WITH_TIMEOUT(chipIsClear(), TIMEOUT_MS);
     }
