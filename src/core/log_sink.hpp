@@ -64,6 +64,11 @@ public:
     static std::expected<LogSink, QString> Open(
         const QString& path, qint64 rotateAbove = ROTATE_ABOVE_BYTES);
 
+    // Writes to a copy of `fd` (dup, close-on-exec): the same open file
+    // description as the descriptor, so its O_APPEND and its offset apply. For
+    // a process whose stderr is its log (roostd after RedirectToLog).
+    static std::expected<LogSink, QString> Duplicate(int fd);
+
     LogSink(LogSink&& other) noexcept;
     LogSink& operator=(LogSink&& other) noexcept;
     LogSink(const LogSink&) = delete;
