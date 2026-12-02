@@ -1,63 +1,31 @@
 #pragma once
 
-#include <QByteArray>
-#include <QDateTime>
 #include <QString>
-#include <QtLogging>
 #include <QtTypes>
 
-#include <expected>
+#include "core/log_sink.hpp"
 
 class QQuickWindow;
 
 namespace roost {
 
-// The file of the window's log: roost.log, next to roostd.log. Lines are
-// appended with one write each, so that windows running at the same time do
-// not cut each other's lines.
-class WindowLogFile {
-public:
-    // The file is moved to `<path>.1` first if it is larger than this.
-    static constexpr qint64 ROTATE_ABOVE_BYTES = 1024 * 1024;
-
-    // Rotates `path` if it is larger than `rotateAbove`, then opens it for
-    // appending (O_APPEND, mode 0600). A missing directory is made (0700, as
-    // roostd makes it). A failed rotation is not an error: the log just grows.
-    static std::expected<WindowLogFile, QString> Open(
-        const QString& path, qint64 rotateAbove = ROTATE_ABOVE_BYTES);
-
-    WindowLogFile(WindowLogFile&& other) noexcept;
-    WindowLogFile& operator=(WindowLogFile&& other) noexcept;
-    WindowLogFile(const WindowLogFile&) = delete;
-    WindowLogFile& operator=(const WindowLogFile&) = delete;
-    ~WindowLogFile();
-
-    // One write() of the line. Any thread. A short or failed write is dropped:
-    // logging must not fail the window.
-    void Write(const QByteArray& line) const;
-
-private:
-    explicit WindowLogFile(int fd) : Fd_(fd) {}
-
-    int Fd_ = -1;
-};
-
-// "2026-11-20T14:05:01.123 pid=12345 W roost.terminal: message\n". The level
-// is D, I, W, C or F; the category is left out when it is "default".
-QByteArray FormatWindowLogLine(QtMsgType type,
-                               const QMessageLogContext& context,
-                               const QString& message, const QDateTime& time,
-                               qint64 pid);
-
 // roost.log in the directory of the socket (roost::protocol::SocketPath()).
 QString WindowLogPath(const QString& socketPath);
 
-// Installs a Qt message handler that writes every message to the log and then
-// passes it on to the handler that was there (stderr by default). Call once,
-// right after QGuiApplication is created. If the file cannot be opened, warns
-// once on stderr and installs nothing. Returns whether it logs to a file.
+// Installs a Qt message handler that writes every message to the log (the line
+// of FormatLogLine) and counts it, then passes it on to the handler that was
+// there (stderr by default). Call once, right after QGuiApplication is created.
+// The message pattern is not set here: main() calls InstallLogMessagePattern
+// (core/log_sink.hpp) first thing, before any thread and before Qt can log.
+// Here only a check: if the pattern did not take, one warning on stderr, and
+// the lines follow the pattern Qt has. If the file cannot be opened, warns once
+// on stderr and installs nothing. Returns whether it logs to a file.
 bool InstallWindowLog(const QString& path,
-                      qint64 rotateAbove = WindowLogFile::ROTATE_ABOVE_BYTES);
+                      qint64 rotateAbove = LogSink::ROTATE_ABOVE_BYTES);
+
+// How many warnings and errors the window has logged since it started. The
+// handler counts every message, whether or not the file opened.
+const LogCounter& WindowLogCounts();
 
 // Puts the previous handler back and closes the file. For tests; no other
 // thread may log meanwhile.

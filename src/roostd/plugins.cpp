@@ -1,5 +1,6 @@
 #include "roostd/plugins.hpp"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -133,33 +134,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
             }
             QJsonArray loaded;
             for (const PluginManifest& plugin : self->Registry_.Plugins()) {
-                QJsonObject entry{
-                    {QStringLiteral("id"), plugin.Id},
-                    {QStringLiteral("name"), plugin.Name},
-                    {QStringLiteral("version"), plugin.Version},
-                    {QStringLiteral("directory"), plugin.Directory},
-                    {QStringLiteral("contributes"), plugin.Contributes},
-                };
-                // Only when declared. The window reads an absent key and an
-                // empty object the same way: nothing to add to the import
-                // path.
-                if (plugin.Native) {
-                    QJsonObject native;
-                    if (!plugin.Native->Qt.isEmpty()) {
-                        native.insert(QStringLiteral("qt"), plugin.Native->Qt);
-                    }
-                    if (!plugin.Native->QmlImportPath.isEmpty()) {
-                        native.insert(QStringLiteral("qmlImportPath"),
-                                      plugin.Native->QmlImportPath);
-                    }
-                    if (!plugin.Native->Library.isEmpty()) {
-                        native.insert(QStringLiteral("library"),
-                                      plugin.Native->Library);
-                        native.insert(QStringLiteral("sdk"),
-                                      plugin.Native->Sdk);
-                    }
-                    entry.insert(QStringLiteral("native"), native);
-                }
+                const QJsonObject entry = PluginListEntry(plugin);
                 loaded.append(entry);
             }
             QJsonObject disabledNames;
@@ -227,7 +202,8 @@ DisabledPlugins ReadDisabledPlugins(const Store& store) {
 }
 
 void PluginHost::Load(const QStringList& searchPath,
-                      const DisabledPlugins& disabled) {
+                      const DisabledPlugins& disabled,
+                      const QStringList& builtIn) {
     if (Loaded_) {
         return;
     }
@@ -247,6 +223,8 @@ void PluginHost::Load(const QStringList& searchPath,
             Registry_.AddDisabled(manifest->Id, manifest->Name);
             continue;
         }
+        manifest->BuiltIn =
+            builtIn.contains(QFileInfo(manifest->Directory).path());
         Registry_.Add(*std::move(manifest));
     }
     for (const PluginManifest& plugin : Registry_.Plugins()) {

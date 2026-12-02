@@ -1,0 +1,186 @@
+// The message handler of core/log_handler.hpp as roostd uses it: the sink is a
+// copy of a descriptor (as fd 2 of roostd after RedirectToLog); nothing goes on
+// to the previous handler, and the records of threads come out whole. Temporary
+// directories only: never the real log directory of the user.
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "core/log_handler.hpp"
+#include "core/log_sink.hpp"
+
+using namespace roost;
+
+namespace {
+
+constexpr int WRITERS = 4;
+constexpr int LINES_PER_WRITER = 300;
+
+QStringList PREVIOUS_MESSAGES;
+std::mutex PREVIOUS_MUTEX;
+
+void CollectingHandler(QtMsgType, const QMessageLogContext&,
+                       const QString& message) {
+    const std::lock_guard lock(PREVIOUS_MUTEX);
+    PREVIOUS_MESSAGES.append(message);
+}
+
+QStringList Lines(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QString::fromUtf8(file.readAll())
+        .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+}  // namespace
+
+class LogHandlerTest : public QObject {
+    Q_OBJECT
+
+private:
+    // The descriptor a process has as its stderr: a file opened for appending.
+    static int OpenLog(const QString& path) {
+        return ::open(QFile::encodeName(path).constData(),
+                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    }
+
+    // QTest's own handler, put back after each test: ignoreMessage and
+    // failOnWarning work through it.
+    QtMessageHandler TestHandler_ = nullptr;
+
+private slots:
+    void init() {
+        PREVIOUS_MESSAGES.clear();
+        TestHandler_ = qInstallMessageHandler(&CollectingHandler);
+    }
+
+    void cleanup() {
+        UninstallLogHandler();
+        qInstallMessageHandler(TestHandler_);
+    }
+
+    void RecordGoesToTheDescriptorAndNowhereElse() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        QVERIFY(sink.has_value());
+        // The descriptor itself is closed: the sink holds its own.
+        ::close(fd);
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+
+        qWarning("roostd: something %d", 42);
+
+        const QStringList lines = Lines(path);
+        QCOMPARE(lines.size(), 1);
+        QVERIFY2(QRegularExpression(
+                     QStringLiteral(
+                         R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=%1 W )"
+                         R"(roostd: something 42$)")
+                         .arg(QCoreApplication::applicationPid()))
+                     .match(lines[0])
+                     .hasMatch(),
+                 qPrintable(lines[0]));
+        // Nothing for the previous handler: it would print a second line.
+        QVERIFY(PREVIOUS_MESSAGES.isEmpty());
+    }
+
+    void PassOnReachesThePreviousHandlerToo() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("window.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        ::close(fd);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::ToPreviousHandler);
+
+        qWarning("both");
+
+        QCOMPARE(Lines(path).size(), 1);
+        QCOMPARE(PREVIOUS_MESSAGES, QStringList{QStringLiteral("both")});
+    }
+
+    // Copies of one descriptor share the offset and O_APPEND: a write through
+    // the sink after the file was cut lands at its end, not past a hole.
+    void DuplicateKeepsAppendMode() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        QVERIFY(sink.has_value());
+        sink->Write("first line, long enough to leave a gap\n");
+        QCOMPARE(::ftruncate(fd, 0), 0);
+        sink->Write("second\n");
+        ::close(fd);
+
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("second\n"));
+    }
+
+    void RecordsOfThreadsComeOutWhole() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        ::close(fd);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+        const quint64 warnings = InstalledLogCounts().Warnings();
+
+        std::vector<std::thread> threads;
+        for (int writer = 0; writer < WRITERS; ++writer) {
+            threads.emplace_back([writer] {
+                for (int i = 0; i < LINES_PER_WRITER; ++i) {
+                    // A long record with a newline: one line, the newline
+                    // escaped.
+                    qWarning("thread %d record %d %s\nsecond part", writer, i,
+                             QByteArray(200, 'x').constData());
+                }
+            });
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+
+        const QStringList lines = Lines(path);
+        QCOMPARE(lines.size(), WRITERS * LINES_PER_WRITER);
+        const QRegularExpression whole(QStringLiteral(
+            R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} pid=\d+ W thread \d+ )"
+            R"(record \d+ x{200}\\nsecond part$)"));
+        for (const QString& line : lines) {
+            QVERIFY2(whole.match(line).hasMatch(), qPrintable(line));
+        }
+        QCOMPARE(InstalledLogCounts().Warnings(),
+                 warnings + WRITERS * LINES_PER_WRITER);
+    }
+};
+
+int main(int argc, char** argv) {
+    // As main() of roostd: the pattern first, before Qt can log.
+    InstallLogMessagePattern();
+    QCoreApplication app(argc, argv);
+    LogHandlerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+#include "log_handler_test.moc"

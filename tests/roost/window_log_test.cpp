@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -33,9 +34,11 @@ constexpr qint64 BIG_LIMIT = 1024 * 1024;
 constexpr int LINES_PER_WRITER = 500;
 
 QStringList PREVIOUS_MESSAGES;
+std::mutex PREVIOUS_MUTEX;
 
 void CollectingHandler(QtMsgType, const QMessageLogContext&,
                        const QString& message) {
+    const std::lock_guard lock(PREVIOUS_MUTEX);
     PREVIOUS_MESSAGES.append(message);
 }
 
@@ -143,7 +146,7 @@ private slots:
         QVERIFY(::symlink(QFile::encodeName(target).constData(),
                           QFile::encodeName(path).constData()) == 0);
 
-        QVERIFY(!WindowLogFile::Open(path));
+        QVERIFY(!LogSink::Open(path));
         QVERIFY(!InstallWindowLog(path));
         QCOMPARE(PREVIOUS_MESSAGES.size(), 1);
         QVERIFY(PREVIOUS_MESSAGES[0].contains("no window log"));
@@ -154,20 +157,65 @@ private slots:
         QCOMPARE(Read(target), QByteArray("untouched\n"));
     }
 
+    // The level letter of each type, through the installed handler; qFatal
+    // would abort, so F is the sink test's.
     void LevelLetters() {
-        QMessageLogContext context("file", 1, "fn", "default");
-        const QDateTime time = QDateTime::currentDateTime();
-        const QList<QPair<QtMsgType, char>> levels{{QtDebugMsg, 'D'},
-                                                   {QtInfoMsg, 'I'},
-                                                   {QtWarningMsg, 'W'},
-                                                   {QtCriticalMsg, 'C'},
-                                                   {QtFatalMsg, 'F'}};
-        for (const auto& [type, letter] : levels) {
-            const QByteArray line =
-                FormatWindowLogLine(type, context, "m", time, 7);
-            QVERIFY2(line.contains(QByteArray(" pid=7 ") + letter + " m\n"),
-                     line.constData());
-        }
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roost.log");
+        QVERIFY(InstallWindowLog(path));
+        qCDebug(TestCategory, "d");
+        qInfo("i");
+        qWarning("w");
+        qCritical("c");
+
+        const QStringList lines = Lines(path);
+        QCOMPARE(lines.size(), 4);
+        QVERIFY2(lines[0].contains(" D roost.test: d"), qPrintable(lines[0]));
+        QVERIFY2(lines[1].endsWith(" I i"), qPrintable(lines[1]));
+        QVERIFY2(lines[2].endsWith(" W w"), qPrintable(lines[2]));
+        QVERIFY2(lines[3].endsWith(" C c"), qPrintable(lines[3]));
+    }
+
+    // Only W, C and F count; the handler counts whatever it logs.
+    void CountsWarningsAndErrors() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(InstallWindowLog(dir.filePath("roost.log")));
+        const quint64 warnings = WindowLogCounts().Warnings();
+        const quint64 errors = WindowLogCounts().Errors();
+
+        qCDebug(TestCategory, "d");
+        qInfo("i");
+        QCOMPARE(WindowLogCounts().Warnings(), warnings);
+        QCOMPARE(WindowLogCounts().Errors(), errors);
+        qWarning("w");
+        qWarning("w again");
+        qCritical("c");
+        QCOMPARE(WindowLogCounts().Warnings(), warnings + 2);
+        QCOMPARE(WindowLogCounts().Errors(), errors + 1);
+    }
+
+    void ThreadsCountEveryMessage() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(InstallWindowLog(dir.filePath("roost.log")));
+        const quint64 warnings = WindowLogCounts().Warnings();
+        const quint64 errors = WindowLogCounts().Errors();
+
+        const auto work = [] {
+            for (int i = 0; i < LINES_PER_WRITER; ++i) {
+                qWarning("w");
+                qCritical("c");
+            }
+        };
+        std::thread a(work);
+        std::thread b(work);
+        a.join();
+        b.join();
+        QCOMPARE(WindowLogCounts().Warnings(), warnings + 2 * LINES_PER_WRITER);
+        QCOMPARE(WindowLogCounts().Errors(), errors + 2 * LINES_PER_WRITER);
+        QCOMPARE(Lines(dir.filePath("roost.log")).size(), 4 * LINES_PER_WRITER);
     }
 
     void LargeFileIsRotatedAtStart() {
@@ -216,7 +264,7 @@ private slots:
         blocker.close();
         const QString path = dir.filePath("blocker/roost.log");
 
-        QVERIFY(!WindowLogFile::Open(path));
+        QVERIFY(!LogSink::Open(path));
         QVERIFY(!InstallWindowLog(path));
         // The one warning of the failure went to the handler that was there.
         QCOMPARE(PREVIOUS_MESSAGES.size(), 1);
@@ -242,11 +290,11 @@ private slots:
         QVERIFY(dir.isValid());
         const QString path = dir.filePath("roost.log");
         // Two descriptions of the file, as two roost processes have.
-        auto first = WindowLogFile::Open(path, BIG_LIMIT);
-        auto second = WindowLogFile::Open(path, BIG_LIMIT);
+        auto first = LogSink::Open(path, BIG_LIMIT);
+        auto second = LogSink::Open(path, BIG_LIMIT);
         QVERIFY(first && second);
 
-        const auto work = [](const WindowLogFile& file, char writer) {
+        const auto work = [](const LogSink& file, char writer) {
             for (int i = 0; i < LINES_PER_WRITER; ++i) {
                 file.Write(QByteArray(1, writer) + QByteArray::number(i) + ' ' +
                            QByteArray(200, writer) + '\n');
@@ -331,6 +379,8 @@ private slots:
 };
 
 int main(int argc, char** argv) {
+    // As main() of roost: the pattern first, before Qt can log.
+    InstallLogMessagePattern();
     // The startup line names the platform: do not depend on ctest's
     // environment.
     qputenv("QT_QPA_PLATFORM", "offscreen");

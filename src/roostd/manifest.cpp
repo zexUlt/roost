@@ -396,6 +396,34 @@ Checked ParseAgents(const QJsonValue& value, PluginManifest& manifest) {
     return {};
 }
 
+// The "window" key: what the window does with the plugin itself. Only
+// "preload" is known: the window loads the plugin before roostd answers
+// plugins.list, so a plugin with a backend (which only roostd runs) cannot ask
+// for it.
+Checked ParseWindow(const QJsonValue& value, PluginManifest& manifest) {
+    if (value.isUndefined()) {
+        return {};
+    }
+    if (!value.isObject()) {
+        return Fail(QStringLiteral("\"window\" must be an object"));
+    }
+    const QJsonValue preload = value.toObject().value("preload");
+    if (preload.isUndefined()) {
+        return {};
+    }
+    if (!preload.isBool()) {
+        return Fail(QStringLiteral("\"window.preload\" must be a boolean"));
+    }
+    manifest.Preload = preload.toBool();
+    if (manifest.Preload && !manifest.Backend.isEmpty()) {
+        return Fail(QStringLiteral(
+            "\"window.preload\" is not allowed in a plugin with a backend: "
+            "the window loads it before roostd answers, and only roostd runs "
+            "a backend"));
+    }
+    return {};
+}
+
 // The parts only the window reads are checked for their JSON type here, so a
 // broken manifest fails at load rather than when a panel opens.
 Checked CheckWindowParts(const QJsonObject& contributes,
@@ -509,8 +537,21 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
         !backend) {
         return std::unexpected(backend.error());
     }
+    if (auto window = ParseWindow(root.value("window"), manifest); !window) {
+        return std::unexpected(window.error());
+    }
     if (auto native = ParseNative(root.value("native"), manifest); !native) {
         return std::unexpected(native.error());
+    }
+    // A native library loaded into the window cannot be unloaded when the
+    // plugin is disabled or replaced, and a preloaded plugin is exactly the
+    // one the first list may drop.
+    if (manifest.Preload && manifest.Native &&
+        !manifest.Native->Library.isEmpty()) {
+        return std::unexpected(QStringLiteral(
+            "\"window.preload\" is not allowed in a plugin with "
+            "\"native.library\": a library loaded into the window cannot be "
+            "unloaded when the plugin is disabled or replaced"));
     }
     if (auto commands =
             ParseCommands(manifest.Contributes.value("commands"), manifest);
@@ -527,10 +568,9 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
         !agents) {
         return std::unexpected(agents.error());
     }
-    if (auto window =
-            CheckWindowParts(manifest.Contributes, manifest.Directory);
-        !window) {
-        return std::unexpected(window.error());
+    if (auto parts = CheckWindowParts(manifest.Contributes, manifest.Directory);
+        !parts) {
+        return std::unexpected(parts.error());
     }
     return manifest;
 }
@@ -568,8 +608,39 @@ QString BundledPluginsDirectory(const QString& applicationDirectory) {
     return {};
 }
 
-QStringList PluginSearchPath(const QString& configDirectory,
-                             const QString& bundledDirectory) {
+QJsonObject PluginListEntry(const PluginManifest& plugin) {
+    QJsonObject entry{
+        {QStringLiteral("id"), plugin.Id},
+        {QStringLiteral("name"), plugin.Name},
+        {QStringLiteral("version"), plugin.Version},
+        {QStringLiteral("directory"), plugin.Directory},
+        {QStringLiteral("contributes"), plugin.Contributes},
+    };
+    // Only when declared. The window reads an absent key and an empty object
+    // the same way: nothing to add to the import path.
+    if (plugin.Native) {
+        QJsonObject native;
+        if (!plugin.Native->Qt.isEmpty()) {
+            native.insert(QStringLiteral("qt"), plugin.Native->Qt);
+        }
+        if (!plugin.Native->QmlImportPath.isEmpty()) {
+            native.insert(QStringLiteral("qmlImportPath"),
+                          plugin.Native->QmlImportPath);
+        }
+        if (!plugin.Native->Library.isEmpty()) {
+            native.insert(QStringLiteral("library"), plugin.Native->Library);
+            native.insert(QStringLiteral("sdk"), plugin.Native->Sdk);
+        }
+        entry.insert(QStringLiteral("native"), native);
+    }
+    // Only when true: an older roostd never says it, and absent is false.
+    if (plugin.BuiltIn) {
+        entry.insert(QStringLiteral("builtIn"), true);
+    }
+    return entry;
+}
+
+QStringList BuiltInPluginsPath(const QString& bundledDirectory) {
     QStringList path;
     const QString variable = qEnvironmentVariable("ROOST_PLUGINS_PATH");
     for (const QString& entry :
@@ -578,10 +649,18 @@ QStringList PluginSearchPath(const QString& configDirectory,
             path.append(QDir::cleanPath(entry));
         }
     }
+    // A directory named twice is listed where it first comes.
+    path.removeDuplicates();
     // A variable without an absolute entry is as good as unset.
     if (path.isEmpty() && !bundledDirectory.isEmpty()) {
         path.append(QDir::cleanPath(bundledDirectory));
     }
+    return path;
+}
+
+QStringList PluginSearchPath(const QString& configDirectory,
+                             const QString& bundledDirectory) {
+    QStringList path = BuiltInPluginsPath(bundledDirectory);
     path.append(QDir::cleanPath(configDirectory + QStringLiteral("/plugins")));
     // A directory searched twice would hold every plugin twice.
     path.removeDuplicates();

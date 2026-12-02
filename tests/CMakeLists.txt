@@ -89,6 +89,14 @@ roost_add_qt_test(rpc_client_peer_pid_test core/rpc_client_peer_pid_test.cpp
     roost_test_helpers)
 roost_add_qt_test(key_chord_test core/key_chord_test.cpp)
 roost_add_qt_test(store_test core/store_test.cpp roost_test_helpers)
+# The log line from Qt's message pattern, the file sink and the counter; real
+# files in temporary directories, child processes of the test itself that append
+# to one file. The writers are processes, so no thread label.
+roost_add_qt_test(log_sink_test core/log_sink_test.cpp roost_test_helpers)
+# The handler of roostd's log (core/log_handler.hpp): real files, threads that
+# log at once, std threads only.
+roost_add_qt_test(log_handler_test core/log_handler_test.cpp)
+set_tests_properties(log_handler_test PROPERTIES LABELS "threads;threads_std")
 roost_add_qt_test(vt_terminal_test core/vt_terminal_test.cpp)
 roost_add_qt_test(vt_render_state_test core/vt_render_state_test.cpp)
 roost_add_qt_test(vt_colors_test core/vt_colors_test.cpp)
@@ -1504,6 +1512,15 @@ roost_add_qt_test(bottom_panel_state_test roost/bottom_panel_state_test.cpp
 target_compile_definitions(bottom_panel_state_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(bottom_panel_state_test roostd)
+
+# The built-in plugins with `window.preload`: the window loads them before
+# roostd answers; the real window, then the real roostd on its socket.
+roost_add_qt_test(plugin_preload_test roost/plugin_preload_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugin_preload_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(plugin_preload_test roostd)
 
 # The settings page of the notifications plugin: the real plugin (page and
 # backend) and the real window against the real roostd.

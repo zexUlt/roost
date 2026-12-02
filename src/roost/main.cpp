@@ -1,4 +1,5 @@
 #include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "api/api.hpp"
+#include "core/log_sink.hpp"
 #include "core/protocol.hpp"
 #include "core/version.hpp"
 #include "qml_api/roost_singleton.hpp"
@@ -30,6 +32,7 @@
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
 #include "roost/window_methods.hpp"
+#include "roostd/manifest.hpp"
 
 namespace {
 
@@ -157,6 +160,9 @@ private:
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    // Before anything that can log: Qt reads QT_MESSAGE_PATTERN at its first
+    // message and ignores the pattern set after that.
+    roost::InstallLogMessagePattern();
     SessionArguments arguments(argc, argv);
     QGuiApplication app(arguments.Count(), arguments.Values());
     // First, so that everything the window says after this is in roost.log.
@@ -295,6 +301,10 @@ int main(int argc, char* argv[]) {
         }
         nativePlugins.emplace(*api);
         loader.emplace(engine, api->Plugins(), *roostSingleton, *nativePlugins);
+        // The built-in plugins that ask for it work while roostd is down; the
+        // first list from roostd is a diff against them.
+        loader->Preload(roost::BundledPluginsDirectory(
+            QCoreApplication::applicationDirPath()));
         shell.emplace(*engine.rootObjects().first(), *loader, *api,
                       roost::protocol::SocketPath(),
                       launcher ? &*launcher : nullptr);

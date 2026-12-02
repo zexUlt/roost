@@ -1,5 +1,6 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QSocketNotifier>
 
 #include <fcntl.h>
@@ -7,9 +8,14 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 #include <cstring>
+#include <string_view>
+#include <utility>
 
 #include "core/log_file.hpp"
+#include "core/log_handler.hpp"
+#include "core/log_sink.hpp"
 #include "core/protocol.hpp"
 #include "core/store.hpp"
 #include "core/version.hpp"
@@ -65,10 +71,46 @@ bool StopOnSignals(QCoreApplication& app) {
     return true;
 }
 
+// Whether the arguments name --log, for the message pattern: it has to be set
+// before the application object exists, and the parser runs after it.
+bool NamesLogOption(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view argument(argv[i]);
+        if (argument == "--log" || argument.starts_with("--log=")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// roostd's fd 2 is its log file now: the records go to it in the format of the
+// window's log, and nowhere else, so that no line comes twice. The sink and the
+// handler stay until the process ends (core/log_handler.hpp), for the threads
+// that may log while it exits.
+void LogInTheWindowsFormat() {
+    if (!roost::LogMessagePatternIsInstalled()) {
+        std::fputs(
+            "roostd: QT_MESSAGE_PATTERN was read before roostd set its "
+            "pattern; the log lines follow it\n",
+            stderr);
+    }
+    auto sink = roost::LogSink::Duplicate(STDERR_FILENO);
+    if (!sink) {
+        qWarning("roostd: log lines keep Qt's default handler: %s",
+                 qUtf8Printable(sink.error()));
+        return;
+    }
+    roost::InstallLogHandler(std::move(*sink), roost::LogPassOn::No);
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
     roost::OpenClosedStdio();
+    // Before anything that can log: Qt reads the pattern at its first message.
+    if (NamesLogOption(argc, argv)) {
+        roost::InstallLogMessagePattern();
+    }
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("roostd"));
     QCoreApplication::setApplicationVersion(
@@ -120,6 +162,7 @@ int main(int argc, char* argv[]) {
             qCritical("roostd: %s", qUtf8Printable(redirected.error()));
             return 1;
         }
+        LogInTheWindowsFormat();
     }
     qInfo("roostd: listening on %s", qUtf8Printable(socketPath));
 
@@ -127,10 +170,14 @@ int main(int argc, char* argv[]) {
     roost::PluginHost plugins(server);
     // Read once: a plugin that is switched off or on in the settings is
     // loaded or left out at the next start.
-    plugins.Load(roost::PluginSearchPath(
-                     *config, roost::BundledPluginsDirectory(
-                                  QCoreApplication::applicationDirPath())),
-                 roost::ReadDisabledPlugins(roost::Store(*config)));
+    const QString bundled =
+        roost::BundledPluginsDirectory(QCoreApplication::applicationDirPath());
+    // Built-in is the built-in path, never the user's directory, even if
+    // ROOST_PLUGINS_PATH names it.
+    QStringList builtIn = roost::BuiltInPluginsPath(bundled);
+    builtIn.removeAll(QDir::cleanPath(*config + QStringLiteral("/plugins")));
+    plugins.Load(roost::PluginSearchPath(*config, bundled),
+                 roost::ReadDisabledPlugins(roost::Store(*config)), builtIn);
     for (const QString& problem : plugins.Registry().Problems()) {
         qWarning("roostd: %s", qUtf8Printable(problem));
     }

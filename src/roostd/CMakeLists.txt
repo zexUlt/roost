@@ -1,3 +1,12 @@
+# The manifest of a plugin: roostd reads it, and the window reads it to preload
+# the plugins that ask for it (window.preload).
+add_library(roost_manifest STATIC
+    manifest.cpp
+    manifest.hpp
+)
+# RoostSdk::sdk: manifest.cpp reads ROOST_SDK_VERSION_* from the header.
+target_link_libraries(roost_manifest PUBLIC roost_core RoostSdk::sdk)
+
 # Everything of roostd but main(), so that tests drive the real thing.
 add_library(roostd_lib STATIC
     adapter_bridge.cpp
@@ -5,7 +14,6 @@ add_library(roostd_lib STATIC
     bus_subscriptions.cpp
     dump.cpp
     keymap_service.cpp
-    manifest.cpp
     plugins.cpp
     server.cpp
     session_channels.cpp
@@ -14,8 +22,7 @@ add_library(roostd_lib STATIC
     warm_pool.cpp
 )
 
-# RoostSdk::sdk: manifest.cpp reads ROOST_SDK_VERSION_* from the header.
-target_link_libraries(roostd_lib PUBLIC roost_core Qt6::Network RoostSdk::sdk)
+target_link_libraries(roostd_lib PUBLIC roost_manifest roost_core Qt6::Network)
 
 qt_add_executable(roostd
     main.cpp
