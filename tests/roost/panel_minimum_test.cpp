@@ -134,7 +134,7 @@ private:
         QList<std::pair<QString, QRectF>> parts;
         for (const char* name :
              {"agentIcon", "sessionTitle", "unreadDot", "headerTitle",
-              "categoryMark", "pinMark", "headerUnread", "headerCount"}) {
+              "categoryBar", "pinMark", "headerUnread", "headerCount"}) {
             auto* part = row->findChild<QQuickItem*>(name);
             if (part == nullptr || !part->isVisible() || part->width() <= 0) {
                 continue;
@@ -179,7 +179,7 @@ private:
         // The case shows every kind of part, or it checks nothing.
         for (const char* name :
              {"agentIcon", "sessionTitle", "unreadDot", "headerTitle",
-              "categoryMark", "pinMark", "headerCount"}) {
+              "categoryBar", "pinMark", "headerCount"}) {
             QVERIFY2(seen.contains(QString::fromLatin1(name)), name);
         }
     }

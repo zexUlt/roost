@@ -98,10 +98,6 @@ FocusScope {
     // The colours come from Roost.theme: the categories by the `colorIndex`
     // of the model.
     readonly property var categoryColors: Roost.theme.categories
-    // Test-only switch of the colour mark of a header, for the screenshots of
-    // issue 410: "0" the dot, "A" a bar, "B" a tint, "C" the name. To be
-    // removed once the variant is chosen.
-    property string headerVariant: "0"
     readonly property color textColor: Roost.theme.text
     readonly property var tabs: [
         {
@@ -2143,27 +2139,29 @@ FocusScope {
                 id: rowHover
             }
 
-            // Variant B: the header on a faint tint of its colour.
+            // The header of a category with a colour: a faint tint of the
+            // colour over the row (the cursor row keeps its own ground) below
+            // the line of the pinned categories, and a bar of the colour at
+            // the left.
             Rectangle {
                 objectName: "headerTint"
-                visible: row.isHeader && row.hasCategoryColor && root.headerVariant === "B" && !row.isCursor
-                anchors.fill: parent
+                visible: row.isHeader && row.hasCategoryColor && !row.isCursor
+                y: row.model.startsUnpinned ? 1 : 0
+                width: parent.width
+                height: parent.height - y
                 radius: Roost.theme.radiusControl
                 color: Qt.rgba(row.categoryColor.r, row.categoryColor.g, row.categoryColor.b, 0.1)
             }
 
-            // Variant A: a bar at the left of the header, and a lighter one
-            // along the sessions of the open group.
             Rectangle {
                 objectName: "categoryBar"
-                visible: row.hasCategoryColor && root.headerVariant === "A"
+                visible: row.isHeader && row.hasCategoryColor
                 x: 1
-                y: row.isHeader ? row.inset : -Roost.theme.rowGap / 2
+                y: row.inset
                 width: 4
-                height: row.isHeader ? parent.height - 2 * row.inset : parent.height + Roost.theme.rowGap
-                radius: row.isHeader ? 2 : 0
+                height: parent.height - 2 * row.inset
+                radius: 2
                 color: row.categoryColor
-                opacity: row.isHeader ? 1 : 0.35
             }
 
             // The open session: a bar at the left edge, moved right of the
@@ -2192,10 +2190,10 @@ FocusScope {
             }
 
             // A header: the folded or unfolded mark and the category
-            // ("Uncategorized" for none), the mark of its colour after the
-            // name, and at the right the marks of a pinned category and of the
-            // unread sessions of a folded one, then the number of its
-            // sessions.
+            // ("Uncategorized" for none), and at the right the marks of a
+            // pinned category and of the unread sessions of a folded one,
+            // then the number of its sessions. The colour of the category is
+            // the tint and the bar behind.
             Label {
                 id: headerText
 
@@ -2203,26 +2201,12 @@ FocusScope {
                 visible: row.isHeader
                 x: 12
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, Math.max(0, marks.x - 8 - x - (categoryMark.visible ? categoryMark.width + 6 : 0)))
+                width: Math.min(implicitWidth, Math.max(0, marks.x - 8 - x))
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: root.headerVariant === "C" && row.hasCategoryColor ? row.categoryColor : Roost.theme.text
+                color: Roost.theme.text
                 font: Roost.theme.groupFont
                 text: row.isHeader ? (row.model.folded ? "▸ " : "▾ ") + (row.model.category === "" ? "Uncategorized" : root.oneLine(row.model.category)) : ""
-            }
-
-            // The colour of the category, a dot next to its name.
-            Rectangle {
-                id: categoryMark
-
-                objectName: "categoryMark"
-                visible: row.isHeader && row.model.colorIndex >= 0 && root.headerVariant === "0"
-                x: headerText.x + headerText.width + 6
-                anchors.verticalCenter: parent.verticalCenter
-                width: 8
-                height: 8
-                radius: 4
-                color: visible ? root.categoryColors[row.model.colorIndex % root.categoryColors.length] : "transparent"
             }
 
             Row {

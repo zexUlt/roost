@@ -744,7 +744,7 @@ private slots:
                  QString("working · /work/alpha"));
     }
 
-    void ACategoryHeaderIsInItsColourAndAFoldedOneCountsItsUnread() {
+    void ACategoryHeaderHasABarAndATintAndAFoldedOneCountsItsUnread() {
         FailOnWarnings();
         BootWith(
             Document({{"categories", QJsonObject{{KeyOf(GAMMA), "Ops"}}},
@@ -758,12 +758,27 @@ private slots:
         // The header of the category is the row before its session.
         const int ops = ViewRowOf(GAMMA) - 1;
         QCOMPARE(Role(ops, "category").toString(), QString("Ops"));
-        // The name is secondary; the colour of the category is the dot.
+        // The name is in the text colour and the group font; the colour of the
+        // category is a bar at the left and a faint tint of the row.
         QCOMPARE(InRow(ops, "headerTitle")->property("color").value<QColor>(),
-                 QColor("#5a6a7a"));
-        QVERIFY(InRow(ops, "categoryMark")->isVisible());
-        QCOMPARE(InRow(ops, "categoryMark")->property("color").value<QColor>(),
+                 QColor("#18232e"));
+        QCOMPARE(FontOf(InRow(ops, "headerTitle")),
+                 Singleton_->theme()->groupFont());
+        QVERIFY(InRow(ops, "categoryBar")->isVisible());
+        QCOMPARE(InRow(ops, "categoryBar")->property("color").value<QColor>(),
                  QColor("#008700"));
+        QVERIFY(InRow(ops, "headerTint")->isVisible());
+        const QColor tint =
+            InRow(ops, "headerTint")->property("color").value<QColor>();
+        QCOMPARE(tint.red(), 0);
+        QCOMPARE(tint.green(), 0x87);
+        QCOMPARE(tint.blue(), 0);
+        QVERIFY2(tint.alpha() >= 25 && tint.alpha() <= 26,
+                 qPrintable(QString::number(tint.alpha())));
+        // The bar is left of the name.
+        QVERIFY(InRow(ops, "categoryBar")->x() +
+                    InRow(ops, "categoryBar")->width() <=
+                InRow(ops, "headerTitle")->x());
         // An unfolded header shows no count of unread.
         QVERIFY(!InRow(ops, "headerUnread")->isVisible());
 
@@ -780,8 +795,11 @@ private slots:
         const int none = ViewRowOf(ALPHA) - 1;
         QCOMPARE(Role(none, "category").toString(), QString());
         QCOMPARE(InRow(none, "headerTitle")->property("color").value<QColor>(),
-                 QColor("#5a6a7a"));
-        QVERIFY(!InRow(none, "categoryMark")->isVisible());
+                 QColor("#18232e"));
+        QCOMPARE(FontOf(InRow(none, "headerTitle")),
+                 Singleton_->theme()->groupFont());
+        QVERIFY(!InRow(none, "categoryBar")->isVisible());
+        QVERIFY(!InRow(none, "headerTint")->isVisible());
     }
 
     void AListThatCannotBeWrittenShowsItsProblem() {

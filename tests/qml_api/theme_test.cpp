@@ -639,7 +639,7 @@ private slots:
         QCOMPARE(titleColor(GAMMA), QColor("#18232e"));
         QCOMPARE(detailColor(BETA), QColor("#8b500b"));
         QCOMPARE(detailColor(GAMMA), QColor("#5a6a7a"));
-        QCOMPARE(ColorOf(InRow(none, "headerTitle")), QColor("#5a6a7a"));
+        QCOMPARE(ColorOf(InRow(none, "headerTitle")), QColor("#18232e"));
 
         QVERIFY(Singleton_->theme()->load(TestTheme()));
 
@@ -648,7 +648,7 @@ private slots:
         QCOMPARE(titleColor(GAMMA), Given("text"));
         QCOMPARE(detailColor(BETA), Given("attention"));
         QCOMPARE(detailColor(GAMMA), Given("textSecondary"));
-        QCOMPARE(ColorOf(InRow(none, "headerTitle")), Given("textSecondary"));
+        QCOMPARE(ColorOf(InRow(none, "headerTitle")), Given("text"));
         QCOMPARE(ColorOf(panel->findChild<QQuickItem*>("sessionsTitle")),
                  Given("text"));
         const QVariantList categories =
