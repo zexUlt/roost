@@ -88,7 +88,9 @@ QString systemRename(const QString& from, const QString& to) {
     return QString::fromLocal8Bit(std::strerror(errno));
 }
 
-// The two paths trade places in one atomic step (APFS, HFS+); 0, or the errno.
+// The two paths trade places in one atomic step (APFS; HFS+ and exFAT answer
+// ENOTSUP, FAT ignores the flag and answers ENOTEMPTY, a refusal with nothing
+// changed); 0, or the errno.
 int systemSwap(const QString& first, const QString& second) {
     return ::renamex_np(first.toLocal8Bit().constData(),
                         second.toLocal8Bit().constData(), RENAME_SWAP) == 0
@@ -296,7 +298,8 @@ std::expected<InstallDone, QString> installPackage(
                 QStringLiteral("cannot update %1: %2 is not writable by you, "
                                "the bundle probably belongs to another user. "
                                "Take it over with: sudo chown -R \"$USER\" "
-                               "\"%1\", or update by hand. %3")
+                               "\"%1\" (if it is yours: chmod -R u+w \"%1\"), "
+                               "or update by hand. %3")
                     .arg(target, path, manualSteps(directory)));
         }
     }

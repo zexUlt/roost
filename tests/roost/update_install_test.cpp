@@ -686,7 +686,7 @@ private slots:
 
     // The swap is one step: the directory of the bundle and the Contents of
     // the copy keep their identity, the old Contents is whole in the Trash, and
-    // the two renames are not used.
+    // the only rename is the one of the copy to roost-old-<id>.app.
     void TheSwapKeepsTheDirectoryAndTheNewContents() {
         InstallRequest request = Request(Images_->filePath("good.dmg"));
         const Identity oldContents = IdentityOf(Target() + "/Contents");
@@ -699,13 +699,22 @@ private slots:
             newContents = IdentityOf(b);
             return SystemSwap(a, b);
         };
-        request.Rename = [](const QString&, const QString&) -> QString {
-            return "must not be used";
+        QStringList renames;
+        request.Rename = [&](const QString& from, const QString& to) {
+            renames.append(QFileInfo(from).fileName() + " -> " +
+                           QFileInfo(to).fileName());
+            return Rename(from, to);
         };
         const auto done = installPackage(request);
         QVERIFY2(done.has_value(),
                  qUtf8Printable(done ? QString() : done.error()));
         QCOMPARE(swaps, 1);
+        QCOMPARE(renames.size(), 1);
+        QVERIFY2(QRegularExpression(
+                     "^roost-new-[^/]+\\.app -> roost-old-[^/]+\\.app$")
+                     .match(renames.first())
+                     .hasMatch(),
+                 qUtf8Printable(renames.first()));
         QCOMPARE(first, Target() + "/Contents");
         QVERIFY(newContents.Inode != 0);
         QVERIFY(TargetId_ == IdentityOf(Target()));

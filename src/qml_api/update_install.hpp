@@ -30,7 +30,8 @@ struct InstallRequest {
     // What is replaced: installTarget().
     QString Target;
     // For tests, which cannot make a disk fail on demand: the renames of the
-    // swap on a volume that cannot swap two directories in one step. Returns
+    // swap on a volume that cannot swap two directories in one step, and the
+    // rename of the copy to roost-old-<id>.app after the atomic swap. Returns
     // the reason of a failure, empty on success. Empty function: the system's
     // rename.
     std::function<QString(const QString& from, const QString& to)> Rename;
