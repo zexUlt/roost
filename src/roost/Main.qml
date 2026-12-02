@@ -49,6 +49,12 @@ ApplicationWindow {
     // The user pressed the link of the update line (design/17-updates.md).
     signal releaseOpened(url page)
 
+    // The items that plugins put in the status bar at the bottom of the window
+    // (`contributes.statusItems`), in the order of the bar: a list of
+    // {pluginId, id, align, order, item}; written by C++ (roost::StatusItems).
+    // The bar is hidden while it is empty.
+    property var statusItems: []
+
     // The layout tree (see LayoutView.qml), written by C++; null before it.
     property var layoutTree: null
     // The panel types that are lists of sessions (an output `selected` of type
@@ -528,6 +534,13 @@ ApplicationWindow {
                     elide: Text.ElideRight
                 }
             }
+        }
+
+        // The last row, on both platforms: what plugins contribute
+        // (`contributes.statusItems`). Hidden while there is none.
+        StatusBar {
+            objectName: "statusBar"
+            items: root.statusItems
         }
     }
 

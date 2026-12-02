@@ -12,7 +12,9 @@
 #include <QtLogging>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <tuple>
 
 namespace roost {
 
@@ -34,6 +36,13 @@ QString InsidePlugin(const QString& directory, const QString& path) {
 
 // The name of the settings page in a problem, where a panel has its id.
 constexpr const char* SETTINGS_PROBLEM_NAME = "(settings)";
+
+// The name of a status item in a problem: the id after the prefix, or the
+// prefix alone.
+QString StatusProblemName(const QString& id = QString()) {
+    return id.isEmpty() ? QStringLiteral("(status)")
+                        : QStringLiteral("(status) ") + id;
+}
 
 }  // namespace
 
@@ -82,6 +91,27 @@ QStringList PluginLoader::SettingsPlugins() const {
         }
     }
     return ids;
+}
+
+std::vector<PluginLoader::StatusItemInfo> PluginLoader::StatusItems() const {
+    std::vector<StatusItemInfo> items;
+    for (const auto& plugin : Loaded_) {
+        if (plugin->Unloading) {
+            continue;
+        }
+        for (const StatusType& type : plugin->StatusItems) {
+            if (!type.Disabled) {
+                items.push_back({plugin->Id, type.Id, type.Align, type.Order});
+            }
+        }
+    }
+    std::ranges::sort(items,
+                      [](const StatusItemInfo& a, const StatusItemInfo& b) {
+                          // "left" sorts before "right".
+                          return std::tie(a.Align, a.Order, a.Plugin, a.Id) <
+                                 std::tie(b.Align, b.Order, b.Plugin, b.Id);
+                      });
+    return items;
 }
 
 std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
@@ -204,6 +234,7 @@ void PluginLoader::OnPluginsChanged() {
     if (!doomed.empty() || !fresh.empty()) {
         emit PluginsChanged();
         emit SettingsPagesChanged();
+        emit StatusItemsChanged();
     }
 }
 
@@ -246,6 +277,7 @@ void PluginLoader::Reload(const QString& pluginId) {
     }
     emit PanelTypesChanged();
     emit SettingsPagesChanged();
+    emit StatusItemsChanged();
 }
 
 QMap<QString, QString> PluginLoader::PluginDirectories() const {
@@ -322,6 +354,7 @@ void PluginLoader::LoadQml(Plugin& plugin) {
         LoadPanel(plugin, entry);
     }
     LoadSettings(plugin);
+    LoadStatusItems(plugin);
 }
 
 QString PluginLoader::LoadNative(const Plugin& plugin) {
@@ -385,6 +418,111 @@ void PluginLoader::LoadSettings(Plugin& plugin) {
         return;
     }
     plugin.Settings = std::move(component);
+}
+
+void PluginLoader::LoadStatusItems(Plugin& plugin) {
+    const QJsonValue items = plugin.Contributes.value("statusItems");
+    if (items.isUndefined()) {
+        return;
+    }
+    if (!items.isArray()) {
+        AddProblem(plugin.Id, StatusProblemName(),
+                   QStringLiteral("\"statusItems\" must be an array"));
+        return;
+    }
+    for (const QJsonValue& entry : items.toArray()) {
+        LoadStatusItem(plugin, entry);
+    }
+}
+
+void PluginLoader::LoadStatusItem(Plugin& plugin, const QJsonValue& entry) {
+    if (!entry.isObject()) {
+        AddProblem(plugin.Id, StatusProblemName(),
+                   QStringLiteral("a status item entry must be an object"));
+        return;
+    }
+    const QJsonObject item = entry.toObject();
+    const QJsonValue idValue = item.value("id");
+    if (!idValue.isString() || idValue.toString().isEmpty()) {
+        AddProblem(plugin.Id, StatusProblemName(),
+                   QStringLiteral("\"id\" must be a non-empty string"));
+        return;
+    }
+    const QString id = idValue.toString();
+    const QString name = StatusProblemName(id);
+    if (id.contains(u'.') || !Store::IsValidPluginId(id)) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("status item id must be a name of "
+                                  "lowercase letters, digits, '_' and '-', "
+                                  "without '.'"));
+        return;
+    }
+    // Apart from the panel ids, which the set also holds.
+    const QString claim = QStringLiteral("status:") + id;
+    if (plugin.Claimed.contains(claim)) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("status item id is declared twice in the "
+                                  "plugin"));
+        return;
+    }
+    plugin.Claimed.insert(claim);
+    const QJsonValue qml = item.value("qml");
+    if (!qml.isString() || qml.toString().isEmpty()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("\"qml\" must be a non-empty string"));
+        return;
+    }
+    QString align = QStringLiteral("right");
+    if (const QJsonValue value = item.value("align"); !value.isUndefined()) {
+        if (!value.isString() || (value.toString() != QLatin1String("left") &&
+                                  value.toString() != QLatin1String("right"))) {
+            AddProblem(plugin.Id, name,
+                       QStringLiteral("\"align\" must be \"left\" or "
+                                      "\"right\""));
+            return;
+        }
+        align = value.toString();
+    }
+    int order = 0;
+    if (const QJsonValue value = item.value("order"); !value.isUndefined()) {
+        const double number = value.toDouble();
+        constexpr double limit = 1e9;
+        if (!value.isDouble() || number != std::floor(number) ||
+            std::abs(number) > limit) {
+            AddProblem(plugin.Id, name,
+                       QStringLiteral("\"order\" must be an integer"));
+            return;
+        }
+        order = static_cast<int>(number);
+    }
+    const QString path = InsidePlugin(plugin.Directory, qml.toString());
+    if (path.isEmpty()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("\"qml\" must be a path inside the plugin "
+                                  "directory"));
+        return;
+    }
+    if (!QFileInfo(path).isFile()) {
+        AddProblem(plugin.Id, name,
+                   QStringLiteral("file %1 does not exist").arg(path));
+        return;
+    }
+    auto component = std::make_unique<QQmlComponent>(
+        &Engine_, QUrl::fromLocalFile(path), QQmlComponent::PreferSynchronous);
+    if (component->status() != QQmlComponent::Ready) {
+        QString message = component->errorString().trimmed();
+        if (message.isEmpty()) {
+            message = QStringLiteral("the component is not ready");
+        }
+        AddProblem(plugin.Id, name, message);
+        return;
+    }
+    StatusType type;
+    type.Id = id;
+    type.Align = align;
+    type.Order = order;
+    type.Component = std::move(component);
+    plugin.StatusItems.push_back(std::move(type));
 }
 
 void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
@@ -555,6 +693,38 @@ QQuickItem* PluginLoader::CreateSettingsPage(const QString& pluginId) {
     return nullptr;
 }
 
+QQuickItem* PluginLoader::CreateStatusItem(const QString& pluginId,
+                                           const QString& itemId) {
+    for (const auto& plugin : Loaded_) {
+        if (plugin->Id != pluginId) {
+            continue;
+        }
+        if (plugin->Unloading) {
+            return nullptr;
+        }
+        for (StatusType& type : plugin->StatusItems) {
+            if (type.Id != itemId || type.Disabled) {
+                continue;
+            }
+            QString error;
+            QQuickItem* item =
+                Instantiate(*plugin, *type.Component, QString(),
+                            QStringLiteral("status item"), error);
+            if (item != nullptr) {
+                return item;
+            }
+            type.Disabled = true;
+            AddProblem(plugin->Id, StatusProblemName(itemId), error);
+            ProblemsDirty_ = false;
+            emit ProblemsChanged();
+            emit StatusItemsChanged();
+            return nullptr;
+        }
+        return nullptr;
+    }
+    return nullptr;
+}
+
 void PluginLoader::DestroyPanel(QQuickItem* panel) {
     if (panel == nullptr) {
         return;
@@ -596,6 +766,7 @@ void PluginLoader::Unload(Plugin& plugin) {
     }
     plugin.Panels.clear();
     plugin.Settings.reset();
+    plugin.StatusItems.clear();
     plugin.Context.reset();
     // Last: the instances and the context are gone, so nothing of the plugin's
     // QML calls it; then its subscriptions and calls, then shutdown.
