@@ -1071,14 +1071,16 @@ private slots:
         QCOMPARE(Focused(*window), window->Find("themeBox"));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
         QVERIFY(ListHasKeyboard(*window));
-        // Updates, whose page has two switches (the second on macOS only):
-        // in, on to the second, round to the list, and Shift+Tab from the list
-        // to the last one.
+        // Updates, whose page has a switch with its button and a second switch
+        // (macOS only): in, on to the button and the second, round to the list,
+        // and Shift+Tab from the list to the last one.
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QCOMPARE(ShownKey(*window), QString("updates"));
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesCheckSwitch"));
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
 #ifdef Q_OS_MACOS
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
@@ -1089,7 +1091,7 @@ private slots:
 #ifdef Q_OS_MACOS
         QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
 #else
-        QCOMPARE(Focused(*window), window->Find("updatesCheckSwitch"));
+        QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
 #endif
     }
 

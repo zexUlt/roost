@@ -2087,10 +2087,31 @@ ApplicationWindow {
                                 }
                             })
                         }
+
+                        FormButton {
+                            objectName: "updatesCheckNowButton"
+                            // Not off while a round runs: a press then asks for
+                            // nothing (checkNow), and the button keeps the
+                            // keyboard focus a disabled one would lose.
+                            enabled: Roost.updates.enabled
+                            text: "Check now"
+                            onClicked: Roost.updates.checkNow()
+                        }
                     }
 
                     SettingHelp {
                         text: "Look for a new version of roost."
+                    }
+
+                    // What the round of the check found; "Checking..." while one
+                    // runs. Always in the layout, empty when there is nothing to
+                    // say, so that the page does not jump.
+                    SettingHelp {
+                        objectName: "updatesCheckResult"
+                        text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
+
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                     }
 
                     FieldRow {

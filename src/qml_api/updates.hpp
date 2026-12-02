@@ -128,6 +128,14 @@ class Updates : public QObject {
     // The newest release that is newer than this build, dismissed or not.
     Q_PROPERTY(QString newest READ newest NOTIFY changed)
     Q_PROPERTY(QString url READ url NOTIFY changed)
+    // Whether a round of the check is in flight (the timer's, the start's or
+    // checkNow()'s).
+    Q_PROPERTY(bool checking READ checking NOTIFY changed)
+    // What the last round that ended found, for the Updates page: "Up to
+    // date" or "Check failed: <reason>"; "roost v<version> is out" only while
+    // `newest` is empty (the offer row says it otherwise), and empty then;
+    // empty before the first round ends and while the check is off.
+    Q_PROPERTY(QString checkResult READ checkResult NOTIFY changed)
     // Whether the check is on: settings.updates.check.
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     // Whether beta builds are offered: settings.updates.beta.
@@ -193,6 +201,11 @@ public:
     void followState(const QJsonObject& document);
 
     Q_INVOKABLE void dismiss();
+    // "Check now": starts a round of the check (the latest release and, with
+    // the beta channel on, the beta) without waiting for the timer, which it
+    // does not move. Nothing happens while the check is off or a round is in
+    // flight.
+    Q_INVOKABLE void checkNow();
     // Downloads the package of the newest release and checks it. Nothing
     // happens without a newer release or while a download runs.
     Q_INVOKABLE void download();
@@ -205,6 +218,13 @@ public:
     QString available() const;
     QString newest() const;
     QString url() const { return newest().isEmpty() ? QString() : Url_; }
+    bool checking() const { return !Reply_.isNull() || !BetaReply_.isNull(); }
+    // A found release is named here only while `newest` is not there to show
+    // it (the Updates page has the offer row for that), so it is not said
+    // twice.
+    QString checkResult() const {
+        return CheckFound_ && !newest().isEmpty() ? QString() : CheckResult_;
+    }
     bool enabled() const { return Enabled_; }
     bool beta() const { return BetaEnabled_; }
     bool betaAvailable() const { return BetaAvailable_; }
@@ -248,6 +268,9 @@ signals:
 private:
     void startCheck();
     void cancelCheck();
+    // The last request of a round has ended: says what the round found
+    // (`checkResult`) and `checked`.
+    void endRound();
     void onReply(QNetworkReply* reply);
     void readAnswer(QNetworkReply& reply);
     void readBetaAnswer(QNetworkReply& reply);
@@ -312,6 +335,9 @@ private:
     QString Dismissed_;
     QString LastFailure_;
     QString LastBetaFailure_;
+    QString CheckResult_;
+    // The round found a release: CheckResult_ names it, unless `newest` does.
+    bool CheckFound_ = false;
     EInstall Phase_ = EInstall::Idle;
     QString InstallError_;
     QString InstallTarget_;
