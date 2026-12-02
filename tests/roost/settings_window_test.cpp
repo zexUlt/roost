@@ -2892,24 +2892,78 @@ private slots:
             QString("After roostd restarts: on: Able Beta."), TIMEOUT_MS);
     }
 
-    // The second of two quick writes fails (a plugin id that does not fit a
-    // frame) while the first is not heard back: the first stays, and the next
-    // switch is built on it.
-    void AFailedSecondWriteKeepsTheFirst() {
+    // Clicks while a write of `plugins.disabled` is out are coalesced: one
+    // write in flight, then one more with the last list wanted. Four clicks in
+    // one turn make two writes, so the window hears two documents (a write per
+    // click would be four), and the switches and the note never go by a
+    // document that is not the one wanted.
+    void OnlyOneDisabledWriteIsInFlightAndClicksAreCoalesced() {
         auto window = OpenAlphaAndBeta();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
                                      PluginSwitch(*window, "beta") != nullptr,
                                  TIMEOUT_MS);
-        // roostd is stopped, so that the first write is not heard back when
-        // the second fails (a signal of the test's own child, not a kill).
-        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
-        QVERIFY(pid > 0);
-        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
-        QCOMPARE(::kill(pid, SIGSTOP), 0);
-        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
-                                          Q_ARG(QVariant, "alpha"),
-                                          Q_ARG(QVariant, false)));
+        QSignalSpy heard(window->Object.get(),
+                         SIGNAL(settingsDocumentChanged()));
+        const auto click = [&](const char* id, bool on) {
+            return QMetaObject::invokeMethod(window->Object.get(),
+                                             "setPluginOn", Q_ARG(QVariant, id),
+                                             Q_ARG(QVariant, on));
+        };
+        QVERIFY(click("alpha", false));
+        QVERIFY(click("beta", true));
+        QVERIFY(click("alpha", true));
+        QVERIFY(click("alpha", false));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(heard.size(), 2);
+        QVERIFY(window->Object->property("pendingDisabled").isNull());
+    }
+
+    // A write that fails while the user clicked again: the last list wanted
+    // is written (the one that the failed write was part of is not kept) and
+    // the document ends with it.
+    void AFailedWriteWithANewClickWritesTheNewList() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        const QString huge(HUGE_ID_SIZE, u'x');
+        const auto click = [&](const QString& id, bool on) {
+            return QMetaObject::invokeMethod(window->Object.get(),
+                                             "setPluginOn", Q_ARG(QVariant, id),
+                                             Q_ARG(QVariant, on));
+        };
+        // The first write does not fit a frame; before it is answered the
+        // user takes that back and switches alpha.
+        QVERIFY(click(huge, false));
+        QVERIFY(window->Object->property("disabledWriteOpen").toBool());
+        QVERIFY(click(huge, true));
+        QVERIFY(click("alpha", false));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            (QJsonValue(QJsonArray{"beta", "alpha"})), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(!PluginSwitch(*window, "alpha")->property("checked").toBool());
+        QVERIFY(window->Object->property("pendingDisabled").isNull());
+    }
+
+    // A write that fails with no click after it: the switches go back to the
+    // document, nothing stays held, and the next click is built on the
+    // document (it does not bring back what failed).
+    void AFailedWriteLeavesTheDocumentTheTruth() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(
             window->Object.get(), "setPluginOn",
             Q_ARG(QVariant, QString(HUGE_ID_SIZE, u'x')),
@@ -2917,13 +2971,59 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             !window->Object->property("error").toString().isEmpty(),
             TIMEOUT_MS);
+        QVERIFY(!window->Object->property("disabledWriteOpen").toBool());
+        QVERIFY(window->Object->property("pendingDisabled").isNull());
+        QCOMPARE(window->Object->property("effectiveDisabled")
+                     .value<QJSValue>()
+                     .toVariant()
+                     .toStringList(),
+                 QStringList{"beta"});
+        QVERIFY(PluginSwitch(*window, "alpha")->property("checked").toBool());
+        QVERIFY(RestartNote(*window).isEmpty());
         QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
-                                          Q_ARG(QVariant, "beta"),
-                                          Q_ARG(QVariant, true)));
-        QCOMPARE(::kill(pid, SIGCONT), 0);
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
         QTRY_COMPARE_WITH_TIMEOUT(
             Document("settings").value("plugins").toObject().value("disabled"),
-            QJsonValue(QJsonArray{"alpha"}), TIMEOUT_MS);
+            (QJsonValue(QJsonArray{"beta", "alpha"})), TIMEOUT_MS);
+    }
+
+    // roostd goes with a write not answered: the window reads the new
+    // connection's document, holds nothing of the old write, and the next
+    // click is written (the old write's answer, if it came, would be ignored).
+    void ADisconnectWithAWriteOpenLeavesNoStuckState() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        // roostd is stopped, so that the write is open when it goes (signals
+        // of the test's own child).
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(window->Object->property("disabledWriteOpen").toBool());
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool() &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                PluginSwitch(*window, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(!window->Object->property("disabledWriteOpen").toBool());
+        QVERIFY(window->Object->property("pendingDisabled").isNull());
+        QVERIFY(RestartNote(*window).isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            (QJsonValue(QJsonArray{"beta", "alpha"})), TIMEOUT_MS);
     }
 
     // roostd restarted with the window open: the window reads `plugins.list`

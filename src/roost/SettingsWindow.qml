@@ -40,14 +40,15 @@ ApplicationWindow {
     // shows rows nor writes (a switch would replace the stored ids with its
     // own, the note would compare the running set with nothing).
     property bool documentKnown: false
-    // `plugins.disabled` as the window has written it, when a write of it is
-    // not heard back yet (the document that the window holds is then older): a
-    // second switch is built on it, not on the document, or it would replace
-    // the first. Null when there is none. It is dropped when the document says
-    // the same or when no write is open, on a failed write and at each read.
-    property var writtenDisabled: null
-    // The writes of `plugins.disabled` that roostd has not answered.
-    property int disabledWritesOpen: 0
+    // `plugins.disabled` as the user wants it, while the document does not say
+    // it yet: a click is built on it, not on the document (older), or it would
+    // replace the one before. Only one write of it is in flight; clicks in the
+    // meantime only change this, and the answer sends it if it differs from
+    // what was sent. Null when there is none; dropped at the answer and at each
+    // read.
+    property var pendingDisabled: null
+    // A write of `plugins.disabled` that roostd has not answered.
+    property bool disabledWriteOpen: false
     property var keymap: []
     // The plugins as `plugins.list` says them: the commands and the keys that
     // they contribute.
@@ -130,9 +131,9 @@ ApplicationWindow {
     // settings.plugins.disabled as roostd reads it: the ids, when it is an
     // array of strings; else nothing is switched off.
     readonly property var storedDisabled: readDisabled(settingsDocument)
-    // What the switches, the note and the next click go by: the list as the
-    // window wrote it, while a write is not heard back, else the document's.
-    readonly property var effectiveDisabled: writtenDisabled ?? storedDisabled
+    // What the switches, the note and the next click go by: the list that the
+    // user wants while it is not the document's yet, else the document's.
+    readonly property var effectiveDisabled: pendingDisabled ?? storedDisabled
     // The plugins whose state in the document is not the one that runs: the ids
     // that go off and the ids that come on at the next start of roostd.
     readonly property var turningOff: pluginIds.filter(id => effectiveDisabled.includes(id) && !pluginsSkipped.includes(id))
@@ -307,11 +308,18 @@ ApplicationWindow {
         if (!on) {
             ids.push(id);
         }
+        pendingDisabled = ids;
+        if (!disabledWriteOpen) {
+            writeDisabled();
+        }
+    }
+
+    // Sends `pendingDisabled`: the one write of it in flight.
+    function writeDisabled() {
+        const ids = pendingDisabled;
         const stored = settingsDocument.plugins;
         const others = (typeof stored === "object" && stored !== null && !Array.isArray(stored)) ? Object.keys(stored).filter(k => k !== "disabled") : [];
-        const wasOff = held.includes(id);
-        writtenDisabled = ids;
-        disabledWritesOpen++;
+        disabledWriteOpen = true;
         const generation = readGeneration;
         patchSettings({
             "plugins": (ids.length === 0 && others.length === 0) ? null : {
@@ -322,20 +330,15 @@ ApplicationWindow {
             if (generation !== readGeneration) {
                 return;
             }
-            disabledWritesOpen--;
-            if (!err) {
+            disabledWriteOpen = false;
+            // The user went on while it was out: that is the one write more.
+            // Else the document is the truth: its `store.changed` came before
+            // this answer, and after a failure it is what is stored.
+            if (pendingDisabled !== null && !sameArgs(pendingDisabled, ids)) {
+                writeDisabled();
                 return;
             }
-            // The list written is built on the writes that are open: this
-            // one takes back its change alone, or it would take the others
-            // with it (and the next switch be built without them). With no
-            // write open it is the document that is the truth.
-            if (disabledWritesOpen === 0) {
-                writtenDisabled = null;
-            } else if (writtenDisabled !== null) {
-                const kept = writtenDisabled.filter(one => one !== id);
-                writtenDisabled = wasOff ? kept.concat([id]) : kept;
-            }
+            pendingDisabled = null;
         });
     }
 
@@ -375,6 +378,12 @@ ApplicationWindow {
     // Writes one key of the settings document: the patch is what changed.
     function patchSettings(patch, done) {
         if (Roost.store === null) {
+            // The write cannot go: an answer is still due to the caller.
+            if (done) {
+                done({
+                    "message": "Not connected to roostd"
+                });
+            }
             return;
         }
         Roost.store.patch("settings", patch, err => {
@@ -562,10 +571,6 @@ ApplicationWindow {
     function applyDocument(document) {
         settingsDocument = document;
         documentKnown = true;
-        const heard = JSON.stringify(readDisabled(document));
-        if (writtenDisabled !== null && (disabledWritesOpen === 0 || heard === JSON.stringify(writtenDisabled))) {
-            writtenDisabled = null;
-        }
         showDocument(false);
     }
 
@@ -1107,8 +1112,8 @@ ApplicationWindow {
         // The document held is of the connection that went (or of none yet)
         // until the answer of this read; applyDocument knows it again.
         documentKnown = false;
-        writtenDisabled = null;
-        disabledWritesOpen = 0;
+        pendingDisabled = null;
+        disabledWriteOpen = false;
         if (!Roost.connected) {
             readError = "Not connected to roostd; the settings are read when it is.";
             return;
