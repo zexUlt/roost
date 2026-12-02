@@ -46,10 +46,13 @@ QString MonospaceFamily() {
     return {};
 }
 
-// The family of a font that is installed and proportional, or empty.
-QString ProportionalFamily() {
+// The family of a font that is installed and proportional, or empty: one that
+// the theme takes (hasFamily), not a hidden one (a dot name of the system),
+// and not `except`.
+QString ProportionalFamily(const QString& except = {}) {
     for (const QString& family : QFontDatabase::families()) {
-        if (!IsFixedPitch(QFont(family))) {
+        if (!family.startsWith(u'.') && QFontDatabase::hasFamily(family) &&
+            family != except && !IsFixedPitch(QFont(family))) {
             return family;
         }
     }
@@ -522,9 +525,11 @@ private slots:
     // panel). System is the application's font, a missing family is the system
     // font with one warning and one problem, which a good family removes.
     void TheWindowFontFamilyIsTheFamilyOfTheWindow() {
-        const QString family = ProportionalFamily();
+        const QString system = QGuiApplication::font().family();
+        const QString family = ProportionalFamily(system);
         if (family.isEmpty()) {
-            QSKIP("no proportional font is installed");
+            QSKIP(
+                "no proportional font is installed other than the system one");
         }
         FailOnWarnings();
         BootOpen();
@@ -539,8 +544,6 @@ private slots:
         const auto familyOf = [](const QQuickItem* item) {
             return item->property("font").value<QFont>().family();
         };
-        const QString system = QGuiApplication::font().family();
-        QVERIFY(family != system);
         QCOMPARE(familyOf(button), system);
 
         WriteSettings(UiFont(family));
@@ -576,7 +579,8 @@ private slots:
         QCOMPARE(theme->uiFont().family(), system);
         QCOMPARE(theme->titleFont().family(), system);
         QCOMPARE(ProblemSettings(), QStringList{"uiFont"});
-        QCOMPARE(Shown().size(), 1);
+        // The strip is its own binding: it gets the problem on its own turn.
+        QTRY_COMPARE_WITH_TIMEOUT(Shown().size(), 1, TIMEOUT_MS);
         QVERIFY2(Shown().first().contains("Roost No Such Family 4711"),
                  qPrintable(Shown().first()));
 
@@ -638,9 +642,23 @@ private slots:
             QVERIFY2(!family.startsWith(u'.'), qPrintable(family));
         }
         const QString proportional = ProportionalFamily();
-        if (!proportional.isEmpty() && !proportional.startsWith(u'.')) {
+        if (!proportional.isEmpty()) {
             QVERIFY(listed.contains(proportional));
         }
+    }
+
+    // The settings window marks a family by the check the theme takes it by,
+    // not by the list: the case does not matter and a family that the list
+    // leaves out is still taken.
+    void TheThemeTakesAFamilyInAnyCase() {
+        const QString family = ProportionalFamily();
+        if (family.isEmpty()) {
+            QSKIP("no proportional font is installed");
+        }
+        QVERIFY(Theme::hasFontFamily(family));
+        QVERIFY(Theme::hasFontFamily(family.toUpper()));
+        QVERIFY(Theme::hasFontFamily(family.toLower()));
+        QVERIFY(!Theme::hasFontFamily("Roost No Such Family 4711"));
     }
 
     // Every window follows the document: a second one, over its own API and

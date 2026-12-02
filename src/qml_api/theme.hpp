@@ -257,6 +257,10 @@ public:
     // Whether the family is one of them (IsInstalledMonospaceFamily); the
     // generic "monospace" is not.
     Q_INVOKABLE static bool isMonospaceFamily(const QString& family);
+    // Whether the window font takes the family: the check followFonts makes
+    // (QFontDatabase::hasFamily, so the case does not matter and a hidden
+    // family counts), not membership in fontFamilies().
+    Q_INVOKABLE static bool hasFontFamily(const QString& family);
     QFont titleFont() const;
     QFont headingFont() const;
     QFont rowFont() const;

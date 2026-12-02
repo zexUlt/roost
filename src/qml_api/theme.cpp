@@ -118,6 +118,10 @@ bool Theme::isMonospaceFamily(const QString& family) {
     return IsInstalledMonospaceFamily(family);
 }
 
+bool Theme::hasFontFamily(const QString& family) {
+    return QFontDatabase::hasFamily(family);
+}
+
 QFont Theme::withWeight(const QFont& font, int weight, bool tabularDigits) {
     QFont result = font;
     result.setWeight(static_cast<QFont::Weight>(std::clamp(weight, 1, 1000)));

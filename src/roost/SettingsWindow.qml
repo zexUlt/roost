@@ -123,6 +123,9 @@ ApplicationWindow {
     readonly property string uiFontSameAsTerminal: "@terminal"
     property var uiFamilies: []
     property var uiFamilyValues: [""]
+    // The family picked and written, until the document has it, as
+    // pendingFamily is for the terminal box.
+    property var pendingUiFamily: undefined
     // settings.focusColor {preset, custom}, and the presets in the order of
     // the box.
     readonly property var focusColor: settingsDocument.focusColor ?? ({})
@@ -406,6 +409,7 @@ ApplicationWindow {
             if (err) {
                 // The write did not happen: the fields show what is stored.
                 pendingFamily = undefined;
+                pendingUiFamily = undefined;
                 showDocument(true);
             }
         });
@@ -503,11 +507,12 @@ ApplicationWindow {
     // installed, so that the box never shows another entry in its place), then
     // the installed families.
     function showUiFamily() {
-        const name = storedUiFamily();
+        const name = pendingUiFamily !== undefined ? pendingUiFamily : storedUiFamily();
         const texts = ["System (" + Roost.theme.defaultUiFont.family + ")", "Same as terminal"];
         const values = ["", uiFontSameAsTerminal];
         if (name !== "" && name !== uiFontSameAsTerminal && !uiFamilies.includes(name)) {
-            texts.push(Roost.theme.fontFamilies().includes(name) ? name : name + notInstalledMark);
+            // The mark is by the check the theme takes a family by.
+            texts.push(Roost.theme.hasFontFamily(name) ? name : name + notInstalledMark);
             values.push(name);
         }
         for (const family of uiFamilies) {
@@ -522,9 +527,12 @@ ApplicationWindow {
     // Writes the family that was picked; System removes the key.
     function commitUiFamily(index) {
         const family = uiFamilyValues[index];
-        if (family === storedUiFamily()) {
+        if (family === (pendingUiFamily ?? storedUiFamily())) {
             return;
         }
+        // The box shows it until the document answers (a list that closes
+        // meanwhile does not snap back to the old entry).
+        pendingUiFamily = family;
         patchSettings({
             "uiFont": family === "" ? null : {
                 "family": family
@@ -584,6 +592,9 @@ ApplicationWindow {
         // The document answered what was written, if it did.
         if (pendingFamily !== undefined && String(terminalFont.family ?? "") === pendingFamily) {
             pendingFamily = undefined;
+        }
+        if (pendingUiFamily !== undefined && storedUiFamily() === pendingUiFamily) {
+            pendingUiFamily = undefined;
         }
         // Not under an open list (it would close or shift) or a text in use:
         // the box is made again when the list closes or the text is left.
