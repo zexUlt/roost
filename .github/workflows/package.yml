@@ -13,9 +13,9 @@ name: Package
 # The smoke jobs (smoke-macos, smoke-linux) run the packages on machines that
 # did not build them and have no Qt; the release job makes a draft release of
 # the packages that passed: on a `v*` tag pushed by hand; on a dispatch with
-# `release` (gh workflow run package.yml --ref trunk -f release=true), when some
-# product change lies after the last
-# `v*` tag (the run makes the tag itself, once everything is green; a product
+# `release` (gh workflow run package.yml --ref trunk -f release=true), when
+# some product change lies after the last `v*` tag (the run makes the tag
+# itself, once everything is green; a product
 # change is any file outside docs/, tests/, .claude/, .github/ and *.md, and
 # .github/workflows/package.yml, where the Qt and zig versions live); on a
 # dispatch with draft_release (a dry run: the draft is named dryrun-<run id>,
@@ -592,7 +592,8 @@ jobs:
   # A draft release of the packages that passed their smoke: the .dmg, the two
   # AppImages, the SDK archive and SHA256SUMS. Three kinds of run:
   #   - a pushed tag v*: the tag is there, the real key signs;
-  #   - a release (a dispatch with `release`, planned by the job `changes`): the real key signs, and when the assets and the signature
+  #   - a release (a dispatch with `release`, planned by the job `changes`):
+  #     the real key signs, and when the assets and the signature
   #     are ready the job makes the annotated tag v<version> on this commit
   #     (REST API: git/tags, git/refs) and then the draft. A tag pushed with
   #     GITHUB_TOKEN starts no workflow, so package.yml does not run again on

@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
 # The patch of the version is not in this file: a release dispatch of
-# package.yml takes the next one from the tags (tools/package_plan.sh) and passes
-# it in; a build by hand is MAJOR.MINOR.0. The minor is raised in a pull request.
+# package.yml takes the next one from the tags (tools/package_plan.sh) and
+# passes it in; a build by hand is MAJOR.MINOR.0. The minor is raised in a pull
+# request.
 set(ROOST_VERSION_PATCH 0 CACHE STRING "Patch of the project version")
 if(NOT ROOST_VERSION_PATCH MATCHES "^(0|[1-9][0-9]*)$")
     message(FATAL_ERROR
