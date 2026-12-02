@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "api/api.hpp"
+#include "core/log_sink.hpp"
 #include "core/protocol.hpp"
 #include "core/version.hpp"
 #include "qml_api/roost_singleton.hpp"
@@ -157,6 +158,9 @@ private:
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    // Before anything that can log: Qt reads QT_MESSAGE_PATTERN at its first
+    // message and ignores the pattern set after that.
+    roost::InstallLogMessagePattern();
     SessionArguments arguments(argc, argv);
     QGuiApplication app(arguments.Count(), arguments.Values());
     // First, so that everything the window says after this is in roost.log.

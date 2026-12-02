@@ -89,6 +89,10 @@ roost_add_qt_test(rpc_client_peer_pid_test core/rpc_client_peer_pid_test.cpp
     roost_test_helpers)
 roost_add_qt_test(key_chord_test core/key_chord_test.cpp)
 roost_add_qt_test(store_test core/store_test.cpp roost_test_helpers)
+# The log line from Qt's message pattern, the file sink and the counter; real
+# files in temporary directories, child processes of the test itself that append
+# to one file. The writers are processes, so no thread label.
+roost_add_qt_test(log_sink_test core/log_sink_test.cpp roost_test_helpers)
 roost_add_qt_test(vt_terminal_test core/vt_terminal_test.cpp)
 roost_add_qt_test(vt_render_state_test core/vt_render_state_test.cpp)
 roost_add_qt_test(vt_colors_test core/vt_colors_test.cpp)
