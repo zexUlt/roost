@@ -51,8 +51,9 @@ std::expected<void, QString> RedirectToLog(const QString& path) {
     // The new file first: a failed open must leave the old log where it is.
     const QByteArray fresh =
         QFile::encodeName(absolute + QStringLiteral(".new"));
-    const int fd = ::open(fresh.constData(),
-                          O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd =
+        ::open(fresh.constData(),
+               O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
     if (fd < 0) {
         return std::unexpected(
             Failure(QStringLiteral("cannot open"), absolute));

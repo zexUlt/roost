@@ -93,6 +93,10 @@ roost_add_qt_test(store_test core/store_test.cpp roost_test_helpers)
 # files in temporary directories, child processes of the test itself that append
 # to one file. The writers are processes, so no thread label.
 roost_add_qt_test(log_sink_test core/log_sink_test.cpp roost_test_helpers)
+# The handler of roostd's log (core/log_handler.hpp): real files, threads that
+# log at once, std threads only.
+roost_add_qt_test(log_handler_test core/log_handler_test.cpp)
+set_tests_properties(log_handler_test PROPERTIES LABELS "threads;threads_std")
 roost_add_qt_test(vt_terminal_test core/vt_terminal_test.cpp)
 roost_add_qt_test(vt_render_state_test core/vt_render_state_test.cpp)
 roost_add_qt_test(vt_colors_test core/vt_colors_test.cpp)
