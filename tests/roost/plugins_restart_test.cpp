@@ -385,6 +385,14 @@ private slots:
                  QString("Restart roostd"));
         QVERIFY(CalloutLine("pluginsRestartFailure").isEmpty());
         QVERIFY(CalloutLine("pluginsRestartHint").isEmpty());
+        // The warning sign is the picture from the resources, loaded and drawn
+        // at its size (QQuickImage::Ready is 1).
+        QQuickItem* sign = Find("pluginsRestartSign");
+        QVERIFY(sign != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(sign->property("status").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(sign->width(), 24.0);
+        QCOMPARE(sign->height(), 24.0);
         // The line that this callout replaces.
         QVERIFY(Find("pluginsRestartNote") == nullptr);
         QVERIFY(!AnyTextContains(SettingsWindow()->contentItem(),

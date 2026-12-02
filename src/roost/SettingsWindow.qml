@@ -2149,13 +2149,16 @@ ApplicationWindow {
                             anchors.margins: 8
                             spacing: 10
 
-                            Label {
+                            // Tabler Icons' alert-triangle (THIRD_PARTY_LICENSES),
+                            // its colours in the file: it reads on any theme.
+                            Image {
                                 objectName: "pluginsRestartSign"
                                 Layout.alignment: Qt.AlignTop
-                                color: Roost.theme.bannerText
-                                font: Roost.theme.headingFont
-                                // U+FE0E: the text glyph, not the emoji.
-                                text: "⚠︎"
+                                Layout.preferredWidth: 24
+                                Layout.preferredHeight: 24
+                                source: "icons/warning.svg"
+                                sourceSize: Qt.size(24, 24)
+                                fillMode: Image.PreserveAspectFit
                             }
 
                             ColumnLayout {
