@@ -242,14 +242,13 @@ private:
         return Stored().value("bottomPanel").toObject();
     }
 
-    // A window against the running roostd, made in the order of main(): the
-    // connection is started and not waited for, the window, the loader and the
-    // controller are made while it is not up, so that the state is read when
-    // `Api::Connected` says it is. `before` runs just before the controller is
-    // made (what it connects to a signal of the Api or the loader is called
-    // before the controller's own slot); `settle` waits for the connection,
-    // the list of plugins and the status item, else the window is returned as
-    // main() has it at that point.
+    // A window against the running roostd, made as in main(): the window, the
+    // loader and the controller are made while the connection is not up, so
+    // that the state is read when `Api::Connected` says it is. `before` runs
+    // just before the controller is made (what it connects to a signal of the
+    // Api or the loader is called before the controller's own slot); `settle`
+    // waits for the connection, the list of plugins and the status item, else
+    // the window is returned as main() has it at that point.
     std::unique_ptr<StateWindow> OpenWindow(
         const std::function<void(StateWindow&)>& before = {},
         bool settle = true) {
@@ -261,7 +260,6 @@ private:
             return nullptr;
         }
         window->Singleton->setApi(*window->Api);
-        window->Api->Connect(Daemon_->SocketPath());
         window->Engine->loadFromModule("Roost.Shell", "Main");
         if (window->Engine->rootObjects().isEmpty() ||
             window->Window() == nullptr) {
@@ -285,6 +283,12 @@ private:
             !connected.isEmpty()) {
             return nullptr;
         }
+        // main() starts the connection before the controller is made, and
+        // it is up later (the controller reads on `Api::Connected`); a local
+        // socket may connect at once on Linux, so the test starts it here,
+        // after the controller, for the state to come by the same signal on
+        // every system.
+        window->Api->Connect(Daemon_->SocketPath());
         if (!settle) {
             return window;
         }
