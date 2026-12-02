@@ -2049,10 +2049,25 @@ ApplicationWindow {
                                 }
                             })
                         }
+
+                        FormButton {
+                            objectName: "updatesCheckNowButton"
+                            enabled: Roost.updates.enabled && !Roost.updates.checking
+                            text: "Check now"
+                            onClicked: Roost.updates.checkNow()
+                        }
                     }
 
                     SettingHelp {
                         text: "Look for a new version of roost."
+                    }
+
+                    // What the round of the check found, as the strip would say
+                    // it; "Checking..." while one runs.
+                    SettingHelp {
+                        objectName: "updatesCheckResult"
+                        visible: text !== ""
+                        text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
                     }
 
                     FieldRow {

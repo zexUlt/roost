@@ -122,6 +122,14 @@ class Updates : public QObject {
 
     Q_PROPERTY(QString available READ available NOTIFY changed)
     Q_PROPERTY(QString url READ url NOTIFY changed)
+    // Whether a round of the check is in flight (the timer's, the start's or
+    // checkNow()'s).
+    Q_PROPERTY(bool checking READ checking NOTIFY changed)
+    // What the last round that ended found, for the Updates page: "Up to
+    // date", "roost v<version> is out" (the newest release, dismissed or not)
+    // or "Check failed: <reason>"; empty before the first round ends and while
+    // the check is off.
+    Q_PROPERTY(QString checkResult READ checkResult NOTIFY changed)
     // Whether the check is on: settings.updates.check.
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     // Whether beta builds are offered: settings.updates.beta.
@@ -187,6 +195,11 @@ public:
     void followState(const QJsonObject& document);
 
     Q_INVOKABLE void dismiss();
+    // "Check now": starts a round of the check (the latest release and, with
+    // the beta channel on, the beta) without waiting for the timer, which it
+    // does not move. Nothing happens while the check is off or a round is in
+    // flight.
+    Q_INVOKABLE void checkNow();
     // Downloads the package of the offered release and checks it. Nothing
     // happens without an offer or while a download runs.
     Q_INVOKABLE void download();
@@ -198,6 +211,8 @@ public:
 
     QString available() const;
     QString url() const { return available().isEmpty() ? QString() : Url_; }
+    bool checking() const { return !Reply_.isNull() || !BetaReply_.isNull(); }
+    const QString& checkResult() const { return CheckResult_; }
     bool enabled() const { return Enabled_; }
     bool beta() const { return BetaEnabled_; }
     bool betaAvailable() const { return BetaAvailable_; }
@@ -241,6 +256,9 @@ signals:
 private:
     void startCheck();
     void cancelCheck();
+    // The last request of a round has ended: says what the round found
+    // (`checkResult`) and `checked`.
+    void endRound();
     void onReply(QNetworkReply* reply);
     void readAnswer(QNetworkReply& reply);
     void readBetaAnswer(QNetworkReply& reply);
@@ -305,6 +323,7 @@ private:
     QString Dismissed_;
     QString LastFailure_;
     QString LastBetaFailure_;
+    QString CheckResult_;
     EInstall Phase_ = EInstall::Idle;
     QString InstallError_;
     QString InstallTarget_;

@@ -290,7 +290,7 @@ void Updates::follow(const QJsonObject& settings) {
         LastBetaFailure_.clear();
         chooseOffer();
         if (endsRound) {
-            emit checked();
+            endRound();
         }
     }
     if (changedCheck) {
@@ -319,6 +319,14 @@ void Updates::followState(const QJsonObject& document) {
     StateKnown_ = true;
     Dismissed_ = dismissed;
     emit changed();
+}
+
+void Updates::checkNow() {
+    // A click in the middle of a round does not start a second one.
+    if (!Enabled_ || checking()) {
+        return;
+    }
+    startCheck();
 }
 
 void Updates::dismiss() {
@@ -601,7 +609,9 @@ void Updates::startCheck() {
     };
     // A round is the request for the latest release and, with the beta channel
     // on, the one for the beta; one that is still in flight is not asked again.
+    bool started = false;
     if (Reply_ == nullptr) {
+        started = true;
         QNetworkReply* const reply = ask(QUrl(
             override.isEmpty() ? QString::fromLatin1(RELEASES_URL) : override));
         Reply_ = reply;
@@ -609,10 +619,17 @@ void Updates::startCheck() {
                 [this, reply] { onReply(reply); });
     }
     if (BetaEnabled_ && BetaReply_ == nullptr) {
+        started = true;
         QNetworkReply* const reply = ask(betaReleaseUrl(override));
         BetaReply_ = reply;
         connect(reply, &QNetworkReply::finished, this,
                 [this, reply] { onReply(reply); });
+    }
+    if (started) {
+        // The round shows as `checking`; the line of the last result goes while
+        // it runs.
+        CheckResult_.clear();
+        emit changed();
     }
 }
 
@@ -628,6 +645,24 @@ void Updates::cancelCheck() {
         reply->abort();
         reply->deleteLater();
     }
+    CheckResult_.clear();
+}
+
+void Updates::endRound() {
+    // A failed request leaves its channel's answer as it was, so the failure is
+    // what the round found.
+    const QString failure = !LastFailure_.isEmpty()
+                                ? LastFailure_
+                                : (BetaEnabled_ ? LastBetaFailure_ : QString());
+    if (!failure.isEmpty()) {
+        CheckResult_ = QStringLiteral("Check failed: %1").arg(failure);
+    } else if (!Latest_.isEmpty()) {
+        CheckResult_ = QStringLiteral("roost v%1 is out").arg(Latest_);
+    } else {
+        CheckResult_ = QStringLiteral("Up to date");
+    }
+    emit changed();
+    emit checked();
 }
 
 void Updates::onReply(QNetworkReply* reply) {
@@ -642,7 +677,7 @@ void Updates::onReply(QNetworkReply* reply) {
         return;
     }
     if (Reply_ == nullptr && BetaReply_ == nullptr) {
-        emit checked();
+        endRound();
     }
 }
 

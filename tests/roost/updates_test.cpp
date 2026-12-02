@@ -342,9 +342,9 @@ private:
                layout->y() >= strip->y() + strip->height();
     }
 
-    // Whether the item under the point of the window is `item` or its child.
+    // Whether the item under the point of its window is `item` or its child.
     bool PointBelongsTo(const QQuickItem* item, const QPointF& scenePoint) {
-        QQuickItem* under = Window()->contentItem();
+        QQuickItem* under = item->window()->contentItem();
         while (true) {
             const QPointF local = under->mapFromScene(scenePoint);
             QQuickItem* child = under->childAt(local.x(), local.y());
@@ -623,6 +623,65 @@ private:
         QVERIFY(QFile::setPermissions(InstalledAppImage(),
                                       QFile::ReadOwner | QFile::WriteOwner));
         BootToInstallAt(InstalledAppImage());
+    }
+
+    // The page of the Updates category of the settings window, open.
+    QQuickItem* OpenUpdatesPage() {
+        QMetaObject::invokeMethod(
+            Root(), "openSettings",
+            Q_ARG(QVariant, QVariant(QVariantMap{{"category", "updates"}})));
+        QQuickItem* const page = Root()->findChild<QQuickItem*>("updatesPage");
+        if (page == nullptr || page->window() == nullptr) {
+            return nullptr;
+        }
+        return page;
+    }
+
+    // A click on the item of the settings window, once the item is shown and
+    // inside the window.
+    void ClickInSettings(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QQuickWindow* const window = item->window();
+        QVERIFY(window != nullptr);
+        const auto centre = [item] {
+            return item->mapToScene(
+                QPointF(item->width() / 2, item->height() / 2));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->isExposed() && item->isVisible() && item->isEnabled() &&
+                item->width() > 0 && item->height() > 0 &&
+                QRectF(QPointF(0, 0), QSizeF(window->size()))
+                    .contains(centre()) &&
+                PointBelongsTo(item, centre()),
+            TIMEOUT_MS);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          centre().toPoint());
+    }
+
+    // The parts of the check of the Updates page.
+    static QQuickItem* CheckNowButton(QQuickItem* page) {
+        return page->findChild<QQuickItem*>("updatesCheckNowButton");
+    }
+    static QString CheckResultText(QQuickItem* page) {
+        const QQuickItem* const line =
+            page->findChild<QQuickItem*>("updatesCheckResult");
+        return line != nullptr && line->isVisible()
+                   ? line->property("text").toString()
+                   : QString();
+    }
+    bool Checking() const {
+        return Singleton_->updates()->property("checking").toBool();
+    }
+    // The window is up and the round of its start has ended: its request was
+    // asked and answered.
+    void BootAndWaitForTheFirstRound() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Server_->AskedFor("/releases/latest") == 1,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Checking(), TIMEOUT_MS);
     }
 
     void BootToInstallAt(const QString& target) {
@@ -1041,6 +1100,184 @@ private slots:
         QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
         QCOMPARE(Server_->Requests(), 2);
+    }
+
+    // "Check now" asks at once, without the timer (24 hours here): a release
+    // that came after the check of the start is offered in the strip and in the
+    // page.
+    void CheckNowFindsARelease() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(!StripShown());
+
+        Server_->Answer(200, Release("v9.9.9"));
+        ClickInSettings(button);
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), QString("9.9.9"));
+        QCOMPARE(StripText(), QString("roost v9.9.9 is out"));
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page),
+                                  QString("roost v9.9.9 is out"), TIMEOUT_MS);
+        QCOMPARE(Server_->Requests(), 2);
+    }
+
+    // With nothing newer the page says so, and says "Checking..." while the
+    // request is out; the button is off for that time.
+    void CheckNowSaysUpToDate() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        // The round of the start already said it.
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Up to date"),
+                                  TIMEOUT_MS);
+
+        Server_->Hold(true);
+        ClickInSettings(button);
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking..."),
+                                  TIMEOUT_MS);
+        QVERIFY(!button->isEnabled());
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Up to date"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(!StripShown());
+        QCOMPARE(Server_->Requests(), 2);
+    }
+
+    // The page says why a round failed.
+    void CheckNowSaysTheFailure() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+
+        Server_->Answer(503, "later");
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(FAILED_WARNING.pattern() + ": HTTP 503"));
+        ClickInSettings(button);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page),
+                                  QString("Check failed: HTTP 503"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+    }
+
+    // The button is off while the check is off, and a call of it then asks for
+    // nothing.
+    void CheckNowIsOffWhileTheCheckIsOff() {
+        Serve(200, Release("v0.0.1"));
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+
+        SetCheck(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
+        QCOMPARE(CheckResultText(page), QString());
+        QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
+
+        // Turning it on is the one request that follows: the call above made
+        // none.
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        SetCheck(true);
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QCOMPARE(Server_->Requests(), 2);
+    }
+
+    // A click or a call in the middle of a round starts no second one.
+    void CheckNowInAFlightRoundStartsNoSecond() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Hold(true);
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QVERIFY(Checking());
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
+        // The button cannot be pressed; the call is what a script would do.
+        QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
+        QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
+
+        QSignalSpy checked(Singleton_->updates(), &Updates::checked);
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        // A call after the round is a round: after it the server has seen two
+        // requests, and no more (a second one of the calls above would be the
+        // third).
+        QMetaObject::invokeMethod(Singleton_->updates(), "checkNow");
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->AskedFor("/releases/latest"), 2,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Checking(), TIMEOUT_MS);
+        QCOMPARE(Server_->Requests(), 2);
+    }
+
+    // With the beta channel on, a round of "Check now" asks for the beta too,
+    // and the beta that came since is offered.
+    void CheckNowAsksForTheBetaToo() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Failing(404, "{}"));
+        WriteSettings(BetaOn());
+        BootAndWaitForTheFirstRound();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const button = CheckNowButton(page);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), TIMEOUT_MS);
+        QVERIFY(!StripShown());
+
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        ClickInSettings(button);
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QCOMPARE(Available(), BETA_BUILD);
+        QCOMPARE(Server_->AskedFor("/releases/latest"), 2);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page),
+                                  QString("roost v%1 is out").arg(BETA_BUILD),
+                                  TIMEOUT_MS);
     }
 
     // A settings document that cannot be read leaves the check on.
