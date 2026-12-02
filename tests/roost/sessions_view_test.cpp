@@ -768,13 +768,10 @@ private slots:
         QCOMPARE(InRow(ops, "categoryBar")->property("color").value<QColor>(),
                  QColor("#008700"));
         QVERIFY(InRow(ops, "headerTint")->isVisible());
-        const QColor tint =
-            InRow(ops, "headerTint")->property("color").value<QColor>();
-        QCOMPARE(tint.red(), 0);
-        QCOMPARE(tint.green(), 0x87);
-        QCOMPARE(tint.blue(), 0);
-        QVERIFY2(tint.alpha() >= 25 && tint.alpha() <= 26,
-                 qPrintable(QString::number(tint.alpha())));
+        // The colour of the category at a tenth of its strength.
+        QCOMPARE(InRow(ops, "headerTint")->property("color").value<QColor>(),
+                 QColor("#008700"));
+        QCOMPARE(InRow(ops, "headerTint")->opacity(), 0.1);
         // The bar is left of the name.
         QVERIFY(InRow(ops, "categoryBar")->x() +
                     InRow(ops, "categoryBar")->width() <=

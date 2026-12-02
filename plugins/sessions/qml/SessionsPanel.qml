@@ -2150,7 +2150,10 @@ FocusScope {
                 width: parent.width
                 height: parent.height - y
                 radius: Roost.theme.radiusControl
-                color: Qt.rgba(row.categoryColor.r, row.categoryColor.g, row.categoryColor.b, 0.1)
+                // The colour of the category itself, faint by opacity: no
+                // colour is made in QML (tools/check_qml_colors.sh).
+                color: row.categoryColor
+                opacity: 0.1
             }
 
             // Moved right of the ring while the ring is drawn, as the bar of
