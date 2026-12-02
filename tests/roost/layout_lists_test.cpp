@@ -883,6 +883,37 @@ private slots:
         QVERIFY(SlotByInstance("list") == nullptr);
     }
 
+    // The bottom area writes its state (`bottomPanel`) before the first edit
+    // of the layout: a document with that key and no layout is the default
+    // layout with no problem, and the first edit of the layout keeps the key.
+    void ADocumentWithOnlyTheBottomPanelStateIsTheDefaultLayout() {
+        const QJsonObject state{{"open", true}, {"panel", "tools.log"}};
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QSaveFile file(Dir_->filePath("config/layout.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(Json(QJsonObject{{"bottomPanel", state}})) > 0);
+        QVERIFY(file.commit());
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list") != nullptr &&
+                                     PanelByInstance("terminal") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(Problems().isEmpty());
+        Barrier();
+        QCOMPARE(StoredLayout(), (QJsonObject{{"bottomPanel", state}}));
+
+        Focus("list");
+        Api_->Commands().Run("layout.splitDown");
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StoredLayout().contains("root"), TIMEOUT_MS);
+        QCOMPARE(StoredLayout().value("bottomPanel"), QJsonValue(state));
+        QVERIFY(Problems().isEmpty());
+    }
+
     void AStoredStateOfAWindowWithOnlyListsShowsThemAndGoesWithTheNextEdit() {
         // No terminal in the window: the document has only lists.
         WithoutTerminal_ = true;

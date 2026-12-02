@@ -7,7 +7,9 @@
 #include <QString>
 #include <QStringList>
 
+#include "api/api.hpp"
 #include "qml_api/bottom_panel.hpp"
+#include "roost/layout_model.hpp"
 #include "roost/plugin_loader.hpp"
 
 namespace roost {
@@ -36,6 +38,24 @@ namespace roost {
 // loader says the set changed, with a new instance. A panel that was not
 // current is made at its next open().
 //
+// The state is kept in the `layout` document under the optional key
+// `bottomPanel: {open, panel, height}` (08-state.md, layout_model.hpp), outside
+// the layout and its undo, as `listsHidden` is kept. It is read when the
+// connection is up (`Api::Connected`, the controller is made before that): the
+// state applies once per session, the height the user dragged to goes to the
+// area, and the area opens on `panel` as soon as the loader has that panel; the
+// panel waits for the first list of plugins only, and one that is not in it is
+// forgotten (the stored state is left as it is, until the user opens a panel).
+// A read that failed with the connection is asked again at the next one; what
+// the user did before the read, or while roostd was away, is written after it
+// instead of the stored state being applied. It is written by its own
+// `store.patch` when the user opens, closes or switches the panel and, with the
+// height only, when a drag of the divider ends while the area is open
+// (`dragFinished` of the area), not before the document is read and not without
+// a connection. What the plugins do (a plugin that goes or is loaded again
+// closes the area, and opens it again) is not the user's choice and is not
+// written.
+//
 // It must be destroyed before the loader and the engine: its destructor gives
 // the instances back to the loader.
 class BottomPanels : public QObject {
@@ -43,8 +63,10 @@ class BottomPanels : public QObject {
 
 public:
     // `window` is the window (the QML object), used and not owned; `api` is
-    // the object QML sees as Roost.bottomPanel.
-    BottomPanels(QObject& window, PluginLoader& loader, BottomPanel& api);
+    // the object QML sees as Roost.bottomPanel; `store` is where the state is
+    // kept.
+    BottomPanels(QObject& window, PluginLoader& loader, BottomPanel& api,
+                 api::Api& store);
     ~BottomPanels() override;
 
     // The full ids of the panels that can be opened now, in the order of the
@@ -53,6 +75,10 @@ public:
 
     // The full ids of the panels that have an instance now.
     QStringList Made() const;
+
+private slots:
+    // The area's `dragFinished()`, connected by name: the signal is a QML one.
+    void OnDragFinished();
 
 private:
     struct Entry {
@@ -67,16 +93,49 @@ private:
     QQuickItem* ItemOf(const QString& fullId) const;
     static void SetShown(QQuickItem* item, bool shown);
     void Write();
+    // Reads the stored state once the connection is up.
+    void ReadState();
+    void ApplyState(const BottomPanelState& state);
+    // The connection is lost: the state is read again when it is back.
+    void OnDisconnected();
+    // The list of plugins is applied (by the loader first).
+    void OnPluginsChanged();
+    // Opens the stored panel if it is there now and the user has not chosen.
+    void TryRestore();
+    // Writes the state as it is now, if it is known where it goes; only the
+    // height (the end of a drag) or all of it.
+    void Persist(bool heightOnly = false);
+    // The area of the window, or null in a window that has none.
+    QQuickItem* Area() const;
+    // What the plugins do, not written: the call with the state not saved.
+    void ResetQuietly();
+    void OpenQuietly(const QString& fullId);
 
     QObject& Window_;
     PluginLoader& Loader_;
     BottomPanel& Api_;
+    api::Api& Store_;
     QList<Entry> Entries_;
     // The panel whose `shown` is true now.
     QString Shown_;
     // The panel that was current when its instance went with a plugin that is
     // loaded again; opened again at the next BottomPanelsChanged, if declared.
     QString Reopen_;
+    // The stored state was asked for; answered and usable (the document may
+    // be written); the panel it names, to be opened when the loader has it.
+    bool StateRequested_ = false;
+    bool StateWritable_ = false;
+    QString Pending_;
+    // The user chose (opened, closed, switched, dragged) and it is not written
+    // yet: before the read, or while roostd was away. The next read keeps it
+    // and writes it instead of applying the stored one.
+    bool Chosen_ = false;
+    // The stored state was applied (once per session, not at a reconnect).
+    bool Applied_ = false;
+    // The first list of plugins of this connection is applied.
+    bool ListApplied_ = false;
+    // Above zero while a change of `current` is the plugins' or the restore's.
+    int Quiet_ = 0;
 };
 
 }  // namespace roost
