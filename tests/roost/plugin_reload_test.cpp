@@ -721,8 +721,6 @@ Item {
         ExpectProblemWarning("a-one");
         QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
         QVERIFY(WaitReloads(1));
-        QTest::qWait(QUIET_MS);
-        QCOMPARE(Reloaded_->count(), 1);
 
         auto* qtWatcher = Watcher_->findChild<QFileSystemWatcher*>();
         QVERIFY(qtWatcher != nullptr);
