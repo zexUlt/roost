@@ -14,14 +14,16 @@ void BottomPanel::Set(const QString& id) {
     emit currentChanged();
 }
 
-void BottomPanel::open(const QString& id) {
+void BottomPanel::Open(const QString& id, const char* call) {
     if (id.isEmpty() || !Preparer_ || !Preparer_(id)) {
-        qWarning("roost: Roost.bottomPanel.open: no bottom panel \"%s\"",
+        qWarning("roost: Roost.bottomPanel.%s: no bottom panel \"%s\"", call,
                  qPrintable(id));
         return;
     }
     Set(id);
 }
+
+void BottomPanel::open(const QString& id) { Open(id, "open"); }
 
 void BottomPanel::close() { Set({}); }
 
@@ -29,7 +31,7 @@ void BottomPanel::toggle(const QString& id) {
     if (!id.isEmpty() && id == Current_) {
         close();
     } else {
-        open(id);
+        Open(id, "toggle");
     }
 }
 

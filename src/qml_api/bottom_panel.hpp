@@ -52,6 +52,9 @@ signals:
 
 private:
     void Set(const QString& id);
+    // open() and the opening half of toggle(); `call` names the one that was
+    // made, for the warning.
+    void Open(const QString& id, const char* call);
 
     QString Current_;
     Preparer Preparer_;

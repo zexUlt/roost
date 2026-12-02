@@ -26,9 +26,6 @@ BottomPanels::~BottomPanels() {
     disconnect(&Loader_, nullptr, this, nullptr);
     disconnect(&Api_, nullptr, this, nullptr);
     Api_.SetPreparer({});
-    Entries_.erase(std::remove_if(Entries_.begin(), Entries_.end(),
-                                  [](const Entry& e) { return !e.Item; }),
-                   Entries_.end());
     QList<Entry> entries = std::move(Entries_);
     Entries_.clear();
     Shown_.clear();

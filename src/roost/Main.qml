@@ -526,6 +526,9 @@ ApplicationWindow {
             above: layoutView
             panel: root.bottomPanelCurrent
             onCloseRequested: Roost.bottomPanel.close()
+            // The panel that had the keyboard is gone from the window: the
+            // layout takes it back (it leaves a keyboard that is elsewhere).
+            onPanelItemChanged: Qt.callLater(layoutView.returnKeyboard)
         }
 
         Rectangle {

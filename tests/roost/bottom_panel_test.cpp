@@ -132,6 +132,20 @@ Item {
 }
 )";
 
+// A panel with a field that can take the keyboard.
+const QByteArray FIELD_QML = R"(
+import QtQuick
+import QtQuick.Controls
+Item {
+    objectName: "panel-field-p"
+    TextField {
+        objectName: "panelField"
+        anchors.left: parent.left
+        anchors.right: parent.right
+    }
+}
+)";
+
 // A file that does not compile.
 const QByteArray BROKEN_QML = "import QtQuick\nItem { nonsense }\n";
 
@@ -322,11 +336,11 @@ private:
     }
 
     // The warning of an open() that opens nothing.
-    static void ExpectRefusal(const QString& id) {
+    static void ExpectRefusal(const QString& id, const QString& call = "open") {
         QTest::ignoreMessage(
             QtWarningMsg,
-            QRegularExpression("^roost: Roost\\.bottomPanel\\.open: no bottom "
-                               "panel \"" +
+            QRegularExpression("^roost: Roost\\.bottomPanel\\." + call +
+                               ": no bottom panel \"" +
                                QRegularExpression::escape(id) + "\"$"));
     }
 
@@ -366,6 +380,66 @@ private:
         return area != nullptr && area->isVisible() && item != nullptr &&
                body != nullptr && item->parentItem() == body &&
                item->isVisible() && item->width() > 0 && item->height() > 0;
+    }
+
+    // The keyboard is in a panel of the layout (a slot of it).
+    static bool InLayoutSlot(const QQuickWindow* window) {
+        for (QQuickItem* item = window->activeFocusItem(); item != nullptr;
+             item = item->parentItem()) {
+            if (item->objectName() == "panelSlot") {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A window with the panel "field.p" open and the keyboard in its field,
+    // after the layout has a panel that had the keyboard.
+    std::unique_ptr<BottomWindow> OpenWithTheKeyboardInTheField(
+        QQuickItem*& field) {
+        if (!AddPlugin(
+                {"field", QJsonArray{Entry("p", FileOf("p"), "Field")}, {}}) ||
+            !AddPlugin({"other",
+                        QJsonArray{Entry("p", FileOf("p"), "Other")},
+                        {"p"}}) ||
+            !WriteFile(Daemon_->PluginsPath() + "/field/" + FileOf("p"),
+                       FIELD_QML) ||
+            !AddDriver() || !Daemon_->Start(ROOSTD_PATH)) {
+            return nullptr;
+        }
+        auto window = OpenWindow();
+        if (window == nullptr) {
+            return nullptr;
+        }
+        // One slot in the layout, with no panel in it (roost::Shell, which
+        // fills the slots, is not made here): it is a focus scope that takes
+        // the keyboard, which is all `returnKeyboard` needs.
+        QObject* view = window->Layout();
+        window->Root()->setProperty(
+            "layoutTree",
+            QVariantMap{
+                {"kind", "leaf"}, {"instance", "slot"}, {"panel", "none"}});
+        if (!QTest::qWaitFor(
+                [&] {
+                    return view->property("lastFocused").toString() == "slot" &&
+                           InLayoutSlot(window->Window());
+                },
+                TIMEOUT_MS) ||
+            !window->Call("open", "field.p") ||
+            !QTest::qWaitFor([&] { return ShowsPanel(*window, "field", "p"); },
+                             TIMEOUT_MS)) {
+            return nullptr;
+        }
+        field = FindByName(window->Area(), "panelField");
+        if (field == nullptr) {
+            return nullptr;
+        }
+        field->forceActiveFocus();
+        if (!QTest::qWaitFor([&] { return field->hasActiveFocus(); },
+                             TIMEOUT_MS)) {
+            return nullptr;
+        }
+        return window;
     }
 
     // The point of the divider, in the window.
@@ -448,9 +522,11 @@ private slots:
         QVERIFY(FindByName(area, "bottomPanelClose") != nullptr);
         // Under the layout and above the bottom of the window; as wide as it.
         QQuickItem* content = window->Window()->contentItem();
-        QVERIFY(area->mapToItem(content, QPointF(0, 0)).y() >=
+        QTRY_VERIFY_WITH_TIMEOUT(
+            area->mapToItem(content, QPointF(0, 0)).y() >=
                 window->Layout()->mapToItem(content, QPointF(0, 0)).y() +
-                    window->Layout()->height());
+                    window->Layout()->height(),
+            TIMEOUT_MS);
         QCOMPARE(area->width(), content->width());
         // The rows below it are the bar of the status items (the driver's).
         QQuickItem* bar = FindByName(content, "statusBar");
@@ -503,6 +579,79 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window->Current(), QString(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!area->isVisible(), TIMEOUT_MS);
         QVERIFY(Problems(*window).isEmpty());
+    }
+
+    // The keyboard was in the panel when the area closed (close(), toggle of
+    // the current one, the close button): it goes back to the panel of the
+    // layout that had it, and the terminal gets keys without a click.
+    void TheKeyboardGoesBackToTheLayoutWhenTheAreaCloses_data() {
+        QTest::addColumn<QString>("how");
+        QTest::newRow("close") << "close";
+        QTest::newRow("toggle") << "toggle";
+        QTest::newRow("button") << "button";
+        QTest::newRow("another-panel") << "another-panel";
+    }
+
+    void TheKeyboardGoesBackToTheLayoutWhenTheAreaCloses() {
+        QFETCH(const QString, how);
+        QQuickItem* field = nullptr;
+        auto window = OpenWithTheKeyboardInTheField(field);
+        QVERIFY(window != nullptr);
+        QVERIFY(!InLayoutSlot(window->Window()));
+
+        if (how == "close") {
+            QVERIFY(window->Call("close"));
+        } else if (how == "toggle") {
+            QVERIFY(window->Call("toggle", "field.p"));
+        } else if (how == "button") {
+            QQuickItem* close = FindByName(window->Area(), "bottomPanelClose");
+            QVERIFY(close != nullptr);
+            // A press on the button does not take the keyboard.
+            QCOMPARE(close->property("focusPolicy").toInt(),
+                     static_cast<int>(Qt::NoFocus));
+            const QPoint at = close
+                                  ->mapToScene(QPointF(close->width() / 2,
+                                                       close->height() / 2))
+                                  .toPoint();
+            QTest::mouseClick(window->Window(), Qt::LeftButton, Qt::NoModifier,
+                              at);
+        } else {
+            // The panel of another plugin takes the place of this one.
+            QVERIFY(window->Call("open", "other.p"));
+        }
+        if (how == "another-panel") {
+            QTRY_VERIFY_WITH_TIMEOUT(ShowsPanel(*window, "other", "p"),
+                                     TIMEOUT_MS);
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(window->Current(), QString(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InLayoutSlot(window->Window()), TIMEOUT_MS);
+    }
+
+    // The keyboard is in a panel of the layout when the area closes: it stays
+    // where it is.
+    void TheKeyboardStaysWhereItIsWhenTheAreaClosesWithoutIt() {
+        QQuickItem* field = nullptr;
+        auto window = OpenWithTheKeyboardInTheField(field);
+        QVERIFY(window != nullptr);
+        // Give the keyboard to the panel of the layout, and note which one.
+        const QString last =
+            window->Layout()->property("lastFocused").toString();
+        QVERIFY(QMetaObject::invokeMethod(window->Layout(), "focusInstance",
+                                          Q_ARG(QVariant, last)));
+        QTRY_VERIFY_WITH_TIMEOUT(InLayoutSlot(window->Window()), TIMEOUT_MS);
+        QQuickItem* before = window->Window()->activeFocusItem();
+        QVERIFY(before != nullptr);
+
+        QVERIFY(window->Call("close"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+        // A frame after the close: the loop has run what close() queued (the
+        // layout's returnKeyboard is a callLater of the same turn).
+        QSignalSpy swapped(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
+        QCOMPARE(window->Window()->activeFocusItem(), before);
     }
 
     // No instance is made before the panel is opened, and the second open is
@@ -619,7 +768,7 @@ private slots:
         QCOMPARE(window->Current(), QString());
         QVERIFY(!window->Area()->isVisible());
         // The name alone is not the full id.
-        ExpectRefusal("log");
+        ExpectRefusal("log", "toggle");
         QVERIFY(window->Call("toggle", "log"));
         QCOMPARE(window->Current(), QString());
         ExpectRefusal("");
@@ -934,6 +1083,9 @@ private slots:
         QVERIFY(body->clip());
         QQuickItem* header = FindByName(area, "bottomPanelHeader");
         QVERIFY(header != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            area->height(), area->property("defaultAreaHeight").toDouble(),
+            TIMEOUT_MS);
 
         QSignalSpy swapped(window->Window(), &QQuickWindow::frameSwapped);
         window->Window()->update();
@@ -1010,14 +1162,13 @@ private slots:
         QVERIFY(window->Call("open", "tools.log"));
         QQuickItem* area = window->Area();
         QQuickItem* layout = window->Layout();
-        QTRY_VERIFY_WITH_TIMEOUT(
-            ShowsPanel(*window, "tools", "log") && area->height() > 40,
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsPanel(*window, "tools", "log"),
+                                 TIMEOUT_MS);
         const double minimum = area->property("minimumAreaHeight").toDouble();
         const double layoutMinimum =
             layout->property("minimumHeight").toDouble();
         const double wanted = area->property("defaultAreaHeight").toDouble();
-        QCOMPARE(area->height(), wanted);
+        QTRY_COMPARE_WITH_TIMEOUT(area->height(), wanted, TIMEOUT_MS);
 
         // 30 px above the least the window can be: less than the area wants.
         QTRY_VERIFY_WITH_TIMEOUT(window->MinimumHeight() > 0, TIMEOUT_MS);
@@ -1025,13 +1176,14 @@ private slots:
         window->Window()->resize(window->Window()->width(), low);
         QTRY_COMPARE_WITH_TIMEOUT(window->Window()->height(), low, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(area->height() < wanted, TIMEOUT_MS);
-        QVERIFY(area->height() >= minimum);
-        QVERIFY(layout->height() >= layoutMinimum);
+        QTRY_VERIFY_WITH_TIMEOUT(area->height() >= minimum, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(layout->height() >= layoutMinimum, TIMEOUT_MS);
         QQuickItem* content = window->Window()->contentItem();
         QQuickItem* bar = FindByName(content, "statusBar");
         QVERIFY(bar != nullptr);
-        QCOMPARE(area->mapToItem(content, QPointF(0, area->height())).y(),
-                 bar->mapToItem(content, QPointF(0, 0)).y());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            area->mapToItem(content, QPointF(0, area->height())).y(),
+            bar->mapToItem(content, QPointF(0, 0)).y(), TIMEOUT_MS);
     }
 
     // The divider changes the height by what it is dragged; dragged up as far
@@ -1048,15 +1200,15 @@ private slots:
         QVERIFY(window->Call("open", "tools.log"));
         QQuickItem* area = window->Area();
         QQuickItem* layout = window->Layout();
-        QTRY_VERIFY_WITH_TIMEOUT(
-            ShowsPanel(*window, "tools", "log") && area->height() > 40,
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsPanel(*window, "tools", "log"),
+                                 TIMEOUT_MS);
         const double minimum = area->property("minimumAreaHeight").toDouble();
         const double layoutMinimum =
             layout->property("minimumHeight").toDouble();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            area->height(), area->property("defaultAreaHeight").toDouble(),
+            TIMEOUT_MS);
         const double layoutBefore = layout->height();
-        QCOMPARE(area->height(),
-                 area->property("defaultAreaHeight").toDouble());
         QVERIFY(area->height() > minimum + 30);
 
         // Up by 40 px: 40 px higher, and the layout 40 px lower.

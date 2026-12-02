@@ -29,6 +29,9 @@ Item {
     readonly property bool open: !!panel && !!panel.item
     // The user pressed the close button.
     signal closeRequested
+    // The panel in the body is another one, or none: one that had the keyboard
+    // is out of the window now, and the keyboard is nowhere.
+    signal panelItemChanged
 
     // The room above and below a line of text in the header, and at its ends.
     readonly property int verticalPadding: 4
@@ -124,6 +127,9 @@ Item {
             leftPadding: 8
             rightPadding: 8
             text: "×"
+            // A press does not take the keyboard from the panel or the layout.
+            // A press does not take the keyboard from the panel or the layout.
+            focusPolicy: Qt.NoFocus
             Accessible.name: "Close panel"
             onClicked: area.closeRequested()
         }
@@ -158,7 +164,10 @@ Item {
             }
         }
 
-        onPageChanged: attach()
+        onPageChanged: {
+            attach();
+            area.panelItemChanged();
+        }
         Component.onCompleted: attach()
     }
 
