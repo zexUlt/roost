@@ -2708,8 +2708,6 @@ private slots:
                                   QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
     }
 
-    // "Add key" and Reset are pictures, not words, and keep their names for
-    // the reader of the screen and a tip with the words.
     // The name that a reader of the screen gets for an item.
     static QString NameOf(QQuickItem* item) {
         QAccessibleInterface* face =
@@ -2717,6 +2715,8 @@ private slots:
         return face == nullptr ? QString() : face->text(QAccessible::Name);
     }
 
+    // "Add key" and Reset are pictures, not words, and keep their names for
+    // the reader of the screen and a tip with the words.
     void TheButtonsAreIcons() {
         auto window = OpenKeysWithManyKeys();
         QVERIFY(window);

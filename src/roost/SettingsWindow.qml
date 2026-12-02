@@ -1408,7 +1408,7 @@ ApplicationWindow {
         required property string paths
         property string tip: ""
         readonly property color iconColor: !iconButton.enabled ? Roost.theme.textMuted : iconButton.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(iconColor.r * 255) + "," + Math.round(iconColor.g * 255) + "," + Math.round(iconColor.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + iconButton.paths + "</svg>"
+        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(iconColor.r * 255) + "," + Math.round(iconColor.g * 255) + "," + Math.round(iconColor.b * 255) + ')" stroke-opacity="' + iconColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + iconButton.paths + "</svg>"
 
         implicitWidth: 28
         implicitHeight: 28
