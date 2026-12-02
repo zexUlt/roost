@@ -247,6 +247,10 @@ QFont Theme::headingFont() const {
     return scaled(UiFont_, 16.0 / 13.0, QFont::DemiBold);
 }
 
+QFont Theme::groupFont() const {
+    return scaled(UiFont_, 14.0 / 13.0, QFont::DemiBold);
+}
+
 QFont Theme::rowFont() const {
     return scaled(UiFont_, 12.0 / 13.0, QFont::Medium);
 }

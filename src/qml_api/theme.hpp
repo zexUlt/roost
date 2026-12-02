@@ -119,6 +119,7 @@ class Theme : public QObject {
     // small meta line.
     Q_PROPERTY(QFont titleFont READ titleFont NOTIFY changed)
     Q_PROPERTY(QFont headingFont READ headingFont NOTIFY changed)
+    Q_PROPERTY(QFont groupFont READ groupFont NOTIFY changed)
     Q_PROPERTY(QFont rowFont READ rowFont NOTIFY changed)
     Q_PROPERTY(QFont metaFont READ metaFont NOTIFY changed)
     Q_PROPERTY(QFont smallFont READ smallFont NOTIFY changed)
@@ -254,6 +255,7 @@ public:
     Q_INVOKABLE static bool isMonospaceFamily(const QString& family);
     QFont titleFont() const;
     QFont headingFont() const;
+    QFont groupFont() const;
     QFont rowFont() const;
     QFont metaFont() const;
     QFont smallFont() const;

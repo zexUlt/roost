@@ -257,6 +257,8 @@ private slots:
         QCOMPARE(theme.titleFont().weight(), QFont::DemiBold);
         QCOMPARE(theme.headingFont().pointSizeF(), 16.0);
         QCOMPARE(theme.headingFont().weight(), QFont::DemiBold);
+        QCOMPARE(theme.groupFont().pointSizeF(), 14.0);
+        QCOMPARE(theme.groupFont().weight(), QFont::DemiBold);
         QCOMPARE(theme.rowFont().pointSizeF(), 12.0);
         QCOMPARE(theme.rowFont().weight(), QFont::Medium);
         QCOMPARE(theme.metaFont().pointSizeF(), 11.0);

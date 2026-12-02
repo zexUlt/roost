@@ -98,6 +98,10 @@ FocusScope {
     // The colours come from Roost.theme: the categories by the `colorIndex`
     // of the model.
     readonly property var categoryColors: Roost.theme.categories
+    // Test-only switch of the colour mark of a header, for the screenshots of
+    // issue 410: "0" the dot, "A" a bar, "B" a tint, "C" the name. To be
+    // removed once the variant is chosen.
+    property string headerVariant: "0"
     readonly property color textColor: Roost.theme.text
     readonly property var tabs: [
         {
@@ -2097,6 +2101,9 @@ FocusScope {
 
             // The cursor ring is drawn only while the list has the keyboard.
             readonly property bool ringShown: isCursor && list.activeFocus
+            // The colour of the category of the row; none for no category.
+            readonly property bool hasCategoryColor: model.colorIndex >= 0
+            readonly property color categoryColor: hasCategoryColor ? root.categoryColors[model.colorIndex % root.categoryColors.length] : "transparent"
             // The room of a row above and below its text.
             readonly property real textPadding: 6
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
@@ -2134,6 +2141,29 @@ FocusScope {
 
             HoverHandler {
                 id: rowHover
+            }
+
+            // Variant B: the header on a faint tint of its colour.
+            Rectangle {
+                objectName: "headerTint"
+                visible: row.isHeader && row.hasCategoryColor && root.headerVariant === "B" && !row.isCursor
+                anchors.fill: parent
+                radius: Roost.theme.radiusControl
+                color: Qt.rgba(row.categoryColor.r, row.categoryColor.g, row.categoryColor.b, 0.1)
+            }
+
+            // Variant A: a bar at the left of the header, and a lighter one
+            // along the sessions of the open group.
+            Rectangle {
+                objectName: "categoryBar"
+                visible: row.hasCategoryColor && root.headerVariant === "A"
+                x: 1
+                y: row.isHeader ? row.inset : -Roost.theme.rowGap / 2
+                width: 4
+                height: row.isHeader ? parent.height - 2 * row.inset : parent.height + Roost.theme.rowGap
+                radius: row.isHeader ? 2 : 0
+                color: row.categoryColor
+                opacity: row.isHeader ? 1 : 0.35
             }
 
             // The open session: a bar at the left edge, moved right of the
@@ -2176,8 +2206,8 @@ FocusScope {
                 width: Math.min(implicitWidth, Math.max(0, marks.x - 8 - x - (categoryMark.visible ? categoryMark.width + 6 : 0)))
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                color: Roost.theme.textSecondary
-                font: Roost.theme.metaFont
+                color: root.headerVariant === "C" && row.hasCategoryColor ? row.categoryColor : Roost.theme.text
+                font: Roost.theme.groupFont
                 text: row.isHeader ? (row.model.folded ? "▸ " : "▾ ") + (row.model.category === "" ? "Uncategorized" : root.oneLine(row.model.category)) : ""
             }
 
@@ -2186,7 +2216,7 @@ FocusScope {
                 id: categoryMark
 
                 objectName: "categoryMark"
-                visible: row.isHeader && row.model.colorIndex >= 0
+                visible: row.isHeader && row.model.colorIndex >= 0 && root.headerVariant === "0"
                 x: headerText.x + headerText.width + 6
                 anchors.verticalCenter: parent.verticalCenter
                 width: 8
