@@ -2136,53 +2136,74 @@ ApplicationWindow {
                         objectName: "pluginsRestartCallout"
                         Layout.fillWidth: true
                         visible: root.turningOff.length + root.turningOn.length > 0 || root.restarting
-                        implicitHeight: calloutColumn.implicitHeight + 16
+                        implicitHeight: calloutRow.implicitHeight + 16
+                        radius: Roost.theme.radiusControl
                         color: Roost.theme.bannerBackground
 
-                        ColumnLayout {
-                            id: calloutColumn
+                        // A warning sign, the texts, and the button at the
+                        // right edge.
+                        RowLayout {
+                            id: calloutRow
 
                             anchors.fill: parent
                             anchors.margins: 8
-                            spacing: 8
+                            spacing: 10
 
                             Label {
-                                objectName: "pluginsRestartText"
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
+                                objectName: "pluginsRestartSign"
+                                Layout.alignment: Qt.AlignTop
                                 color: Roost.theme.bannerText
-                                text: root.restarting ? "Restarting roostd…" : root.pluginChangeText()
+                                font: Roost.theme.headingFont
+                                // U+FE0E: the text glyph, not the emoji.
+                                text: "⚠︎"
                             }
 
-                            Label {
-                                objectName: "pluginsRestartCost"
-                                Layout.fillWidth: true
-                                visible: !root.restarting
-                                wrapMode: Text.Wrap
-                                color: Roost.theme.bannerText
-                                text: "Restarting closes the terminals and agents that run in roostd (shells, Codex, Gemini). Claude sessions keep running and the window reconnects to them."
-                            }
+                            ColumnLayout {
+                                id: calloutColumn
 
-                            Label {
-                                objectName: "pluginsRestartFailure"
                                 Layout.fillWidth: true
-                                visible: root.restartFailure !== "" && !root.restarting
-                                wrapMode: Text.Wrap
-                                color: Roost.theme.error
-                                text: root.restartFailure
-                            }
+                                Layout.alignment: Qt.AlignTop
+                                spacing: 8
 
-                            Label {
-                                objectName: "pluginsRestartHint"
-                                Layout.fillWidth: true
-                                visible: !root.restartable
-                                wrapMode: Text.Wrap
-                                color: Roost.theme.bannerText
-                                text: "This window does not start roostd (--no-spawn), so it cannot restart it. Stop roostd and start it again yourself."
+                                Label {
+                                    objectName: "pluginsRestartText"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: root.restarting ? "Restarting roostd…" : root.pluginChangeText()
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartCost"
+                                    Layout.fillWidth: true
+                                    visible: !root.restarting
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex, Gemini). Claude sessions keep running and the window reconnects to them."
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartFailure"
+                                    Layout.fillWidth: true
+                                    visible: root.restartFailure !== "" && !root.restarting
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.error
+                                    text: root.restartFailure
+                                }
+
+                                Label {
+                                    objectName: "pluginsRestartHint"
+                                    Layout.fillWidth: true
+                                    visible: !root.restartable
+                                    wrapMode: Text.Wrap
+                                    color: Roost.theme.bannerText
+                                    text: "This window does not start roostd (--no-spawn), so it cannot restart it. Stop roostd and start it again yourself."
+                                }
                             }
 
                             FormButton {
                                 objectName: "pluginsRestartButton"
+                                Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                                 // Not while the switch is being written: roostd
                                 // would go before the file has the change.
                                 enabled: root.restartable && !root.restarting && root.pendingDisabled === null
