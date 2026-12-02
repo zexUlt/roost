@@ -40,6 +40,10 @@ QString KeyChords::sameKey(const QString& text) const {
     return chord ? WriteKeyChord(api::MatchForm(*chord)) : QString();
 }
 
+QStringList KeyChords::parts(const QString& text) const {
+    return SplitKeyChordText(text);
+}
+
 QVariantMap KeyChords::holder(const QString& chordText,
                               const QString& when) const {
     if (Singleton_ == nullptr || Singleton_->api() == nullptr) {

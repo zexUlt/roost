@@ -224,6 +224,31 @@ private slots:
         QVERIFY2(chord.error().contains(message), qPrintable(chord.error()));
     }
 
+    void TheKeysOfAChordTextAreSplitAtTheSeparators_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QStringList>("parts");
+        QTest::newRow("three keys")
+            << "Cmd+Shift+=" << QStringList{"Cmd", "Shift", "="};
+        QTest::newRow("a key") << "F5" << QStringList{"F5"};
+        QTest::newRow("a named key")
+            << "Alt+Left" << QStringList{"Alt", "Left"};
+        QTest::newRow("plus is the last key")
+            << "Cmd++" << QStringList{"Cmd", "+"};
+        QTest::newRow("plus after two modifiers")
+            << "Ctrl+Shift++" << QStringList{"Ctrl", "Shift", "+"};
+        QTest::newRow("bare plus") << "+" << QStringList{"+"};
+        QTest::newRow("minus is a key") << "Cmd+-" << QStringList{"Cmd", "-"};
+        QTest::newRow("spaces around parts")
+            << " Ctrl + Alt + Left " << QStringList{"Ctrl", "Alt", "Left"};
+        QTest::newRow("empty") << "" << QStringList{};
+    }
+
+    void TheKeysOfAChordTextAreSplitAtTheSeparators() {
+        QFETCH(QString, text);
+        QFETCH(QStringList, parts);
+        QCOMPARE(SplitKeyChordText(text), parts);
+    }
+
     void HostPlatformIsOneOfTheTwo() {
 #ifdef Q_OS_MACOS
         QCOMPARE(HostPlatform(), MAC);
