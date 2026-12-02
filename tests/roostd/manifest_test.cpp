@@ -143,6 +143,74 @@ private slots:
         QVERIFY(manifest->Agents.front().Capabilities.isEmpty());
     }
 
+    void PreloadIsOffUnlessTheManifestAsksForIt() {
+        for (const QJsonObject& json :
+             {Minimal(), With(Minimal(), "window", QJsonObject{}),
+              With(Minimal(), "window",
+                   QJsonObject{{"preload", false}, {"other", 1}})}) {
+            const auto manifest = ParseManifest(Json(json), DIRECTORY);
+            QVERIFY2(manifest, qPrintable(Why(manifest)));
+            QVERIFY(!manifest->Preload);
+        }
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "window", QJsonObject{{"preload", true}})),
+            DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(manifest->Preload);
+    }
+
+    // A library cannot be unloaded, so preload false is the only one that goes
+    // with it.
+    void PreloadFalseGoesWithANativeLibrary() {
+        const auto manifest = ParseManifest(
+            Json(With(With(Minimal(), "native", Library("lib/libfoo", SDK)),
+                      "window", QJsonObject{{"preload", false}})),
+            DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->Preload);
+    }
+
+    // A backend is roostd's, so a plugin with one may declare preload false.
+    void PreloadFalseGoesWithABackend() {
+        const auto manifest = ParseManifest(
+            Json(With(With(Minimal(), "backend",
+                           QJsonObject{{"command", QJsonArray{"run"}}}),
+                      "window", QJsonObject{{"preload", false}})),
+            DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->Preload);
+    }
+
+    void ThePluginListEntryHasWhatTheWindowReads() {
+        QJsonObject json = With(Minimal(), "name", "Claude Code");
+        json.insert("contributes", QJsonObject{{"commands", QJsonArray{}}});
+        json.insert("native",
+                    QJsonObject{{"qt", "6.9"}, {"qmlImportPath", "qml"}});
+        const auto manifest = ParseManifest(Json(json), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        const QJsonObject entry = PluginListEntry(*manifest);
+        QCOMPARE(entry.value("id").toString(), QString("claude"));
+        QCOMPARE(entry.value("name").toString(), QString("Claude Code"));
+        QCOMPARE(entry.value("version").toString(), QString("0.1.0"));
+        QCOMPARE(entry.value("directory").toString(), DIRECTORY);
+        QCOMPARE(entry.value("contributes").toObject(), manifest->Contributes);
+        QCOMPARE(entry.value("native").toObject(),
+                 (QJsonObject{{"qt", "6.9"}, {"qmlImportPath", "qml"}}));
+        QVERIFY(!PluginListEntry(*ParseManifest(Json(Minimal()), DIRECTORY))
+                     .contains("native"));
+    }
+
+    // `builtIn` is said when it is true and left out otherwise, as an older
+    // roostd leaves it out.
+    void ThePluginListEntryHasBuiltInOnlyWhenTrue() {
+        auto manifest = ParseManifest(Json(Minimal()), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->BuiltIn);
+        QVERIFY(!PluginListEntry(*manifest).contains("builtIn"));
+        manifest->BuiltIn = true;
+        QCOMPARE(PluginListEntry(*manifest).value("builtIn"), QJsonValue(true));
+    }
+
     void TheNameIsKept() {
         const auto manifest = ParseManifest(
             Json(With(Minimal(), "name", "Claude Code")), DIRECTORY);
@@ -776,6 +844,34 @@ private slots:
         QTest::newRow("agent without a backend")
             << contributes("agents", QJsonArray{QJsonObject{{"id", "claude"}}})
             << "a plugin with agents needs a backend";
+        // `window.preload`: the window loads it before roostd answers.
+        const auto window = [](const QJsonValue& value, bool backend = false) {
+            QJsonObject json = With(Minimal(), "window", value);
+            if (backend) {
+                json = With(json, "backend",
+                            QJsonObject{{"command", QJsonArray{"run"}}});
+            }
+            return Json(json);
+        };
+        QTest::newRow("window as array")
+            << window(QJsonArray{}) << "\"window\" must be an object";
+        QTest::newRow("window as true")
+            << window(true) << "\"window\" must be an object";
+        QTest::newRow("preload as string")
+            << window(QJsonObject{{"preload", "yes"}})
+            << "\"window.preload\" must be a boolean";
+        QTest::newRow("preload as number")
+            << window(QJsonObject{{"preload", 1}})
+            << "\"window.preload\" must be a boolean";
+        QTest::newRow("preload with a backend")
+            << window(QJsonObject{{"preload", true}}, true)
+            << "\"window.preload\" is not allowed in a plugin with a backend";
+        QTest::newRow("preload with a native library")
+            << Json(With(
+                   With(Minimal(), "window", QJsonObject{{"preload", true}}),
+                   "native", Library("lib/libfoo", SDK)))
+            << "\"window.preload\" is not allowed in a plugin with "
+               "\"native.library\"";
         QTest::newRow("panels as string")
             << contributes("panels", "x") << "contributes.panels";
         QTest::newRow("settings as number")
@@ -930,6 +1026,25 @@ private slots:
         QFETCH(QStringList, expected);
         const ScopedEnv path("ROOST_PLUGINS_PATH", variable);
         QCOMPARE(PluginSearchPath("/config", "/bundled"), expected);
+    }
+
+    // The same directory named twice is listed once, where it first comes.
+    void BuiltInPathListsEachDirectoryOnce() {
+        const ScopedEnv path("ROOST_PLUGINS_PATH",
+                             QByteArray("/a:/b:/a/:/b/../b:/c:/a"));
+        QCOMPARE(BuiltInPluginsPath("/bundled"),
+                 (QStringList{"/a", "/b", "/c"}));
+    }
+
+    // What the window preloads from: no directory of the user's.
+    void BuiltInPathHasNoConfigDirectory() {
+        {
+            const ScopedEnv path("ROOST_PLUGINS_PATH", QByteArray("/a:/b"));
+            QCOMPARE(BuiltInPluginsPath("/bundled"), (QStringList{"/a", "/b"}));
+        }
+        const ScopedEnv path("ROOST_PLUGINS_PATH", std::nullopt);
+        QCOMPARE(BuiltInPluginsPath("/bundled/"), QStringList{"/bundled"});
+        QVERIFY(BuiltInPluginsPath(QString()).isEmpty());
     }
 
     void SearchPathStartsWithTheBundledDirectoryWithoutTheVariable_data() {

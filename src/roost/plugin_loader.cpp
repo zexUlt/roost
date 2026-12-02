@@ -1,6 +1,7 @@
 #include "roost/plugin_loader.hpp"
 
 #include "core/store.hpp"
+#include "roostd/manifest.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -148,6 +149,59 @@ std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
     return std::nullopt;
 }
 
+PluginLoader::Declared PluginLoader::DeclaredFrom(const QJsonObject& entry) {
+    return {entry.value("id").toString(),
+            entry.value("version").toString(),
+            entry.value("directory").toString(),
+            entry.value("native").toObject(),
+            entry.value("contributes").toObject(),
+            entry.value("builtIn").toBool(),
+            false};
+}
+
+void PluginLoader::Preload(const QString& bundledDirectory) {
+    // roostd's answer is the truth, and a loaded plugin is not loaded twice.
+    if (Plugins_.IsLoaded() || !Loaded_.empty()) {
+        return;
+    }
+    QStringList path = BuiltInPluginsPath(bundledDirectory);
+    // ROOST_PLUGINS_PATH may name the user's plugin directory (roostd searches
+    // it then as a built-in one); the window never preloads from it.
+    if (const auto config = ConfigDirectory()) {
+        const QString user = QDir::cleanPath(*config + "/plugins");
+        if (path.removeAll(user) > 0) {
+            qWarning(
+                "roost: preload: %s is the user's plugin directory and is not "
+                "preloaded from",
+                qUtf8Printable(user));
+        }
+    }
+    std::vector<Declared> declared;
+    QSet<QString> seen;
+    for (const QString& directory : FindPluginDirectories(path)) {
+        const auto manifest = LoadManifest(directory);
+        if (!manifest) {
+            // roostd reports the same manifest in the problems of plugins.list
+            // once it answers.
+            qWarning("roost: preload: %s", qUtf8Printable(manifest.error()));
+            continue;
+        }
+        // The first plugin with an id wins, as in roostd, preloaded or not.
+        if (seen.contains(manifest->Id)) {
+            continue;
+        }
+        seen.insert(manifest->Id);
+        if (manifest->Preload) {
+            Declared preloaded = DeclaredFrom(PluginListEntry(*manifest));
+            preloaded.Preloaded = true;
+            declared.push_back(std::move(preloaded));
+        }
+    }
+    if (!declared.empty()) {
+        Apply(declared);
+    }
+}
+
 std::vector<PluginLoader::Declared> PluginLoader::ReadDeclared() const {
     std::vector<Declared> declared;
     QSet<QString> seen;
@@ -160,19 +214,34 @@ std::vector<PluginLoader::Declared> PluginLoader::ReadDeclared() const {
             continue;
         }
         seen.insert(id);
-        Declared plugin{id, object.value("version").toString(),
-                        object.value("directory").toString(),
-                        object.value("native").toObject(),
-                        object.value("contributes").toObject()};
-        declared.push_back(std::move(plugin));
+        declared.push_back(DeclaredFrom(object));
     }
     return declared;
 }
 
-void PluginLoader::OnPluginsChanged() {
-    const std::vector<Declared> declared = ReadDeclared();
+void PluginLoader::OnPluginsChanged() { Apply(ReadDeclared()); }
+
+void PluginLoader::Apply(const std::vector<Declared>& listed) {
     const QStringList typesBefore = PanelTypes();
     bool reloaded = false;
+
+    // A plugin that this window preloaded and roostd calls built-in is the
+    // same plugin whatever directory roostd runs it from (an AppImage mounts
+    // itself anew for every process): kept when version, native and contributes
+    // match, as it was loaded from its own directory, which is what the rest
+    // of the diff then reads. native and contributes hold paths as the manifest
+    // writes them, relative to the plugin directory, so two copies compare
+    // equal.
+    std::vector<Declared> declared = listed;
+    for (Declared& d : declared) {
+        const auto old = std::ranges::find_if(
+            Loaded_, [&](const auto& plugin) { return plugin->Id == d.Id; });
+        if (old != Loaded_.end() && (*old)->Preloaded && d.BuiltIn &&
+            d.Version == (*old)->Version && d.Native == (*old)->Native &&
+            d.Contributes == (*old)->Contributes) {
+            d.Directory = (*old)->Directory;
+        }
+    }
 
     // Mark what is gone or changed before tearing anything down: a slot of
     // PanelAboutToBeDestroyed may call CreatePanel.
@@ -268,8 +337,9 @@ void PluginLoader::Reload(const QString& pluginId) {
         return;
     }
     Plugin& old = **found;
-    const Declared declared{old.Id, old.Version, old.Directory, old.Native,
-                            old.Contributes};
+    const Declared declared{old.Id,       old.Version,     old.Directory,
+                            old.Native,   old.Contributes, false,
+                            old.Preloaded};
     // A directory that was not there at the last diff may be now.
     // Unload leaves the plugin in Loaded_, empty: a slot of the signal that
     // calls CreatePanel gets nothing, and the place in the order stays.
@@ -354,6 +424,7 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Open(
     plugin->Directory = declared.Directory;
     plugin->Native = declared.Native;
     plugin->Contributes = declared.Contributes;
+    plugin->Preloaded = declared.Preloaded;
     plugin->Context = std::make_unique<QQmlContext>(Engine_.rootContext());
     Plugin& ref = *plugin;
     // The library first: a plugin that is refused loads none of its QML.

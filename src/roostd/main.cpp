@@ -1,5 +1,6 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QSocketNotifier>
 
 #include <fcntl.h>
@@ -127,10 +128,14 @@ int main(int argc, char* argv[]) {
     roost::PluginHost plugins(server);
     // Read once: a plugin that is switched off or on in the settings is
     // loaded or left out at the next start.
-    plugins.Load(roost::PluginSearchPath(
-                     *config, roost::BundledPluginsDirectory(
-                                  QCoreApplication::applicationDirPath())),
-                 roost::ReadDisabledPlugins(roost::Store(*config)));
+    const QString bundled =
+        roost::BundledPluginsDirectory(QCoreApplication::applicationDirPath());
+    // Built-in is the built-in path, never the user's directory, even if
+    // ROOST_PLUGINS_PATH names it.
+    QStringList builtIn = roost::BuiltInPluginsPath(bundled);
+    builtIn.removeAll(QDir::cleanPath(*config + QStringLiteral("/plugins")));
+    plugins.Load(roost::PluginSearchPath(*config, bundled),
+                 roost::ReadDisabledPlugins(roost::Store(*config)), builtIn);
     for (const QString& problem : plugins.Registry().Problems()) {
         qWarning("roostd: %s", qUtf8Printable(problem));
     }
