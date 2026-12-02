@@ -87,8 +87,16 @@ Rectangle {
 
         objectName: "statusItemHost"
         Layout.fillHeight: true
+        // An item cannot draw over its neighbours or the window.
+        clip: true
         implicitWidth: page ? page.implicitWidth : 0
         onPageChanged: attach()
         Component.onCompleted: attach()
+        // The loader deletes the item; not with this host.
+        Component.onDestruction: {
+            if (page !== null) {
+                page.parent = null;
+            }
+        }
     }
 }

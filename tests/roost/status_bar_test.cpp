@@ -18,6 +18,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickItemGrabResult>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -71,6 +72,23 @@ Item {
         .arg(tag)
         .toUtf8();
 }
+
+// An item 20 wide whose red child is 400 wide: what it draws beyond its place
+// must not show.
+const QByteArray WIDE_QML = R"(
+import QtQuick
+Item {
+    property string pluginId
+    objectName: "item-wide-it"
+    implicitWidth: 20
+    Rectangle {
+        objectName: "red"
+        color: "#ff0000"
+        width: 400
+        height: parent.height
+    }
+}
+)";
 
 // A file that does not compile.
 const QByteArray BROKEN_QML = "import QtQuick\nItem { nonsense }\n";
@@ -391,17 +409,40 @@ private slots:
             Entry("twice", FileOf("good")),
             Entry("no-file", FileOf("nothing")),
             Entry("good", FileOf("good"), "left"),
+            QJsonObject{{"id", 7}, {"qml", FileOf("good")}},
+            Entry("Capitals", FileOf("good")),
+            QJsonObject{{"id", "qml-number"}, {"qml", 7}},
+            Entry("absolute", "/etc/hosts"),
+            Entry("align-number", FileOf("good"), 3),
+            Entry("order-string", FileOf("good"), "left", "1"),
+            Entry("order-far", FileOf("good"), "left", 2e9),
         };
         QVERIFY(AddPlugin("plug", entries, {"good"}));
         QVERIFY(AddPlugin("scalar", QJsonObject{{"id", "x"}}));
-        ExpectWarnings(9);
+        ExpectWarnings(16);
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         auto window = OpenWindow();
         QVERIFY(window != nullptr);
 
         const PluginLoader& loader = *window->Loader;
         const QStringList problems = ProblemsOf(loader);
-        QCOMPARE(problems.size(), 9);
+        QCOMPARE(problems.size(), 16);
+        QVERIFY2(HasProblem(loader, "plug", "(status)", "\"id\" must be"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) Capitals", "lowercase"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) qml-number",
+                            "\"qml\" must be a non-empty string"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) absolute", "inside the"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) align-number", "align"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) order-string", "integer"),
+                 qPrintable(problems.join('\n')));
+        QVERIFY2(HasProblem(loader, "plug", "(status) order-far",
+                            "between -1000000000 and 1000000000"),
+                 qPrintable(problems.join('\n')));
         QVERIFY2(HasProblem(loader, "plug", "(status) bad-align", "align"),
                  qPrintable(problems.join('\n')));
         QVERIFY2(HasProblem(loader, "plug", "(status) no-qml", "qml"),
@@ -533,6 +574,118 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             window->Root()->property("minimumHeight").toDouble(),
             minimumWith - barHeight, TIMEOUT_MS);
+    }
+
+    // An item cannot draw beyond its place in the bar: its red child is wider
+    // than the item, and the bar to the right of the item stays as it is.
+    void AnItemIsCutAtItsPlace() {
+        QVERIFY(AddPlugin("wide", QJsonArray{Entry("it", FileOf("it"), "left")},
+                          {"it"}));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/wide/" + FileOf("it"),
+                          WIDE_QML));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QQuickItem* bar = window->Bar();
+        QQuickItem* item = window->Item("wide", "it");
+        QVERIFY(item != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(item->width(), 20.0, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->width() > 200, TIMEOUT_MS);
+        QQuickItem* red = FindByName(item, "red");
+        QVERIFY(red != nullptr);
+        QCOMPARE(red->width(), 400.0);
+
+        // A picture of the bar after a frame that was drawn with the item.
+        QSignalSpy swapped(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
+        QSharedPointer<QQuickItemGrabResult> result = bar->grabToImage();
+        QVERIFY(!result.isNull());
+        bool ready = false;
+        connect(result.data(), &QQuickItemGrabResult::ready, this,
+                [&ready] { ready = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(ready, TIMEOUT_MS);
+        const QImage image = result->image();
+        const qreal scale = image.width() / bar->width();
+        const qreal y = bar->height() / 2;
+        const QPointF itemAt = item->mapToItem(bar, QPointF(10, 0));
+        // Inside the item the red shows; right of it, still in the red child's
+        // reach, the bar does.
+        QCOMPARE(image.pixelColor(
+                     QPoint(qRound(itemAt.x() * scale), qRound(y * scale))),
+                 QColor("#ff0000"));
+        QCOMPARE(image.pixelColor(QPoint(qRound((itemAt.x() + 100) * scale),
+                                         qRound(y * scale))),
+                 window->Singleton->theme()->surface());
+    }
+
+    // Reload (the developer mode) destroys the items of the plugin and makes
+    // new ones under the same ids; the other plugins keep theirs.
+    void AnItemIsMadeAgainWhenThePluginIsReloaded() {
+        QVERIFY(
+            AddPlugin("again", QJsonArray{Entry("it", FileOf("it"))}, {"it"}));
+        QVERIFY(
+            AddPlugin("still", QJsonArray{Entry("it", FileOf("it"))}, {"it"}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        const QStringList ids{"again/it", "still/it"};
+        QCOMPARE(window->Items->Ids(), ids);
+        QPointer<QQuickItem> old = window->Item("again", "it");
+        QPointer<QQuickItem> other = window->Item("still", "it");
+        QVERIFY(!old.isNull());
+        QVERIFY(!other.isNull());
+
+        window->Loader->Reload("again");
+        QTRY_VERIFY_WITH_TIMEOUT(old.isNull(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Item("again", "it") != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Items->Ids(), ids);
+        QCOMPARE(window->Item("again", "it")->property("pluginId").toString(),
+                 QString("again"));
+        QCOMPARE(window->Item("still", "it"), other.data());
+        QVERIFY(window->Bar()->isVisible());
+        QVERIFY(Problems(*window).isEmpty());
+    }
+
+    // The root of an item is no Item: the item is one problem and not shown,
+    // and a plugin loaded again fails again without an endless refresh. The
+    // signal of the loader is counted, and the controller is cut off from it
+    // when it comes too often, so that a loop is a failure and not a hang.
+    void AnItemThatIsNoItemIsOneProblemAndNoLoopAfterReload() {
+        QVERIFY(AddPlugin("noitem",
+                          QJsonArray{Entry("no-item", FileOf("no-item"))}));
+        QVERIFY(
+            WriteFile(Daemon_->PluginsPath() + "/noitem/" + FileOf("no-item"),
+                      NOT_AN_ITEM_QML));
+        ExpectWarnings(1);
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QCOMPARE(ProblemsOf(*window->Loader).size(), 1);
+        QVERIFY(window->Items->Ids().isEmpty());
+
+        int changes = 0;
+        connect(window->Loader.get(), &PluginLoader::StatusItemsChanged, this,
+                [&] {
+                    if (++changes == 20) {
+                        disconnect(window->Loader.get(),
+                                   &PluginLoader::StatusItemsChanged,
+                                   window->Items.get(), nullptr);
+                    }
+                });
+        ExpectWarnings(1);
+        window->Loader->Reload("noitem");
+        // The barrier: Reload gives the signal once, after the rest.
+        QTRY_VERIFY_WITH_TIMEOUT(changes >= 1, TIMEOUT_MS);
+        QVERIFY2(changes < 20, "the items are refreshed again and again");
+        const QStringList problems = ProblemsOf(*window->Loader);
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(
+            HasProblem(*window->Loader, "noitem", "(status) no-item", "Item"),
+            qPrintable(problems.join('\n')));
+        QVERIFY(window->Items->Ids().isEmpty());
+        QVERIFY(!window->Bar()->isVisible());
     }
 
 private:

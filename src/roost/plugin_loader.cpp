@@ -490,7 +490,8 @@ void PluginLoader::LoadStatusItem(Plugin& plugin, const QJsonValue& entry) {
         if (!value.isDouble() || number != std::floor(number) ||
             std::abs(number) > limit) {
             AddProblem(plugin.Id, name,
-                       QStringLiteral("\"order\" must be an integer"));
+                       QStringLiteral("\"order\" must be an integer between "
+                                      "-1000000000 and 1000000000"));
             return;
         }
         order = static_cast<int>(number);
