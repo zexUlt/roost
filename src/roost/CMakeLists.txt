@@ -25,6 +25,8 @@ add_library(roost_app STATIC
     shell.hpp
     single_session.cpp
     single_session.hpp
+    status_items.cpp
+    status_items.hpp
     window_icon.cpp
     window_icon.hpp
     window_log.cpp
@@ -62,7 +64,7 @@ qt_add_qml_module(roost_shell
         FormComboBox.qml FormField.qml FormSwitch.qml KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
         Main.qml MenuRow.qml
         MenuSeparatorRow.qml PanelCard.qml PanelMenu.qml PanelSlot.qml RoostMenu.qml
-        SessionMain.qml SettingsWindow.qml SplitNode.qml TabNode.qml ToolbarButton.qml
+        SessionMain.qml SettingsWindow.qml SplitNode.qml StatusBar.qml TabNode.qml ToolbarButton.qml
         UpdateStatus.qml
     SOURCES about_info.cpp about_info.hpp
             bug_report_controller.cpp bug_report_controller.hpp

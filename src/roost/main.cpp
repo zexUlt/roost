@@ -25,6 +25,7 @@
 #include "roost/settings_pages.hpp"
 #include "roost/shell.hpp"
 #include "roost/single_session.hpp"
+#include "roost/status_items.hpp"
 #include "roost/window_icon.hpp"
 #include "roost/window_log.hpp"
 #include "roost/window_methods.hpp"
@@ -246,6 +247,8 @@ int main(int argc, char* argv[]) {
     std::optional<roost::Shell> shell;
     // The pages of the settings window; goes before the loader too.
     std::optional<roost::SettingsPages> settingsPages;
+    // The items of the status bar; goes before the loader too.
+    std::optional<roost::StatusItems> statusItems;
     std::optional<roost::PluginWatcher> watcher;
     // The key presses of the window against the keymap table (design.md §16);
     // it uses the services of `api`, which outlives it.
@@ -296,6 +299,7 @@ int main(int argc, char* argv[]) {
                 QStringLiteral("settingsWindow"))) {
             settingsPages.emplace(*window, *loader);
         }
+        statusItems.emplace(*engine.rootObjects().first(), *loader);
         if (parser.isSet(devOption)) {
             watcher.emplace(*loader);
         }
