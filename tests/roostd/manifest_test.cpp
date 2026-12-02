@@ -200,6 +200,17 @@ private slots:
                      .contains("native"));
     }
 
+    // `builtIn` is said when it is true and left out otherwise, as an older
+    // roostd leaves it out.
+    void ThePluginListEntryHasBuiltInOnlyWhenTrue() {
+        auto manifest = ParseManifest(Json(Minimal()), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->BuiltIn);
+        QVERIFY(!PluginListEntry(*manifest).contains("builtIn"));
+        manifest->BuiltIn = true;
+        QCOMPARE(PluginListEntry(*manifest).value("builtIn"), QJsonValue(true));
+    }
+
     void TheNameIsKept() {
         const auto manifest = ParseManifest(
             Json(With(Minimal(), "name", "Claude Code")), DIRECTORY);

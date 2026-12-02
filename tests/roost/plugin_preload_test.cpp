@@ -91,10 +91,11 @@ QQuickItem* FindByName(QQuickItem* root, const QString& name) {
 // undefined.
 bool AddPlugin(const QString& root, const QString& id, const QString& tag,
                const QJsonValue& window = QJsonValue::Undefined,
-               const QJsonValue& backend = QJsonValue::Undefined) {
+               const QJsonValue& backend = QJsonValue::Undefined,
+               const QString& version = "0.1.0") {
     QJsonObject manifest{
         {"id", id},
-        {"version", "0.1.0"},
+        {"version", version},
         {"api", "0"},
         {"contributes",
          QJsonObject{
@@ -302,31 +303,105 @@ private slots:
                  QStringList{"other"});
     }
 
-    // The same id from another directory: the one of roostd's list replaces
-    // the preloaded one.
-    void APluginFromAnotherDirectoryIsReplacedByRoostds() {
-        QTemporaryDir builtIn;
-        QVERIFY(builtIn.isValid());
-        QVERIFY(AddPlugin(builtIn.path(), "same", "preloaded", PRELOAD));
-        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "same", "from-roostd"));
-        // The window's built-in directory is this one; roostd's is its own.
+    // The window preloads from A and roostd's built-in directory is B, a copy
+    // of the same plugin (an AppImage mounts itself anew for every process, so
+    // the two directories differ though the plugin is the same): roostd calls
+    // it built-in, and the preloaded one is kept as it is, from A.
+    void ABuiltInPluginIsKeptWhateverDirectoryRoostdRunsItFrom() {
+        QTemporaryDir copyA;
+        QVERIFY(copyA.isValid());
+        QVERIFY(AddPlugin(copyA.path(), "same", "from-a", PRELOAD));
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "same", "from-b", PRELOAD));
         PluginsPath_.reset();
         PluginsPath_ = std::make_unique<testing::ScopedEnv>(
-            "ROOST_PLUGINS_PATH", builtIn.path().toUtf8());
+            "ROOST_PLUGINS_PATH", copyA.path().toUtf8());
         auto window = OpenWindow();
         QVERIFY(window != nullptr);
-        QPointer<QQuickItem> old = window->Item("preloaded");
-        QVERIFY(!old.isNull());
+        QPointer<QQuickItem> before = window->Item("from-a");
+        QVERIFY(!before.isNull());
+        QSignalSpy destroyed(window->Loader.get(),
+                             &PluginLoader::PanelAboutToBeDestroyed);
+
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+        const QJsonObject entry = window->Api->Plugins()
+                                      .Plugins()
+                                      .value("plugins")
+                                      .toArray()
+                                      .at(0)
+                                      .toObject();
+        QCOMPARE(entry.value("directory").toString(),
+                 Daemon_->PluginsPath() + "/same");
+        QCOMPARE(entry.value("builtIn"), QJsonValue(true));
+
+        QCOMPARE(destroyed.count(), 0);
+        QVERIFY(!before.isNull());
+        QCOMPARE(window->Item("from-a"), before.data());
+        QVERIFY(window->Item("from-b") == nullptr);
+        QCOMPARE(window->Items->Ids(), QStringList{"same/it"});
         QCOMPARE(window->Loader->PluginDirectories().value("same"),
-                 builtIn.path() + "/same");
+                 copyA.path() + "/same");
+        QVERIFY(window->Loader->Problems().isEmpty());
+    }
+
+    // The same plugin in roostd's built-in directory, but of another version:
+    // it is not the plugin that was preloaded, and roostd's replaces it, loaded
+    // from roostd's directory.
+    void ABuiltInPluginOfAnotherVersionIsReloadedFromRoostds() {
+        QTemporaryDir copyA;
+        QVERIFY(copyA.isValid());
+        QVERIFY(AddPlugin(copyA.path(), "same", "from-a", PRELOAD));
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "same", "from-b", PRELOAD,
+                          QJsonValue::Undefined, "0.2.0"));
+        PluginsPath_.reset();
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH", copyA.path().toUtf8());
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QPointer<QQuickItem> old = window->Item("from-a");
+        QVERIFY(!old.isNull());
 
         QVERIFY(StartDaemonAndWaitForTheList(*window));
 
         QVERIFY(old.isNull());
-        QVERIFY(window->Item("preloaded") == nullptr);
-        QVERIFY(window->Item("from-roostd") != nullptr);
+        QVERIFY(window->Item("from-a") == nullptr);
+        QVERIFY(window->Item("from-b") != nullptr);
         QCOMPARE(window->Loader->PluginDirectories().value("same"),
                  Daemon_->PluginsPath() + "/same");
+        QCOMPARE(window->Items->Ids(), QStringList{"same/it"});
+    }
+
+    // The same id, version and contents in the user's plugin directory of
+    // roostd, which is not a built-in one: the preloaded plugin is replaced.
+    // The entry has no `builtIn`, which is also what an older roostd sends for
+    // every plugin: the directory decides, as before.
+    void AUserPluginWithTheSameIdReplacesThePreloadedOne() {
+        QTemporaryDir copyA;
+        QVERIFY(copyA.isValid());
+        QVERIFY(AddPlugin(copyA.path(), "same", "from-a", PRELOAD));
+        QVERIFY(AddPlugin(Daemon_->ConfigPath() + "/plugins", "same",
+                          "from-user", PRELOAD));
+        PluginsPath_.reset();
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH", copyA.path().toUtf8());
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QPointer<QQuickItem> old = window->Item("from-a");
+        QVERIFY(!old.isNull());
+
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+        const QJsonObject entry = window->Api->Plugins()
+                                      .Plugins()
+                                      .value("plugins")
+                                      .toArray()
+                                      .at(0)
+                                      .toObject();
+        QVERIFY(!entry.contains("builtIn"));
+
+        QVERIFY(old.isNull());
+        QVERIFY(window->Item("from-a") == nullptr);
+        QVERIFY(window->Item("from-user") != nullptr);
+        QCOMPARE(window->Loader->PluginDirectories().value("same"),
+                 Daemon_->ConfigPath() + "/plugins/same");
         QCOMPARE(window->Items->Ids(), QStringList{"same/it"});
     }
 

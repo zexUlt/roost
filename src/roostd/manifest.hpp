@@ -88,6 +88,10 @@ struct PluginManifest {
     // plugins.list (design 05-plugins.md). Never with a Backend or a
     // Native->Library.
     bool Preload = false;
+    // Found in the built-in path of roostd (BuiltInPluginsPath), never in the
+    // user's plugin directory. Set by PluginHost::Load, not by ParseManifest;
+    // plugins.list says it as `builtIn: true`.
+    bool BuiltIn = false;
 };
 
 // Whether a library built with SDK declaredMajor.declaredMinor loads in a roost
@@ -112,7 +116,8 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
                                                      const QString& directory);
 
 // The entry of the plugin in the answer of plugins.list: id, name, version,
-// directory, contributes and, if the manifest declares it, native. The window
+// directory, contributes and, if the manifest declares it, native, and
+// `builtIn: true` for a built-in plugin (absent otherwise). The window
 // builds the entry of a plugin it preloads with the same function, so that the
 // two compare equal when nothing changed.
 QJsonObject PluginListEntry(const PluginManifest& plugin);

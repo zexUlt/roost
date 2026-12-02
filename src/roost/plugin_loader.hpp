@@ -342,6 +342,10 @@ private:
         QString Directory;
         QJsonObject Native;
         QJsonObject Contributes;
+        // Loaded by Preload, from the window's own built-in directory, and not
+        // replaced since. A list that calls the plugin built-in keeps it
+        // whatever directory roostd says.
+        bool Preloaded = false;
         std::unique_ptr<QQmlContext> Context;
         std::vector<PanelType> Panels;
         // The settings page: null when there is none or it could not be made.
@@ -366,6 +370,10 @@ private:
         QString Directory;
         QJsonObject Native;
         QJsonObject Contributes;
+        // roostd says the plugin is built-in (`builtIn` in its entry).
+        bool BuiltIn = false;
+        // Made by Preload: the plugin that Open makes is a preloaded one.
+        bool Preloaded = false;
     };
 
     void OnPluginsChanged();

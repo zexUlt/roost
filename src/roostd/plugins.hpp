@@ -117,9 +117,12 @@ public:
     // Registry(). A plugin whose id is in `disabled` is skipped, wherever on
     // the path it is, and is no problem; an id that is not installed does
     // nothing. Once per host: the plugins are not read again, so a change of
-    // the setting takes effect at the next start of roostd.
+    // the setting takes effect at the next start of roostd. A plugin found in
+    // one of the `builtIn` directories (the roots of the search path, as given
+    // there) is built-in: plugins.list says `builtIn: true` of it.
     void Load(const QStringList& searchPath,
-              const DisabledPlugins& disabled = {});
+              const DisabledPlugins& disabled = {},
+              const QStringList& builtIn = {});
 
     const PluginRegistry& Registry() const { return Registry_; }
 

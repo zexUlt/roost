@@ -1,5 +1,6 @@
 #include "roostd/plugins.hpp"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -201,7 +202,8 @@ DisabledPlugins ReadDisabledPlugins(const Store& store) {
 }
 
 void PluginHost::Load(const QStringList& searchPath,
-                      const DisabledPlugins& disabled) {
+                      const DisabledPlugins& disabled,
+                      const QStringList& builtIn) {
     if (Loaded_) {
         return;
     }
@@ -221,6 +223,8 @@ void PluginHost::Load(const QStringList& searchPath,
             Registry_.AddDisabled(manifest->Id, manifest->Name);
             continue;
         }
+        manifest->BuiltIn =
+            builtIn.contains(QFileInfo(manifest->Directory).path());
         Registry_.Add(*std::move(manifest));
     }
     for (const PluginManifest& plugin : Registry_.Plugins()) {

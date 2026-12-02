@@ -83,13 +83,18 @@ private:
             PluginsPath() + u'/' + directoryName + QStringLiteral("/backend")));
     }
 
-    bool Start() {
+    // `searchPath` empty is the plugins directory alone; `builtIn` names the
+    // search directories that are built-in.
+    bool Start(const QStringList& searchPath = {},
+               const QStringList& builtIn = {}) {
         Server_ = std::make_unique<Server>();
         if (!Server_->Listen(Dir_->filePath("roostd.sock"))) {
             return false;
         }
         Host_ = std::make_unique<PluginHost>(*Server_);
-        Host_->Load({PluginsPath()});
+        Host_->Load(
+            searchPath.isEmpty() ? QStringList{PluginsPath()} : searchPath, {},
+            builtIn);
         Client_ = std::make_unique<RpcClient>();
         const QFuture<rpc::Result> hello =
             Client_->Connect(Dir_->filePath("roostd.sock"));
@@ -169,6 +174,34 @@ private slots:
                  QString("b-dir"));
         QCOMPARE(plugins.at(2).toObject().value("id").toString(),
                  QString("c-dir"));
+    }
+
+    // A plugin of a built-in directory says `builtIn: true`; one of any other
+    // directory does not say it at all.
+    void PluginsListSaysBuiltInOnlyOfTheBuiltInDirectories() {
+        AddPlugin("a-shipped", "1", QJsonObject{});
+        const QString user = Dir_->filePath("user-plugins");
+        const QDir directory(user + "/b-mine");
+        QVERIFY(directory.mkpath("."));
+        QFile file(directory.filePath("plugin.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"id", "b-mine"},
+                                             {"version", "1"},
+                                             {"api", PLUGIN_API}})
+                       .toJson());
+        file.close();
+        QVERIFY(Start({PluginsPath(), user}, {PluginsPath()}));
+        const rpc::Result result = List();
+        QVERIFY2(result, qPrintable(result ? "" : result.error().Message));
+        const QJsonArray plugins =
+            result->toObject().value("plugins").toArray();
+        QCOMPARE(plugins.size(), 2);
+        const QJsonObject shipped = plugins.at(0).toObject();
+        QCOMPARE(shipped.value("id").toString(), QString("a-shipped"));
+        QCOMPARE(shipped.value("builtIn"), QJsonValue(true));
+        const QJsonObject mine = plugins.at(1).toObject();
+        QCOMPARE(mine.value("id").toString(), QString("b-mine"));
+        QVERIFY(!mine.contains("builtIn"));
     }
 
     void PluginsListCarriesNativeOnlyWhenDeclared() {

@@ -633,6 +633,10 @@ QJsonObject PluginListEntry(const PluginManifest& plugin) {
         }
         entry.insert(QStringLiteral("native"), native);
     }
+    // Only when true: an older roostd never says it, and absent is false.
+    if (plugin.BuiltIn) {
+        entry.insert(QStringLiteral("builtIn"), true);
+    }
     return entry;
 }
 
