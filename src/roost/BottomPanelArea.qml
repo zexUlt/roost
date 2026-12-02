@@ -128,7 +128,6 @@ Item {
             rightPadding: 8
             text: "×"
             // A press does not take the keyboard from the panel or the layout.
-            // A press does not take the keyboard from the panel or the layout.
             focusPolicy: Qt.NoFocus
             Accessible.name: "Close panel"
             onClicked: area.closeRequested()
