@@ -201,10 +201,10 @@ public:
     void followState(const QJsonObject& document);
 
     Q_INVOKABLE void dismiss();
-    // "Check now": starts a round of the check (the latest release and, with
-    // the beta channel on, the beta) without waiting for the timer, which it
-    // does not move. Nothing happens while the check is off or a round is in
-    // flight.
+    // "Check Updates": starts a round of the check (the latest release and,
+    // with the beta channel on, the beta) without waiting for the timer, which
+    // it does not move. Nothing happens while the check is off or a round is
+    // in flight.
     Q_INVOKABLE void checkNow();
     // Downloads the package of the newest release and checks it. Nothing
     // happens without a newer release or while a download runs.

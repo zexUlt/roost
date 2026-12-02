@@ -22,6 +22,7 @@
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -1071,28 +1072,104 @@ private slots:
         QCOMPARE(Focused(*window), window->Find("themeBox"));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
         QVERIFY(ListHasKeyboard(*window));
-        // Updates, whose page has a switch with its button and a second switch
-        // (macOS only): in, on to the button and the second, round to the list,
-        // and Shift+Tab from the list to the last one.
+        // Updates, whose page has a switch, a second switch (macOS only) and
+        // the button of the check under them: in, on to the second and the
+        // button, round to the list, and Shift+Tab from the list to the button.
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QTest::keyClick(window->Window(), Qt::Key_Down);
         QCOMPARE(ShownKey(*window), QString("updates"));
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesCheckSwitch"));
-        QTest::keyClick(window->Window(), Qt::Key_Tab);
-        QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
 #ifdef Q_OS_MACOS
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
 #endif
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QVERIFY(ListHasKeyboard(*window));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
-#ifdef Q_OS_MACOS
-        QCOMPARE(Focused(*window), window->Find("updatesBetaSwitch"));
-#else
         QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
-#endif
+    }
+
+    // "Check Updates" stands under both switches, at the right edge of the
+    // page, so that it reads as the check of the release and the beta.
+    void TheCheckButtonStandsUnderTheSwitchesAtTheRight() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"category", "updates"}}));
+        QQuickItem* page = window->Find("updatesPage");
+        QQuickItem* button = window->Find("updatesCheckNowButton");
+        QQuickItem* check = window->Find("updatesCheckSwitch");
+        QVERIFY(page != nullptr && button != nullptr && check != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible() && page->width() > 0,
+                                 TIMEOUT_MS);
+        const auto bottomOf = [page](QQuickItem* item) {
+            return item->mapToItem(page, QPointF(0, item->height())).y();
+        };
+        const auto topOf = [page](QQuickItem* item) {
+            return item->mapToItem(page, QPointF(0, 0)).y();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(topOf(button) >= bottomOf(check), TIMEOUT_MS);
+        QQuickItem* beta = window->Find("updatesBetaSwitch");
+        if (beta != nullptr && beta->isVisible()) {
+            QVERIFY(topOf(button) >= bottomOf(beta));
+        }
+        const qreal right =
+            button->mapToItem(page, QPointF(button->width(), 0)).x();
+        QTRY_COMPARE_WITH_TIMEOUT(qRound(right), qRound(page->width()),
+                                  TIMEOUT_MS);
+        // The result of the check stands on the left of the button, on its
+        // row.
+        QQuickItem* result = window->Find("updatesCheckResult");
+        QVERIFY(result != nullptr);
+        QCOMPARE(result->parentItem(), button->parentItem());
+        QVERIFY(result->mapToItem(page, QPointF(result->width(), 0)).x() <=
+                button->mapToItem(page, QPointF(0, 0)).x());
+        QCOMPARE(button->property("text").toString(), QString("Check Updates"));
+    }
+
+    // A long result of the check (an error) wraps on its row: the window
+    // keeps its width and the button stays at the right edge of the page.
+    void ALongCheckResultWrapsAndKeepsTheWindowWidth() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"category", "updates"}}));
+        QQuickItem* page = window->Find("updatesPage");
+        QQuickItem* button = window->Find("updatesCheckNowButton");
+        QQuickItem* result = window->Find("updatesCheckResult");
+        QVERIFY(page != nullptr && button != nullptr && result != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(page->isVisible() && page->width() > 0,
+                                 TIMEOUT_MS);
+        // The layouts move at the polish of a frame, and a window whose
+        // minimum grows is resized after it: two frames let both happen.
+        const auto settle = [&window] {
+            for (int i = 0; i < 2; ++i) {
+                QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+                window->Window()->update();
+                if (!frame.wait(TIMEOUT_MS)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        QVERIFY(settle());
+        const int width = window->Window()->width();
+        const int minimumWidth = window->Window()->minimumWidth();
+        // The label follows Roost.updates; a long text written by hand, which
+        // takes the binding away, stands for a long error from a round.
+        QVERIFY(QQmlProperty::write(
+            result, "text",
+            QString("The check could not reach the release server. ")
+                .repeated(8)));
+        QVERIFY(settle());
+        QVERIFY(result->property("text").toString().size() > 300);
+        QCOMPARE(window->Window()->minimumWidth(), minimumWidth);
+        QCOMPARE(window->Window()->width(), width);
+        QVERIFY(result->property("lineCount").toInt() > 1);
+        const qreal right =
+            button->mapToItem(page, QPointF(button->width(), 0)).x();
+        QCOMPARE(qRound(right), qRound(page->width()));
     }
 
     // Tab from the last control of a page with many of them (Appearance:
