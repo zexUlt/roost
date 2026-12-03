@@ -583,8 +583,10 @@ private slots:
 
         // Russian: a symbol key is the key of the US layout at its position, so
         // "?" is Shift on the US slash key, which types "," there. The layout
-        // is told by a letter (Ctrl+о, which the list does not take).
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::ControlModifier);
+        // is told by a letter (Ctrl+о, which the list does not take). Not
+        // ControlModifier: that is Cmd on macOS, and Cmd on the J key (0x26)
+        // is logs.togglePanel, whose status item this window does not have.
+        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
         PressShifted(Qt::Key_Comma, ",", 0x2C, 61);
         QVERIFY(HelpOpen());
         PressShifted(Qt::Key_Comma, ",", 0x2C, 61);
