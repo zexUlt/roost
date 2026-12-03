@@ -1085,8 +1085,9 @@ private slots:
 
     // The panel closes with the keyboard in its text filter: the terminal that
     // had the keyboard before the panel opened has it again, and a typed key
-    // reaches it. By the key (the command where there is no key).
-    void ClosingByTheKeyGivesTheKeyboardBackToTheTerminal() {
+    // reaches it. Closed by the key on macOS, by the command the key runs
+    // where there is no key (Linux).
+    void ClosingByTheToggleGivesTheKeyboardBackToTheTerminal() {
         // The terminals outlive the window, which takes their slots.
         LayoutTerminals terminals;
         auto window = OpenWindow();
