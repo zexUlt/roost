@@ -15,6 +15,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -83,7 +84,11 @@ QString RunTool(const QString& program, const QStringList& arguments) {
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.start(program, arguments);
-    if (!process.waitForFinished(120000) || process.exitCode() != 0) {
+    if (!process.waitForFinished(120000)) {
+        return QStringLiteral("%1 timed out after 120 s: %2")
+            .arg(program, QString::fromUtf8(process.readAll()));
+    }
+    if (process.exitCode() != 0) {
         return QStringLiteral("%1 failed: %2")
             .arg(program, QString::fromUtf8(process.readAll()));
     }
@@ -95,28 +100,26 @@ QString RunTool(const QString& program, const QStringList& arguments) {
 // "Used if necessary exclusive access cannot be obtained"). On a CI runner
 // that happens now and then, with nothing wrong in the test (see
 // actions/runner-images#7522), and the same goes for attach, detach and
-// convert. Any other failure is returned at once, with the text of the tool.
-// `partial` is the file the call writes: it is removed before a new try, since
-// convert does not overwrite. `program` is a seam for the probe of the loop.
-QString RunHdiutil(
-    const QStringList& arguments, const QString& partial = {},
-    const QString& program = QStringLiteral("/usr/bin/hdiutil")) {
-    constexpr int attempts = 4;
-    constexpr int pauseMs = 3000;
-    QString failed;
-    for (int attempt = 1; attempt <= attempts; ++attempt) {
-        failed = RunTool(program, arguments);
-        if (failed.isEmpty() || !failed.contains("Resource busy")) {
+// convert. It is run again until BUSY_LIMIT_MS have passed; any other failure
+// is returned at once, with the text of the tool. `partial` is the file the
+// call writes: it is removed before a new try, since convert does not
+// overwrite.
+QString RunHdiutil(const QStringList& arguments, const QString& partial = {}) {
+    constexpr qint64 BUSY_LIMIT_MS = 60000;
+    constexpr int PAUSE_MS = 1000;
+    QElapsedTimer clock;
+    clock.start();
+    for (;;) {
+        const QString failed = RunTool("/usr/bin/hdiutil", arguments);
+        if (!failed.contains("Resource busy") ||
+            clock.elapsed() >= BUSY_LIMIT_MS) {
             return failed;
         }
-        if (attempt < attempts) {
-            if (!partial.isEmpty()) {
-                QFile::remove(partial);
-            }
-            QTest::qWait(pauseMs);
+        if (!partial.isEmpty()) {
+            QFile::remove(partial);
         }
+        QTest::qWait(PAUSE_MS);
     }
-    return failed;
 }
 
 void Sign(const QString& path) {
