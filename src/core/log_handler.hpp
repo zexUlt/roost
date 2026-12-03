@@ -45,10 +45,14 @@ void UninstallLogHandler();
 // plugin's native library logs under (sdk_host::Host::CategoryName).
 QByteArray PluginLogCategory(const QString& pluginId);
 
-// The records that the QML and JS files under `directory` write (console.log
-// and the warnings of the QML engine, which Qt files under "js" and "qml") are
-// filed under `category` by the handler, in the line and for the handler that
-// comes next. Both spellings of the directory are taken, as given and
+// The records that the QML and JS files under `directory` write (console.*,
+// which Qt files under "qml", and the warnings of the QML engine about the
+// file, such as a ReferenceError, which it files under "default") are filed
+// under `category` by the handler, in the line and for the handler that comes
+// next. The category replaces whatever the record had: a LoggingCategory of
+// the plugin's own is lost, and QT_LOGGING_RULES for roost.plugin.<id> do not
+// apply to these records, as Qt filtered them under the original category
+// before the handler. Both spellings of the directory are taken, as given and
 // canonical, so a symbolic link in the path does not hide a file. A file that
 // is not .qml, .js or .mjs is left alone. Any thread; a category has one
 // directory, a second call for it replaces the first. The handler must be

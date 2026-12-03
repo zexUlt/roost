@@ -46,6 +46,11 @@ const QByteArray OVERSIZED_FRAME("\x7f\xff\xff\xff\0", 5);
 // How often the Logs under test look at the window's counter.
 constexpr int FAST_POLL_MS = 20;
 
+// The `since` of a roostd that started long before the window (it is a
+// millisecond of 1970), and of one that starts after any window of a test.
+constexpr qint64 BEFORE_THE_WINDOW = 1000;
+constexpr qint64 AFTER_THE_WINDOW = 4'000'000'000'000;
+
 const char* const PAGE = R"(
 import QtQml
 import Roost.Api
@@ -87,7 +92,24 @@ private:
     // The real roostd, the Api over it that is not connected yet, and the
     // Logs under test that follows it, over a counter of its own that the
     // test moves (the window's handler is not involved).
+    // The window is there first, then roostd starts: roostd's records are all
+    // after the start of the window.
     bool Prepare() {
+        MakeLogs();
+        if (!StartRoostd()) {
+            return false;
+        }
+        Logs_->attach(*Api_);
+        return ConnectApi();
+    }
+
+    void MakeLogs() {
+        Logs_ = std::make_unique<Logs>(QStringLiteral("/unused"), Counter(),
+                                       FAST_POLL_MS);
+    }
+
+    // The real roostd, and the Api over it that is not connected yet.
+    bool StartRoostd() {
         if (!Daemon_->IsValid() || !Daemon_->Start(ROOSTD_PATH)) {
             return false;
         }
@@ -96,9 +118,10 @@ private:
         Api_ = std::make_unique<api::Api>(api::ApiOptions{
             .FirstReconnectDelay = std::chrono::milliseconds{20},
             .MaxReconnectDelay = std::chrono::milliseconds{80}});
-        Logs_ = std::make_unique<Logs>(QStringLiteral("/unused"), Counter(),
-                                       FAST_POLL_MS);
-        Logs_->attach(*Api_);
+        return true;
+    }
+
+    bool ConnectApi() {
         Api_->Connect(Daemon_->SocketPath());
         return QTest::qWaitFor([this] { return Api_->IsConnected(); },
                                TIMEOUT_MS);
@@ -181,6 +204,8 @@ private slots:
 
     void cleanup() {
         UninstallLogHandler();
+        // A test that failed before the plugin was unloaded.
+        DropLogCategoryOfFiles(PluginLogCategory("demo"));
         Logs_.reset();
         Api_.reset();
         Daemon_.reset();
@@ -198,15 +223,14 @@ private slots:
         const std::unique_ptr<QObject> page(component.create());
         QVERIFY2(page, qPrintable(component.errorString()));
 
+        // The literal paths: the directory of the socket, and the names the
+        // window writes and roostd is started with.
         const QString directory = dir.filePath("run");
         QCOMPARE(page->property("directory").toString(), directory);
         QCOMPARE(page->property("roostLog").toString(),
-                 directory + "/roost.log");
+                 dir.filePath("run/roost.log"));
         QCOMPARE(page->property("roostdLog").toString(),
-                 directory + "/roostd.log");
-        // The same as the window writes and roostd is started with.
-        QCOMPARE(page->property("directory").toString(),
-                 protocol::LogDirectory(protocol::SocketPath()));
+                 dir.filePath("run/roostd.log"));
     }
 
     // The window's own handler and nothing else (a window that has no
@@ -288,7 +312,8 @@ private slots:
             static_cast<quint64>(RoostdCounts().value("errors").toDouble());
         QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->warnings()),
                                   2 + warnings, TIMEOUT_MS);
-        QCOMPARE(static_cast<quint64>(Logs_->errors()), 2 + errors);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->errors()),
+                                  2 + errors, TIMEOUT_MS);
     }
 
     void MarkSeenTakesOffTheCountsOfBothAndTheNextOnesCount() {
@@ -351,49 +376,155 @@ private slots:
         // shown, so the poll has run since, and roostd's part is still there.
         Counter().Count(QtWarningMsg);
         QTRY_COMPARE_WITH_TIMEOUT(Logs_->warnings(), known + 1, TIMEOUT_MS);
-        QCOMPARE(Logs_->errors(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(Logs_->errors(), 0, TIMEOUT_MS);
     }
 
     void ASnapshotThatIsBelowWhatIsKnownOfTheSameStartIsOlder() {
         Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
-        logs.follow(Snapshot(5, 3, 1));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 1));
         QCOMPARE(logs.warnings(), 3);
         QCOMPARE(logs.errors(), 1);
         // The event that came after the answer that was asked later.
-        logs.follow(Snapshot(5, 2, 0));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 2, 0));
         QCOMPARE(logs.warnings(), 3);
         QCOMPARE(logs.errors(), 1);
-        logs.follow(Snapshot(5, 4, 1));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 4, 1));
         QCOMPARE(logs.warnings(), 4);
-        // Another start: lower is right.
-        logs.follow(Snapshot(6, 1, 0));
-        QCOMPARE(logs.warnings(), 1);
-        QCOMPARE(logs.errors(), 0);
+        // Another start: its counts are its own, and the unseen ones of the
+        // old start (4 and 1) stay.
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 1, 1, 0));
+        QCOMPARE(logs.warnings(), 5);
+        QCOMPARE(logs.errors(), 1);
     }
 
     void ASnapshotThatIsNotCountsIsIgnored() {
         Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
-        logs.follow(Snapshot(5, 3, 1));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 1));
         logs.follow({});
         logs.follow({{"since", "5"}, {"warnings", 9}, {"errors", 9}});
-        logs.follow({{"since", 5}, {"warnings", -1}, {"errors", 9}});
-        logs.follow({{"since", 5}, {"warnings", 1.5}, {"errors", 9}});
-        logs.follow({{"since", 5}, {"warnings", 9}});
+        logs.follow(
+            {{"since", AFTER_THE_WINDOW}, {"warnings", -1}, {"errors", 9}});
+        logs.follow(
+            {{"since", AFTER_THE_WINDOW}, {"warnings", 1.5}, {"errors", 9}});
+        logs.follow({{"since", AFTER_THE_WINDOW}, {"warnings", 9}});
         QCOMPARE(logs.warnings(), 3);
         QCOMPARE(logs.errors(), 1);
     }
 
-    void TheBaseOfAnOldStartIsDroppedWhenAnotherStartComes() {
+    void TheBaseOfAnOldStartDoesNotApplyToTheNewOne() {
         Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
-        logs.follow(Snapshot(5, 10, 2));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 10, 2));
         logs.markSeen();
         QCOMPARE(logs.warnings(), 0);
-        logs.follow(Snapshot(5, 11, 2));
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 11, 2));
         QCOMPARE(logs.warnings(), 1);
-        // A roostd that started again, with fewer than the base.
-        logs.follow(Snapshot(6, 4, 1));
-        QCOMPARE(logs.warnings(), 4);
+        // A roostd that started again, with fewer than the base: its 4 and 1
+        // and the one record of the old that was not seen.
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 1, 4, 1));
+        QCOMPARE(logs.warnings(), 5);
         QCOMPARE(logs.errors(), 1);
+        logs.markSeen();
+        QCOMPARE(logs.warnings(), 0);
+        QCOMPARE(logs.errors(), 0);
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 1, 6, 1));
+        QCOMPARE(logs.warnings(), 2);
+    }
+
+    // What the old roostd had unseen stays across any number of starts, for
+    // warnings and errors both, until markSeen.
+    void TheUnseenOfAnOldStartStaysUntilMarkSeen() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 2));
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 1, 1, 1));
+        QCOMPARE(logs.warnings(), 4);
+        QCOMPARE(logs.errors(), 3);
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 2, 0, 0));
+        QCOMPARE(logs.warnings(), 4);
+        QCOMPARE(logs.errors(), 3);
+        logs.markSeen();
+        QCOMPARE(logs.warnings(), 0);
+        QCOMPARE(logs.errors(), 0);
+        logs.follow(Snapshot(AFTER_THE_WINDOW + 2, 2, 1));
+        QCOMPARE(logs.warnings(), 2);
+        QCOMPARE(logs.errors(), 1);
+    }
+
+    // A roostd that was running before the window: what it had is not
+    // counted, what comes after is.
+    void ARoostdThatStartedBeforeTheWindowIsCountedFromItsFirstSnapshot() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        logs.follow(Snapshot(BEFORE_THE_WINDOW, 10, 2));
+        QCOMPARE(logs.warnings(), 0);
+        QCOMPARE(logs.errors(), 0);
+        logs.follow(Snapshot(BEFORE_THE_WINDOW, 12, 2));
+        QCOMPARE(logs.warnings(), 2);
+        QCOMPARE(logs.errors(), 0);
+        // The same roostd asked again: the base stays the first one.
+        logs.follow(Snapshot(BEFORE_THE_WINDOW, 12, 3));
+        QCOMPARE(logs.errors(), 1);
+        // One that starts after the window counts from zero, whatever the
+        // base of the old one was.
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 1, 0));
+        QCOMPARE(logs.warnings(), 3);
+    }
+
+    // The real roostd, which has warnings before the window's Logs exists:
+    // they are not counted, and what it logs after is.
+    void ARoostdThatWasRunningBeforeTheWindowIsCountedFromTheWindow() {
+        QVERIFY(StartRoostd() && ConnectApi());
+        quint64 before = 0;
+        QVERIFY(WarnInRoostd(&before));
+        QVERIFY(WarnInRoostd(&before));
+        QVERIFY(before >= 2);
+
+        MakeLogs();
+        Logs_->attach(*Api_);
+        quint64 after = 0;
+        QVERIFY(WarnInRoostd(&after));
+        QCOMPARE(after, before + 1);
+        // Only the one after, not what was there at the first answer.
+        QTRY_COMPARE_WITH_TIMEOUT(Logs_->warnings(), 1, TIMEOUT_MS);
+    }
+
+    // The window is there first, roostd starts after it and has warnings
+    // before the window asks: all of them are counted.
+    void ARoostdThatStartedAfterTheWindowIsCountedFromItsStart() {
+        MakeLogs();
+        QVERIFY(StartRoostd() && ConnectApi());
+        quint64 total = 0;
+        QVERIFY(WarnInRoostd(&total));
+        QVERIFY(WarnInRoostd(&total));
+        QCOMPARE(Logs_->warnings(), 0);
+
+        Logs_->attach(*Api_);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->warnings()),
+                                  total, TIMEOUT_MS);
+    }
+
+    // roostd goes and another starts, nobody has looked: the numbers do not
+    // drop to the new one's.
+    void TheUnseenOfARoostdThatWentIsKeptWhenAnotherStarts() {
+        QVERIFY(Prepare());
+        QVERIFY(Synchronised());
+        quint64 old = 0;
+        QVERIFY(WarnInRoostd(&old));
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->warnings()), old,
+                                  TIMEOUT_MS);
+
+        QVERIFY(RestartRoostd());
+        const auto counted =
+            static_cast<quint64>(RoostdCounts().value("warnings").toDouble());
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->warnings()),
+                                  old + counted, TIMEOUT_MS);
+        quint64 now = 0;
+        QVERIFY(WarnInRoostd(&now));
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<quint64>(Logs_->warnings()),
+                                  old + now, TIMEOUT_MS);
+
+        Logs_->markSeen();
+        QCOMPARE(Logs_->warnings(), 0);
+        QVERIFY(WarnInRoostd(&now));
+        QTRY_COMPARE_WITH_TIMEOUT(Logs_->warnings(), 1, TIMEOUT_MS);
     }
 
     void AQmlFileOfAPluginLogsUnderTheCategoryOfThePlugin() {
@@ -453,10 +584,10 @@ private slots:
         // Unloaded: its files are nobody's again.
         roost->dropPluginDirectory("demo");
         say(plugin);
-        const QStringList lines = Lines(logPath);
-        QCOMPARE(lines.filter("said by the plugin").size(), 2);
-        QVERIFY2(!lines.last().contains("roost.plugin."),
-                 qPrintable(lines.last()));
+        const QStringList said = Lines(logPath).filter("said by the plugin");
+        QCOMPARE(said.size(), 2);
+        QVERIFY2(said[0].contains(" roost.plugin.demo: "), qPrintable(said[0]));
+        QVERIFY2(!said[1].contains("roost.plugin."), qPrintable(said[1]));
     }
 };
 

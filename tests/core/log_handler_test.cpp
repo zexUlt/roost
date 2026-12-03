@@ -202,6 +202,67 @@ private slots:
         QCOMPARE(InstalledLogCounts().Warnings(),
                  warnings + WRITERS * LINES_PER_WRITER);
     }
+
+    // The registry of the directories (a mutex) is read by every thread that
+    // logs a record of a QML file, and written by the thread that loads and
+    // unloads a plugin. Whatever the order, a record has the category it was
+    // made with or the plugin's, never another, and none is lost.
+    void RecordsOfAPluginFileDuringSetAndDropHaveOneOfTwoCategories() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("window.log");
+        auto sink = LogSink::Open(path);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+
+        const QString plugin = dir.filePath("plugin");
+        const QByteArray file = (plugin + "/Said.qml").toUtf8();
+        const QByteArray category = PluginLogCategory("a");
+        constexpr int toggles = 500;
+        constexpr int records = 400;
+
+        const auto say = [&](int number) {
+            QMessageLogger(file.constData(), 1, "f", "qml")
+                .warning("record %d", number);
+        };
+        std::vector<std::thread> threads;
+        threads.emplace_back([&] {
+            for (int i = 0; i < toggles; ++i) {
+                SetLogCategoryOfFiles(plugin, category);
+                DropLogCategoryOfFiles(category);
+            }
+        });
+        for (int writer = 0; writer < 2; ++writer) {
+            threads.emplace_back([&] {
+                for (int i = 0; i < records; ++i) {
+                    say(i);
+                }
+            });
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+
+        const QStringList lines = Lines(path);
+        QCOMPARE(lines.size(), 2 * records);
+        const QRegularExpression whole(
+            QStringLiteral(R"( W (qml|roost\.plugin\.a): record \d+$)"));
+        for (const QString& line : lines) {
+            QVERIFY2(whole.match(line).hasMatch(), qPrintable(line));
+        }
+
+        // What is left after the last Drop, and after a Set.
+        say(-1);
+        SetLogCategoryOfFiles(plugin, category);
+        say(-2);
+        DropLogCategoryOfFiles(category);
+        const QStringList all = Lines(path);
+        QCOMPARE(all.size(), 2 * records + 2);
+        QVERIFY2(all[2 * records].endsWith(" W qml: record -1"),
+                 qPrintable(all[2 * records]));
+        QVERIFY2(all[2 * records + 1].endsWith(" W roost.plugin.a: record -2"),
+                 qPrintable(all[2 * records + 1]));
+    }
 };
 
 int main(int argc, char** argv) {

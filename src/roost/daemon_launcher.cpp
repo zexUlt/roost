@@ -32,7 +32,7 @@ DaemonLauncher::Command DaemonLauncher::CommandFor(
     const QString& socketPath, const QString& appImage, const QString& appDir,
     const QString& executableDir) {
     const QString dir = protocol::LogDirectory(socketPath);
-    const QString log = dir + QStringLiteral("/roostd.log");
+    const QString log = dir + u'/' + protocol::DAEMON_LOG_FILE;
     const QString startLog = dir + QStringLiteral("/roostd.start.log");
     // An APPIMAGE of another app's environment does not count: this
     // executable has to be inside the APPDIR of the running AppImage. An

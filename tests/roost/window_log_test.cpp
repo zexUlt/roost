@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/log_handler.hpp"
 #include "qml_api/terminal_item.hpp"
 #include "roost/window_log.hpp"
 #include "terminal/terminal_session.hpp"
@@ -34,12 +35,14 @@ constexpr qint64 BIG_LIMIT = 1024 * 1024;
 constexpr int LINES_PER_WRITER = 500;
 
 QStringList PREVIOUS_MESSAGES;
+QStringList PREVIOUS_CATEGORIES;
 std::mutex PREVIOUS_MUTEX;
 
-void CollectingHandler(QtMsgType, const QMessageLogContext&,
+void CollectingHandler(QtMsgType, const QMessageLogContext& context,
                        const QString& message) {
     const std::lock_guard lock(PREVIOUS_MUTEX);
     PREVIOUS_MESSAGES.append(message);
+    PREVIOUS_CATEGORIES.append(QString::fromUtf8(context.category));
 }
 
 QByteArray Read(const QString& path) {
@@ -75,6 +78,7 @@ class WindowLogTest : public QObject {
 private slots:
     void init() {
         PREVIOUS_MESSAGES.clear();
+        PREVIOUS_CATEGORIES.clear();
         // What a test starts from: a handler of its own, as the default one
         // would print to the console.
         qInstallMessageHandler(&CollectingHandler);
@@ -269,10 +273,40 @@ private slots:
         // The one warning of the failure went to the handler that was there.
         QCOMPARE(PREVIOUS_MESSAGES.size(), 1);
         QVERIFY(PREVIOUS_MESSAGES[0].contains("no window log"));
+        const quint64 warnings = WindowLogCounts().Warnings();
+        const quint64 errors = WindowLogCounts().Errors();
 
         qWarning("still forwarded");
         QCOMPARE(PREVIOUS_MESSAGES.size(), 2);
         QCOMPARE(PREVIOUS_MESSAGES[1], QStringLiteral("still forwarded"));
+        // No file, but the handler is there: the record is counted (Roost.logs
+        // shows the window's warnings from it).
+        QCOMPARE(WindowLogCounts().Warnings(), warnings + 1);
+        qCritical("an error");
+        QCOMPARE(WindowLogCounts().Errors(), errors + 1);
+    }
+
+    // The same handler files the records of a plugin's QML files under the
+    // category of the plugin when there is no file.
+    void UnopenablePathStillFilesAPluginsRecordsUnderItsCategory() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile blocker(dir.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        QVERIFY(!InstallWindowLog(dir.filePath("blocker/roost.log")));
+        PREVIOUS_MESSAGES.clear();
+        PREVIOUS_CATEGORIES.clear();
+
+        const QString plugin = dir.filePath("plugin");
+        const QByteArray file = (plugin + "/Said.qml").toUtf8();
+        SetLogCategoryOfFiles(plugin, PluginLogCategory("demo"));
+        QMessageLogger(file.constData(), 1, "f", "qml").warning("said");
+        DropLogCategoryOfFiles(PluginLogCategory("demo"));
+
+        QCOMPARE(PREVIOUS_MESSAGES, QStringList{QStringLiteral("said")});
+        QCOMPARE(PREVIOUS_CATEGORIES,
+                 QStringList{QStringLiteral("roost.plugin.demo")});
     }
 
     void MissingDirectoryIsMade() {

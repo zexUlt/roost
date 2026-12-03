@@ -45,7 +45,8 @@ const char* GraphicsApiName(QSGRendererInterface::GraphicsApi api) {
 }  // namespace
 
 QString WindowLogPath(const QString& socketPath) {
-    return protocol::LogDirectory(socketPath) + QStringLiteral("/roost.log");
+    return protocol::LogDirectory(socketPath) + u'/' +
+           protocol::WINDOW_LOG_FILE;
 }
 
 bool InstallWindowLog(const QString& path, qint64 rotateAbove) {
@@ -60,6 +61,9 @@ bool InstallWindowLog(const QString& path, qint64 rotateAbove) {
     auto opened = LogSink::Open(path, rotateAbove);
     if (!opened) {
         qWarning("roost: no window log: %s", qPrintable(opened.error()));
+        // No file, but the records are still counted (Roost.logs) and filed
+        // under the category of a plugin's QML files.
+        InstallLogCounting();
         return false;
     }
     InstallLogHandler(std::move(*opened), LogPassOn::ToPreviousHandler);

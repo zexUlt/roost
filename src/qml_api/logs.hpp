@@ -27,16 +27,19 @@ namespace roost {
 // there before roostd answers.
 //
 // `warnings` and `errors` (the records of level W, and C and F) are the ones
-// that came after the last markSeen(), or after the start if there was none:
-// the window's own plus roostd's. The window's are the counter of its message
+// that came after the last markSeen(), or after the start of the window if
+// there was none: the window's own plus roostd's (a roostd that was running
+// before the window counts from its first answer to the window, not from its
+// own start). The window's are the counter of its message
 // handler (InstalledLogCounts), looked at once in POLL_INTERVAL_MS: the handler
 // runs in any thread and does not emit a signal, so the numbers come to the GUI
 // thread by this poll and change only there. Roostd's are `logs.counts`: the
 // event, subscribed before the method is asked (design/04-protocol.md), and
 // the method on each connection. A `since` that differs from the last one is a
-// roostd that started again: its counts began from zero, and what markSeen
-// took off the old one does not apply to them. Without roostd (not connected
-// yet, or gone) the last numbers stay.
+// roostd that started again: its counts began from zero, what markSeen took
+// off the old one does not apply to them, and what the old one had unseen
+// stays until the next markSeen. Without roostd (not connected yet, or gone)
+// the last numbers stay.
 //
 // GUI thread.
 class Logs : public QObject {
@@ -93,14 +96,21 @@ private:
 
     const QString Directory_;
     const LogCounter& Window_;
+    // When this object was made, ms since the epoch, as `since` is: a roostd
+    // that started before it has records from before the window.
+    const qint64 WindowStartMs_;
     QTimer Timer_;
     // What the window's counter had at the last markSeen.
     Counts WindowBase_;
     // The last counts of roostd, the start they belong to (none before the
-    // first answer), and what markSeen took off them.
+    // first answer), and what is not counted of them: what markSeen took off,
+    // or what came before the window.
     Counts Roostd_;
     std::optional<qint64> Since_;
     Counts RoostdBase_;
+    // The unseen part of the roostds that were replaced by a new start, until
+    // markSeen.
+    Counts Carry_;
     // What the properties say.
     quint64 Warnings_ = 0;
     quint64 Errors_ = 0;

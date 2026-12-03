@@ -1,19 +1,18 @@
 #include "qml_api/logs.hpp"
 
+#include <QDateTime>
 #include <QJsonValue>
 
 #include <algorithm>
 #include <utility>
 
 #include "api/api.hpp"
+#include "core/protocol.hpp"
 
 namespace roost {
 
 namespace {
 
-// The files of design/04-protocol.md: the window's own and roostd's.
-const QString ROOST_LOG = QStringLiteral("roost.log");
-const QString ROOSTD_LOG = QStringLiteral("roostd.log");
 const QString EVENT = QStringLiteral("logs.counts");
 
 // A count that roostd sent: a whole number from 0, as a double or an integer.
@@ -36,6 +35,7 @@ Logs::Logs(QString directory, const LogCounter& windowCounter,
     : QObject(parent),
       Directory_(std::move(directory)),
       Window_(windowCounter),
+      WindowStartMs_(QDateTime::currentMSecsSinceEpoch()),
       Timer_(this) {
     Refresh();
     Timer_.setInterval(pollIntervalMs);
@@ -43,9 +43,13 @@ Logs::Logs(QString directory, const LogCounter& windowCounter,
     Timer_.start();
 }
 
-QString Logs::roostLog() const { return Directory_ + u'/' + ROOST_LOG; }
+QString Logs::roostLog() const {
+    return Directory_ + u'/' + protocol::WINDOW_LOG_FILE;
+}
 
-QString Logs::roostdLog() const { return Directory_ + u'/' + ROOSTD_LOG; }
+QString Logs::roostdLog() const {
+    return Directory_ + u'/' + protocol::DAEMON_LOG_FILE;
+}
 
 void Logs::attach(api::Api& api) {
     if (Api_ != nullptr) {
@@ -96,12 +100,18 @@ void Logs::follow(const QJsonObject& counts) {
         Roostd_.Errors = std::max(Roostd_.Errors, *errors);
     } else {
         // Another roostd (or the first answer): its counts began from zero,
-        // and what was taken off the old one does not apply to them.
+        // and what was taken off the old one does not apply to them. What the
+        // old one had that was unseen stays until markSeen.
         if (Since_) {
-            RoostdBase_ = {};
+            Carry_.Warnings += Roostd_.Warnings - RoostdBase_.Warnings;
+            Carry_.Errors += Roostd_.Errors - RoostdBase_.Errors;
         }
         Since_ = start;
         Roostd_ = {.Warnings = *warnings, .Errors = *errors};
+        // A roostd that started before the window has records from before it:
+        // they are not counted, the snapshot is its base. One that started
+        // after the window counts from zero.
+        RoostdBase_ = start < WindowStartMs_ ? Roostd_ : Counts{};
     }
     Refresh();
 }
@@ -109,14 +119,17 @@ void Logs::follow(const QJsonObject& counts) {
 void Logs::markSeen() {
     WindowBase_ = {.Warnings = Window_.Warnings(), .Errors = Window_.Errors()};
     RoostdBase_ = Roostd_;
+    Carry_ = {};
     Refresh();
 }
 
 void Logs::Refresh() {
     const quint64 warnings = (Window_.Warnings() - WindowBase_.Warnings) +
-                             (Roostd_.Warnings - RoostdBase_.Warnings);
+                             (Roostd_.Warnings - RoostdBase_.Warnings) +
+                             Carry_.Warnings;
     const quint64 errors = (Window_.Errors() - WindowBase_.Errors) +
-                           (Roostd_.Errors - RoostdBase_.Errors);
+                           (Roostd_.Errors - RoostdBase_.Errors) +
+                           Carry_.Errors;
     if (warnings != Warnings_) {
         Warnings_ = warnings;
         emit warningsChanged();

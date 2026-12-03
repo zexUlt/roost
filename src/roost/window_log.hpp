@@ -19,7 +19,9 @@ QString WindowLogPath(const QString& socketPath);
 // (core/log_sink.hpp) first thing, before any thread and before Qt can log.
 // Here only a check: if the pattern did not take, one warning on stderr, and
 // the lines follow the pattern Qt has. If the file cannot be opened, warns once
-// on stderr and installs nothing. Returns whether it logs to a file.
+// on stderr and installs the handler without a file (InstallLogCounting): the
+// records are counted and passed on, none written. Returns whether it logs to a
+// file.
 bool InstallWindowLog(const QString& path,
                       qint64 rotateAbove = LogSink::ROTATE_ABOVE_BYTES);
 
