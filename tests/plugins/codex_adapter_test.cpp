@@ -500,7 +500,11 @@ private slots:
                 .toObject();
         QVERIFY(error.value("message").toString().contains(
             QDir(WorkDirectory()).filePath("gone")));
-        QVERIFY(Process_.readAllStandardError().contains("invalid id"));
+        // The warning leaves the adapter as a line of the stderr protocol of
+        // roostd (backend_stderr.hpp): "<4>" at the start is what makes it a W
+        // record of roost.plugin.codex there. It is set up by main().
+        QVERIFY(Process_.readAllStandardError().contains(
+            "<4>codex app-server: skipping a thread with an invalid id"));
     }
 
     void ReportsAnAppServerError() {

@@ -36,16 +36,23 @@ StderrLine ParseStderrLine(QByteArrayView line);
 // bytes as they come; a line is a record when its newline comes. Not thread
 // safe: the Backend's thread.
 //
-// Per backend: no more than MAX_LINES_PER_WINDOW records in a WINDOW (the
-// window begins with its first record); the lines after that are counted and
-// told as one warning "N lines dropped" when the window ends. A line of more
-// than MAX_LINE_BYTES is cut, the rest of it is dropped.
+// Per backend: no more than MAX_LINES_PER_WINDOW records and
+// MAX_BYTES_PER_WINDOW bytes of their text in a WINDOW (the window begins with
+// its first record); the lines after that are counted and told as one warning
+// "N lines dropped" (with the limit that was hit) when the window ends. A line
+// that is not a record (a blank one, one of a level the category does not log)
+// is neither counted nor opens the window. A line of more than MAX_LINE_BYTES
+// is cut at a character, the rest of it is dropped.
 class BackendStderr : public QObject {
     Q_OBJECT
 
 public:
     static constexpr qsizetype MAX_LINE_BYTES = 64 * 1024;
     static constexpr int MAX_LINES_PER_WINDOW = 200;
+    // 4 lines of the longest size or 200 lines of 1.3 KiB fit a window; the
+    // log takes no more than 256 KiB/s of text from a backend, and not the
+    // 12.5 MiB/s that 200 lines of 64 KiB would be.
+    static constexpr qsizetype MAX_BYTES_PER_WINDOW = 256 * 1024;
     static constexpr std::chrono::milliseconds WINDOW{1000};
     // Ends a line that was cut.
     static constexpr const char* CUT_MARK = " [line cut]";
@@ -60,6 +67,7 @@ public:
 
 private:
     void Line(QByteArray line);
+    bool IsEnabled(EStderrLevel level) const;
     void Write(const StderrLine& line);
     void ReportDropped();
 
@@ -69,7 +77,11 @@ private:
     // After a line was cut: bytes up to the next newline are dropped.
     bool Skipping_ = false;
     int Lines_ = 0;
+    qsizetype Bytes_ = 0;
     qint64 Dropped_ = 0;
+    // Which limit dropped a line of this window.
+    bool LinesHit_ = false;
+    bool BytesHit_ = false;
     QTimer WindowTimer_;
 };
 

@@ -47,6 +47,7 @@ BackendStderr::BackendStderr(const QString& pluginId, QObject* parent)
     connect(&WindowTimer_, &QTimer::timeout, this, [this] {
         ReportDropped();
         Lines_ = 0;
+        Bytes_ = 0;
     });
 }
 
@@ -84,6 +85,7 @@ void BackendStderr::Finish() {
     WindowTimer_.stop();
     ReportDropped();
     Lines_ = 0;
+    Bytes_ = 0;
 }
 
 void BackendStderr::Line(QByteArray line) {
@@ -92,25 +94,54 @@ void BackendStderr::Line(QByteArray line) {
     }
     const bool cut = line.size() > MAX_LINE_BYTES;
     if (cut) {
-        line.truncate(MAX_LINE_BYTES);
+        // At a character: not in the middle of a UTF-8 sequence, whose
+        // continuation bytes are 10xxxxxx.
+        qsizetype size = MAX_LINE_BYTES;
+        while (size > 0 && (static_cast<uchar>(line[size]) & 0xC0) == 0x80) {
+            --size;
+        }
+        line.truncate(size);
     }
     StderrLine parsed = ParseStderrLine(line);
     if (cut) {
         parsed.Text.append(CUT_MARK);
     }
-    if (parsed.Text.trimmed().isEmpty()) {
+    // What does not become a record neither opens the window nor counts.
+    if (parsed.Text.trimmed().isEmpty() || !IsEnabled(parsed.Level)) {
         return;
     }
     if (!WindowTimer_.isActive()) {
         Lines_ = 0;
+        Bytes_ = 0;
         WindowTimer_.start();
     }
     if (Lines_ >= MAX_LINES_PER_WINDOW) {
         ++Dropped_;
+        LinesHit_ = true;
+        return;
+    }
+    if (Bytes_ + parsed.Text.size() > MAX_BYTES_PER_WINDOW) {
+        ++Dropped_;
+        BytesHit_ = true;
         return;
     }
     ++Lines_;
+    Bytes_ += parsed.Text.size();
     Write(parsed);
+}
+
+bool BackendStderr::IsEnabled(EStderrLevel level) const {
+    switch (level) {
+        case EStderrLevel::Debug:
+            return Category_.isDebugEnabled();
+        case EStderrLevel::Info:
+            return Category_.isInfoEnabled();
+        case EStderrLevel::Warning:
+            return Category_.isWarningEnabled();
+        case EStderrLevel::Critical:
+            return Category_.isCriticalEnabled();
+    }
+    return false;
 }
 
 void BackendStderr::Write(const StderrLine& line) {
@@ -118,24 +149,16 @@ void BackendStderr::Write(const StderrLine& line) {
     QMessageLogger logger(nullptr, 0, nullptr, Category_.categoryName());
     switch (line.Level) {
         case EStderrLevel::Debug:
-            if (Category_.isDebugEnabled()) {
-                logger.debug().noquote() << text;
-            }
+            logger.debug().noquote() << text;
             break;
         case EStderrLevel::Info:
-            if (Category_.isInfoEnabled()) {
-                logger.info().noquote() << text;
-            }
+            logger.info().noquote() << text;
             break;
         case EStderrLevel::Warning:
-            if (Category_.isWarningEnabled()) {
-                logger.warning().noquote() << text;
-            }
+            logger.warning().noquote() << text;
             break;
         case EStderrLevel::Critical:
-            if (Category_.isCriticalEnabled()) {
-                logger.critical().noquote() << text;
-            }
+            logger.critical().noquote() << text;
             break;
     }
 }
@@ -145,14 +168,22 @@ void BackendStderr::ReportDropped() {
         return;
     }
     const qint64 dropped = std::exchange(Dropped_, 0);
+    const QString lines = QStringLiteral("%1 lines").arg(MAX_LINES_PER_WINDOW);
+    const QString bytes = QStringLiteral("%1 bytes").arg(MAX_BYTES_PER_WINDOW);
+    const QString limit = LinesHit_ && BytesHit_
+                              ? lines + QStringLiteral(" or ") + bytes
+                          : BytesHit_ ? bytes
+                                      : lines;
+    LinesHit_ = false;
+    BytesHit_ = false;
     if (Category_.isWarningEnabled()) {
         QMessageLogger(nullptr, 0, nullptr, Category_.categoryName())
                 .warning()
                 .noquote()
             << QStringLiteral(
-                   "%1 lines dropped: more than %2 lines in %3 ms on stderr")
+                   "%1 lines dropped: more than %2 in %3 ms on stderr")
                    .arg(dropped)
-                   .arg(MAX_LINES_PER_WINDOW)
+                   .arg(limit)
                    .arg(WINDOW.count());
     }
 }

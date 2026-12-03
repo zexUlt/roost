@@ -165,6 +165,21 @@ private:
         return false;
     }
 
+    // The lines the drop records of the category tell were dropped, for the
+    // limit named in them ("200 lines", "262144 bytes", ...).
+    int DroppedTotal(const QString& limit) const {
+        const QRegularExpression dropped(
+            QStringLiteral(R"(^(\d+) lines dropped: more than %1 in %2 ms)")
+                .arg(QRegularExpression::escape(limit))
+                .arg(BackendStderr::WINDOW.count()));
+        int total = 0;
+        for (const Record& record : Records()) {
+            const auto match = dropped.match(record.Text);
+            total += match.hasMatch() ? match.captured(1).toInt() : 0;
+        }
+        return total;
+    }
+
     std::unique_ptr<testing::RoostdProcess> Daemon_;
     std::unique_ptr<RpcClient> Client_;
     QByteArray Path_;
@@ -384,6 +399,32 @@ private slots:
         }
     }
 
+    // The lines the category does not log (debug, by default) are no records:
+    // they neither open the window nor count against its limit, so a warning
+    // that follows a flood of them is written and nothing is told dropped.
+    void LinesThatAreNoRecordDoNotUseTheWindow() {
+        QVERIFY(StartWithFixture());
+        const Counts before = ReadCounts();
+        const int lines = BackendStderr::MAX_LINES_PER_WINDOW + 100;
+
+        QVERIFY(Call(
+            "commands.run",
+            {{"command", "fixture.stderrLines"},
+             {"args", QJsonObject{{"line", "<7>noise"}, {"count", lines}}}}));
+        QVERIFY(WriteRaw("<4>real warning\n"));
+
+        QTRY_VERIFY_WITH_TIMEOUT(HasRecord("W", "real warning"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ReadCounts(),
+                                  (Counts{before.Warnings + 1, before.Errors}),
+                                  TIMEOUT_MS);
+        // The end of the backend tells what it dropped, if anything: the
+        // barrier for "nothing was dropped".
+        Client_.reset();
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(!LogContent().contains(" lines dropped"));
+        QVERIFY(!HasRecord("D", "noise"));
+    }
+
     void ALineAfterTheWindowOfAFloodIsWrittenAgain() {
         QVERIFY(StartWithFixture());
         QVERIFY(Call(
@@ -445,6 +486,68 @@ private slots:
         QCOMPARE(Records().size(), 2);
         QVERIFY(!LogContent().contains("the rest of it"));
         QCOMPARE(Records().first().Level, "W");
+    }
+
+    // The cut is at a character: a UTF-8 sequence that the limit falls in the
+    // middle of goes whole, not as a replacement character.
+    void ALineIsCutAtACharacterNotInsideOne() {
+        QVERIFY(StartWithFixture());
+        constexpr int limit = BackendStderr::MAX_LINE_BYTES;
+        // "<4>" and these bytes are limit - 1; the next character, of two
+        // bytes, would end one byte over.
+        const QString text = QString(limit - 4, 'x') + QChar(0x00E9);
+
+        QVERIFY(WriteRaw(("<4>" + text + "\n").toUtf8()));
+
+        QTRY_COMPARE_WITH_TIMEOUT(Records().size(), 1, TIMEOUT_MS);
+        const QString mark = BackendStderr::CUT_MARK;
+        QCOMPARE(Records().first().Text, QString(limit - 4, 'x') + mark);
+    }
+
+    // Lines under the limit of lines, but with more bytes than the budget: the
+    // text of the records stays in the budget, the rest is told dropped with
+    // the limit that was hit.
+    void TheBytesOfAWindowAreLimitedToo() {
+        QVERIFY(StartWithFixture());
+        constexpr int size = 8000;
+        constexpr int budget = BackendStderr::MAX_BYTES_PER_WINDOW;
+        constexpr int fit = budget / size;
+        constexpr int lines = fit + 8;
+        static_assert(lines < BackendStderr::MAX_LINES_PER_WINDOW);
+        const qint64 sizeBefore = LogContent().size();
+
+        QVERIFY(Call("commands.run",
+                     {{"command", "fixture.stderrLines"},
+                      {"args", QJsonObject{{"line", "<4>" + QString(size, 'b')},
+                                           {"count", lines}}}}));
+
+        const QString limit = QStringLiteral("%1 bytes").arg(budget);
+        QTRY_COMPARE_WITH_TIMEOUT(DroppedTotal(limit), lines - fit, TIMEOUT_MS);
+        QCOMPARE(CountOf(Records(), QString(size, 'b')), fit);
+        // The file grew by the budget and the framing of the records.
+        QVERIFY2(LogContent().size() - sizeBefore < budget + 4096,
+                 qPrintable(QString::number(LogContent().size() - sizeBefore)));
+    }
+
+    // The flood ends with the process, within the window: what was dropped is
+    // told at once, not lost with the window.
+    void TheDroppedLinesAreToldWhenTheBackendExitsInTheWindow() {
+        QVERIFY(StartWithFixture());
+        const int lines = BackendStderr::MAX_LINES_PER_WINDOW + 100;
+        QString flood;
+        for (int i = 0; i < lines; ++i) {
+            flood += QStringLiteral("<4>flooding\n");
+        }
+
+        // The call fails with the backend; the result is not what is checked.
+        Call("commands.run",
+             {{"command", "fixture.stderrExit"}, {"args", flood}});
+
+        const QString limit =
+            QStringLiteral("%1 lines").arg(BackendStderr::MAX_LINES_PER_WINDOW);
+        QTRY_COMPARE_WITH_TIMEOUT(DroppedTotal(limit), 100, TIMEOUT_MS);
+        QCOMPARE(CountOf(Records(), "flooding"),
+                 BackendStderr::MAX_LINES_PER_WINDOW);
     }
 
     // The adapter of the claude plugin writes with qWarning: its message
