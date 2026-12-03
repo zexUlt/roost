@@ -30,6 +30,7 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
+#include "helpers/counting_proxy.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/window_teardown.hpp"
@@ -251,7 +252,7 @@ private:
     // the window is returned as main() has it at that point.
     std::unique_ptr<StateWindow> OpenWindow(
         const std::function<void(StateWindow&)>& before = {},
-        bool settle = true) {
+        bool settle = true, const QString& socket = {}) {
         auto window = std::make_unique<StateWindow>();
         QSignalSpy connected(window->Api.get(), &api::Api::Connected);
         window->Singleton = window->Engine->singletonInstance<RoostSingleton*>(
@@ -288,7 +289,7 @@ private:
         // socket may connect at once on Linux, so the test starts it here,
         // after the controller, for the state to come by the same signal on
         // every system.
-        window->Api->Connect(Daemon_->SocketPath());
+        window->Api->Connect(socket.isEmpty() ? Daemon_->SocketPath() : socket);
         if (!settle) {
             return window;
         }
@@ -957,6 +958,59 @@ private slots:
         QCOMPARE(window->Current(), QString("tools.log"));
     }
 
+    // Two choices are in flight, roostd answers the first one when the second
+    // has arrived, and the second is never answered (the connection goes with
+    // it): the answer to the first patch does not clear the choice, the last
+    // choice is written again when the connection is back. The proxy answers
+    // as the test says; roostd has written both patches by then, so another
+    // writer changes the panel in the store, and the write that follows the
+    // reconnect is the one that puts the last choice back.
+    void TheAnswerToAnEarlierPatchDoesNotClearALaterChoice() {
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        testing::CountingProxy proxy(
+            QFileInfo(Daemon_->SocketPath()).absolutePath() + "/proxy.sock",
+            Daemon_->SocketPath());
+        QVERIFY(proxy.Listen());
+        api::Api other;
+        QSignalSpy otherConnected(&other, &api::Api::Connected);
+        other.Connect(Daemon_->SocketPath());
+        QVERIFY(otherConnected.count() > 0 || otherConnected.wait(TIMEOUT_MS));
+        auto window = OpenWindow({}, true, proxy.Path());
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+
+        proxy.HoldAnswers("store.patch");
+        QVERIFY(window->Call("open", "tools.log"));
+        QVERIFY(window->Call("open", "tools.out"));
+        // Both patches are handled by roostd (in the order they were sent).
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.out"}}), TIMEOUT_MS);
+        QVERIFY(WaitFor(other.Store().Patch(
+            "layout", QJsonObject{{"bottomPanel",
+                                   QJsonObject{{"panel", "other.log"}}}})));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
+                                  QString("other.log"), TIMEOUT_MS);
+
+        QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+        QSignalSpy back(window->Api.get(), &api::Api::Connected);
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^roost: the state of the bottom panel was not "
+                               "saved"));
+        // The answer to the first patch is the only one that gets through; what
+        // the proxy writes comes before the end of the connection.
+        proxy.ReleaseFirstHeld();
+        proxy.DropClients();
+        QVERIFY(lost.count() > 0 || lost.wait(TIMEOUT_MS));
+        QVERIFY(back.count() > 0 || back.wait(TIMEOUT_MS));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
+                                  QString("tools.out"), TIMEOUT_MS);
+        QCOMPARE(window->Current(), QString("tools.out"));
+    }
+
     // The area is closed by its plugin in the middle of a drag of the divider
     // (the plugin is loaded again, the area closes and opens again): the drag
     // is canceled, the area is at the height it had before the drag, and that
@@ -1005,6 +1059,50 @@ private slots:
             (QJsonObject{
                 {"open", true}, {"panel", "tools.out"}, {"height", kept}}),
             TIMEOUT_MS);
+    }
+
+    // The first drag (no stored height, the area is at the default one) is
+    // cancelled by the plugin that closes the area: the area goes back to the
+    // default height, not to the one the drag reached, and the next choice of
+    // the user writes no height.
+    void ACancelledFirstDragLeavesTheDefaultHeight() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QQuickItem* area = window->Area();
+        const double normal = area->property("defaultAreaHeight").toDouble();
+        QTRY_COMPARE_WITH_TIMEOUT(area->height(), normal, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        QCOMPARE(window->Dragged(), -1.0);
+        QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
+
+        const int y = window->HandleCenter().y() + 30;
+        window->DragBegin(y);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Dragged() >= 0, TIMEOUT_MS);
+        QSignalSpy canceled(area, SIGNAL(dragFinished()));
+        window->Loader->Reload("tools");
+        window->DragEnd(y);
+        QCOMPARE(canceled.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QCOMPARE(window->Dragged(), -1.0);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), normal, TIMEOUT_MS);
+        QVERIFY(Barrier(*window));
+        // The barrier's own write is the only one.
+        QCOMPARE(Documents(changed).size(), 1);
+
+        // The user's next choice writes no height.
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.out"}}), TIMEOUT_MS);
     }
 
     // The user closes the area while the divider is held: the close is the
