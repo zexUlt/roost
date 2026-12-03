@@ -1047,6 +1047,32 @@ private slots:
         QVERIFY(BuiltInPluginsPath(QString()).isEmpty());
     }
 
+    // The user's directory is taken out of the built-in directories, whichever
+    // way ROOST_PLUGINS_PATH writes it, so that a plugin in it is the user's
+    // and never built-in; the others stay in their order.
+    void TheUsersDirectoryIsTakenOutOfTheBuiltInPath() {
+        const ScopedEnv path("ROOST_PLUGINS_PATH",
+                             QByteArray("/a:/config/plugins/:/b"));
+        QStringList builtIn = BuiltInPluginsPath("/bundled");
+        QCOMPARE(builtIn, (QStringList{"/a", "/config/plugins", "/b"}));
+
+        QCOMPARE(RemoveUserPluginsDirectory(builtIn, "/config/"),
+                 QString("/config/plugins"));
+        QCOMPARE(builtIn, (QStringList{"/a", "/b"}));
+    }
+
+    // Nothing to take out: the path is as it was, and the answer says so.
+    void ABuiltInPathWithoutTheUsersDirectoryIsLeftAlone() {
+        QStringList builtIn{"/a", "/config/plugins-other", "/config"};
+        QVERIFY(RemoveUserPluginsDirectory(builtIn, "/config").isEmpty());
+        QCOMPARE(builtIn,
+                 (QStringList{"/a", "/config/plugins-other", "/config"}));
+
+        QStringList none;
+        QVERIFY(RemoveUserPluginsDirectory(none, "/config").isEmpty());
+        QVERIFY(none.isEmpty());
+    }
+
     void SearchPathStartsWithTheBundledDirectoryWithoutTheVariable_data() {
         QTest::addColumn<std::optional<QByteArray>>("variable");
         QTest::newRow("unset") << std::optional<QByteArray>();

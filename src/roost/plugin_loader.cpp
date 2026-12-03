@@ -168,8 +168,8 @@ void PluginLoader::Preload(const QString& bundledDirectory) {
     // ROOST_PLUGINS_PATH may name the user's plugin directory (roostd searches
     // it then as a built-in one); the window never preloads from it.
     if (const auto config = ConfigDirectory()) {
-        const QString user = QDir::cleanPath(*config + "/plugins");
-        if (path.removeAll(user) > 0) {
+        if (const QString user = RemoveUserPluginsDirectory(path, *config);
+            !user.isEmpty()) {
             qWarning(
                 "roost: preload: %s is the user's plugin directory and is not "
                 "preloaded from",
