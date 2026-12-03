@@ -2547,6 +2547,118 @@ private slots:
         QCOMPARE(Under(order, "Terminal"), QStringList{"terminal.copy"});
     }
 
+    // The Keys page over the shell and two plugins that are named "Terminal",
+    // one by directory before the shell and one after it: the heading is one,
+    // the rows of the shell under it first.
+    std::unique_ptr<SettingsWindow> OpenKeysWithTerminalPlugins() {
+        KeymapEdited_ = true;
+        if (!Daemon_->Stop() || !WriteFile(KeymapPath(), "[]\n")) {
+            return nullptr;
+        }
+        const QString plugins = Daemon_->PluginsPath();
+        if (!WriteFile(
+                plugins + "/shell/plugin.json",
+                R"({"id": "shell", "name": "Shell", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "shell.palette", "title": "Command palette"},
+                  {"id": "terminal.copy", "title": "Copy"},
+                  {"id": "terminal.paste", "title": "Paste"}]}})") ||
+            !WriteFile(
+                plugins + "/aaa-terminal/plugin.json",
+                R"({"id": "aaa-terminal", "name": "Terminal", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "aaa-terminal.fontBigger", "title": "Bigger"},
+                  {"id": "aaa-terminal.wordLeft", "title": "Word left"}]}})") ||
+            !WriteFile(
+                plugins + "/zzz-terminal/plugin.json",
+                R"({"id": "zzz-terminal", "name": "Terminal", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "zzz-terminal.run", "title": "Run"}]}})") ||
+            !StartDaemon()) {
+            return nullptr;
+        }
+        auto window = OpenWindow();
+        if (!window) {
+            return nullptr;
+        }
+        Choose(*window, "keys");
+        return window;
+    }
+
+    // Categories with one title are one: a plugin named like a category of the
+    // window does not make a second heading. It is where the title first
+    // appears, the rows of the shell first, then those of each plugin in
+    // their order; a command is still one row.
+    void CategoriesWithOneTitleAreOneCategory() {
+        auto window = OpenKeysWithTerminalPlugins();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PageOrder(*window).contains("zzz-terminal.run"), TIMEOUT_MS);
+        const QStringList order = PageOrder(*window);
+        // Counted, not read through Under(), which glues the same headings.
+        QCOMPARE(Headings(order).count("Terminal"), 1);
+        const qsizetype heading = order.indexOf("# Terminal");
+        QVERIFY(heading >= 0);
+        QCOMPARE(order.mid(heading, 6),
+                 (QStringList{"# Terminal", "terminal.copy", "terminal.paste",
+                              "aaa-terminal.fontBigger",
+                              "aaa-terminal.wordLeft", "zzz-terminal.run"}));
+        for (const QString& command :
+             {"terminal.copy", "terminal.paste", "aaa-terminal.fontBigger",
+              "zzz-terminal.run"}) {
+            QCOMPARE(order.count(command), 1);
+        }
+    }
+
+    // The keyboard goes up into the first row of a category: the heading of
+    // the category is in view with the button, not above it.
+    void TheKeyboardIntoTheFirstRowOfACategoryShowsItsHeading() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(scroll != nullptr);
+        window->Window()->setHeight(300);
+        QTRY_VERIFY_WITH_TIMEOUT(scroll->height() < 260, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        auto* flickable = scroll->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flickable != nullptr);
+        const auto view = [&] {
+            return scroll->mapRectToScene(
+                QRectF(0, 0, scroll->width(), scroll->height()));
+        };
+        const auto headingOf = [&](const QString& title) -> QQuickItem* {
+            for (QQuickItem* item : window->FindAll("keymapCategory")) {
+                if (item->isVisible() &&
+                    item->property("text").toString() == title) {
+                    return item;
+                }
+            }
+            return nullptr;
+        };
+        const auto sceneRect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        // The end of the page, with the first row of Layout above the view.
+        QVERIFY(flickable->setProperty(
+            "contentY",
+            qMax(0.0, flickable->property("contentHeight").toReal() -
+                          flickable->height())));
+        QQuickItem* layout = headingOf("Layout");
+        QQuickItem* add =
+            ButtonOf(*window, "layout.splitRight", "addKeyButton");
+        QVERIFY(layout != nullptr && add != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(sceneRect(add).bottom() < view().top(),
+                                 TIMEOUT_MS);
+        // Shift+Tab from below arrives so.
+        add->forceActiveFocus(Qt::BacktabFocusReason);
+        QCOMPARE(Focused(*window), add);
+        QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(add)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(layout)),
+                                 TIMEOUT_MS);
+    }
+
     // The page with its headings, for a person to look at
     // (ROOST_TEST_SNAPSHOTS names the directory; without it nothing is saved).
     void TheKeysPageWithCategoriesIsDrawn() {

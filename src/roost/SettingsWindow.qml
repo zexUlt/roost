@@ -75,17 +75,14 @@ ApplicationWindow {
     // prefixes is in the first.
     readonly property var shellCategories: [
         {
-            "key": "shell:window",
             "title": "Window",
             "prefix": "shell."
         },
         {
-            "key": "shell:layout",
             "title": "Layout",
             "prefix": "layout."
         },
         {
-            "key": "shell:terminal",
             "title": "Terminal",
             "prefix": "terminal."
         }
@@ -675,19 +672,28 @@ ApplicationWindow {
     }
 
     // Scrolls the form so that the control with the keyboard is in view, with
-    // its ring. Only for a control of the form.
+    // its ring. Only for a control of the form. A control of a row of the Keys
+    // page that has the heading of its category (the first row of it) brings
+    // the heading into view too.
     function revealFocused(scrollView) {
         const item = root.activeFocusItem;
         const flick = scrollView.contentItem;
         let inForm = false;
+        let heading = null;
         for (let up = item; up !== null && !inForm; up = up.parent) {
+            if (heading === null && up.headingLabel !== undefined && up.headingLabel.visible) {
+                heading = up.headingLabel;
+            }
             inForm = up === flick.contentItem;
         }
         if (!inForm) {
             return;
         }
-        const top = item.mapToItem(flick.contentItem, 0, 0).y - root.ringSpace;
-        const bottom = top + item.height + 2 * root.ringSpace;
+        const controlTop = item.mapToItem(flick.contentItem, 0, 0).y - root.ringSpace;
+        const bottom = controlTop + item.height + 2 * root.ringSpace;
+        // The heading is above the control; where both do not fit, the
+        // control stays in view and the heading is cut.
+        const top = heading === null ? controlTop : Math.max(Math.min(controlTop, heading.mapToItem(flick.contentItem, 0, 0).y), bottom - flick.height);
         if (top < flick.contentY) {
             flick.contentY = Math.max(0, top);
         } else if (bottom > flick.contentY + flick.height) {
@@ -751,40 +757,46 @@ ApplicationWindow {
     // `pluginList` (roostd gave each command to one), not by its id: a plugin
     // picks its ids freely. The `shell` plugin's commands go by the namespace
     // of the id (shellCategories), the commands of another plugin to one
-    // category with its name. The shell's categories come first, the plugins'
-    // follow in their order. `heading`: the title of the category on its first
-    // row, empty on the others.
+    // category with its name. Categories with the same title are one (a
+    // plugin named "Terminal" does not make a second heading): the category
+    // is where its title first appears, the rows of the shell first, then
+    // those of each plugin in their order. The shell's categories come first,
+    // the plugins' follow in their order. `heading`: the title of the
+    // category on its first row, empty on the others.
     function buildKeyRows(pluginList, bindings) {
         const commands = {};
         const order = [];
         const categories = {};
         const categoryOrder = [];
-        const categoryFor = (key, title) => {
-            if (!(key in categories)) {
-                categories[key] = {
+        const categoryFor = title => {
+            if (!(title in categories)) {
+                categories[title] = {
                     "title": title,
+                    "shellRows": [],
                     "rows": []
                 };
-                categoryOrder.push(key);
+                categoryOrder.push(title);
             }
-            return categories[key];
+            return categories[title];
         };
         for (const shellCategory of shellCategories) {
-            categoryFor(shellCategory.key, shellCategory.title);
+            categoryFor(shellCategory.title);
         }
         for (const plugin of pluginList) {
             for (const item of plugin.contributes?.commands ?? []) {
                 if (typeof item.id === "string" && !(item.id in commands)) {
-                    let category = null;
+                    let rows = null;
                     if (plugin.id === shellPluginId) {
                         const own = shellCategories.find(c => item.id.startsWith(c.prefix));
-                        category = categories[(own ?? shellCategories[0]).key];
+                        rows = categoryFor((own ?? shellCategories[0]).title).shellRows;
                     } else {
-                        category = categoryFor("plugin:" + plugin.id, typeof plugin.name === "string" && plugin.name !== "" ? plugin.name : plugin.id);
+                        // roostd fills `name` (the id when the manifest has
+                        // none); the id here is only a guard.
+                        rows = categoryFor(typeof plugin.name === "string" && plugin.name !== "" ? plugin.name : plugin.id).rows;
                     }
                     commands[item.id] = {
                         "title": item.title ?? item.id,
-                        "category": category,
+                        "rows": rows,
                         "groups": {},
                         "names": []
                     };
@@ -868,7 +880,7 @@ ApplicationWindow {
                         });
                     }
                 }
-                command.category.rows.push({
+                command.rows.push({
                     "command": id,
                     "title": command.title,
                     "args": group.args,
@@ -881,11 +893,12 @@ ApplicationWindow {
             }
         }
         const rows = [];
-        for (const key of categoryOrder) {
-            const category = categories[key];
-            if (category.rows.length > 0) {
-                category.rows[0].heading = category.title;
-                rows.push(...category.rows);
+        for (const title of categoryOrder) {
+            const category = categories[title];
+            const own = category.shellRows.concat(category.rows);
+            if (own.length > 0) {
+                own[0].heading = category.title;
+                rows.push(...own);
             }
         }
         return rows;
@@ -2641,6 +2654,9 @@ ApplicationWindow {
                             readonly property real chipsWidth: keyRow.chipsWidth
                             readonly property real fixedWidth: keyRow.fixedWidth
                             readonly property real leastWidth: keyRow.leastWidth
+                            // The heading of the category, which revealFocused
+                            // brings into view with the first row of it.
+                            readonly property Item headingLabel: keyHeading
 
                             function buttonFor(chords) {
                                 return keyRow.buttonFor(chords);
@@ -2653,6 +2669,8 @@ ApplicationWindow {
                             // room above), one step smaller: it is under the title
                             // of the page.
                             Label {
+                                id: keyHeading
+
                                 objectName: "keymapCategory"
                                 Layout.fillWidth: true
                                 Layout.topMargin: 8
