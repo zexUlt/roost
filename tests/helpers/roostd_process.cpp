@@ -148,7 +148,8 @@ bool RoostdProcess::Start(const QString& roostdPath,
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert("ROOST_SOCKET", SocketPath());
     environment.insert("ROOST_CONFIG", ConfigPath());
-    environment.insert("ROOST_PLUGINS_PATH", PluginsPath());
+    environment.insert("ROOST_PLUGINS_PATH",
+                       SearchPath_.isEmpty() ? PluginsPath() : SearchPath_);
     Process_->setProcessEnvironment(environment);
     // If this process dies without running destructors, a watcher stops roostd.
     if (!Lifeline_.Attach(*Process_)) {

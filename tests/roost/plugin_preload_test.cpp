@@ -576,6 +576,111 @@ private slots:
         QCOMPARE(window->Items->Ids(), QStringList{"pre/it"});
     }
 
+    // The AppImage case: every run of the image mounts it anew, so the second
+    // roostd answers from another copy of the built-in plugin, in another
+    // directory. The preloaded plugin is the same instance after the second
+    // list, still loaded from the window's directory, because roostd calls the
+    // plugin built-in.
+    void ThePreloadedPluginSurvivesARestartOfRoostdFromAnotherMount() {
+        QTemporaryDir mountA;
+        QTemporaryDir mountB;
+        QVERIFY(mountA.isValid());
+        QVERIFY(mountB.isValid());
+        QVERIFY(AddPlugin(mountA.path(), "pre", "pre", PRELOAD));
+        QVERIFY(AddPlugin(mountB.path(), "pre", "pre", PRELOAD));
+        PluginsPath_.reset();
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH", mountA.path().toUtf8());
+        // The first roostd runs from the window's own mount, so that the first
+        // list does not move the plugin whatever the flag says.
+        Daemon_->SetSearchPath(mountA.path());
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QPointer<QQuickItem> item = window->Item("pre");
+        QVERIFY(!item.isNull());
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+        QCOMPARE(window->Item("pre"), item.data());
+        QSignalSpy lists(&window->Api->Plugins(), &api::PluginService::Changed);
+        QSignalSpy destroyed(window->Loader.get(),
+                             &PluginLoader::PanelAboutToBeDestroyed);
+
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Api->IsConnected(), TIMEOUT_MS);
+        Daemon_->SetSearchPath(mountB.path());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QTRY_COMPARE_WITH_TIMEOUT(lists.count(), 1, TIMEOUT_MS * 2);
+
+        // The second list is from the other mount, and says built-in.
+        const QJsonObject entry = window->Api->Plugins()
+                                      .Plugins()
+                                      .value("plugins")
+                                      .toArray()
+                                      .at(0)
+                                      .toObject();
+        QCOMPARE(entry.value("directory").toString(), mountB.path() + "/pre");
+        QCOMPARE(entry.value("builtIn"), QJsonValue(true));
+        QCOMPARE(destroyed.count(), 0);
+        QVERIFY(!item.isNull());
+        QCOMPARE(window->Item("pre"), item.data());
+        QCOMPARE(window->Items->Ids(), QStringList{"pre/it"});
+        QCOMPARE(window->Loader->PluginDirectories().value("pre"),
+                 mountA.path() + "/pre");
+        QVERIFY(window->Loader->Problems().isEmpty());
+    }
+
+    // roostd runs with the user's plugin directory named by ROOST_PLUGINS_PATH:
+    // the plugin in it is the user's, and its list entry is not built-in.
+    // (manifest_test checks the function; this one that roostd uses it.)
+    void RoostdDoesNotCallAPluginOfTheUsersDirectoryBuiltIn() {
+        const QString user = Daemon_->ConfigPath() + "/plugins";
+        QVERIFY(AddPlugin(user, "mine", "mine"));
+        Daemon_->SetSearchPath(user);
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+
+        const QJsonArray plugins =
+            window->Api->Plugins().Plugins().value("plugins").toArray();
+        QCOMPARE(plugins.size(), 1);
+        const QJsonObject entry = plugins.at(0).toObject();
+        QCOMPARE(entry.value("id").toString(), QString("mine"));
+        QVERIFY(!entry.contains("builtIn"));
+    }
+
+    // Pins a known limit, not a wish (05-plugins.md): Preload does not read
+    // plugins.disabled, so a built-in plugin that the settings disable is
+    // shown from the start of the window, stays while roostd does not answer,
+    // and is gone when the first list comes without it. If the window learns
+    // to read the list, this case changes with the docs.
+    void PreloadDoesNotReadTheDisabledListYet() {
+        QVERIFY(AddPlugin(Daemon_->PluginsPath(), "pre", "pre", PRELOAD));
+        QVERIFY(WriteFile(
+            Daemon_->ConfigPath() + "/settings.json",
+            QJsonDocument(
+                QJsonObject{
+                    {"plugins", QJsonObject{{"disabled", QJsonArray{"pre"}}}}})
+                .toJson()));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QSignalSpy attempts(window->Api.get(), &api::Api::NoListener);
+
+        QVERIFY(!window->Api->Plugins().IsLoaded());
+        QPointer<QQuickItem> item = window->Item("pre");
+        QVERIFY(!item.isNull());
+        QCOMPARE(window->Items->Ids(), QStringList{"pre/it"});
+        QTRY_VERIFY_WITH_TIMEOUT(attempts.count() >= 3, TIMEOUT_MS);
+        QVERIFY(!item.isNull());
+        QCOMPARE(window->Item("pre"), item.data());
+
+        QVERIFY(StartDaemonAndWaitForTheList(*window));
+
+        QVERIFY(item.isNull());
+        QVERIFY(window->Item("pre") == nullptr);
+        QVERIFY(window->Items->Ids().isEmpty());
+        QVERIFY(window->Loader->PluginDirectories().isEmpty());
+    }
+
     // Nothing to preload, and a window with no list from roostd: no plugin.
     void NothingIsPreloadedWithoutTheKeyOrTheDirectory() {
         PluginsPath_.reset();
