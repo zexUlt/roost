@@ -128,6 +128,14 @@ private slots:
             << QByteArray("2026-11-20T14:05:01.123 pid=1 Wx");
         QTest::newRow("not a date")
             << QByteArray("2026-13-45T25:61:61.123 pid=1 W x: y");
+        // A valid date with a time that does not exist: QDateTime of such a
+        // pair is midnight in Qt 6, and fromString refused it.
+        QTest::newRow("hour 24")
+            << QByteArray("2026-11-20T24:00:00.000 pid=1 W x: y");
+        QTest::newRow("minute 60")
+            << QByteArray("2026-11-20T23:60:00.000 pid=1 W x: y");
+        QTest::newRow("second 60")
+            << QByteArray("2026-11-20T23:59:60.000 pid=1 W x: y");
         QTest::newRow("a time of another shape")
             << QByteArray("2026-11-20 14:05:01.123 pid=1 W x: y");
         QTest::newRow("invalid utf-8") << QByteArray("bad \xff\xfe bytes");

@@ -19,9 +19,8 @@ import RoostLogs
 // Follow mode: while the list is at its end it stays there as lines come. A
 // scroll up by the user stops it, and the list stays where it is; a scroll back
 // to the end resumes it. A change of a filter shows the newest lines again.
-// When the list is at its top and there are older lines in the files, it asks
-// the model for a page of them (loadOlder); the lines it gets go in above what
-// is on screen, and the view keeps its place.
+// The model holds the newest lines of the files up to its ring and the list
+// never asks it for older ones.
 //
 // Opening the panel marks what the status bar counts as seen
 // (Roost.logs.markSeen(), design 05-plugins.md); the lines that come while it
@@ -217,33 +216,13 @@ Item {
         // Follow mode is the user's: it ends or resumes when a movement of the
         // user (the wheel, a drag, a flick, the scroll bar) comes to rest, and
         // not when contentY changes: the list itself moves the view (to the end
-        // for new lines, to keep the line that is read when older ones come in
-        // above it, and while its delegates are made).
+        // for new lines, and while its delegates are made).
         //
         // Where the view is, worked out when asked: a handler of contentY runs
         // before the bindings that depend on it, so a property would still hold
         // the place before the move.
         function isAtEnd() {
             return contentHeight <= height || contentY + height >= contentHeight + originY - 1;
-        }
-        function isAtTop() {
-            return contentY <= originY + 1;
-        }
-        // The first row on screen, and how many rows there were, when lines
-        // were put above it.
-        property int topIndex: 0
-        property int rowsBefore: 0
-        // The row to bring back to the top edge once the list has the new rows
-        // (-1: none waits).
-        property int restoreRow: -1
-
-        function restore() {
-            if (restoreRow >= 0) {
-                const row = restoreRow;
-                restoreRow = -1;
-                positionViewAtIndex(row, ListView.Beginning);
-            }
-            askForOlder();
         }
 
         // A scroll to the end is queued: the delegates of new rows are made
@@ -257,8 +236,6 @@ Item {
             if (!moving && !ScrollBar.vertical.pressed) {
                 positionViewAtEnd();
             }
-            // Few lines, all on screen: older ones fill the rest.
-            askForOlder();
         }
 
         function queuePin() {
@@ -269,7 +246,6 @@ Item {
         }
 
         onMovementEnded: root.following = isAtEnd()
-        onContentYChanged: askForOlder()
         // The list got shorter (the divider dragged down, the window made
         // smaller) while following: the end moved away from the view, and the
         // newest lines would stay hidden until the next line came.
@@ -288,25 +264,8 @@ Item {
             }
         }
 
-        // At the top, with older lines in the files: the model reads a page.
-        function askForOlder() {
-            if (!pinQueued && restoreRow < 0 && isAtTop() && logModel.loaded && logModel.canLoadOlder && !logModel.loadingOlder) {
-                logModel.loadOlder();
-            }
-        }
-
-        // The model finished a page and the list is still at its top (a narrow
-        // filter that took few lines): the next one.
         Connections {
             target: logModel
-
-            function onLoadingOlderChanged() {
-                list.askForOlder();
-            }
-
-            function onCanLoadOlderChanged() {
-                list.askForOlder();
-            }
 
             // A reset is a new filter (or a restart of the ring): the newest
             // lines again.
@@ -315,26 +274,9 @@ Item {
                 list.queuePin();
             }
 
-            function onLoadedChanged() {
-                list.askForOlder();
-            }
-
-            function onRowsAboutToBeInserted(parent, first, last) {
-                list.rowsBefore = list.count;
-                if (list.restoreRow < 0) {
-                    list.topIndex = Math.max(0, list.indexAt(0, list.contentY + 1));
-                }
-            }
-
+            // New lines come in at the end.
             function onRowsInserted(parent, first, last) {
-                if (first === 0 && list.rowsBefore > 0) {
-                    // Older lines above the ones on screen: the view goes back
-                    // to the line it showed, whether the user is still moving
-                    // it or not. After the list has taken the rows in: its own
-                    // slot of this signal may run later than this one.
-                    list.restoreRow = (list.restoreRow < 0 ? list.topIndex : list.restoreRow) + last - first + 1;
-                    Qt.callLater(list.restore);
-                } else if (root.following) {
+                if (root.following) {
                     list.queuePin();
                 }
             }

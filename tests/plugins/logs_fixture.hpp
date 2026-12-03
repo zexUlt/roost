@@ -9,6 +9,8 @@
 #include <QThread>
 #include <QtLogging>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 
 #include "logs/reader/log_reader.hpp"
@@ -36,6 +38,12 @@ QByteArray Numbered(const QString& tag, int first, int count);
 // The text of line n of Numbered.
 QString TextOf(const QString& tag, int n);
 
+// The text of line n of Long: "<tag> <n> xxx…", `chars` characters.
+QString LongTextOf(const QString& tag, int n, int chars);
+
+// Like Numbered, with the level I and a text of `chars` characters each.
+QByteArray Long(const QString& tag, int first, int count, int chars);
+
 bool WriteFile(const QString& path, const QByteArray& content);
 bool AppendFile(const QString& path, const QByteArray& content);
 
@@ -54,11 +62,27 @@ public:
 
     // Returns when the thread has run what was sent to it before.
     void Sync();
+    // Asks the thread to stop what it is reading, as the model does when it
+    // goes.
+    void Interrupt();
 
 private:
     QThread Thread_;
     // Lives in Thread_; deleted by it when it ends.
     LogReader* Reader_;
+};
+
+// A barrier inside the first read, for LogReaderOptions::OnBlock: the first
+// block that the reader reads makes it wait, in the reader's thread, until that
+// thread is asked to stop (QThread::requestInterruption); the later blocks only
+// count. `Blocks` is how many it read. The wait has a deadline (10 s) so that a
+// reader that is never asked to stop does not hang the test: it then reads on,
+// and the test sees the blocks.
+struct FirstBlockBarrier {
+    std::atomic<int> Blocks{0};
+    std::atomic<bool> Waiting{false};
+
+    std::function<void(quint64)> Hook();
 };
 
 // The batches of a reader, in the order they came. Acknowledges each one

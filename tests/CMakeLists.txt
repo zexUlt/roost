@@ -1635,11 +1635,11 @@ target_link_libraries(roost_test_logs_fixture PUBLIC logs_lib roost_core Qt6::Te
 # The plugin's parser of a line against FormatLogLine, the real formatter.
 roost_add_qt_test(logs_parse_test plugins/logs_parse_test.cpp roost_test_logs_fixture)
 
-# The reader on real files: the first page, older pages across `.1`, the
-# budget, appends, rotation, truncation, hidden, one batch in flight.
+# The reader on real files: the first batch up to the ring across `.1`,
+# appends, rotation, truncation, hidden and the start over, one batch in flight.
 roost_add_qt_test(logs_reader_test plugins/logs_reader_test.cpp roost_test_logs_fixture)
 
-# The model: lazy start, roles, the ring, the filters, older pages.
+# The model: lazy start, roles, the ring, the filters, the start over.
 roost_add_qt_test(logs_model_test plugins/logs_model_test.cpp roost_test_logs_fixture)
 
 # The built plugin as the window gets it: its manifest through the real
