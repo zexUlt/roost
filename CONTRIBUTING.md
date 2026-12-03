@@ -19,8 +19,8 @@ Binaries land in `build/dev/bin/`. To run one test, run its binary
 (`build/dev/bin/<test>`) or `ctest --preset dev -R '^<test>$'`.
 
 - Tests open no window: each test binary sets `QT_QPA_PLATFORM=offscreen`
-  itself if it is not set. Tests work in their own temporary directories and
-  never touch your `~/.config/roost` or `~/.roost`.
+  itself if it is not set. Tests set their own state directory
+  (`ROOST_CONFIG`) and do not touch your `~/.config/roost`.
 - Presets (`CMakePresets.json`): `dev` (debug), `asan-ubsan`, `tsan`,
   `tsan-qt` (TSan against a Qt built with TSan, see `tools/build_qt_tsan.sh`),
   `release`. Sanitizers run in CI; you rarely need them locally.
@@ -44,8 +44,9 @@ Before you push:
   as a series of small pull requests, each of which builds and passes on its own.
 - Do not force-push or rebase a branch that is already pushed. To pick up
   `trunk`, merge it into your branch.
-- Pull requests are squash-merged, so the title of the pull request becomes
-  the commit on `trunk`.
+- Pull requests are squash-merged, and the maintainer uses the title of the
+  pull request with `(#N)` as the commit title on `trunk`: write the title as
+  a commit message.
 - A bug fix comes with a test that fails without the fix. Tests follow
   [`.claude/rules/tests.md`](.claude/rules/tests.md): wait for a state, not
   for time.
