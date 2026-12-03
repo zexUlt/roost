@@ -49,7 +49,8 @@ class BackendStderr : public QObject {
 public:
     static constexpr qsizetype MAX_LINE_BYTES = 64 * 1024;
     static constexpr int MAX_LINES_PER_WINDOW = 200;
-    // 4 lines of the longest size or 200 lines of 1.3 KiB fit a window; the
+    // 3 lines of the longest size (a cut line with CUT_MARK is 65547 bytes) or
+    // 200 lines of 1.3 KiB fit a window; the
     // log takes no more than 256 KiB/s of text from a backend, and not the
     // 12.5 MiB/s that 200 lines of 64 KiB would be.
     static constexpr qsizetype MAX_BYTES_PER_WINDOW = 256 * 1024;

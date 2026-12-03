@@ -95,9 +95,13 @@ void BackendStderr::Line(QByteArray line) {
     const bool cut = line.size() > MAX_LINE_BYTES;
     if (cut) {
         // At a character: not in the middle of a UTF-8 sequence, whose
-        // continuation bytes are 10xxxxxx.
+        // continuation bytes are 10xxxxxx. A sequence has at most 3 of them, so
+        // the step back is at most 3 bytes: a line of invalid bytes is not
+        // cut shorter than that.
         qsizetype size = MAX_LINE_BYTES;
-        while (size > 0 && (static_cast<uchar>(line[size]) & 0xC0) == 0x80) {
+        for (int back = 0;
+             back < 3 && (static_cast<uchar>(line[size]) & 0xC0) == 0x80;
+             ++back) {
             --size;
         }
         line.truncate(size);

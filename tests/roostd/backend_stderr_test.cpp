@@ -39,6 +39,47 @@ struct Counts {
     bool operator==(const Counts&) const = default;
 };
 
+// A record that BackendStderr itself wrote, as the message handler got it.
+struct Written {
+    QtMsgType Type = QtDebugMsg;
+    QString Text;
+};
+
+const QByteArray UNIT_PLUGIN = "unit";
+QList<Written>* SINK = nullptr;
+
+void CollectMessage(QtMsgType type, const QMessageLogContext& context,
+                    const QString& text) {
+    if (SINK != nullptr && context.category != nullptr &&
+        QByteArrayView(context.category) == "roost.plugin." + UNIT_PLUGIN) {
+        SINK->append({type, text});
+    }
+}
+
+// What BackendStderr writes for the bytes fed to it in one piece and for the
+// end of the process. No event loop runs, so no window ends on its own.
+QList<Written> Feed(const QByteArray& bytes) {
+    QList<Written> written;
+    SINK = &written;
+    const QtMessageHandler previous = qInstallMessageHandler(CollectMessage);
+    {
+        BackendStderr backend(QString::fromLatin1(UNIT_PLUGIN));
+        backend.Feed(bytes);
+        backend.Finish();
+    }
+    qInstallMessageHandler(previous);
+    SINK = nullptr;
+    return written;
+}
+
+int CountOfText(const QList<Written>& written, const QString& text) {
+    int count = 0;
+    for (const Written& record : written) {
+        count += record.Text == text;
+    }
+    return count;
+}
+
 }  // namespace
 
 class BackendStderrTest : public QObject {
@@ -504,50 +545,91 @@ private slots:
         QCOMPARE(Records().first().Text, QString(limit - 4, 'x') + mark);
     }
 
-    // Lines under the limit of lines, but with more bytes than the budget: the
-    // text of the records stays in the budget, the rest is told dropped with
-    // the limit that was hit.
-    void TheBytesOfAWindowAreLimitedToo() {
-        QVERIFY(StartWithFixture());
-        constexpr int size = 8000;
-        constexpr int budget = BackendStderr::MAX_BYTES_PER_WINDOW;
-        constexpr int fit = budget / size;
-        constexpr int lines = fit + 8;
-        static_assert(lines < BackendStderr::MAX_LINES_PER_WINDOW);
-        const qint64 sizeBefore = LogContent().size();
-
-        QVERIFY(Call("commands.run",
-                     {{"command", "fixture.stderrLines"},
-                      {"args", QJsonObject{{"line", "<4>" + QString(size, 'b')},
-                                           {"count", lines}}}}));
-
-        const QString limit = QStringLiteral("%1 bytes").arg(budget);
-        QTRY_COMPARE_WITH_TIMEOUT(DroppedTotal(limit), lines - fit, TIMEOUT_MS);
-        QCOMPARE(CountOf(Records(), QString(size, 'b')), fit);
-        // The file grew by the budget and the framing of the records.
-        QVERIFY2(LogContent().size() - sizeBefore < budget + 4096,
-                 qPrintable(QString::number(LogContent().size() - sizeBefore)));
-    }
-
-    // The flood ends with the process, within the window: what was dropped is
-    // told at once, not lost with the window.
-    void TheDroppedLinesAreToldWhenTheBackendExitsInTheWindow() {
+    // The flood comes when roostd closes the backend, so the window opens
+    // then, and its timer cannot end it before the end of the process: what
+    // was dropped is told by the end of the process, not lost with the window.
+    // The log is read after roostd has stopped.
+    void TheDroppedLinesAreToldWhenTheBackendEndsInTheWindow() {
         QVERIFY(StartWithFixture());
         const int lines = BackendStderr::MAX_LINES_PER_WINDOW + 100;
         QString flood;
         for (int i = 0; i < lines; ++i) {
             flood += QStringLiteral("<4>flooding\n");
         }
+        QVERIFY(Call("commands.run",
+                     {{"command", "fixture.stderrAtClose"}, {"args", flood}}));
+        Client_.reset();
 
-        // The call fails with the backend; the result is not what is checked.
-        Call("commands.run",
-             {{"command", "fixture.stderrExit"}, {"args", flood}});
+        QVERIFY(Daemon_->Stop());
 
         const QString limit =
             QStringLiteral("%1 lines").arg(BackendStderr::MAX_LINES_PER_WINDOW);
-        QTRY_COMPARE_WITH_TIMEOUT(DroppedTotal(limit), 100, TIMEOUT_MS);
+        QCOMPARE(DroppedTotal(limit), 100);
         QCOMPARE(CountOf(Records(), "flooding"),
                  BackendStderr::MAX_LINES_PER_WINDOW);
+    }
+
+    // The limits and the cut on BackendStderr itself, fed bytes directly: no
+    // process and no event loop, so the window cannot end in the middle of a
+    // test, whatever the speed of the machine.
+    void TheBytesOfAWindowAreLimitedToo() {
+        constexpr int size = 8000;
+        constexpr int budget = BackendStderr::MAX_BYTES_PER_WINDOW;
+        constexpr int fit = budget / size;
+        constexpr int lines = fit + 8;
+        static_assert(lines < BackendStderr::MAX_LINES_PER_WINDOW);
+        const QByteArray line = "<4>" + QByteArray(size, 'b') + '\n';
+
+        const QList<Written> written = Feed(line.repeated(lines));
+
+        // Under the limit of lines, over the budget: the text of the records
+        // stays in the budget, and the rest is told dropped with the limit
+        // that was hit.
+        QCOMPARE(CountOfText(written, QString(size, 'b')), fit);
+        QCOMPARE(written.size(), fit + 1);
+        const Written& told = written.last();
+        QCOMPARE(told.Type, QtWarningMsg);
+        QCOMPARE(told.Text,
+                 QStringLiteral(
+                     "%1 lines dropped: more than %2 bytes in %3 ms on stderr")
+                     .arg(lines - fit)
+                     .arg(budget)
+                     .arg(BackendStderr::WINDOW.count()));
+    }
+
+    // A line that does not fit what is left of the budget is dropped alone: a
+    // short one after it is written.
+    void AShortLineAfterADroppedLongOneIsWritten() {
+        constexpr int size = 8000;
+        constexpr int fit = BackendStderr::MAX_BYTES_PER_WINDOW / size;
+        QByteArray bytes = ("<4>" + QByteArray(size, 'b') + '\n').repeated(fit);
+        // 262144 - 32 * 8000 = 6144 are left: the long line is over it.
+        bytes += "<4>" + QByteArray(7000, 'l') + "\n<4>short\n";
+
+        const QList<Written> written = Feed(bytes);
+
+        QCOMPARE(CountOfText(written, QString(7000, 'l')), 0);
+        QCOMPARE(CountOfText(written, "short"), 1);
+        QCOMPARE(written.size(), fit + 2);
+        QVERIFY(written.last().Text.startsWith("1 lines dropped: more than "));
+    }
+
+    // The step back to a character is at most 3 bytes (a sequence has no
+    // more continuation bytes): a line of bytes that are no UTF-8 is cut near
+    // the limit, not at the first byte that is not one, and its level stays.
+    void ALineOfInvalidBytesIsCutNearTheLimit() {
+        constexpr int limit = BackendStderr::MAX_LINE_BYTES;
+        const QByteArray bytes = "<4>" + QByteArray(70000, '\x80') + '\n';
+
+        const QList<Written> written = Feed(bytes);
+
+        QCOMPARE(written.size(), 1);
+        QCOMPARE(written.first().Type, QtWarningMsg);
+        const QString mark = BackendStderr::CUT_MARK;
+        QVERIFY(written.first().Text.endsWith(mark));
+        // Each 0x80 is one replacement character; the text is the limit less
+        // the prefix and less the 3 bytes of the step back.
+        QCOMPARE(written.first().Text.size(), limit - 3 - 3 + mark.size());
     }
 
     // The adapter of the claude plugin writes with qWarning: its message
