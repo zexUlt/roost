@@ -2,6 +2,7 @@
 
 #include <QKeyEvent>
 #include <QQmlEngine>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/keymap_service.hpp"
@@ -40,9 +41,20 @@ QString KeyChords::sameKey(const QString& text) const {
     return chord ? WriteKeyChord(api::MatchForm(*chord)) : QString();
 }
 
-bool KeyChords::isBare(const QString& text) const {
-    const auto chord = ParseKeyChord(text, HostPlatform());
-    return chord && IsBareKey(*chord);
+QString KeyChords::actingChord(const QVariant& key, const QVariant& mac,
+                               const QString& when) const {
+    const auto fieldOf = [](const QVariant& value) -> std::optional<QString> {
+        if (value.metaType().id() != QMetaType::QString) {
+            return std::nullopt;
+        }
+        return value.toString();
+    };
+    const auto chord =
+        ChooseKeyChord(fieldOf(key), fieldOf(mac), HostPlatform());
+    if (!chord || !*chord || (IsBareKey(**chord) && when.isEmpty())) {
+        return {};
+    }
+    return WriteKeyChord(**chord);
 }
 
 QStringList KeyChords::parts(const QString& text) const {
