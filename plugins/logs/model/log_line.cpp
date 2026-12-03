@@ -1,12 +1,12 @@
 #include "logs/model/log_line.hpp"
 
 #include <QDateTime>
+#include <QTimeZone>
 
 namespace roost::logs {
 
 namespace {
 
-constexpr QByteArrayView TIME_FORMAT_SHAPE = "yyyy-MM-ddTHH:mm:ss.zzz";
 constexpr int TIME_LENGTH = 23;
 constexpr QByteArrayView PID_PREFIX = " pid=";
 
@@ -142,9 +142,20 @@ LogLine ParseLogLine(QByteArrayView line, Source source) {
     if (level == Level::None) {
         return Raw(line, source);
     }
-    const QDateTime time =
-        QDateTime::fromString(QString::fromLatin1(line.first(TIME_LENGTH)),
-                              QString::fromLatin1(TIME_FORMAT_SHAPE));
+    // The shape is checked: the digits are read by hand, in local time as
+    // QDateTime::fromString does (it costs tens of microseconds a line, which
+    // the first batch of 20 000 lines pays 20 000 times).
+    const auto digits = [&line](int from, int count) {
+        int value = 0;
+        for (int i = from; i < from + count; ++i) {
+            value = value * 10 + (line[i] - '0');
+        }
+        return value;
+    };
+    const QDateTime time(
+        QDate(digits(0, 4), digits(5, 2), digits(8, 2)),
+        QTime(digits(11, 2), digits(14, 2), digits(17, 2), digits(20, 3)),
+        QTimeZone::LocalTime);
     if (!time.isValid()) {
         return Raw(line, source);
     }
