@@ -100,25 +100,25 @@ QString RunTool(const QString& program, const QStringList& arguments) {
 // "Used if necessary exclusive access cannot be obtained"). On a CI runner
 // that happens now and then, with nothing wrong in the test (see
 // actions/runner-images#7522), and the same goes for attach, detach and
-// convert. It is run again until BUSY_LIMIT_MS have passed; any other failure
+// convert. It is run again until `busyLimitMs` have passed; any other failure
 // is returned at once, with the text of the tool. `partial` is the file the
 // call writes: it is removed before a new try, since convert does not
 // overwrite.
 QString RunHdiutil(const QStringList& arguments, const QString& partial = {}) {
-    constexpr qint64 BUSY_LIMIT_MS = 60000;
-    constexpr int PAUSE_MS = 1000;
+    constexpr qint64 busyLimitMs = 60000;
+    constexpr int pauseMs = 1000;
     QElapsedTimer clock;
     clock.start();
     for (;;) {
         const QString failed = RunTool("/usr/bin/hdiutil", arguments);
         if (!failed.contains("Resource busy") ||
-            clock.elapsed() >= BUSY_LIMIT_MS) {
+            clock.elapsed() >= busyLimitMs) {
             return failed;
         }
         if (!partial.isEmpty()) {
             QFile::remove(partial);
         }
-        QTest::qWait(PAUSE_MS);
+        QTest::qWait(pauseMs);
     }
 }
 
