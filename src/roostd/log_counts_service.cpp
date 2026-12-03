@@ -40,6 +40,10 @@ LogCountsService::LogCountsService(Server& server, const LogCounter& counter,
     // Observed first, read after: a record that lands in between is told, and
     // looked at with no change to publish; one before the read is not news.
     Counter_.SetObserver(this);
+    // A read-modify-write, not a plain store of the flag: the loads below may
+    // not move above it (a sequentially consistent store does not hold back
+    // later relaxed loads on ARM), so a record that was not told is read.
+    Pending_.exchange(false);
     PublishedWarnings_ = Counter_.Warnings();
     PublishedErrors_ = Counter_.Errors();
 }
@@ -74,8 +78,12 @@ QJsonObject LogCountsService::Counts() const {
 }
 
 void LogCountsService::Check() {
-    // Before the read: a record after it wakes the service again.
-    Pending_.store(false);
+    // Before the read: a record after it wakes the service again. Cleared here
+    // and not in Arm, so that the records inside the interval join its event
+    // (cleared in Arm, each record would restart the interval, and under a
+    // steady stream no event would come). An exchange, not a store: the loads
+    // below may not move above it (see the constructor).
+    Pending_.exchange(false);
     const quint64 warnings = Counter_.Warnings();
     const quint64 errors = Counter_.Errors();
     if (warnings != PublishedWarnings_ || errors != PublishedErrors_) {

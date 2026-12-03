@@ -17,13 +17,23 @@ namespace roost {
 
 namespace {
 
-// What the handler uses. Set before the handler is installed and cleared
-// after it is removed, so a message in between sees one or the other. The
-// handler itself stays installed when the sink is replaced (Install), so no
-// record of the replacement goes uncounted or skips the previous handler.
-std::atomic<LogSink*> ACTIVE_SINK{nullptr};
+// What the handler does with a record after it is counted: the sink (none for
+// counting only) and whether the previous handler goes on with it. The two are
+// read together, as one pointer, so a record sees the pair of one Install and
+// never the sink of one and the pass-on of another.
+struct Sinking {
+    std::optional<LogSink> Sink;
+    bool PassOn = false;
+};
+
+// Set before the handler is installed and cleared after it is removed, so a
+// message in between sees one or the other. The handler itself stays installed
+// when the sink is replaced (Install), so no record of the replacement goes
+// uncounted or skips the previous handler. A Sinking that Install replaced is
+// never deleted (a thread may still be inside Handle with it): a few per
+// process, one per call. Only UninstallLogHandler deletes the current one.
+std::atomic<const Sinking*> ACTIVE{nullptr};
 std::atomic<QtMessageHandler> PREVIOUS_HANDLER{nullptr};
-std::atomic<bool> PASS_ON{false};
 std::atomic<bool> INSTALLED{false};
 LogCounter COUNTER;
 
@@ -84,12 +94,16 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
                       category.constData());
     }
     const QMessageLogContext& context = filed ? *filed : original;
-    if (const LogSink* const sink =
-            ACTIVE_SINK.load(std::memory_order_acquire)) {
-        sink->Write(FormatLogLine(type, context, message));
-    }
-    if (!PASS_ON.load(std::memory_order_relaxed)) {
-        return;
+    // One read for the sink and the pass-on. Before the first Install and
+    // after Uninstall there is none: the record goes on.
+    const Sinking* const sinking = ACTIVE.load(std::memory_order_acquire);
+    if (sinking != nullptr) {
+        if (sinking->Sink) {
+            sinking->Sink->Write(FormatLogLine(type, context, message));
+        }
+        if (!sinking->PassOn) {
+            return;
+        }
     }
     if (const QtMessageHandler previous = PREVIOUS_HANDLER.load()) {
         previous(type, context, message);
@@ -110,10 +124,11 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
 
 namespace {
 
-void Install(LogSink* sink, LogPassOn passOn) {
-    PASS_ON.store(passOn == LogPassOn::ToPreviousHandler);
-    LogSink* const replaced =
-        ACTIVE_SINK.exchange(sink, std::memory_order_acq_rel);
+void Install(std::optional<LogSink> sink, LogPassOn passOn) {
+    // The one that is replaced stays: see ACTIVE.
+    ACTIVE.store(new Sinking{.Sink = std::move(sink),
+                             .PassOn = passOn == LogPassOn::ToPreviousHandler},
+                 std::memory_order_release);
     if (!INSTALLED.exchange(true)) {
         // Qt hands the previous handler over only as it swaps in ours, so for
         // the one record that another thread logs between the two calls the
@@ -121,16 +136,17 @@ void Install(LogSink* sink, LogPassOn passOn) {
         // The first call is made before the process has other threads.
         PREVIOUS_HANDLER.store(qInstallMessageHandler(&Handle));
     }
-    delete replaced;
 }
 
 }  // namespace
 
 void InstallLogHandler(LogSink sink, LogPassOn passOn) {
-    Install(new LogSink(std::move(sink)), passOn);
+    Install(std::move(sink), passOn);
 }
 
-void InstallLogCounting() { Install(nullptr, LogPassOn::ToPreviousHandler); }
+void InstallLogCounting() {
+    Install(std::nullopt, LogPassOn::ToPreviousHandler);
+}
 
 const LogCounter& InstalledLogCounts() { return COUNTER; }
 
@@ -174,7 +190,8 @@ void UninstallLogHandler() {
     // needs for a record that is already inside it.
     qInstallMessageHandler(PREVIOUS_HANDLER.load());
     PREVIOUS_HANDLER.store(nullptr);
-    delete ACTIVE_SINK.exchange(nullptr);
+    // No thread logs meanwhile (the contract of this function).
+    delete ACTIVE.exchange(nullptr);
 }
 
 }  // namespace roost

@@ -25,10 +25,12 @@ enum class LogPassOn {
 // and nothing deletes it at exit, so a thread that logs while the process ends
 // finds both valid. Only UninstallLogHandler (tests) removes them, and no
 // thread may log meanwhile. A second call keeps the handler installed and
-// swaps the sink and `passOn`, so a thread that logs meanwhile loses no count
-// and no pass-on; the old sink is deleted, so only a thread that is inside the
-// handler with it at that moment may find it gone (the processes replace it
-// once, at the start). The first call has one gap: Qt returns the previous
+// swaps the sink and `passOn` together (a record sees the pair of one call,
+// never the sink of one and the `passOn` of the other), so a thread that logs
+// meanwhile loses no count, and its record reaches the old pair or the new one,
+// whole. The old pair is not deleted, its sink included (a thread may be inside
+// the handler with it): one is left behind per call, and the processes make
+// two at most. The first call has one gap: Qt returns the previous
 // handler only as it swaps ours in, so a record that another thread logs in
 // between is printed to stderr instead of going to the previous handler
 // (the processes make the first call before they start threads). The message

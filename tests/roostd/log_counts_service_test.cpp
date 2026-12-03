@@ -16,7 +16,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
+#include <atomic>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -222,23 +224,28 @@ private slots:
     }
 
     // The event is not made at once: the first record starts an interval, and
-    // the records inside it join the event at its end. The interval is long
-    // here, so that "not yet" is read long before it ends; the wait for the
-    // event is not as long as the timeout.
+    // the records inside it join the event at its end. "Not yet" is read with
+    // no turn of the event loop since the records (the interval cannot end,
+    // nor an event arrive, in between), so it does not depend on how long the
+    // rest takes.
     void RecordsInsideTheIntervalAreOneEventAtItsEnd() {
         QVERIFY(StartService(7, SLOW_INTERVAL_MS));
+        const QTimer* const timer = Service_->findChild<QTimer*>();
+        QVERIFY(timer != nullptr);
+        QVERIFY(!timer->isActive());
 
         Counter().Count(QtWarningMsg);
         LetTheServiceHearTheRecords();
-        // The service has heard it, and the answer has it, but no event.
-        QCOMPARE(Barrier(), Expected(7, 1, 0));
+        // The service has heard it and runs its interval, with no look yet.
+        QVERIFY(timer->isActive());
         QVERIFY(Published().isEmpty());
         QCOMPARE(Checked_->count(), 0);
 
         Counter().Count(QtCriticalMsg);
         LetTheServiceHearTheRecords();
-        QCOMPARE(Barrier(), Expected(7, 1, 1));
+        QVERIFY(timer->isActive());
         QVERIFY(Published().isEmpty());
+        QCOMPARE(Checked_->count(), 0);
 
         QTRY_COMPARE_WITH_TIMEOUT(Published().size(), 1, TIMEOUT_MS);
         QCOMPARE(Published().first(), Expected(7, 1, 1));
@@ -266,19 +273,106 @@ private slots:
         QCOMPARE(Checked_->count(), 1);
     }
 
-    // The point of the hook: with no record, roostd does not wake. The pause is
-    // ten intervals of the poll this replaced; it can only let a wake-up slip
-    // by (a pass that should have failed), never fail a good run. A barrier
-    // for "nothing happened over a time" does not exist: the time is the thing
-    // that is checked.
+    // The point of the hook: with no record, roostd does not wake. What wakes
+    // the service is its timer, so the state to read is that the timer is not
+    // running (a poll would run it at once), right after the start and after
+    // a round trip through the service.
     void AnIdleServiceDoesNotWake() {
         QVERIFY(StartService(7));
-
-        QTest::qWait(10 * FAST_INTERVAL_MS);
+        const QTimer* const timer = Service_->findChild<QTimer*>();
+        QVERIFY(timer != nullptr);
+        QVERIFY(!timer->isActive());
 
         QCOMPARE(Barrier(), Expected(7, 0, 0));
+
+        QVERIFY(!timer->isActive());
         QCOMPARE(Checked_->count(), 0);
         QVERIFY(Published().isEmpty());
+    }
+
+    // SetObserver(nullptr) returns only after the call that is inside the
+    // observer has left it, so the observer may be destroyed after it. The
+    // observer here is held inside the call until the test lets it go.
+    void TakingTheObserverBackWaitsForTheCallInsideIt() {
+        struct Holding final : LogCountObserver {
+            void CountsChanged() noexcept override {
+                Calls.fetch_add(1);
+                // Only the first call is held.
+                if (Held.exchange(true)) {
+                    return;
+                }
+                while (!Let.load()) {
+                    std::this_thread::yield();
+                }
+            }
+            std::atomic<int> Calls{0};
+            std::atomic<bool> Held{false};
+            std::atomic<bool> Let{false};
+        } observer;
+        std::atomic<bool> taken{false};
+        LogCounter& counter = Counter();
+        counter.SetObserver(&observer);
+
+        std::thread logger([&] { counter.Count(QtWarningMsg); });
+        const bool inside =
+            QTest::qWaitFor([&] { return observer.Held.load(); }, TIMEOUT_MS);
+        std::thread taker;
+        bool takenBack = false;
+        bool returnedEarly = false;
+        if (inside) {
+            taker = std::thread([&] {
+                counter.SetObserver(nullptr);
+                taken.store(true);
+            });
+            // The observer is no longer told once taker has stored the null:
+            // a record that does not call it shows that, and so that taker
+            // is waiting for the call inside (or, if it does not wait, has
+            // returned or is about to).
+            takenBack = QTest::qWaitFor(
+                [&] {
+                    const int calls = observer.Calls.load();
+                    counter.Count(QtWarningMsg);
+                    return observer.Calls.load() == calls;
+                },
+                TIMEOUT_MS);
+            // The bound is for a SetObserver that does not wait: it is then
+            // past the store already, so it returns in no time. A right one
+            // never returns here, whatever the time.
+            returnedEarly = QTest::qWaitFor([&] { return taken.load(); }, 200);
+        }
+        observer.Let.store(true);
+        logger.join();
+        if (taker.joinable()) {
+            taker.join();
+        }
+
+        QVERIFY(inside);
+        QVERIFY(takenBack);
+        QVERIFY2(!returnedEarly,
+                 "SetObserver(nullptr) returned inside the call");
+        QVERIFY(taken.load());
+    }
+
+    // The flag is cleared by the look, not by the wake-up: a stream of records
+    // that does not stop still gets its event at the end of the first
+    // interval. If the wake-up cleared it, each record would start the
+    // interval anew and no event would come while the stream lasts.
+    void AnEventComesWhileTheRecordsDoNotStop() {
+        QVERIFY(StartService(7));
+
+        std::atomic<bool> stop{false};
+        std::thread writer([&] {
+            while (!stop.load()) {
+                Counter().Count(QtWarningMsg);
+                std::this_thread::yield();
+            }
+        });
+        const bool event =
+            QTest::qWaitFor([&] { return !Published().isEmpty(); }, TIMEOUT_MS);
+        stop.store(true);
+        writer.join();
+
+        QVERIFY2(event, "no event while the records go on");
     }
 
     // The thread that logs is not the thread of the service: the records of

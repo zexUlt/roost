@@ -204,38 +204,70 @@ private slots:
                  warnings + WRITERS * LINES_PER_WRITER);
     }
 
-    // The handler is replaced (a sink that comes after the count, as roostd
-    // with --log) while threads log: no record is lost to the count or to the
-    // previous handler in between, as it was when the replacement took the
-    // handler down and put it back.
+    // The handler is switched from counting to a sink that ends the record
+    // (roostd with --log: InstallLogCounting, then InstallLogHandler with No)
+    // while threads log. The sink and the pass-on change as one: each record
+    // is counted, and is in the file or with the previous handler, once. It
+    // was not so when a record could read the old sink (none) and the new
+    // pass-on (No) and reach neither. The switch is made again and again, on
+    // one file, so that a record crosses it.
     void ReplacingTheHandlerWhileThreadsLogLosesNoRecord() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
         InstallLogCounting();
         const quint64 warnings = InstalledLogCounts().Warnings();
-        constexpr int records = 2000;
+        constexpr int switches = 100;
+        // The records the writers make between two switches, as the least.
+        constexpr int records_between = 20;
 
+        std::atomic<int> logged{0};
         std::atomic<bool> stop{false};
         std::vector<std::thread> writers;
         for (int writer = 0; writer < WRITERS; ++writer) {
             writers.emplace_back([&] {
-                for (int i = 0; i < records; ++i) {
-                    qWarning("replaced %d", i);
+                while (!stop.load()) {
+                    qWarning("switched");
+                    logged.fetch_add(1);
                 }
             });
         }
-        std::thread replacer([&] {
-            while (!stop.load()) {
-                InstallLogCounting();
+        const auto letWritersLog = [&] {
+            const int until = logged.load() + records_between;
+            while (logged.load() < until) {
+                std::this_thread::yield();
             }
-        });
+        };
+        bool sinkOpened = true;
+        for (int round = 0; round < switches; ++round) {
+            InstallLogCounting();
+            letWritersLog();
+            auto sink = LogSink::Duplicate(fd);
+            if (!sink) {
+                sinkOpened = false;
+                break;
+            }
+            InstallLogHandler(std::move(*sink), LogPassOn::No);
+            letWritersLog();
+        }
+        stop.store(true);
         for (auto& writer : writers) {
             writer.join();
         }
-        stop.store(true);
-        replacer.join();
+        ::close(fd);
 
-        QCOMPARE(InstalledLogCounts().Warnings(), warnings + WRITERS * records);
+        QVERIFY(sinkOpened);
+        const int total = logged.load();
+        QCOMPARE(InstalledLogCounts().Warnings(),
+                 warnings + static_cast<quint64>(total));
         const std::lock_guard lock(PREVIOUS_MUTEX);
-        QCOMPARE(PREVIOUS_MESSAGES.size(), WRITERS * records);
+        // Every record once: in the file, or with the previous handler.
+        QCOMPARE(Lines(path).size() + PREVIOUS_MESSAGES.size(),
+                 qsizetype{total});
+        QVERIFY(!Lines(path).isEmpty());
+        QVERIFY(!PREVIOUS_MESSAGES.isEmpty());
     }
 
     // The registry of the directories (a mutex) is read by every thread that
