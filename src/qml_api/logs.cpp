@@ -4,6 +4,7 @@
 #include <QJsonValue>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "api/api.hpp"
@@ -15,32 +16,93 @@ namespace {
 
 const QString EVENT = QStringLiteral("logs.counts");
 
-// A count that roostd sent: a whole number from 0, as a double or an integer.
-std::optional<quint64> countOf(const QJsonValue& value) {
+// 2^63 and 2^64: the first double above the largest qint64 and quint64. A cast
+// of a double that is not below them (or is NaN) is undefined, so the range is
+// checked before the cast.
+constexpr double TWO_POW_63 = 9223372036854775808.0;
+constexpr double TWO_POW_64 = 18446744073709551616.0;
+
+// A whole number of [0, limit) in a JSON value, as a double or an integer.
+std::optional<double> wholeBelow(const QJsonValue& value, double limit) {
     if (!value.isDouble()) {
         return std::nullopt;
     }
     const double number = value.toDouble();
-    if (number < 0 ||
-        number != static_cast<double>(static_cast<quint64>(number))) {
+    // False for NaN as well.
+    if (!(number >= 0 && number < limit) || number != std::trunc(number)) {
         return std::nullopt;
     }
-    return static_cast<quint64>(number);
+    return number;
+}
+
+// A count that roostd sent: a whole number from 0, as a double or an integer.
+std::optional<quint64> countOf(const QJsonValue& value) {
+    const std::optional<double> number = wholeBelow(value, TWO_POW_64);
+    if (!number) {
+        return std::nullopt;
+    }
+    return static_cast<quint64>(*number);
+}
+
+// The start of roostd that sent the counts: ms since the Unix epoch, a whole
+// number from 0 that a qint64 holds.
+std::optional<qint64> startOf(const QJsonValue& value) {
+    const std::optional<double> number = wholeBelow(value, TWO_POW_63);
+    if (!number) {
+        return std::nullopt;
+    }
+    return static_cast<qint64>(*number);
 }
 
 }  // namespace
 
-Logs::Logs(QString directory, const LogCounter& windowCounter,
-           int pollIntervalMs, QObject* parent)
+qint64 Logs::SystemClock() { return QDateTime::currentMSecsSinceEpoch(); }
+
+Logs::Logs(QString directory, const LogCounter& windowCounter, int intervalMs,
+           Clock now, QObject* parent)
     : QObject(parent),
       Directory_(std::move(directory)),
       Window_(windowCounter),
-      SeenMs_(QDateTime::currentMSecsSinceEpoch()),
+      Now_(std::move(now)),
+      SeenMs_(Now_()),
       Timer_(this) {
+    Timer_.setSingleShot(true);
+    Timer_.setInterval(intervalMs);
+    connect(&Timer_, &QTimer::timeout, this, &Logs::Check);
+    // Observed first, read after: a record that lands in between is told, and
+    // looked at with no change to show; one before the read is in the read.
+    Window_.SetObserver(this);
+    // A read-modify-write, not a plain store of the flag: the loads in Refresh
+    // may not move above it (a sequentially consistent store does not hold
+    // back later relaxed loads on ARM), so a record that was not told is read.
+    Pending_.exchange(false);
     Refresh();
-    Timer_.setInterval(pollIntervalMs);
-    connect(&Timer_, &QTimer::timeout, this, &Logs::Refresh);
-    Timer_.start();
+}
+
+Logs::~Logs() {
+    // Returns after the threads that are inside CountsChanged have left it.
+    Window_.SetObserver(nullptr);
+}
+
+void Logs::CountsChanged() noexcept {
+    // Qt's own queue is the only way into the GUI thread. It does not log, and
+    // if it did, the flag is already set, so the record would not post again.
+    if (!Pending_.exchange(true)) {
+        QMetaObject::invokeMethod(this, &Logs::Arm, Qt::QueuedConnection);
+    }
+}
+
+void Logs::Arm() { Timer_.start(); }
+
+void Logs::Check() {
+    // Before the read: a record after it wakes this object again. Cleared here
+    // and not in Arm, so that the records inside the interval join its look
+    // (cleared in Arm, each record would restart the interval, and under a
+    // steady stream no look would come). An exchange, not a store: the loads
+    // in Refresh may not move above it (see the constructor).
+    Pending_.exchange(false);
+    Refresh();
+    emit Checked();
 }
 
 QString Logs::roostLog() const {
@@ -85,15 +147,16 @@ void Logs::Fetch() {
 }
 
 void Logs::follow(const QJsonObject& counts) {
-    const QJsonValue since = counts.value(QStringLiteral("since"));
+    const std::optional<qint64> since =
+        startOf(counts.value(QStringLiteral("since")));
     const std::optional<quint64> warnings =
         countOf(counts.value(QStringLiteral("warnings")));
     const std::optional<quint64> errors =
         countOf(counts.value(QStringLiteral("errors")));
-    if (!since.isDouble() || !warnings || !errors) {
+    if (!since || !warnings || !errors) {
         return;
     }
-    const auto start = static_cast<qint64>(since.toDouble());
+    const qint64 start = *since;
     if (Since_ && *Since_ == start) {
         // The same roostd: the counts only grow, so a lower one is older.
         Roostd_.Warnings = std::max(Roostd_.Warnings, *warnings);
@@ -120,7 +183,7 @@ void Logs::markSeen() {
     WindowBase_ = {.Warnings = Window_.Warnings(), .Errors = Window_.Errors()};
     RoostdBase_ = Roostd_;
     Carry_ = {};
-    SeenMs_ = QDateTime::currentMSecsSinceEpoch();
+    SeenMs_ = Now_();
     Refresh();
 }
 
