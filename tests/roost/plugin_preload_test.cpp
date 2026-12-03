@@ -648,11 +648,12 @@ private slots:
         QVERIFY(!entry.contains("builtIn"));
     }
 
-    // Preload does not read plugins.disabled (that is in roostd's store, which
-    // the window does not read): a built-in plugin that the settings disable is
+    // Pins a known limit, not a wish (05-plugins.md): Preload does not read
+    // plugins.disabled, so a built-in plugin that the settings disable is
     // shown from the start of the window, stays while roostd does not answer,
-    // and is gone when the first list comes without it.
-    void ADisabledPluginIsShownUntilTheFirstList() {
+    // and is gone when the first list comes without it. If the window learns
+    // to read the list, this case changes with the docs.
+    void PreloadDoesNotReadTheDisabledListYet() {
         QVERIFY(AddPlugin(Daemon_->PluginsPath(), "pre", "pre", PRELOAD));
         QVERIFY(WriteFile(
             Daemon_->ConfigPath() + "/settings.json",
