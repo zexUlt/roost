@@ -81,6 +81,7 @@
 | `terminal.fontBigger` | `Ctrl+Shift+=`, `mac`: `Cmd+=` и `Cmd+Shift+=` (вторая запись вклада: люди жмут `Cmd++`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер шрифта терминала на 1 больше, не выше 72 |
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |
+| `logs.togglePanel` | `Cmd+J` на macOS, на Linux нет | вклад плагина `logs`: обработчик ставит `LogStatus.qml` (`Roost.commands.registerCommand`), открывает и закрывает нижнюю панель журнала `logs.log` (`06-panels.md`, «Журнал: панель и строка состояния»); в палитре есть на обеих платформах |
 | `layout.splitRight`, `layout.splitDown` | нет | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
 | `layout.intoTabs`, `layout.outOfTabs` | нет | `LayoutView.qml`: панель в стопку вкладок и обратно |
 | `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | нет | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
@@ -102,6 +103,7 @@
 - Копирование: `IsCopyShortcut` (`src/terminal/qt_key_mapping.hpp`) остаётся запасным путём в `TerminalItem` на тех же клавишах всякий раз, когда запись таблицы нажатие не забрала: таблицы нет (демон не отвечает), обработчика `terminal.copy` в окне нет или клавишу занял пользователь (`null` для `terminal.copy` её не снимает).
 - Клавиши таблицы не срабатывают, пока фокус в `Popup` или `Dialog` (клавиши принадлежат диалогу) и пока идёт сборка IME; кодом это не меняется.
 - Вставка: `IsPasteShortcut` (`src/terminal/qt_key_mapping.hpp`) — запасной путь `TerminalItem` на клавишах `terminal.paste` на тех же условиях, что у копирования.
+- `logs.togglePanel`: `Cmd+J` на macOS свободна среди вкладов встроенных плагинов. На Linux клавиши нет: `Ctrl+J` в терминале — перевод строки (LF), и программа в терминале его не получила бы. Команда на Linux в палитре и по клику на строку состояния; пользователь задаёт свою клавишу в `keymap.json`.
 - Команды `layout.*` действуют на панель в фокусе, иначе на последнюю бывшую в фокусе, то же делает контекстное меню панели (`06-panels.md`, «Правка раскладки»); клавиш по умолчанию нет, их задаёт `keymap.json`.
 
 ## Палитра

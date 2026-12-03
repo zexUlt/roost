@@ -52,8 +52,11 @@ private slots:
         QVERIFY(manifest->Native.has_value());
         QCOMPARE(manifest->Native->QmlImportPath, QStringLiteral("qml"));
         QVERIFY(manifest->Native->Library.isEmpty());
-        // Nothing visible yet: the panel, the item and the key come later.
-        QVERIFY(manifest->Contributes.isEmpty());
+        // The panel, the item of the status bar, the command and its key.
+        QVERIFY(manifest->Contributes.contains("bottomPanels"));
+        QVERIFY(manifest->Contributes.contains("statusItems"));
+        QVERIFY(manifest->Contributes.contains("commands"));
+        QVERIFY(manifest->Contributes.contains("keybindings"));
     }
 
     void TheModuleLoadsFromThePluginDirectoryAndReadsAFile() {

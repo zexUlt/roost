@@ -2,12 +2,16 @@
 # holds plugin.json and the QML module RoostLogs in qml/RoostLogs/ (qmldir, the
 # library, the types), which the manifest key native.qmlImportPath makes the
 # window put on the import path. No backend: the window reads the log files
-# itself, and `window.preload` loads the plugin without roostd. The panel, the
-# status item and the key come with it later (#541); this is the reader and
-# the model they use.
+# itself, and `window.preload` loads the plugin without roostd. qml/ holds the
+# panel (LogPanel.qml) and the status item (LogStatus.qml) that the manifest
+# contributes, over the reader and the model of this directory.
 set(ROOST_LOGS_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/logs)
 
 configure_file(plugin.json ${ROOST_LOGS_PLUGIN_DIR}/plugin.json COPYONLY)
+configure_file(qml/LogPanel.qml
+    ${ROOST_LOGS_PLUGIN_DIR}/qml/LogPanel.qml COPYONLY)
+configure_file(qml/LogStatus.qml
+    ${ROOST_LOGS_PLUGIN_DIR}/qml/LogStatus.qml COPYONLY)
 
 # The reader of the files and the model over Qt Core, so that tests drive the
 # real thing without a QML engine. Position independent: the QML module links
@@ -41,9 +45,12 @@ target_include_directories(logs_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module)
 target_link_libraries(logs_qml PRIVATE logs_lib Qt6::Qml)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
-# manifest, qmldir and qmltypes of the module, and its library.
+# manifest, the panel and the item, qmldir and qmltypes of the module, and its
+# library.
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/logs
     COMPONENT roost)
+install(FILES qml/LogPanel.qml qml/LogStatus.qml
+    DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/logs/qml COMPONENT roost)
 install(FILES
     ${ROOST_LOGS_PLUGIN_DIR}/qml/RoostLogs/qmldir
     ${ROOST_LOGS_PLUGIN_DIR}/qml/RoostLogs/logs_qml.qmltypes
