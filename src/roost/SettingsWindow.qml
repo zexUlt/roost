@@ -68,7 +68,25 @@ ApplicationWindow {
     // settings do not depend on it. The list and the terminal of the layout are
     // plugins that can be replaced (docs/design/05-plugins.md), and are not on
     // this list.
-    readonly property var requiredPlugins: ["shell"]
+    readonly property var requiredPlugins: [shellPluginId]
+    readonly property string shellPluginId: "shell"
+    // The categories of the Keys page that hold the commands of the `shell`
+    // plugin, by the namespace of the id, in order; what has none of the
+    // prefixes is in the first.
+    readonly property var shellCategories: [
+        {
+            "title": "Window",
+            "prefix": "shell."
+        },
+        {
+            "title": "Layout",
+            "prefix": "layout."
+        },
+        {
+            "title": "Terminal",
+            "prefix": "terminal."
+        }
+    ]
     // The last failed write; empty when none.
     property string error
     // Why the document or the table could not be read; empty when they were.
@@ -654,19 +672,28 @@ ApplicationWindow {
     }
 
     // Scrolls the form so that the control with the keyboard is in view, with
-    // its ring. Only for a control of the form.
+    // its ring. Only for a control of the form. A control of a row of the Keys
+    // page that has the heading of its category (the first row of it) brings
+    // the heading into view too.
     function revealFocused(scrollView) {
         const item = root.activeFocusItem;
         const flick = scrollView.contentItem;
         let inForm = false;
+        let heading = null;
         for (let up = item; up !== null && !inForm; up = up.parent) {
+            if (heading === null && up.headingLabel !== undefined && up.headingLabel.visible) {
+                heading = up.headingLabel;
+            }
             inForm = up === flick.contentItem;
         }
         if (!inForm) {
             return;
         }
-        const top = item.mapToItem(flick.contentItem, 0, 0).y - root.ringSpace;
-        const bottom = top + item.height + 2 * root.ringSpace;
+        const controlTop = item.mapToItem(flick.contentItem, 0, 0).y - root.ringSpace;
+        const bottom = controlTop + item.height + 2 * root.ringSpace;
+        // The heading is above the control; where both do not fit, the
+        // control stays in view and the heading is cut.
+        const top = heading === null ? controlTop : Math.max(Math.min(controlTop, heading.mapToItem(flick.contentItem, 0, 0).y), bottom - flick.height);
         if (top < flick.contentY) {
             flick.contentY = Math.max(0, top);
         } else if (bottom > flick.contentY + flick.height) {
@@ -725,15 +752,54 @@ ApplicationWindow {
     // takes out), or one that another entry holds (`held`: Reset of this row
     // does not touch that entry, so it does not help). `changed`: the user has
     // a key of the row in the file, or took a key of its plugins off.
+    //
+    // The rows are in categories, by the plugin that has the command in
+    // `pluginList` (roostd gave each command to one), not by its id: a plugin
+    // picks its ids freely. The `shell` plugin's commands go by the namespace
+    // of the id (shellCategories), the commands of another plugin to one
+    // category with its name. Categories with the same title are one (a
+    // plugin named "Terminal" does not make a second heading): the category
+    // is where its title first appears, the rows of the shell first, then
+    // those of each plugin in their order. The shell's categories come first,
+    // the plugins' follow in their order. `heading`: the title of the
+    // category on its first row, empty on the others.
     function buildKeyRows(pluginList, bindings) {
-        const commands = {};
+        // No prototype: a plugin picks ids and names, and "constructor" or
+        // "toString" must not be found by `in` as a key that is not there.
+        const commands = Object.create(null);
         const order = [];
+        const categories = Object.create(null);
+        const categoryOrder = [];
+        const categoryFor = title => {
+            if (!(title in categories)) {
+                categories[title] = {
+                    "title": title,
+                    "shellRows": [],
+                    "rows": []
+                };
+                categoryOrder.push(title);
+            }
+            return categories[title];
+        };
+        for (const shellCategory of shellCategories) {
+            categoryFor(shellCategory.title);
+        }
         for (const plugin of pluginList) {
             for (const item of plugin.contributes?.commands ?? []) {
                 if (typeof item.id === "string" && !(item.id in commands)) {
+                    let rows = null;
+                    if (plugin.id === shellPluginId) {
+                        const own = shellCategories.find(c => item.id.startsWith(c.prefix));
+                        rows = categoryFor((own ?? shellCategories[0]).title).shellRows;
+                    } else {
+                        // roostd fills `name` (the id when the manifest has
+                        // none); the id here is only a guard.
+                        rows = categoryFor(typeof plugin.name === "string" && plugin.name !== "" ? plugin.name : plugin.id).rows;
+                    }
                     commands[item.id] = {
                         "title": item.title ?? item.id,
-                        "groups": {},
+                        "rows": rows,
+                        "groups": Object.create(null),
                         "names": []
                     };
                     order.push(item.id);
@@ -789,7 +855,6 @@ ApplicationWindow {
                 });
             }
         }
-        const rows = [];
         for (const id of order) {
             const command = commands[id];
             if (command.names.length === 0) {
@@ -817,15 +882,25 @@ ApplicationWindow {
                         });
                     }
                 }
-                rows.push({
+                command.rows.push({
                     "command": id,
                     "title": command.title,
                     "args": group.args,
                     "when": group.when,
                     "keys": group.keys,
                     "held": held,
-                    "changed": group.keys.some(k => k.source === "user") || takenOff
+                    "changed": group.keys.some(k => k.source === "user") || takenOff,
+                    "heading": ""
                 });
+            }
+        }
+        const rows = [];
+        for (const title of categoryOrder) {
+            const category = categories[title];
+            const own = category.shellRows.concat(category.rows);
+            if (own.length > 0) {
+                own[0].heading = category.title;
+                rows.push(...own);
             }
         }
         return rows;
@@ -2571,264 +2646,304 @@ ApplicationWindow {
                         onItemAdded: ++keysPage.rowsMade
                         onItemRemoved: ++keysPage.rowsMade
 
-                        delegate: RowLayout {
-                            id: keyRow
+                        // The heading of a category (its first row has it) and the
+                        // row. The page reads the measures of the row from here.
+                        delegate: ColumnLayout {
+                            id: keyEntry
 
                             required property var modelData
+                            readonly property real chipMinimum: keyRow.chipMinimum
+                            readonly property real chipsWidth: keyRow.chipsWidth
+                            readonly property real fixedWidth: keyRow.fixedWidth
+                            readonly property real leastWidth: keyRow.leastWidth
+                            // The heading of the category, which revealFocused
+                            // brings into view with the first row of it.
+                            readonly property Item headingLabel: keyHeading
 
-                            // The control that the keyboard goes to for a row after a
-                            // change: the × of the first of `chords` that the row
-                            // has, else "Add key".
                             function buttonFor(chords) {
-                                for (const chord of chords) {
-                                    for (let at = 0; at < chips.count; ++at) {
-                                        const chip = chips.itemAt(at);
-                                        if (chip !== null && keyChords.sameKey(chip.modelData.text) === keyChords.sameKey(chord)) {
-                                            return chip.removeButton;
+                                return keyRow.buttonFor(chords);
+                            }
+
+                            Layout.fillWidth: true
+                            spacing: keysPage.spacing
+
+                            // As SectionTitle (a Label in a font of the theme, with
+                            // room above), one step smaller: it is under the title
+                            // of the page.
+                            Label {
+                                id: keyHeading
+
+                                objectName: "keymapCategory"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 8
+                                visible: keyEntry.modelData.heading !== ""
+                                elide: Text.ElideRight
+                                color: Roost.theme.text
+                                font: Roost.theme.headingFont
+                                text: keyEntry.modelData.heading
+                                Accessible.role: Accessible.Heading
+                                Accessible.name: text
+                            }
+
+                            RowLayout {
+                                id: keyRow
+
+                                readonly property var modelData: keyEntry.modelData
+
+                                // The control that the keyboard goes to for a row after a
+                                // change: the × of the first of `chords` that the row
+                                // has, else "Add key".
+                                function buttonFor(chords) {
+                                    for (const chord of chords) {
+                                        for (let at = 0; at < chips.count; ++at) {
+                                            const chip = chips.itemAt(at);
+                                            if (chip !== null && keyChords.sameKey(chip.modelData.text) === keyChords.sameKey(chord)) {
+                                                return chip.removeButton;
+                                            }
                                         }
                                     }
+                                    return addButton;
                                 }
-                                return addButton;
-                            }
 
-                            // The widest chip of the row.
-                            readonly property real chipMinimum: {
-                                let widest = 0;
-                                for (let at = 0; at < chips.count; ++at) {
-                                    const chip = chips.itemAt(at);
-                                    widest = Math.max(widest, chip ? chip.implicitWidth : 0);
+                                // The widest chip of the row.
+                                readonly property real chipMinimum: {
+                                    let widest = 0;
+                                    for (let at = 0; at < chips.count; ++at) {
+                                        const chip = chips.itemAt(at);
+                                        widest = Math.max(widest, chip ? chip.implicitWidth : 0);
+                                    }
+                                    return widest;
                                 }
-                                return widest;
-                            }
 
-                            // The keys of the row on one line.
-                            readonly property real chipsWidth: {
-                                let total = 0;
-                                for (let at = 0; at < chips.count; ++at) {
-                                    const chip = chips.itemAt(at);
-                                    total += (chip ? chip.implicitWidth : 0) + (at > 0 ? keysFlow.spacing : 0);
+                                // The keys of the row on one line.
+                                readonly property real chipsWidth: {
+                                    let total = 0;
+                                    for (let at = 0; at < chips.count; ++at) {
+                                        const chip = chips.itemAt(at);
+                                        total += (chip ? chip.implicitWidth : 0) + (at > 0 ? keysFlow.spacing : 0);
+                                    }
+                                    return total;
                                 }
-                                return total;
-                            }
 
-                            // What the row has apart from the keys column: the title
-                            // at its least, the place of Reset and Add key, and the
-                            // spaces between the four.
-                            readonly property real fixedWidth: titleColumn.Layout.minimumWidth + resetSlot.implicitWidth + addButton.implicitWidth + 3 * keyRow.spacing
+                                // What the row has apart from the keys column: the title
+                                // at its least, the place of Reset and Add key, and the
+                                // spaces between the four.
+                                readonly property real fixedWidth: titleColumn.Layout.minimumWidth + resetSlot.implicitWidth + addButton.implicitWidth + 3 * keyRow.spacing
 
-                            // The least width of the row is the one its layout asks for
-                            // (as Main.qml reads it): the title, the keys, Add key and
-                            // the place of Reset keep their widths, with the spaces.
-                            readonly property real leastWidth: keyRow.Layout.minimumWidth
+                                // The least width of the row is the one its layout asks for
+                                // (as Main.qml reads it): the title, the keys, Add key and
+                                // the place of Reset keep their widths, with the spaces.
+                                readonly property real leastWidth: keyRow.Layout.minimumWidth
 
-                            objectName: "keymapRow"
-                            Layout.fillWidth: true
-                            spacing: 12
-
-                            // The same columns in every row: the text takes what is
-                            // left (180 at the least), the keys column is of one width
-                            // (`keysPage.keysWidth`) and ends where the place of Reset
-                            // begins, Add key stands at the right edge. So the keys
-                            // start at one x, whatever Reset is shown or not.
-                            ColumnLayout {
-                                id: titleColumn
-
-                                Layout.preferredWidth: 180
-                                Layout.minimumWidth: 180
+                                objectName: "keymapRow"
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignTop
-                                spacing: 0
+                                spacing: 12
 
-                                Label {
-                                    objectName: "keymapTitle"
+                                // The same columns in every row: the text takes what is
+                                // left (180 at the least), the keys column is of one width
+                                // (`keysPage.keysWidth`) and ends where the place of Reset
+                                // begins, Add key stands at the right edge. So the keys
+                                // start at one x, whatever Reset is shown or not.
+                                ColumnLayout {
+                                    id: titleColumn
+
+                                    Layout.preferredWidth: 180
+                                    Layout.minimumWidth: 180
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    text: keyRow.modelData.title
+                                    Layout.alignment: Qt.AlignTop
+                                    spacing: 0
+
+                                    Label {
+                                        objectName: "keymapTitle"
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        text: keyRow.modelData.title
+                                    }
+
+                                    Label {
+                                        objectName: "keymapCommand"
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                        color: Roost.theme.textMuted
+                                        font: Roost.theme.smallFont
+                                        text: keyRow.modelData.command + (keyRow.modelData.when ? "  (" + keyRow.modelData.when + ")" : "")
+                                    }
                                 }
 
-                                Label {
-                                    objectName: "keymapCommand"
+                                Flow {
+                                    id: keysFlow
+
+                                    // Fills, between its least and its greatest: a
+                                    // layout takes the preferred width of what does not
+                                    // fill as its least, and the least width of the
+                                    // window would follow the width of the page.
                                     Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    color: Roost.theme.textMuted
-                                    font: Roost.theme.smallFont
-                                    text: keyRow.modelData.command + (keyRow.modelData.when ? "  (" + keyRow.modelData.when + ")" : "")
-                                }
-                            }
+                                    Layout.minimumWidth: keysPage.chipMinimum
+                                    Layout.preferredWidth: keysPage.keysWidth
+                                    Layout.maximumWidth: keysPage.keysWidth
+                                    Layout.alignment: Qt.AlignTop
+                                    spacing: 8
 
-                            Flow {
-                                id: keysFlow
+                                    Repeater {
+                                        id: chips
 
-                                // Fills, between its least and its greatest: a
-                                // layout takes the preferred width of what does not
-                                // fill as its least, and the least width of the
-                                // window would follow the width of the page.
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: keysPage.chipMinimum
-                                Layout.preferredWidth: keysPage.keysWidth
-                                Layout.maximumWidth: keysPage.keysWidth
-                                Layout.alignment: Qt.AlignTop
-                                spacing: 8
+                                        model: keyRow.modelData.keys
 
-                                Repeater {
-                                    id: chips
+                                        delegate: RowLayout {
+                                            id: keyChip
 
-                                    model: keyRow.modelData.keys
-
-                                    delegate: RowLayout {
-                                        id: keyChip
-
-                                        required property var modelData
-                                        readonly property Item removeButton: removeKeyButton
-
-                                        spacing: 4
-
-                                        // The key in a keycap for each of its keys, "+"
-                                        // between them. It is one thing to a reader of the
-                                        // screen: the text of the whole key.
-                                        Row {
-                                            id: keyCaps
-
-                                            objectName: "keymapKey"
-                                            readonly property string text: keyChip.modelData.text
+                                            required property var modelData
+                                            readonly property Item removeButton: removeKeyButton
 
                                             spacing: 4
-                                            Accessible.role: Accessible.StaticText
-                                            Accessible.name: keyCaps.text
 
-                                            Repeater {
-                                                model: keyChords.parts(keyCaps.text)
+                                            // The key in a keycap for each of its keys, "+"
+                                            // between them. It is one thing to a reader of the
+                                            // screen: the text of the whole key.
+                                            Row {
+                                                id: keyCaps
 
-                                                delegate: Row {
-                                                    id: capPart
+                                                objectName: "keymapKey"
+                                                readonly property string text: keyChip.modelData.text
 
-                                                    required property int index
-                                                    required property string modelData
+                                                spacing: 4
+                                                Accessible.role: Accessible.StaticText
+                                                Accessible.name: keyCaps.text
 
-                                                    spacing: 4
+                                                Repeater {
+                                                    model: keyChords.parts(keyCaps.text)
 
-                                                    Label {
-                                                        objectName: "keymapPlus"
-                                                        anchors.verticalCenter: keycap.verticalCenter
-                                                        visible: capPart.index > 0
-                                                        color: Roost.theme.textMuted
-                                                        text: "+"
-                                                        Accessible.ignored: true
-                                                    }
+                                                    delegate: Row {
+                                                        id: capPart
 
-                                                    Rectangle {
-                                                        id: keycap
+                                                        required property int index
+                                                        required property string modelData
 
-                                                        objectName: "keycap"
-                                                        readonly property string text: capPart.modelData
-
-                                                        implicitWidth: Math.max(capText.implicitWidth + 12, implicitHeight)
-                                                        implicitHeight: capText.implicitHeight + 6
-                                                        width: implicitWidth
-                                                        height: implicitHeight
-                                                        radius: Roost.theme.radiusSmall
-                                                        color: Roost.theme.controlBackground
-                                                        border.width: 1
-                                                        border.color: Roost.theme.line
+                                                        spacing: 4
 
                                                         Label {
-                                                            id: capText
-
-                                                            anchors.centerIn: parent
-                                                            text: keycap.text
+                                                            objectName: "keymapPlus"
+                                                            anchors.verticalCenter: keycap.verticalCenter
+                                                            visible: capPart.index > 0
+                                                            color: Roost.theme.textMuted
+                                                            text: "+"
                                                             Accessible.ignored: true
+                                                        }
+
+                                                        Rectangle {
+                                                            id: keycap
+
+                                                            objectName: "keycap"
+                                                            readonly property string text: capPart.modelData
+
+                                                            implicitWidth: Math.max(capText.implicitWidth + 12, implicitHeight)
+                                                            implicitHeight: capText.implicitHeight + 6
+                                                            width: implicitWidth
+                                                            height: implicitHeight
+                                                            radius: Roost.theme.radiusSmall
+                                                            color: Roost.theme.controlBackground
+                                                            border.width: 1
+                                                            border.color: Roost.theme.line
+
+                                                            Label {
+                                                                id: capText
+
+                                                                anchors.centerIn: parent
+                                                                text: keycap.text
+                                                                Accessible.ignored: true
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        Label {
-                                            objectName: "keymapSource"
-                                            visible: text !== ""
+                                            Label {
+                                                objectName: "keymapSource"
+                                                visible: text !== ""
+                                                color: Roost.theme.textMuted
+                                                font: Roost.theme.smallFont
+                                                text: keyChip.modelData.source === "user" ? "user" : ""
+                                            }
+
+                                            FormButton {
+                                                id: removeKeyButton
+
+                                                objectName: "removeKeyButton"
+                                                implicitWidth: 28
+                                                implicitHeight: 28
+                                                leftPadding: 0
+                                                rightPadding: 0
+                                                text: "\u00d7"
+                                                enabled: !root.keysWriting
+                                                Accessible.name: "Remove " + keyChip.modelData.text + " from " + keyRow.modelData.title
+                                                onClicked: root.removeKey(keyRow.modelData, keyChip.modelData.text)
+                                            }
+                                        }
+                                    }
+
+                                    // A key of the plugins that another entry holds:
+                                    // Reset of this row does not give it back.
+                                    Repeater {
+                                        model: keyRow.modelData.held
+
+                                        delegate: Label {
+                                            required property var modelData
+
+                                            objectName: "keymapHeld"
+                                            // Wraps inside the column, and asks for no
+                                            // width of it (the column's least is a chip).
+                                            width: Math.min(implicitWidth, keysFlow.width)
+                                            wrapMode: Text.Wrap
                                             color: Roost.theme.textMuted
                                             font: Roost.theme.smallFont
-                                            text: keyChip.modelData.source === "user" ? "user" : ""
-                                        }
-
-                                        FormButton {
-                                            id: removeKeyButton
-
-                                            objectName: "removeKeyButton"
-                                            implicitWidth: 28
-                                            implicitHeight: 28
-                                            leftPadding: 0
-                                            rightPadding: 0
-                                            text: "\u00d7"
-                                            enabled: !root.keysWriting
-                                            Accessible.name: "Remove " + keyChip.modelData.text + " from " + keyRow.modelData.title
-                                            onClicked: root.removeKey(keyRow.modelData, keyChip.modelData.text)
+                                            text: modelData.key + " is held by " + root.titleOf(modelData.command)
                                         }
                                     }
                                 }
 
-                                // A key of the plugins that another entry holds:
-                                // Reset of this row does not give it back.
-                                Repeater {
-                                    model: keyRow.modelData.held
+                                // The place of Reset, left of Add key, is kept while it is
+                                // not shown, so that the keys column starts at the same x
+                                // in every row; it is between the keys and the buttons, not
+                                // at the edge. What is not visible takes no click and no
+                                // Tab and is not announced.
+                                Item {
+                                    id: resetSlot
 
-                                    delegate: Label {
-                                        required property var modelData
+                                    objectName: "resetKeysSlot"
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.minimumWidth: implicitWidth
+                                    implicitWidth: resetKeysButton.implicitWidth
+                                    implicitHeight: resetKeysButton.implicitHeight
 
-                                        objectName: "keymapHeld"
-                                        // Wraps inside the column, and asks for no
-                                        // width of it (the column's least is a chip).
-                                        width: Math.min(implicitWidth, keysFlow.width)
-                                        wrapMode: Text.Wrap
-                                        color: Roost.theme.textMuted
-                                        font: Roost.theme.smallFont
-                                        text: modelData.key + " is held by " + root.titleOf(modelData.command)
+                                    // Tabler Icons' arrow-back-up: a curved arrow
+                                    // that turns back, as "undo".
+                                    IconButton {
+                                        id: resetKeysButton
+
+                                        objectName: "resetKeysButton"
+                                        width: parent.width
+                                        paths: '<path d="M9 14l-4 -4l4 -4" /><path d="M5 10h11a4 4 0 1 1 0 8h-1" />'
+                                        tip: "Reset to default keys"
+                                        visible: keyRow.modelData.changed
+                                        enabled: !root.keysWriting
+                                        Accessible.name: "Reset the keys of " + keyRow.modelData.title
+                                        onClicked: root.resetKeys(keyRow.modelData)
                                     }
                                 }
-                            }
 
-                            // The place of Reset, left of Add key, is kept while it is
-                            // not shown, so that the keys column starts at the same x
-                            // in every row; it is between the keys and the buttons, not
-                            // at the edge. What is not visible takes no click and no
-                            // Tab and is not announced.
-                            Item {
-                                id: resetSlot
-
-                                objectName: "resetKeysSlot"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.minimumWidth: implicitWidth
-                                implicitWidth: resetKeysButton.implicitWidth
-                                implicitHeight: resetKeysButton.implicitHeight
-
-                                // Tabler Icons' arrow-back-up: a curved arrow
-                                // that turns back, as "undo".
+                                // Tabler Icons' plus.
                                 IconButton {
-                                    id: resetKeysButton
+                                    id: addButton
 
-                                    objectName: "resetKeysButton"
-                                    width: parent.width
-                                    paths: '<path d="M9 14l-4 -4l4 -4" /><path d="M5 10h11a4 4 0 1 1 0 8h-1" />'
-                                    tip: "Reset to default keys"
-                                    visible: keyRow.modelData.changed
+                                    objectName: "addKeyButton"
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.minimumWidth: implicitWidth
+                                    paths: '<path d="M12 5l0 14" /><path d="M5 12l14 0" />'
+                                    tip: "Add key"
                                     enabled: !root.keysWriting
-                                    Accessible.name: "Reset the keys of " + keyRow.modelData.title
-                                    onClicked: root.resetKeys(keyRow.modelData)
+                                    Accessible.name: "Add a key to " + keyRow.modelData.title
+                                    onClicked: root.addKey(keyRow.modelData)
                                 }
-                            }
-
-                            // Tabler Icons' plus.
-                            IconButton {
-                                id: addButton
-
-                                objectName: "addKeyButton"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.minimumWidth: implicitWidth
-                                paths: '<path d="M12 5l0 14" /><path d="M5 12l14 0" />'
-                                tip: "Add key"
-                                enabled: !root.keysWriting
-                                Accessible.name: "Add a key to " + keyRow.modelData.title
-                                onClicked: root.addKey(keyRow.modelData)
                             }
                         }
                     }
