@@ -18,6 +18,8 @@ qt_add_qml_module(roost_qml_api
         commands_adapter.hpp
         js_callback.cpp
         js_callback.hpp
+        logs.cpp
+        logs.hpp
         roost_singleton.cpp
         roost_singleton.hpp
         sessions_model.cpp

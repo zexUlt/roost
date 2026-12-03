@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QByteArray>
+#include <QString>
+
 #include "core/log_sink.hpp"
 
 namespace roost {
@@ -37,5 +40,23 @@ const LogCounter& InstalledLogCounts();
 
 // Puts the previous handler back and closes the sink. For tests.
 void UninstallLogHandler();
+
+// The category of the records of a plugin: "roost.plugin.<id>", the one the
+// plugin's native library logs under (sdk_host::Host::CategoryName).
+QByteArray PluginLogCategory(const QString& pluginId);
+
+// The records that the QML and JS files under `directory` write (console.log
+// and the warnings of the QML engine, which Qt files under "js" and "qml") are
+// filed under `category` by the handler, in the line and for the handler that
+// comes next. Both spellings of the directory are taken, as given and
+// canonical, so a symbolic link in the path does not hide a file. A file that
+// is not .qml, .js or .mjs is left alone. Any thread; a category has one
+// directory, a second call for it replaces the first. The handler must be
+// installed for it to apply.
+void SetLogCategoryOfFiles(const QString& directory,
+                           const QByteArray& category);
+
+// Takes back what SetLogCategoryOfFiles set for `category`.
+void DropLogCategoryOfFiles(const QByteArray& category);
 
 }  // namespace roost

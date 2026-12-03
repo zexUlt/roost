@@ -8,6 +8,7 @@
 #include <QtLogging>
 
 #include "api/dispatcher.hpp"
+#include "core/protocol.hpp"
 #include "qml_api/js_callback.hpp"
 #include "terminal/physical_keys.hpp"
 #include "terminal/qt_key_mapping.hpp"
@@ -17,6 +18,8 @@ namespace roost {
 RoostSingleton::RoostSingleton(QJSEngine& engine)
     : Engine_(engine),
       Theme_(new Theme(this)),
+      Logs_(new Logs(protocol::LogDirectory(protocol::SocketPath()),
+                     InstalledLogCounts(), Logs::POLL_INTERVAL_MS, this)),
       Updates_(new Updates(this)),
       BottomPanel_(new BottomPanel(this)) {}
 
@@ -86,6 +89,7 @@ void RoostSingleton::setApi(api::Api& api) {
     Store_ = new StoreAdapter(api, Engine_, Owners_, this);
     Bus_ = new BusAdapter(api, Engine_, Owners_, this);
     Updates_->attach(api);
+    Logs_->attach(api);
     Connected_ = api.IsConnected();
     // The theme follows settings.theme, and the terminals follow the theme:
     // the ones open now and the ones opened later (design.md §5).
