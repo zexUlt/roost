@@ -341,7 +341,9 @@ private slots:
                 TIMEOUT_MS);
             // The bound is for a SetObserver that does not wait: it is then
             // past the store already, so it returns in no time. A right one
-            // never returns here, whatever the time.
+            // never returns here, whatever the time. Debt (#575): a pause, not
+            // a barrier; a broken one whose thread gets no CPU for 200 ms
+            // passes. Right code cannot fail here.
             returnedEarly = QTest::qWaitFor([&] { return taken.load(); }, 200);
         }
         observer.Let.store(true);
