@@ -1,0 +1,188 @@
+#include "logs/model/log_line.hpp"
+
+#include <QDateTime>
+
+namespace roost::logs {
+
+namespace {
+
+constexpr QByteArrayView TIME_FORMAT_SHAPE = "yyyy-MM-ddTHH:mm:ss.zzz";
+constexpr int TIME_LENGTH = 23;
+constexpr QByteArrayView PID_PREFIX = " pid=";
+
+bool IsDigit(char c) { return c >= '0' && c <= '9'; }
+
+// The shape of the time without parsing it: 2026-11-20T14:05:01.123.
+bool LooksLikeTime(QByteArrayView text) {
+    if (text.size() != TIME_LENGTH) {
+        return false;
+    }
+    for (int i = 0; i < TIME_LENGTH; ++i) {
+        const char c = text[i];
+        switch (i) {
+            case 4:
+            case 7:
+                if (c != '-') return false;
+                break;
+            case 10:
+                if (c != 'T') return false;
+                break;
+            case 13:
+            case 16:
+                if (c != ':') return false;
+                break;
+            case 19:
+                if (c != '.') return false;
+                break;
+            default:
+                if (!IsDigit(c)) return false;
+        }
+    }
+    return true;
+}
+
+QString Unescape(QByteArrayView text) {
+    const QString decoded = QString::fromUtf8(text);
+    if (!decoded.contains(u'\\')) {
+        return decoded;
+    }
+    QString out;
+    out.reserve(decoded.size());
+    for (qsizetype i = 0; i < decoded.size(); ++i) {
+        const QChar c = decoded[i];
+        if (c == u'\\' && i + 1 < decoded.size()) {
+            const QChar next = decoded[i + 1];
+            if (next == u'n') {
+                out.append(u'\n');
+                ++i;
+                continue;
+            }
+            if (next == u'r') {
+                out.append(u'\r');
+                ++i;
+                continue;
+            }
+            if (next == u'\\') {
+                out.append(u'\\');
+                ++i;
+                continue;
+            }
+        }
+        out.append(c);
+    }
+    return out;
+}
+
+LogLine Raw(QByteArrayView line, Source source) {
+    LogLine result;
+    result.Origin = source;
+    result.Text = QString::fromUtf8(line);
+    return result;
+}
+
+}  // namespace
+
+const char* SourceFileName(Source source) {
+    return source == Source::Roost ? "roost.log" : "roostd.log";
+}
+
+QString SourceName(Source source) {
+    return source == Source::Roost ? QStringLiteral("roost")
+                                   : QStringLiteral("roostd");
+}
+
+QString LevelLetter(Level level) {
+    switch (level) {
+        case Level::Debug:
+            return QStringLiteral("D");
+        case Level::Info:
+            return QStringLiteral("I");
+        case Level::Warning:
+            return QStringLiteral("W");
+        case Level::Critical:
+            return QStringLiteral("C");
+        case Level::Fatal:
+            return QStringLiteral("F");
+        case Level::None:
+            break;
+    }
+    return {};
+}
+
+Level LevelFromLetter(QStringView letter) {
+    if (letter == u"D") return Level::Debug;
+    if (letter == u"I") return Level::Info;
+    if (letter == u"W") return Level::Warning;
+    if (letter == u"C") return Level::Critical;
+    if (letter == u"F") return Level::Fatal;
+    return Level::None;
+}
+
+LogLine ParseLogLine(QByteArrayView line, Source source) {
+    // <time> pid=<digits> <letter> <rest>
+    if (!LooksLikeTime(line.first(qMin<qsizetype>(line.size(), TIME_LENGTH))) ||
+        !line.sliced(TIME_LENGTH).startsWith(PID_PREFIX)) {
+        return Raw(line, source);
+    }
+    qsizetype at = TIME_LENGTH + PID_PREFIX.size();
+    const qsizetype pidStart = at;
+    qint64 pid = 0;
+    while (at < line.size() && IsDigit(line[at]) && at - pidStart < 18) {
+        pid = pid * 10 + (line[at] - '0');
+        ++at;
+    }
+    // " <letter> " follows the pid, the second space even when the message is
+    // empty.
+    if (at == pidStart || at + 3 > line.size() || line[at] != ' ' ||
+        line[at + 2] != ' ') {
+        return Raw(line, source);
+    }
+    const Level level =
+        LevelFromLetter(QString::fromLatin1(line.sliced(at + 1, 1)));
+    if (level == Level::None) {
+        return Raw(line, source);
+    }
+    const QDateTime time =
+        QDateTime::fromString(QString::fromLatin1(line.first(TIME_LENGTH)),
+                              QString::fromLatin1(TIME_FORMAT_SHAPE));
+    if (!time.isValid()) {
+        return Raw(line, source);
+    }
+
+    LogLine result;
+    result.TimeMs = time.toMSecsSinceEpoch();
+    result.OrderMs = result.TimeMs;
+    result.Pid = pid;
+    result.Severity = level;
+    result.Origin = source;
+    QByteArrayView rest = line.sliced(at + 3);
+    // "category: message": a category has no space and no colon.
+    const qsizetype colon = rest.indexOf(": ");
+    if (colon > 0 && rest.first(colon).indexOf(' ') < 0 &&
+        rest.first(colon).indexOf(':') < 0) {
+        result.Category = QString::fromUtf8(rest.first(colon));
+        rest = rest.sliced(colon + 2);
+    }
+    result.Text = Unescape(rest);
+    return result;
+}
+
+bool LogFilter::IsEmpty() const {
+    return MinLevel == Level::None && !HasOrigin && Category.isEmpty() &&
+           Text.isEmpty();
+}
+
+bool LogFilter::Matches(const LogLine& line) const {
+    if (line.Severity < MinLevel) {
+        return false;
+    }
+    if (HasOrigin && line.Origin != Origin) {
+        return false;
+    }
+    if (!Category.isEmpty() && line.Category != Category) {
+        return false;
+    }
+    return Text.isEmpty() || line.Text.contains(Text, Qt::CaseInsensitive);
+}
+
+}  // namespace roost::logs
