@@ -6,6 +6,7 @@
 #include <QQmlParserStatus>
 #include <QString>
 #include <QStringList>
+#include <QVariant>
 #include <QVariantMap>
 
 namespace roost {
@@ -43,6 +44,20 @@ public:
     // the normal text. Empty when `text` does not parse. `Ctrl+Shift+N` and
     // `shift+ctrl+n` are one; so are `Ctrl++` and `Ctrl+Shift+=`.
     Q_INVOKABLE QString sameKey(const QString& text) const;
+
+    // The chord that a plugin's keybinding gives on the window's platform,
+    // in the text roostd keys its registry by (`Keys_`: the chord as the
+    // table writes it, with no MatchForm), or empty when roostd binds none
+    // for it. `key` and `mac` are the fields of the binding, undefined or
+    // not a string when absent. roostd's rule (`ChooseKeyChord`): `key` is
+    // read by Linux rules and `mac` by Mac rules, an error in either one
+    // rejects the binding on every platform, then the field of this platform
+    // acts (`mac` on macOS when there is one, else `key`; Linux: `key`). Also
+    // empty for a bare key (no Cmd, Ctrl or Alt, and not F1 to F24) with an
+    // empty `when`, which roostd does not bind either; `when` is passed so
+    // that one call answers whether the binding acts.
+    Q_INVOKABLE QString actingChord(const QVariant& key, const QVariant& mac,
+                                    const QString& when) const;
 
     // The keys of a chord text, each one apart, for the keycaps of a row:
     // "Cmd+Shift+=" is ["Cmd", "Shift", "="], "Cmd++" is ["Cmd", "+"]. The

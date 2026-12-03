@@ -1584,6 +1584,75 @@ private slots:
         QVERIFY(!registry.AgentOwner("claude"));
     }
 
+    void TheListEntryHasOnlyWhatTheRegistryKept() {
+        const QJsonObject aContributes{
+            {"commands",
+             QJsonArray{QJsonObject{{"id", "a.run"}, {"title", "Run"}}}},
+            {"keybindings",
+             QJsonArray{QJsonObject{{"command", "a.run"}, {"key", "Ctrl+J"}}}},
+            {"settings", "qml/Settings.qml"}};
+        // B declares the id of A's command, binds a key to it, binds a key
+        // that A binds (for its own command), and has a command and a key of
+        // its own. Only the first two are dropped from B's entry.
+        const QJsonObject bContributes{
+            {"commands",
+             QJsonArray{QJsonObject{{"id", "a.run"}, {"title", "Taken"}},
+                        QJsonObject{{"id", "b.run"}, {"title", "Mine"}}}},
+            {"keybindings",
+             QJsonArray{QJsonObject{{"command", "a.run"}, {"key", "Ctrl+K"}},
+                        QJsonObject{{"command", "b.run"}, {"key", "Ctrl+J"}},
+                        QJsonObject{{"command", "b.run"}, {"key", "Ctrl+M"}}}},
+            {"panels", QJsonArray{QJsonObject{{"id", "b.panel"}}}}};
+        const auto a =
+            ParseManifest(Json(With(Minimal("a"), "contributes", aContributes)),
+                          "/plugins/a");
+        const auto b =
+            ParseManifest(Json(With(Minimal("b"), "contributes", bContributes)),
+                          "/plugins/b");
+        QVERIFY2(a, qPrintable(Why(a)));
+        QVERIFY2(b, qPrintable(Why(b)));
+        PluginRegistry registry(EPlatform::Linux);
+        QVERIFY(registry.Add(*a));
+        QVERIFY(registry.Add(*b));
+        QCOMPARE(registry.Problems().size(), 3);
+
+        // A lost nothing: its entry is the one without a registry.
+        QCOMPARE(registry.ListEntry(registry.Plugins()[0]),
+                 PluginListEntry(registry.Plugins()[0]));
+
+        const QJsonObject contributes =
+            registry.ListEntry(registry.Plugins()[1])
+                .value("contributes")
+                .toObject();
+        const QJsonArray commands{
+            QJsonObject{{"id", "b.run"}, {"title", "Mine"}}};
+        QCOMPARE(contributes.value("commands").toArray(), commands);
+        // The key that A binds stays: the window explains that itself.
+        const QJsonArray keys{
+            QJsonObject{{"command", "b.run"}, {"key", "Ctrl+J"}},
+            QJsonObject{{"command", "b.run"}, {"key", "Ctrl+M"}}};
+        QCOMPARE(contributes.value("keybindings").toArray(), keys);
+        // The rest is as written.
+        QCOMPARE(contributes.value("panels"), bContributes.value("panels"));
+        QCOMPARE(contributes.size(), bContributes.size());
+    }
+
+    void TheListEntryDoesNotAddWhatTheManifestDoesNotDeclare() {
+        const auto manifest =
+            ParseManifest(Json(With(Minimal("a"), "contributes",
+                                    QJsonObject{{"panels", QJsonArray{}}})),
+                          "/plugins/a");
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        PluginRegistry registry;
+        QVERIFY(registry.Add(*manifest));
+        const QJsonObject contributes =
+            registry.ListEntry(registry.Plugins()[0])
+                .value("contributes")
+                .toObject();
+        QVERIFY(!contributes.contains("commands"));
+        QVERIFY(!contributes.contains("keybindings"));
+    }
+
     void ProblemsKeepTheirOrder() {
         PluginRegistry registry;
         registry.AddProblem("broken manifest");

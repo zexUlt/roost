@@ -707,7 +707,11 @@ bool PluginRegistry::Add(PluginManifest manifest) {
     const auto ownerOf = [&](std::size_t owner) {
         return owner == index ? manifest.Id : Plugins_[owner].Id;
     };
-    for (const PluginCommand& command : manifest.Commands) {
+    Kept kept{.Commands = QList<bool>(manifest.Commands.size(), false),
+              .Keybindings = QList<bool>(manifest.Keybindings.size(), false)};
+    for (qsizetype position = 0; position < manifest.Commands.size();
+         ++position) {
+        const PluginCommand& command = manifest.Commands[position];
         if (const auto taken = Commands_.constFind(command.Id);
             taken != Commands_.cend()) {
             Problems_.append(
@@ -717,6 +721,7 @@ bool PluginRegistry::Add(PluginManifest manifest) {
             continue;
         }
         Commands_.insert(command.Id, index);
+        kept.Commands[position] = true;
     }
     for (qsizetype position = 0; position < manifest.Keybindings.size();
          ++position) {
@@ -737,6 +742,10 @@ bool PluginRegistry::Add(PluginManifest manifest) {
                                ownerOf(*command)));
             continue;
         }
+        // Whether the key acts depends on the platform of the window and on
+        // the other plugins' keys, which the palette explains itself; the
+        // list keeps every key of an owned command.
+        kept.Keybindings[position] = true;
         const auto chord = ChooseKeyChord(binding.Key, binding.Mac, Platform_);
         if (!chord) {
             KeyProblem(
@@ -789,8 +798,48 @@ bool PluginRegistry::Add(PluginManifest manifest) {
         Agents_.insert(agent.Id, index);
     }
     ById_.insert(manifest.Id, index);
+    Kept_.push_back(std::move(kept));
     Plugins_.push_back(std::move(manifest));
     return true;
+}
+
+namespace {
+
+// The entries of `contributes.<key>` at the positions that were kept.
+QJsonArray KeptEntries(const QJsonValue& declared, const QList<bool>& kept) {
+    QJsonArray entries;
+    const QJsonArray all = declared.toArray();
+    for (qsizetype position = 0; position < all.size(); ++position) {
+        if (position < kept.size() && kept[position]) {
+            entries.append(all[position]);
+        }
+    }
+    return entries;
+}
+
+}  // namespace
+
+QJsonObject PluginRegistry::ListEntry(const PluginManifest& plugin) const {
+    QJsonObject entry = PluginListEntry(plugin);
+    const auto index = ById_.constFind(plugin.Id);
+    if (index == ById_.cend() || &Plugins_[*index] != &plugin) {
+        return entry;
+    }
+    const Kept& kept = Kept_[*index];
+    QJsonObject contributes = plugin.Contributes;
+    // Only what is declared: an absent key stays absent.
+    if (contributes.contains(QStringLiteral("commands"))) {
+        contributes.insert(
+            QStringLiteral("commands"),
+            KeptEntries(contributes.value("commands"), kept.Commands));
+    }
+    if (contributes.contains(QStringLiteral("keybindings"))) {
+        contributes.insert(
+            QStringLiteral("keybindings"),
+            KeptEntries(contributes.value("keybindings"), kept.Keybindings));
+    }
+    entry.insert(QStringLiteral("contributes"), contributes);
+    return entry;
 }
 
 void PluginRegistry::KeyProblem(QString problem) {

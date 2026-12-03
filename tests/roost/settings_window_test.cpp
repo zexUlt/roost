@@ -598,6 +598,18 @@ private:
         return notes;
     }
 
+    // The row of a command is not `changed` and has no Reset button.
+    static void VerifyNotChanged(const SettingsWindow& window,
+                                 const QString& command) {
+        QQuickItem* row = KeyRow(window, command);
+        QVERIFY2(row != nullptr, qPrintable(command));
+        QQuickItem* reset = ButtonOf(window, command, "resetKeysButton");
+        QVERIFY2(reset != nullptr, qPrintable(command));
+        QVERIFY2(!reset->isVisible(), qPrintable(command));
+        QVERIFY2(!row->property("modelData").toMap().value("changed").toBool(),
+                 qPrintable(command));
+    }
+
     // The user has the keyboard on a control (reached by Tab, which is what
     // gives it the focus here) and presses a key. The control is found when
     // it is ready and used with no wait in between.
@@ -2286,6 +2298,280 @@ private slots:
                  .first()
                  ->isVisible(),
             TIMEOUT_MS);
+    }
+
+    // A later plugin that declares a command id of an earlier one, or binds a
+    // key to a command it does not own, adds no row and no default key: the
+    // command has one row, with the keys of its own plugin, and nothing in it
+    // is changed. A key it binds for its own command, which the earlier
+    // plugin binds too, is its own row's, shown as held.
+    void WhatRoostdIgnoredIsNotOnThePage() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+        // After the fixture by directory name, so that the fixture owns HELLO.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-later/plugin.json",
+                          R"({"id": "zzz-later", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [
+                    {"id": "settings-fixture.hello", "title": "Taken"},
+                    {"id": "zzz-later.run", "title": "Later"}],
+                  "keybindings": [
+                    {"command": "settings-fixture.hello", "key": "Ctrl+Alt+K"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+J"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+Z"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString later = "zzz-later.run";
+        // The page is built from one answer: once the row of the later plugin
+        // has its key, the rest of the page is what the answer gave.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, later),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        QCOMPARE(window->FindAll("keymapRow").size(), 3);
+        QCOMPARE(KeysOf(*window, HELLO), QStringList{"Ctrl+Alt+J"});
+        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
+        QCOMPARE(KeyRow(*window, HELLO)
+                     ->property("modelData")
+                     .toMap()
+                     .value("title"),
+                 QString("Hello"));
+        QVERIFY(HeldNotes(*window, HELLO).isEmpty());
+        QCOMPARE(HeldNotes(*window, later).size(), 1);
+        for (const QString& command : {HELLO, OTHER, later}) {
+            VerifyNotChanged(*window, command);
+        }
+    }
+
+    // A key of the plugin's own command that roostd ignores but the window
+    // does not take for a key the user took off: a chord that does not parse,
+    // a bare key with no `when`. Neither makes the row changed.
+    void AKeyThatActsNowhereDoesNotChangeTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-odd/plugin.json",
+                          R"({"id": "zzz-odd", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-odd.run", "title": "Odd"}],
+                  "keybindings": [
+                    {"command": "zzz-odd.run", "key": "Ctrl+Alt+Z"},
+                    {"command": "zzz-odd.run", "key": "Ctrl+Bogus"},
+                    {"command": "zzz-odd.run", "key": "Q"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString odd = "zzz-odd.run";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, odd),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        VerifyNotChanged(*window, odd);
+    }
+
+    // The other half of the bare-key rule: a bare key WITH `when` acts, so
+    // the user can take it off, and the row is then changed and has Reset.
+    void ABareKeyWithWhenThatTheUserTookOffChangesTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            R"([{"key": "J", "when": "sessions.list", "command": null}])"
+            "\n"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-when/plugin.json",
+                          R"({"id": "zzz-when", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-when.run", "title": "When"}],
+                  "keybindings": [
+                    {"command": "zzz-when.run", "key": "J",
+                     "when": "sessions.list"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString command = "zzz-when.run";
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, command) != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(KeysOf(*window, command).isEmpty());
+        QVERIFY(HeldNotes(*window, command).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, command)
+                                     ->property("modelData")
+                                     .toMap()
+                                     .value("changed")
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        QQuickItem* reset = ButtonOf(*window, command, "resetKeysButton");
+        QVERIFY(reset != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
+    }
+
+    // A key that a later contribution binds after an earlier one took it, in
+    // another plugin or in the same, loses (the registry's first wins). The
+    // user takes the key off the first one: the loser's row has nothing to
+    // take off, so it is not changed and has no Reset (roostd would not
+    // unbind anything for it), while the first one's row is changed.
+    void ALosingContributionDoesNotChangeTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(),
+                          R"([{"key": "Ctrl+Alt+J", "command": null},)"
+                          R"( {"key": "Ctrl+Alt+D", "command": null}])"
+                          "\n"));
+        // Another plugin, after the fixture, binds the fixture's key.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-later/plugin.json",
+                          R"({"id": "zzz-later", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-later.run", "title": "Later"}],
+                  "keybindings": [
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+J"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+Z"}]}})"));
+        // One plugin binds a key twice, to two of its commands.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-twice/plugin.json",
+                          R"({"id": "zzz-twice", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-twice.first", "title": "First"},
+                               {"id": "zzz-twice.second", "title": "Second"}],
+                  "keybindings": [
+                    {"command": "zzz-twice.first", "key": "Ctrl+Alt+D"},
+                    {"command": "zzz-twice.second", "key": "Ctrl+Alt+D"},
+                    {"command": "zzz-twice.second", "key": "Ctrl+Alt+W"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString later = "zzz-later.run";
+        const QString first = "zzz-twice.first";
+        const QString second = "zzz-twice.second";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, later),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, second),
+                                  QStringList{"Ctrl+Alt+W"}, TIMEOUT_MS);
+        QCOMPARE(KeysOf(*window, HELLO), QStringList{});
+        QCOMPARE(KeysOf(*window, first), QStringList{});
+        // The rows that lost have nothing taken off.
+        VerifyNotChanged(*window, later);
+        VerifyNotChanged(*window, second);
+        // The first contributors had it taken off: changed, with Reset.
+        for (const QString& command : {HELLO, first}) {
+            QVERIFY2(KeyRow(*window, command)
+                         ->property("modelData")
+                         .toMap()
+                         .value("changed")
+                         .toBool(),
+                     qPrintable(command));
+            QQuickItem* reset = ButtonOf(*window, command, "resetKeysButton");
+            QVERIFY2(reset != nullptr && reset->isVisible(),
+                     qPrintable(command));
+        }
+    }
+
+    // A binding that roostd rejects, whichever field is at fault, is not a
+    // key the user took off: both fields must parse (`key` by Linux rules,
+    // `mac` by Mac rules), and an error in either one drops the binding on
+    // every platform. The window used to read only the field of its own
+    // platform. `Y` is a binding that acts, to know the table is in.
+    void AKeyThatRoostdRejectsForTheOtherFieldDoesNotChangeTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+#ifdef Q_OS_MACOS
+        // `key` is not a Linux chord (Cmd works on macOS only), no `mac`.
+        const QByteArray onlyKey = R"({"key": "Cmd+Alt+K"})";
+        // A fine `mac`, a `key` that does not parse.
+        const QByteArray brokenKey =
+            R"({"key": "Ctrl+Bogus", "mac": "Cmd+Alt+L"})";
+#else
+        // A fine `key`, a `mac` that does not parse.
+        const QByteArray onlyKey =
+            R"({"key": "Ctrl+Alt+K", "mac": "Cmd+Bogus"})";
+        // A broken `key`: rejected on any platform.
+        const QByteArray brokenKey =
+            R"({"key": "Ctrl+Bogus", "mac": "Cmd+Alt+L"})";
+#endif
+        QVERIFY(
+            WriteFile(Daemon_->PluginsPath() + "/zzz-fields/plugin.json",
+                      R"({"id": "zzz-fields", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-fields.one", "title": "One"},
+                               {"id": "zzz-fields.two", "title": "Two"}],
+                  "keybindings": [
+                    {"command": "zzz-fields.one", )" +
+                          onlyKey.mid(1, onlyKey.size() - 2) + R"(},
+                    {"command": "zzz-fields.one", "key": "Ctrl+Alt+Y"},
+                    {"command": "zzz-fields.two", )" +
+                          brokenKey.mid(1, brokenKey.size() - 2) + R"(},
+                    {"command": "zzz-fields.two", "key": "Ctrl+Alt+U"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString one = "zzz-fields.one";
+        const QString two = "zzz-fields.two";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, one),
+                                  QStringList{"Ctrl+Alt+Y"}, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, two),
+                                  QStringList{"Ctrl+Alt+U"}, TIMEOUT_MS);
+        VerifyNotChanged(*window, one);
+        VerifyNotChanged(*window, two);
+    }
+
+    // The pair is taken by the plugin whose binding roostd keeps, not by one
+    // that it rejected: zzz-p's `key` is not a Linux chord (on macOS; a `mac`
+    // that does not parse, on Linux), so zzz-q's binding of the same chord is
+    // the one in the registry. The user took that chord off: zzz-q is
+    // changed, with Reset, and zzz-p is not.
+    void ARejectedBindingDoesNotTakeThePairOfALaterOne() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+#ifdef Q_OS_MACOS
+        const QByteArray rejected = R"({"key": "Cmd+Alt+K"})";
+        const QByteArray kept = R"({"mac": "Cmd+Alt+K"})";
+        QVERIFY(WriteFile(KeymapPath(),
+                          R"([{"mac": "Cmd+Alt+K", "command": null}])"
+                          "\n"));
+#else
+        const QByteArray rejected =
+            R"({"key": "Ctrl+Alt+K", "mac": "Cmd+Bogus"})";
+        const QByteArray kept = R"({"key": "Ctrl+Alt+K"})";
+        QVERIFY(WriteFile(KeymapPath(),
+                          R"([{"key": "Ctrl+Alt+K", "command": null}])"
+                          "\n"));
+#endif
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-p/plugin.json",
+                          R"({"id": "zzz-p", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-p.run", "title": "P"}],
+                  "keybindings": [
+                    {"command": "zzz-p.run", )" +
+                              rejected.mid(1, rejected.size() - 2) + R"(},
+                    {"command": "zzz-p.run", "key": "Ctrl+Alt+Y"}]}})"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-q/plugin.json",
+                          R"({"id": "zzz-q", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-q.run", "title": "Q"}],
+                  "keybindings": [
+                    {"command": "zzz-q.run", )" +
+                              kept.mid(1, kept.size() - 2) + R"(}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString p = "zzz-p.run";
+        const QString q = "zzz-q.run";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, p), QStringList{"Ctrl+Alt+Y"},
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, q) != nullptr, TIMEOUT_MS);
+        QVERIFY(KeysOf(*window, q).isEmpty());
+        VerifyNotChanged(*window, p);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, q)
+                                     ->property("modelData")
+                                     .toMap()
+                                     .value("changed")
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        QQuickItem* reset = ButtonOf(*window, q, "resetKeysButton");
+        QVERIFY(reset != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
     }
 
     // The window of the test gets this size, as a user dragging its edge

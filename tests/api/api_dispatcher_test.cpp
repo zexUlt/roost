@@ -400,6 +400,57 @@ private slots:
         QCOMPARE(QJsonDocument::fromJson(written.readAll()).array().size(), 4);
     }
 
+    // The first plugin that declares a command id owns it: a later plugin that
+    // declares the same id again was dropped from the list, so it does not own
+    // the command and is refused, with a reason that says what owning is.
+    void APluginThatRedeclaresACommandDoesNotOwnIt() {
+        const auto declare = [&](const QString& id, const QString& command) {
+            const QJsonObject manifest{
+                {"id", id},
+                {"version", "1"},
+                {"api", "0"},
+                {"contributes",
+                 QJsonObject{
+                     {"commands", QJsonArray{QJsonObject{
+                                      {"id", command}, {"title", command}}}}}}};
+            const QString directory = Daemon_->PluginsPath() + u'/' + id;
+            QFile file(directory + "/plugin.json");
+            return QDir().mkpath(directory) &&
+                   file.open(QIODevice::WriteOnly) &&
+                   file.write(QJsonDocument(manifest).toJson()) > 0;
+        };
+        QVERIFY(Daemon_->IsValid());
+        // Plugins are read by directory name: `a` first, `b` repeats its id.
+        QVERIFY(declare("a", "a.run"));
+        QVERIFY(declare("b", "a.run"));
+        QVERIFY(StartDaemon());
+        QVERIFY(ConnectApi());
+        QTRY_VERIFY_WITH_TIMEOUT(Api_->Plugins().IsLoaded(), TIMEOUT_MS);
+        const QString file = Daemon_->ConfigPath() + "/keymap.json";
+        const QJsonObject set{
+            {"command", "a.run"},
+            {"entries", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Z"}}}}};
+        const QJsonObject reset{{"command", "a.run"}};
+
+        for (const auto& [method, params] :
+             {std::pair<QString, QJsonObject>{"keymap.setCommand", set},
+              std::pair<QString, QJsonObject>{"keymap.resetCommand", reset}}) {
+            const rpc::Result refused = Call(method, params, nullptr, "b");
+            QVERIFY2(!refused, qPrintable(method));
+            QCOMPARE(refused.error().Code, INVALID_PARAMS);
+            QVERIFY2(refused.error().Message.contains("a.run") &&
+                         refused.error().Message.contains("first plugin that "
+                                                          "declares"),
+                     qPrintable(refused.error().Message));
+        }
+        QVERIFY(!QFileInfo::exists(file));
+
+        // The first declarer owns it.
+        const rpc::Result own = Call("keymap.setCommand", set, nullptr, "a");
+        QVERIFY2(own, qPrintable(Why(own)));
+        QVERIFY(QFileInfo::exists(file));
+    }
+
     // What is wrong with the params is InvalidParams and does not reach roostd.
     void KeymapWritesWithBadParamsAreInvalid() {
         QVERIFY(StartDaemon());

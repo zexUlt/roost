@@ -753,11 +753,31 @@ ApplicationWindow {
             }
             return command.groups[name];
         };
+        // The pairs (key, `when`) that an earlier contribution took: the first
+        // plugin that binds a pair keeps it, as in the registry of roostd
+        // (`Keys_`), and a later one, of another plugin or of the same, is
+        // ignored there. Its key is the first one's, so the user cannot take
+        // it off this command: it is `losing` and never makes the row changed.
+        const taken = new Set();
         for (const plugin of pluginList) {
             for (const binding of plugin.contributes?.keybindings ?? []) {
+                // roostd's rule, not this window's: a key that it does not
+                // bind (an error in either field, only the other platform's
+                // field, a bare key with no `when`) is not one the user took
+                // off. The chord is in the form that `Keys_` is keyed by.
+                const chord = keyChords.actingChord(binding.key, binding.mac, binding.when ?? "");
+                if (chord === "") {
+                    continue;
+                }
                 const text = contributedKey(binding, platformName);
-                if (text !== "" && binding.command in commands) {
-                    groupOf(commands[binding.command], undefined, binding.when).contributed.push(text);
+                const pair = JSON.stringify([chord, binding.when ?? ""]);
+                const losing = taken.has(pair);
+                taken.add(pair);
+                if (binding.command in commands) {
+                    groupOf(commands[binding.command], undefined, binding.when).contributed.push({
+                        "text": text,
+                        "losing": losing
+                    });
                 }
             }
         }
@@ -780,13 +800,16 @@ ApplicationWindow {
                 const present = group.keys.map(k => keyChords.sameKey(k.text));
                 let takenOff = false;
                 const held = [];
-                for (const text of group.contributed) {
+                for (const one of group.contributed) {
+                    const text = one.text;
                     if (present.includes(keyChords.sameKey(text))) {
                         continue;
                     }
                     const holder = bindings.find(b => keyChords.sameKey(b.key) === keyChords.sameKey(text) && (b.when ?? "") === group.when);
                     if (holder === undefined) {
-                        takenOff = true;
+                        // A losing key held by no one: the user took it off
+                        // the first one, not off this row.
+                        takenOff = takenOff || !one.losing;
                     } else {
                         held.push({
                             "key": text,
