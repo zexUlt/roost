@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Roost.Api
 
 // The status item of the log plugin (contributes.statusItems, design
-// 06-panels.md, "Журнал: строка состояния"): the warnings and the errors that
+// 06-panels.md, "Журнал: панель и строка состояния"): the warnings and the errors that
 // the user has not seen, a triangle and a circle of Tabler Icons
 // (THIRD_PARTY_LICENSES) with the number of each, from Roost.logs. A click
 // opens the log panel, or closes it when it is the one on screen. The icon and
@@ -77,7 +77,7 @@ Item {
                 count: root.warnings
                 tint: Roost.theme.warning
                 // Tabler Icons, icons/outline/alert-triangle.svg.
-                paths: '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>'
+                paths: '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/>'
             }
         }
     }
@@ -94,7 +94,7 @@ Item {
         required property color tint
         required property string paths
         readonly property color shown: count > 0 ? tint : Roost.theme.textMuted
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(shown.r * 255) + "," + Math.round(shown.g * 255) + "," + Math.round(shown.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
+        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(shown.r * 255) + "," + Math.round(shown.g * 255) + "," + Math.round(shown.b * 255) + ')" stroke-opacity="' + shown.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
 
         spacing: 4
 

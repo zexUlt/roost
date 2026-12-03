@@ -95,6 +95,20 @@ bool Append(const QString& path, const QByteArray& content) {
            file.write(content) == content.size();
 }
 
+// Counts the key presses that reach an item.
+class PressCounter : public QObject {
+public:
+    int Presses = 0;
+
+protected:
+    bool eventFilter(QObject* /*watched*/, QEvent* event) override {
+        if (event->type() == QEvent::KeyPress) {
+            ++Presses;
+        }
+        return false;
+    }
+};
+
 }  // namespace
 
 // One window of roost over the real roostd, with the plugin logs.
@@ -263,6 +277,11 @@ private:
     }
     static int Total(const LogWindow& window) {
         return window.Model()->property("total").toInt();
+    }
+    // The model asked for a page of older lines and has not got it yet
+    // (set at once by loadOlder(), on the GUI thread).
+    static bool LoadingOlder(const LogWindow& window) {
+        return window.Model()->property("loadingOlder").toBool();
     }
     static int Rows(const LogWindow& window) {
         return qobject_cast<QAbstractListModel*>(window.Model())->rowCount();
@@ -717,24 +736,167 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
                                  TIMEOUT_MS);
         // The list at its end does not ask for older lines: it was never at
-        // its top for the user.
+        // its top for the user. `loadingOlder` is set by the model's
+        // loadOlder() at once, so after a frame it is the barrier that the
+        // reader thread is not: a page that was asked for and is not here yet
+        // shows in it.
         QVERIFY(Frame(*window));
         QVERIFY(Frame(*window));
+        QVERIFY(!LoadingOlder(*window));
         QCOMPARE(Total(*window), 500);
 
-        // The user flicks the list up to its top.
-        for (int i = 0; i < 10 && TopRow(*window) != 0; ++i) {
+        // The user flicks the list up to its top, until the panel has asked
+        // for a page (a second flick after that would bring a second page).
+        for (int i = 0;
+             i < 10 && !LoadingOlder(*window) && Total(*window) == 500; ++i) {
             QVERIFY(Flick(*window, 2500));
         }
-        QCOMPARE(TopText(*window), QString("row 1000"));
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 1000, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!LoadingOlder(*window), TIMEOUT_MS);
         // The line that was first is still the first one on screen, and the
         // list is no longer at its top (it would ask again and again).
         QTRY_COMPARE_WITH_TIMEOUT(TopText(*window), QString("row 1000"),
                                   TIMEOUT_MS);
         QVERIFY(Frame(*window));
         QCOMPARE(TopText(*window), QString("row 1000"));
+        QVERIFY(!LoadingOlder(*window));
         QCOMPARE(Total(*window), 1000);
+    }
+
+    // The list gets shorter while it follows (the divider dragged down, the
+    // window made smaller): the newest line stays on screen.
+    void FollowModeKeepsTheEndWhenTheListGetsShorter() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+
+        const double before = window->List()->height();
+        window->Area()->setProperty("draggedHeight", 250);
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->height() < before - 100,
+                                 TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
+                                 TIMEOUT_MS);
+    }
+
+    // A line of megabytes (the raw stderr of a backend) is shown cut, so that
+    // the delegate does not lay out all of it (the limit is maxLineChars of
+    // LogPanel.qml, 09-budgets.md); a short line is shown whole.
+    void ALongLineIsShownCut() {
+        constexpr qsizetype longBytes = 2 * 1024 * 1024;
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "load", "a short line")));
+        QVERIFY(Append(RoostdLog(),
+                       "long-marker " + QByteArray(longBytes, 'x') + "\n"));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("long-marker") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("a short line") != nullptr,
+                                 TIMEOUT_MS);
+        const int limit = window->Panel()->property("maxLineChars").toInt();
+        QVERIFY(limit > 0 && limit < 10000);
+        // The source and the category come before the text: a few more
+        // characters, and the ellipsis.
+        const QString shown =
+            window->LineWith("long-marker")->property("text").toString();
+        QVERIFY2(shown.size() <= limit + 32,
+                 qPrintable(QString::number(shown.size())));
+        QVERIFY(shown.endsWith(QChar(0x2026)));
+        const QString shortLine =
+            window->LineWith("a short line")->property("text").toString();
+        QVERIFY(!shortLine.endsWith(QChar(0x2026)));
+        QVERIFY(Frame(*window));
+        QVERIFY(window->Panel()->property("following").toBool());
+    }
+
+    // Cmd+J with the keyboard in a terminal (macOS: the key is the command's,
+    // and the terminal does not get it; elsewhere there is no key, and the
+    // press is the terminal program's).
+    void TheKeyTogglesThePanelWhileTheTerminalHasTheKeyboard() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QQmlComponent component(window->Engine.get());
+        component.setData(
+            "import QtQuick\nimport Roost.Api\n"
+            "TerminalItem { width: 100; height: 100 }",
+            QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QQuickItem> terminal(
+            qobject_cast<QQuickItem*>(component.create()));
+        QVERIFY(terminal != nullptr);
+        terminal->setParentItem(window->Window()->contentItem());
+        QVERIFY(QTest::qWaitForWindowActive(window->Window()));
+        terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
+        PressCounter presses;
+        terminal->installEventFilter(&presses);
+
+        PressJ(*window);
+#ifdef Q_OS_MACOS
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        QCOMPARE(presses.Presses, 0);
+        // The panel took the keyboard to nowhere: the terminal still has it.
+        terminal->forceActiveFocus();
+        PressJ(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(presses.Presses, 0);
+#else
+        // No key: a command that does run is the barrier after the press, and
+        // the panel is closed before it.
+        const QFuture<rpc::Result> barrier =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(barrier));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+#endif
+        terminal.reset();
+    }
+
+    // A reload of the plugin (the developer mode) makes the item and the panel
+    // again: the command is registered again and works, and a panel that was
+    // open is open again, with no warning (they fail the case).
+    void AReloadOfThePluginRegistersTheCommandAndReopensThePanel() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QPointer<QQuickItem> old = window->Panel();
+        QVERIFY(old != nullptr);
+
+        window->Loader->Reload("logs");
+        QVERIFY(old.isNull());
+        QCOMPARE(window->Current(), PANEL);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel() != nullptr && window->Model() != nullptr &&
+                window->Model()->property("loaded").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(window->Items->Ids(), QStringList{"logs/counts"});
+        QCOMPARE(window->Panels->Ids(), QStringList{PANEL});
+        QVERIFY(window->Loader->Problems().isEmpty());
+        QVERIFY(window->Find("logStatusButton") != nullptr);
+
+        // The command of the new item closes the open panel, and opens it.
+        const QFuture<rpc::Result> close =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(close));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        const QFuture<rpc::Result> open =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(open));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("logList") != nullptr,
+                                 TIMEOUT_MS);
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

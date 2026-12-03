@@ -81,13 +81,13 @@
 | `terminal.fontBigger` | `Ctrl+Shift+=`, `mac`: `Cmd+=` и `Cmd+Shift+=` (вторая запись вклада: люди жмут `Cmd++`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер шрифта терминала на 1 больше, не выше 72 |
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |
+| `logs.togglePanel` | `Cmd+J` на macOS, на Linux нет | вклад плагина `logs`: обработчик ставит `LogStatus.qml` (`Roost.commands.registerCommand`), открывает и закрывает нижнюю панель журнала `logs.log` (`06-panels.md`, «Журнал: панель и строка состояния»); в палитре есть на обеих платформах |
 | `layout.splitRight`, `layout.splitDown` | нет | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
 | `layout.intoTabs`, `layout.outOfTabs` | нет | `LayoutView.qml`: панель в стопку вкладок и обратно |
 | `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | нет | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
 | `layout.rotate` | нет | `LayoutView.qml`: сплит над панелью меняет направление, размеры сохраняются |
 | `layout.close` | нет | `LayoutView.qml`: закрывает панель; последнюю не закрывает |
 | `layout.toggleLists` | нет | `LayoutView.qml`: скрывает все списки сессий окна и показывает снова (`06-panels.md`, «Скрыть и показать списки») |
-| `logs.togglePanel` | `Cmd+J` на macOS, на Linux нет | вклад плагина `logs`: обработчик ставит `LogStatus.qml` (`Roost.commands.registerCommand`), открывает и закрывает нижнюю панель журнала `logs.log` (`06-panels.md`, «Журнал: панель и строка состояния»); в палитре есть на обеих платформах |
 | `layout.editLinks` | нет | `LayoutView.qml`: диалог связей панели |
 | `layout.swap` | нет | `LayoutView.qml`: меняет панель местами с другой (аргумент `with` — `instance` второй; без него отказ с причиной в полосе проблем) |
 | `layout.tabLeft`, `layout.tabRight` | нет | `LayoutView.qml`: сдвигает вкладку панели на одно место в стопке; на краю и вне стопки — отказ в полосе проблем |

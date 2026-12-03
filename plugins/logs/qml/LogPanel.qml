@@ -5,7 +5,7 @@ import Roost.Api
 import RoostLogs
 
 // The bottom panel of the log plugin (contributes.bottomPanels, design
-// 06-panels.md, "Журнал: панель"): the lines of roost.log and roostd.log, newest
+// 06-panels.md, "Журнал: панель и строка состояния"): the lines of roost.log and roostd.log, newest
 // at the bottom, in the font of the terminal, and four filters above them: the
 // lowest level, the file, the category and a part of the text. The lines are
 // the rows of a LogModel (module RoostLogs) over Roost.logs.directory, the
@@ -118,6 +118,18 @@ Item {
         default:
             return Roost.theme.text;
         }
+    }
+
+    // The most characters of one line's text the delegate lays out
+    // (docs/design/09-budgets.md): a line of megabytes (the raw stderr of a
+    // backend) would otherwise cost the GUI thread a layout of all of it, for
+    // a row that shows one line of the width of the panel. A cut text ends
+    // with an ellipsis.
+    readonly property int maxLineChars: 2000
+
+    function shownText(text) {
+        const cut = text.length > maxLineChars;
+        return (cut ? text.slice(0, maxLineChars) : text).replace(/\n/g, " ") + (cut ? "…" : "");
     }
 
     function indexOfValue(choices, value) {
@@ -258,6 +270,14 @@ Item {
 
         onMovementEnded: root.following = isAtEnd()
         onContentYChanged: askForOlder()
+        // The list got shorter (the divider dragged down, the window made
+        // smaller) while following: the end moved away from the view, and the
+        // newest lines would stay hidden until the next line came.
+        onHeightChanged: {
+            if (root.following) {
+                queuePin();
+            }
+        }
 
         ScrollBar.vertical: ScrollBar {
             // The bar moves the view without a movement of the list.
@@ -342,7 +362,7 @@ Item {
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 textFormat: Text.PlainText
-                text: (row.time ? Qt.formatDateTime(row.time, "MM-dd HH:mm:ss.zzz") + " " : "") + (row.level !== "" ? row.level + " " : "") + row.source + " " + (row.category !== "" ? row.category + ": " : "") + row.text.replace(/\n/g, " ")
+                text: (row.time ? Qt.formatDateTime(row.time, "MM-dd HH:mm:ss.zzz") + " " : "") + (row.level !== "" ? row.level + " " : "") + row.source + " " + (row.category !== "" ? row.category + ": " : "") + root.shownText(row.text)
             }
         }
     }
@@ -352,6 +372,7 @@ Item {
         anchors.centerIn: list
         visible: logModel.loaded && list.count === 0
         text: logModel.total === 0 ? "The log is empty." : "No line matches the filters."
+        font: Roost.theme.metaFont
         color: Roost.theme.textMuted
     }
 
