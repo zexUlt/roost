@@ -221,7 +221,7 @@ private slots:
         const quint64 warnings = InstalledLogCounts().Warnings();
         constexpr int switches = 100;
         // The records the writers make between two switches, as the least.
-        constexpr int records_between = 20;
+        constexpr int recordsBetween = 20;
 
         std::atomic<int> logged{0};
         std::atomic<bool> stop{false};
@@ -235,7 +235,7 @@ private slots:
             });
         }
         const auto letWritersLog = [&] {
-            const int until = logged.load() + records_between;
+            const int until = logged.load() + recordsBetween;
             while (logged.load() < until) {
                 std::this_thread::yield();
             }

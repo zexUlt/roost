@@ -231,7 +231,9 @@ private slots:
     void RecordsInsideTheIntervalAreOneEventAtItsEnd() {
         QVERIFY(StartService(7, SLOW_INTERVAL_MS));
         const QTimer* const timer = Service_->findChild<QTimer*>();
-        QVERIFY(timer != nullptr);
+        if (timer == nullptr) {
+            QFAIL("the service has no timer");
+        }
         QVERIFY(!timer->isActive());
 
         Counter().Count(QtWarningMsg);
@@ -280,7 +282,9 @@ private slots:
     void AnIdleServiceDoesNotWake() {
         QVERIFY(StartService(7));
         const QTimer* const timer = Service_->findChild<QTimer*>();
-        QVERIFY(timer != nullptr);
+        if (timer == nullptr) {
+            QFAIL("the service has no timer");
+        }
         QVERIFY(!timer->isActive());
 
         QCOMPARE(Barrier(), Expected(7, 0, 0));
