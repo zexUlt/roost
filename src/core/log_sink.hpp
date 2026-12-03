@@ -87,12 +87,30 @@ private:
     int Fd_ = -1;
 };
 
+// What a LogCounter tells when a count has grown.
+class LogCountObserver {
+public:
+    // Called by the thread that logged, from inside the message handler, after
+    // each record that moved a count. It may be any thread, so it must be quick
+    // and neither block, nor emit a Qt signal, nor log (a record it logs would
+    // call it again).
+    virtual void CountsChanged() noexcept = 0;
+
+protected:
+    ~LogCountObserver() = default;
+};
+
 // How many warnings (W) and errors (C and F) were logged. Any thread; relaxed
 // atomics, a count is not a barrier for anything.
 class LogCounter {
 public:
     void Count(QtMsgType type) noexcept;
 
+    // The two reads are not one snapshot: a record may land between them, so
+    // a pair may show the newer count of one and the older of the other. That
+    // is harmless for counts that only grow and are read for "did anything
+    // change": the next read is at least as large in both, and a change that
+    // one read missed is the next one's (the observer is told for each).
     quint64 Warnings() const noexcept {
         return Warnings_.load(std::memory_order_relaxed);
     }
@@ -100,9 +118,19 @@ public:
         return Errors_.load(std::memory_order_relaxed);
     }
 
+    // Tells `observer` after every record that moved a count; null takes it
+    // back, and returns only after every call that was already inside the
+    // observer has finished, so the observer may be destroyed after it. One
+    // observer at a time; any thread. The counter is const for those who only
+    // read it, the observer is not part of its counts.
+    void SetObserver(LogCountObserver* observer) const noexcept;
+
 private:
     std::atomic<quint64> Warnings_{0};
     std::atomic<quint64> Errors_{0};
+    mutable std::atomic<LogCountObserver*> Observer_{nullptr};
+    // The calls to the observer in progress, for SetObserver(nullptr).
+    mutable std::atomic<int> Notifying_{0};
 };
 
 }  // namespace roost

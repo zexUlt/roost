@@ -2,8 +2,11 @@
 // (roostd/log_counts_service.hpp). The service alone, over a Server in this
 // process, with a counter that the test moves and an interval of tens of
 // milliseconds, for the coalescing and the silence; and the real roostd as a
-// process, whose own warnings are counted. Temporary directories only.
+// process, whose own warnings are counted. The service is driven by the
+// records (no poll), so the tests wait for an event, or for the answer that
+// follows the events that could have come. Temporary directories only.
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -15,6 +18,8 @@
 #include <QTest>
 
 #include <memory>
+#include <thread>
+#include <vector>
 
 #include "core/rpc_client.hpp"
 #include "helpers/roostd_process.hpp"
@@ -28,6 +33,9 @@ namespace {
 constexpr int TIMEOUT_MS = 10000;
 // The service in this process looks at the counts this often.
 constexpr int FAST_INTERVAL_MS = 30;
+// For the case that reads "no event yet" inside the interval: long enough that
+// a slow machine does not end it before the test has looked.
+constexpr int SLOW_INTERVAL_MS = 3000;
 
 // The bytes of a frame that is longer than any frame may be: roostd closes the
 // connection and logs a warning.
@@ -86,11 +94,15 @@ private:
         return events;
     }
 
-    // Waits for the service to have looked at the counts `rounds` more times.
-    static bool LookedAgain(QSignalSpy& checked, int rounds) {
-        const qsizetype target = checked.count() + rounds;
-        return QTest::qWaitFor([&] { return checked.count() >= target; },
-                               TIMEOUT_MS);
+    // An answer that comes after every event the service published before it
+    // (one connection keeps the order), and with the counts it has now.
+    QJsonObject Barrier() { return Counts(); }
+
+    // Runs the calls that the thread of a record queued for the service, so
+    // that the service has been woken (and its timer runs) before the test
+    // goes on. The records of a test come from this thread.
+    void LetTheServiceHearTheRecords() {
+        QCoreApplication::sendPostedEvents(Service_.get(), QEvent::MetaCall);
     }
 
     // A warning for the real roostd to log: a peer that breaks the framing.
@@ -131,7 +143,7 @@ private:
     std::unique_ptr<RpcClient> Client_;
     std::unique_ptr<QSignalSpy> Events_;
 
-    bool StartService(qint64 since) {
+    bool StartService(qint64 since, int intervalMs = FAST_INTERVAL_MS) {
         Dir_ = std::make_unique<QTemporaryDir>();
         Server_ = std::make_unique<Server>();
         if (!Dir_->isValid() ||
@@ -139,7 +151,7 @@ private:
             return false;
         }
         Service_ = std::make_unique<LogCountsService>(*Server_, Counter(),
-                                                      since, FAST_INTERVAL_MS);
+                                                      since, intervalMs);
         Checked_ = std::make_unique<QSignalSpy>(Service_.get(),
                                                 &LogCountsService::Checked);
         return Connect(Dir_->filePath("roostd.sock"));
@@ -200,13 +212,38 @@ private slots:
         }
 
         QTRY_COMPARE_WITH_TIMEOUT(Published().size(), 1, TIMEOUT_MS);
-        // Rounds that follow, and an answer that comes after every event they
-        // could have made (one connection keeps the order).
-        QVERIFY(LookedAgain(*Checked_, 3));
-        QCOMPARE(Counts(), Expected(7, 200, 3));
+        // Nothing else was counted, so no round follows: the answer is the
+        // barrier for an event that a second round could have made.
+        QCOMPARE(Barrier(), Expected(7, 200, 3));
         const QList<QJsonObject> events = Published();
         QCOMPARE(events.size(), 1);
         QCOMPARE(events.first(), Expected(7, 200, 3));
+        QCOMPARE(Checked_->count(), 1);
+    }
+
+    // The event is not made at once: the first record starts an interval, and
+    // the records inside it join the event at its end. The interval is long
+    // here, so that "not yet" is read long before it ends; the wait for the
+    // event is not as long as the timeout.
+    void RecordsInsideTheIntervalAreOneEventAtItsEnd() {
+        QVERIFY(StartService(7, SLOW_INTERVAL_MS));
+
+        Counter().Count(QtWarningMsg);
+        LetTheServiceHearTheRecords();
+        // The service has heard it, and the answer has it, but no event.
+        QCOMPARE(Barrier(), Expected(7, 1, 0));
+        QVERIFY(Published().isEmpty());
+        QCOMPARE(Checked_->count(), 0);
+
+        Counter().Count(QtCriticalMsg);
+        LetTheServiceHearTheRecords();
+        QCOMPARE(Barrier(), Expected(7, 1, 1));
+        QVERIFY(Published().isEmpty());
+
+        QTRY_COMPARE_WITH_TIMEOUT(Published().size(), 1, TIMEOUT_MS);
+        QCOMPARE(Published().first(), Expected(7, 1, 1));
+        QCOMPARE(Barrier(), Expected(7, 1, 1));
+        QCOMPARE(Published().size(), 1);
     }
 
     void NoEventWithoutAChange() {
@@ -214,17 +251,84 @@ private slots:
         QVERIFY(StartService(7));
 
         // What was counted before the service began is not news.
-        QVERIFY(LookedAgain(*Checked_, 3));
-        QCOMPARE(Counts(), Expected(7, 1, 0));
+        QCOMPARE(Barrier(), Expected(7, 1, 0));
         QVERIFY(Published().isEmpty());
+        QCOMPARE(Checked_->count(), 0);
 
         Counter().Count(QtWarningMsg);
         QTRY_COMPARE_WITH_TIMEOUT(Published().size(), 1, TIMEOUT_MS);
-        // A debug record changes nothing, and neither does the next round.
+        // A debug record changes nothing: it does not even wake the service.
         Counter().Count(QtDebugMsg);
-        QVERIFY(LookedAgain(*Checked_, 3));
-        QCOMPARE(Counts(), Expected(7, 2, 0));
+        Counter().Count(QtInfoMsg);
+        LetTheServiceHearTheRecords();
+        QCOMPARE(Barrier(), Expected(7, 2, 0));
         QCOMPARE(Published().size(), 1);
+        QCOMPARE(Checked_->count(), 1);
+    }
+
+    // The point of the hook: with no record, roostd does not wake. The pause is
+    // ten intervals of the poll this replaced; it can only let a wake-up slip
+    // by (a pass that should have failed), never fail a good run. A barrier
+    // for "nothing happened over a time" does not exist: the time is the thing
+    // that is checked.
+    void AnIdleServiceDoesNotWake() {
+        QVERIFY(StartService(7));
+
+        QTest::qWait(10 * FAST_INTERVAL_MS);
+
+        QCOMPARE(Barrier(), Expected(7, 0, 0));
+        QCOMPARE(Checked_->count(), 0);
+        QVERIFY(Published().isEmpty());
+    }
+
+    // The thread that logs is not the thread of the service: the records of
+    // four of them, at once, are told through the one queued call, and the
+    // last event has the total.
+    void RecordsOfThreadsComeAsEventsWithTheTotal() {
+        QVERIFY(StartService(7));
+
+        constexpr int threads = 4;
+        constexpr int records = 250;
+        std::vector<std::thread> writers;
+        for (int writer = 0; writer < threads; ++writer) {
+            writers.emplace_back([this] {
+                for (int i = 0; i < records; ++i) {
+                    Counter().Count(QtWarningMsg);
+                    Counter().Count(QtCriticalMsg);
+                }
+            });
+        }
+        for (std::thread& writer : writers) {
+            writer.join();
+        }
+
+        const QJsonObject total =
+            Expected(7, threads * records, threads * records);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Published().isEmpty() && Published().last() == total, TIMEOUT_MS);
+        // Events only grow, and the barrier shows none after the total.
+        QCOMPARE(Barrier(), total);
+        const QList<QJsonObject> events = Published();
+        QVERIFY(!events.isEmpty());
+        QCOMPARE(events.last(), total);
+        for (qsizetype i = 1; i < events.size(); ++i) {
+            QVERIFY(events[i].value("warnings").toInt() >=
+                    events[i - 1].value("warnings").toInt());
+            QVERIFY(events[i].value("errors").toInt() >=
+                    events[i - 1].value("errors").toInt());
+        }
+    }
+
+    // A service that is gone is no longer told: the counter goes on counting.
+    void AGoneServiceIsNotTold() {
+        QVERIFY(StartService(7));
+        Client_.reset();
+        Events_.reset();
+        Checked_.reset();
+        Service_.reset();
+
+        Counter().Count(QtWarningMsg);
+        QCOMPARE(Counter().Warnings(), quint64{1});
     }
 
     void EachChangeIsItsOwnEvent() {

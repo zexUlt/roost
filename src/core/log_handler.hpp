@@ -12,8 +12,10 @@ enum class LogPassOn {
     // Nothing: the sink is where the message ends up (roostd, whose fd 2 is its
     // log file).
     No,
-    // The handler that was installed before goes on with it, stderr by default
-    // (the window, whose log file is not its stderr).
+    // The handler that was installed before goes on with it: Qt's default one
+    // if none (stderr, and os_log on macOS or journald on Linux, as Qt decides;
+    // the window, whose log file is not its stderr). Qt 6.12 hands its default
+    // handler over, so these sinks are kept (checked for os_log on macOS).
     ToPreviousHandler,
 };
 
@@ -22,10 +24,15 @@ enum class LogPassOn {
 // handler are never taken down by the process itself: the sink is on the heap
 // and nothing deletes it at exit, so a thread that logs while the process ends
 // finds both valid. Only UninstallLogHandler (tests) removes them, and no
-// thread may log meanwhile. A second call replaces the first through
-// UninstallLogHandler, which deletes the old sink: the same holds, no thread
-// may log meanwhile (the processes call it once). The message pattern is the
-// caller's to set (InstallLogMessagePattern).
+// thread may log meanwhile. A second call keeps the handler installed and
+// swaps the sink and `passOn`, so a thread that logs meanwhile loses no count
+// and no pass-on; the old sink is deleted, so only a thread that is inside the
+// handler with it at that moment may find it gone (the processes replace it
+// once, at the start). The first call has one gap: Qt returns the previous
+// handler only as it swaps ours in, so a record that another thread logs in
+// between is printed to stderr instead of going to the previous handler
+// (the processes make the first call before they start threads). The message
+// pattern is the caller's to set (InstallLogMessagePattern).
 void InstallLogHandler(LogSink sink, LogPassOn passOn);
 
 // Counts every message and leaves the rest to the handler that was installed

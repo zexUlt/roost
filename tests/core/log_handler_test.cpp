@@ -204,6 +204,40 @@ private slots:
                  warnings + WRITERS * LINES_PER_WRITER);
     }
 
+    // The handler is replaced (a sink that comes after the count, as roostd
+    // with --log) while threads log: no record is lost to the count or to the
+    // previous handler in between, as it was when the replacement took the
+    // handler down and put it back.
+    void ReplacingTheHandlerWhileThreadsLogLosesNoRecord() {
+        InstallLogCounting();
+        const quint64 warnings = InstalledLogCounts().Warnings();
+        constexpr int records = 2000;
+
+        std::atomic<bool> stop{false};
+        std::vector<std::thread> writers;
+        for (int writer = 0; writer < WRITERS; ++writer) {
+            writers.emplace_back([&] {
+                for (int i = 0; i < records; ++i) {
+                    qWarning("replaced %d", i);
+                }
+            });
+        }
+        std::thread replacer([&] {
+            while (!stop.load()) {
+                InstallLogCounting();
+            }
+        });
+        for (auto& writer : writers) {
+            writer.join();
+        }
+        stop.store(true);
+        replacer.join();
+
+        QCOMPARE(InstalledLogCounts().Warnings(), warnings + WRITERS * records);
+        const std::lock_guard lock(PREVIOUS_MUTEX);
+        QCOMPARE(PREVIOUS_MESSAGES.size(), WRITERS * records);
+    }
+
     // The registry of the directories (a mutex) is read by every thread that
     // logs a record of a QML file, and written by the thread that loads and
     // unloads a plugin. Whatever the order, a record has the category it was

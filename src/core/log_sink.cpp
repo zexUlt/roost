@@ -10,6 +10,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <thread>
 #include <utility>
 
 #include "core/log_file.hpp"
@@ -151,7 +152,23 @@ void LogCounter::Count(QtMsgType type) noexcept {
             break;
         case QtDebugMsg:
         case QtInfoMsg:
-            break;
+            return;
+    }
+    // Sequentially consistent, as SetObserver's: a call that is not counted
+    // here has not loaded the observer, one that is counted is waited for.
+    Notifying_.fetch_add(1);
+    if (LogCountObserver* const observer = Observer_.load()) {
+        observer->CountsChanged();
+    }
+    Notifying_.fetch_sub(1);
+}
+
+void LogCounter::SetObserver(LogCountObserver* observer) const noexcept {
+    Observer_.store(observer);
+    if (observer == nullptr) {
+        while (Notifying_.load() != 0) {
+            std::this_thread::yield();
+        }
     }
 }
 

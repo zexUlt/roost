@@ -18,7 +18,9 @@ namespace roost {
 namespace {
 
 // What the handler uses. Set before the handler is installed and cleared
-// after it is removed, so a message in between sees one or the other.
+// after it is removed, so a message in between sees one or the other. The
+// handler itself stays installed when the sink is replaced (Install), so no
+// record of the replacement goes uncounted or skips the previous handler.
 std::atomic<LogSink*> ACTIVE_SINK{nullptr};
 std::atomic<QtMessageHandler> PREVIOUS_HANDLER{nullptr};
 std::atomic<bool> PASS_ON{false};
@@ -93,7 +95,11 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
         previous(type, context, message);
         return;
     }
-    // Qt's own handler is not public: this is what it prints to stderr.
+    // Qt 6.12 returns its default handler from qInstallMessageHandler (checked
+    // on macOS: a roostd without --log, its stderr a file, still reaches
+    // os_log through it), so only a Qt that returns null gets here. Qt's own
+    // handler is not public: this is what it prints to stderr, without its
+    // os_log or journald.
     const QByteArray line =
         qFormatLogMessage(type, context, message).toLocal8Bit();
     std::fprintf(stderr, "%s\n", line.constData());
@@ -105,11 +111,17 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
 namespace {
 
 void Install(LogSink* sink, LogPassOn passOn) {
-    UninstallLogHandler();
     PASS_ON.store(passOn == LogPassOn::ToPreviousHandler);
-    ACTIVE_SINK.store(sink, std::memory_order_release);
-    INSTALLED.store(true);
-    PREVIOUS_HANDLER.store(qInstallMessageHandler(&Handle));
+    LogSink* const replaced =
+        ACTIVE_SINK.exchange(sink, std::memory_order_acq_rel);
+    if (!INSTALLED.exchange(true)) {
+        // Qt hands the previous handler over only as it swaps in ours, so for
+        // the one record that another thread logs between the two calls the
+        // previous handler is not known yet: it is printed by Handle itself.
+        // The first call is made before the process has other threads.
+        PREVIOUS_HANDLER.store(qInstallMessageHandler(&Handle));
+    }
+    delete replaced;
 }
 
 }  // namespace
@@ -158,9 +170,11 @@ void UninstallLogHandler() {
     if (!INSTALLED.exchange(false)) {
         return;
     }
-    LogSink* const sink = ACTIVE_SINK.exchange(nullptr);
-    qInstallMessageHandler(PREVIOUS_HANDLER.exchange(nullptr));
-    delete sink;
+    // The previous handler goes back first, while Handle still has what it
+    // needs for a record that is already inside it.
+    qInstallMessageHandler(PREVIOUS_HANDLER.load());
+    PREVIOUS_HANDLER.store(nullptr);
+    delete ACTIVE_SINK.exchange(nullptr);
 }
 
 }  // namespace roost
