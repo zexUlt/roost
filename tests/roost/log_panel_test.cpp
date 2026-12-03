@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <map>
 #include <memory>
 
 #include "api/api.hpp"
@@ -342,6 +343,152 @@ private:
         for (const char* letter = text; *letter != '\0'; ++letter) {
             QTest::keyClick(window.Window(), *letter);
         }
+    }
+
+    // The key of the panel (macOS) or, where there is none, the command the
+    // key runs: either way the panel is toggled once the call returns.
+    static bool Toggle(LogWindow& window) {
+#ifdef Q_OS_MACOS
+        PressJ(window);
+        return true;
+#else
+        const QFuture<rpc::Result> run =
+            window.Api->Commands().Run("logs.togglePanel");
+        return WaitFor(run);
+#endif
+    }
+
+    // A terminal in a slot of the layout, as the shell makes it: the slot is
+    // the focus scope that the layout gives the keyboard to. The terminal is
+    // the test's and outlives the slot.
+    struct LayoutTerminal {
+        std::unique_ptr<QQuickItem> Item;
+        PressCounter Presses;
+    };
+    using LayoutTerminals = std::map<QString, std::unique_ptr<LayoutTerminal>>;
+
+    static QQuickItem* SlotOf(const LogWindow& window,
+                              const QString& instance) {
+        QList<QQuickItem*> found;
+        FindAllByName(window.Window()->contentItem(), "panelSlot", &found);
+        for (QQuickItem* slot : found) {
+            if (slot->property("instanceId").toString() == instance) {
+                return slot;
+            }
+        }
+        return nullptr;
+    }
+
+    static QQuickItem* View(const LogWindow& window) {
+        return window.Root()->findChild<QQuickItem*>("layoutView");
+    }
+
+    // The layout is the panels `instances` side by side (one leaf for one),
+    // each with a terminal from `terminals` (made when it is not there), and
+    // the layout has made their slots.
+    static bool ShowLayout(LogWindow& window, LayoutTerminals& terminals,
+                           const QStringList& instances) {
+        if (!QTest::qWaitForWindowActive(window.Window())) {
+            return false;
+        }
+        QVariantList leaves;
+        for (const QString& instance : instances) {
+            if (terminals.find(instance) == terminals.end()) {
+                QQmlComponent component(window.Engine.get());
+                component.setData(
+                    "import QtQuick\nimport Roost.Api\n"
+                    "TerminalItem { width: 100; height: 100 }",
+                    QUrl());
+                auto made = std::make_unique<LayoutTerminal>();
+                made->Item.reset(qobject_cast<QQuickItem*>(component.create()));
+                if (made->Item == nullptr) {
+                    return false;
+                }
+                made->Item->installEventFilter(&made->Presses);
+                terminals[instance] = std::move(made);
+            }
+            leaves.append(QVariantMap{
+                {"kind", "leaf"}, {"instance", instance}, {"panel", "none"}});
+        }
+        window.Root()->setProperty(
+            "layoutTree",
+            instances.size() == 1
+                ? leaves.first()
+                : QVariant(QVariantMap{{"kind", "split"},
+                                       {"horizontal", true},
+                                       {"children", leaves},
+                                       {"sizes", QVariantList{0, 0}}}));
+        for (const QString& instance : instances) {
+            if (!QTest::qWaitFor(
+                    [&] { return SlotOf(window, instance) != nullptr; },
+                    TIMEOUT_MS)) {
+                return false;
+            }
+            SlotOf(window, instance)
+                ->setProperty("panel", QVariant::fromValue(
+                                           terminals[instance]->Item.get()));
+        }
+        return true;
+    }
+
+    // The layout gives the keyboard to the panel `instance`, and its terminal
+    // has it.
+    static bool GiveKeyboard(LogWindow& window,
+                             const LayoutTerminals& terminals,
+                             const QString& instance) {
+        QQuickItem* view = View(window);
+        if (view == nullptr ||
+            !QMetaObject::invokeMethod(view, "focusInstance",
+                                       Q_ARG(QVariant, instance))) {
+            return false;
+        }
+        return QTest::qWaitFor(
+            [&] {
+                return terminals.at(instance)->Item->hasActiveFocus() &&
+                       view->property("lastFocused").toString() == instance;
+            },
+            TIMEOUT_MS);
+    }
+
+    // The keyboard is in `item` or under it.
+    static bool KeyboardIn(const LogWindow& window, const QQuickItem* item) {
+        for (const QQuickItem* focus = window.Window()->activeFocusItem();
+             focus != nullptr; focus = focus->parentItem()) {
+            if (focus == item) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The panel open, and the keyboard in its text filter, which a person
+    // clicked.
+    static bool OpenWithTheKeyboardInTheFilter(LogWindow& window) {
+        if (!Toggle(window) ||
+            !QTest::qWaitFor(
+                [&] {
+                    return window.Current() == PANEL &&
+                           window.Model() != nullptr &&
+                           window.Model()->property("loaded").toBool() &&
+                           InPlace(window, window.Find("logTextFilter"));
+                },
+                TIMEOUT_MS)) {
+            return false;
+        }
+        QQuickItem* filter = window.Find("logTextFilter");
+        Click(window, filter);
+        return QTest::qWaitFor([&] { return KeyboardIn(window, filter); },
+                               TIMEOUT_MS);
+    }
+
+    // `item` is laid out in the open area: it has its size and is under the
+    // header of the area, where a click on it lands.
+    static bool InPlace(const LogWindow& window, const QQuickItem* item) {
+        const QQuickItem* area = window.Area();
+        return item != nullptr && item->isVisible() && item->width() > 200 &&
+               item->mapToScene(QPointF(0, 0)).y() >=
+                   area->mapToScene(QPointF(0, 0)).y() &&
+               area->height() > 0;
     }
 
     // A control of the filters: the user gives it the keyboard and moves to the
@@ -934,6 +1081,109 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(window->Find("logList") != nullptr,
                                  TIMEOUT_MS);
+    }
+
+    // The panel closes with the keyboard in its text filter: the terminal that
+    // had the keyboard before the panel opened has it again, and a typed key
+    // reaches it. Closed by the key on macOS, by the command the key runs
+    // where there is no key (Linux).
+    void ClosingByTheToggleGivesTheKeyboardBackToTheTerminal() {
+        // The terminals outlive the window, which takes their slots.
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QQuickItem* terminal = terminals["term"]->Item.get();
+
+        QVERIFY(OpenWithTheKeyboardInTheFilter(*window));
+        QVERIFY(!terminal->hasActiveFocus());
+        QVERIFY(Toggle(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(window->Window()->activeFocusItem(), terminal);
+
+        QTest::keyClick(window->Window(), Qt::Key_X);
+        QTRY_COMPARE_WITH_TIMEOUT(terminals["term"]->Presses.Presses, 1,
+                                  TIMEOUT_MS);
+    }
+
+    // The same, closed by a click on the item of the status bar.
+    void ClosingByTheStatusItemGivesTheKeyboardBackToTheTerminal() {
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QQuickItem* terminal = terminals["term"]->Item.get();
+        QQuickItem* button = window->Find("logStatusButton");
+        QVERIFY(button != nullptr);
+
+        QVERIFY(OpenWithTheKeyboardInTheFilter(*window));
+        Click(*window, button);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_X);
+        QTRY_COMPARE_WITH_TIMEOUT(terminals["term"]->Presses.Presses, 1,
+                                  TIMEOUT_MS);
+    }
+
+    // The keyboard is not in the panel when it closes (it is in an item
+    // outside the layout): closing does not move it.
+    void ClosingDoesNotMoveTheKeyboardThatIsOutsideThePanel() {
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QQuickItem* terminal = terminals["term"]->Item.get();
+        QQuickItem outside;
+        outside.setParentItem(window->Window()->contentItem());
+        outside.setSize({50, 50});
+        outside.setActiveFocusOnTab(true);
+
+        QVERIFY(Toggle(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        outside.forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(outside.hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(Toggle(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        // A barrier: the loop has run what the close queued (the layout's
+        // returnKeyboard is a callLater of the same turn).
+        QVERIFY(Frame(*window));
+        QVERIFY(outside.hasActiveFocus());
+        QVERIFY(!terminal->hasActiveFocus());
+    }
+
+    // The terminal that had the keyboard before the panel opened is gone when
+    // it closes (its session closed, the layout has the other one only): the
+    // keyboard goes to the terminal that the ring is on now.
+    void ClosingGivesTheKeyboardToTheCurrentTerminalWhenTheOldOneIsGone() {
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"first", "second"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "second"));
+        QVERIFY(OpenWithTheKeyboardInTheFilter(*window));
+        QQuickItem* filter = window->Find("logTextFilter");
+
+        // The session of "second" closes: the layout is the "first" only,
+        // the ring goes to it, and the keyboard stays in the panel.
+        QVERIFY(ShowLayout(*window, terminals, {"first"}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            View(*window)->property("lastFocused").toString(),
+            QStringLiteral("first"), TIMEOUT_MS);
+        QVERIFY(KeyboardIn(*window, filter));
+
+        QVERIFY(Toggle(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminals["first"]->Item->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_X);
+        QTRY_COMPARE_WITH_TIMEOUT(terminals["first"]->Presses.Presses, 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(terminals["second"]->Presses.Presses, 0);
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

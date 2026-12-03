@@ -2559,6 +2559,102 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window->Window(), "keys"));
     }
 
+    // The other half of the bare-key rule: a bare key WITH `when` acts, so
+    // the user can take it off, and the row is then changed and has Reset.
+    void ABareKeyWithWhenThatTheUserTookOffChangesTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            R"([{"key": "J", "when": "sessions.list", "command": null}])"
+            "\n"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-when/plugin.json",
+                          R"({"id": "zzz-when", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-when.run", "title": "When"}],
+                  "keybindings": [
+                    {"command": "zzz-when.run", "key": "J",
+                     "when": "sessions.list"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString command = "zzz-when.run";
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, command) != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(KeysOf(*window, command).isEmpty());
+        QVERIFY(HeldNotes(*window, command).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, command)
+                                     ->property("modelData")
+                                     .toMap()
+                                     .value("changed")
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        QQuickItem* reset = ButtonOf(*window, command, "resetKeysButton");
+        QVERIFY(reset != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
+    }
+
+    // A key that a later contribution binds after an earlier one took it, in
+    // another plugin or in the same, loses (the registry's first wins). The
+    // user takes the key off the first one: the loser's row has nothing to
+    // take off, so it is not changed and has no Reset (roostd would not
+    // unbind anything for it), while the first one's row is changed.
+    void ALosingContributionDoesNotChangeTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(),
+                          R"([{"key": "Ctrl+Alt+J", "command": null},)"
+                          R"( {"key": "Ctrl+Alt+D", "command": null}])"
+                          "\n"));
+        // Another plugin, after the fixture, binds the fixture's key.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-later/plugin.json",
+                          R"({"id": "zzz-later", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-later.run", "title": "Later"}],
+                  "keybindings": [
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+J"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+Z"}]}})"));
+        // One plugin binds a key twice, to two of its commands.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-twice/plugin.json",
+                          R"({"id": "zzz-twice", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-twice.first", "title": "First"},
+                               {"id": "zzz-twice.second", "title": "Second"}],
+                  "keybindings": [
+                    {"command": "zzz-twice.first", "key": "Ctrl+Alt+D"},
+                    {"command": "zzz-twice.second", "key": "Ctrl+Alt+D"},
+                    {"command": "zzz-twice.second", "key": "Ctrl+Alt+W"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString later = "zzz-later.run";
+        const QString first = "zzz-twice.first";
+        const QString second = "zzz-twice.second";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, later),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, second),
+                                  QStringList{"Ctrl+Alt+W"}, TIMEOUT_MS);
+        QCOMPARE(KeysOf(*window, HELLO), QStringList{});
+        QCOMPARE(KeysOf(*window, first), QStringList{});
+        // The rows that lost have nothing taken off.
+        VerifyNotChanged(*window, later);
+        VerifyNotChanged(*window, second);
+        // The first contributors had it taken off: changed, with Reset.
+        for (const QString& command : {HELLO, first}) {
+            QVERIFY2(KeyRow(*window, command)
+                         ->property("modelData")
+                         .toMap()
+                         .value("changed")
+                         .toBool(),
+                     qPrintable(command));
+            QQuickItem* reset = ButtonOf(*window, command, "resetKeysButton");
+            QVERIFY2(reset != nullptr && reset->isVisible(),
+                     qPrintable(command));
+        }
+    }
+
     // The window of the test gets this size, as a user dragging its edge
     // does; the layout follows at the polish of the next frame. A size below
     // the least one is for the window system to refuse (the offscreen one

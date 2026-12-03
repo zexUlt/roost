@@ -50,7 +50,8 @@ bool Declares(const QJsonObject& list, const QString& plugin,
 }
 
 // The command a keymap call names, or the refusal: a plugin manages the keys
-// of the commands it declares itself, in its own `contributes.commands`, and
+// of the commands it owns, the first plugin that declares an id in its
+// `contributes.commands` (the list drops a later plugin's repeat of it), and
 // no others; it may give such a command any chord, a free one or one that
 // another command holds (the window warns the user of that, a plugin does
 // not). An empty `plugin` is the window, which sets any command.
@@ -84,8 +85,8 @@ std::expected<QString, rpc::Error> KeymapCommand(const rpc::Call& call,
         return std::unexpected(rpc::Error::FromCode(
             rpc::EErrorCode::InvalidParams,
             QStringLiteral("%1 of plugin %2 is refused for %3: a plugin sets "
-                           "the keys of the commands it declares in its own "
-                           "contributes.commands")
+                           "the keys of the commands it owns: the first plugin "
+                           "that declares a command id owns it")
                 .arg(method, call.Plugin, command.toString())));
     }
     return command.toString();
