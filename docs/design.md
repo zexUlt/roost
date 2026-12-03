@@ -22,5 +22,7 @@
 | 16 | Хоткеи | [design/16-keymap.md](design/16-keymap.md) |
 | 17 | Обновления | [design/17-updates.md](design/17-updates.md) |
 | 18 | Стиль | [design/18-style.md](design/18-style.md) |
+| 19 | Поведение интерфейса | [design/19-ux.md](design/19-ux.md) |
+| 20 | Код | [design/20-code.md](design/20-code.md) |
 
 ADR с развёрнутым разбором — в [design/adr/](design/adr/), список всех — §15.
