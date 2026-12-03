@@ -813,14 +813,16 @@ ApplicationWindow {
         const taken = new Set();
         for (const plugin of pluginList) {
             for (const binding of plugin.contributes?.keybindings ?? []) {
-                const text = contributedKey(binding, platformName);
-                // A key that does not parse here, or a bare key with no
-                // `when`, is bound by no one: it is not one the user took off.
-                const acts = keyChords.sameKey(text) !== "" && !(keyChords.isBare(text) && (binding.when ?? "") === "");
-                if (!acts) {
+                // roostd's rule, not this window's: a key that it does not
+                // bind (an error in either field, only the other platform's
+                // field, a bare key with no `when`) is not one the user took
+                // off. The chord is in the form that `Keys_` is keyed by.
+                const chord = keyChords.actingChord(binding.key, binding.mac, binding.when ?? "");
+                if (chord === "") {
                     continue;
                 }
-                const pair = JSON.stringify([keyChords.sameKey(text), binding.when ?? ""]);
+                const text = contributedKey(binding, platformName);
+                const pair = JSON.stringify([chord, binding.when ?? ""]);
                 const losing = taken.has(pair);
                 taken.add(pair);
                 if (binding.command in commands) {
