@@ -60,6 +60,11 @@ public:
     // again on the same socket and directories, and what is on disk stays.
     // `arguments` are the command line of roostd (for example --log <file>).
     bool Start(const QString& roostdPath, const QStringList& arguments = {});
+    // The ROOST_PLUGINS_PATH of the next Start, instead of PluginsPath(): for a
+    // test in which roostd looks where the plugins are not written (another
+    // copy of them, as another mount of an AppImage is; the user's directory).
+    // An empty string is PluginsPath() again.
+    void SetSearchPath(const QString& path) { SearchPath_ = path; }
     // SIGTERM, then SIGKILL if roostd does not leave in time. True if it left
     // by itself.
     bool Stop();
@@ -69,6 +74,7 @@ public:
 
 private:
     QTemporaryDir Dir_;
+    QString SearchPath_;
     std::unique_ptr<QProcess> Process_;
     // Its watcher stops the running roostd if this process dies.
     ProcessLifeline Lifeline_;

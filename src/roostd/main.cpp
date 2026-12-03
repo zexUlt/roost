@@ -171,7 +171,7 @@ int main(int argc, char* argv[]) {
     // Built-in is the built-in path, never the user's directory, even if
     // ROOST_PLUGINS_PATH names it.
     QStringList builtIn = roost::BuiltInPluginsPath(bundled);
-    builtIn.removeAll(QDir::cleanPath(*config + QStringLiteral("/plugins")));
+    roost::RemoveUserPluginsDirectory(builtIn, *config);
     plugins.Load(roost::PluginSearchPath(*config, bundled),
                  roost::ReadDisabledPlugins(roost::Store(*config)), builtIn);
     for (const QString& problem : plugins.Registry().Problems()) {
