@@ -240,7 +240,7 @@ private:
         return window;
     }
 
-    // The panel open, tall enough for its lines, and its first page read.
+    // The panel open, tall enough for its lines, and its lines read.
     bool OpenPanel(LogWindow& window) {
         window.Singleton->bottomPanel()->open(PANEL);
         if (window.Current() != PANEL || window.Area() == nullptr) {
@@ -278,10 +278,8 @@ private:
     static int Total(const LogWindow& window) {
         return window.Model()->property("total").toInt();
     }
-    // The model asked for a page of older lines and has not got it yet
-    // (set at once by loadOlder(), on the GUI thread).
-    static bool LoadingOlder(const LogWindow& window) {
-        return window.Model()->property("loadingOlder").toBool();
+    static quint64 BytesRead(const LogWindow& window) {
+        return window.Model()->property("bytesRead").toULongLong();
     }
     static int Rows(const LogWindow& window) {
         return qobject_cast<QAbstractListModel*>(window.Model())->rowCount();
@@ -719,9 +717,11 @@ private slots:
         QVERIFY(AtEnd(*window));
     }
 
-    // At the top of the list the panel asks the model for older lines, and the
-    // view stays on the line it showed.
-    void AtTheTopOlderLinesAreLoadedAndTheViewStays() {
+    // The first show reads every line there is, up to the ring: no first page
+    // of 500 and no paging. At the top of the list the panel asks for nothing
+    // (a QML warning on a call of a member the model no longer has fails the
+    // case), and the reader does no more reading.
+    void TheFirstShowHasAllTheLinesAndTheTopAsksForNothing() {
         QByteArray lines;
         for (int n = 0; n < 1500; ++n) {
             lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
@@ -730,37 +730,69 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window != nullptr);
         QVERIFY(OpenPanel(*window));
-        // The first page is the newest 500 lines.
-        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 500, TIMEOUT_MS);
-        QVERIFY(window->Model()->property("canLoadOlder").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 1500, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
                                  TIMEOUT_MS);
-        // The list at its end does not ask for older lines: it was never at
-        // its top for the user. `loadingOlder` is set by the model's
-        // loadOlder() at once, so after a frame it is the barrier that the
-        // reader thread is not: a page that was asked for and is not here yet
-        // shows in it.
-        QVERIFY(Frame(*window));
-        QVERIFY(Frame(*window));
-        QVERIFY(!LoadingOlder(*window));
-        QCOMPARE(Total(*window), 500);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 1499") != nullptr,
+                                 TIMEOUT_MS);
+        const quint64 read = BytesRead(*window);
+        QVERIFY(read > 0);
 
-        // The user flicks the list up to its top, until the panel has asked
-        // for a page (a second flick after that would bring a second page).
-        for (int i = 0;
-             i < 10 && !LoadingOlder(*window) && Total(*window) == 500; ++i) {
-            QVERIFY(Flick(*window, 2500));
+        // The user flicks the list up to its top (a stronger flick than the
+        // default: 1500 rows are some 27000 px).
+        QVERIFY(window->List()->setProperty("flickDeceleration", 30000));
+        QVERIFY(window->List()->setProperty("maximumFlickVelocity", 50000));
+        for (int i = 0; i < 10 && TopRow(*window) != 0; ++i) {
+            QVERIFY(Flick(*window, 45000));
         }
-        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 1000, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!LoadingOlder(*window), TIMEOUT_MS);
-        // The line that was first is still the first one on screen, and the
-        // list is no longer at its top (it would ask again and again).
-        QTRY_COMPARE_WITH_TIMEOUT(TopText(*window), QString("row 1000"),
-                                  TIMEOUT_MS);
+        QCOMPARE(TopRow(*window), 0);
+        QCOMPARE(TopText(*window), QString("row 0"));
         QVERIFY(Frame(*window));
-        QCOMPARE(TopText(*window), QString("row 1000"));
-        QVERIFY(!LoadingOlder(*window));
-        QCOMPARE(Total(*window), 1000);
+        QVERIFY(Frame(*window));
+        QCOMPARE(Total(*window), 1500);
+        QCOMPARE(BytesRead(*window), read);
+        QVERIFY(!window->Panel()->property("following").toBool());
+
+        // A line that comes while the list is at the top does not move it.
+        const double scrolledTo = ContentY(*window);
+        QVERIFY(Append(RoostLog(), Line(1500, 'W', "load", "row 1500")));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 1501, TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QCOMPARE(ContentY(*window), scrolledTo);
+        QCOMPARE(TopText(*window), QString("row 0"));
+    }
+
+    // A ring filled to the brim on the first show: the list is at its end and
+    // follows, and the newest line is on screen.
+    void TheFirstShowOfAFullRingFollowsTheEnd() {
+        QByteArray roost;
+        QByteArray roostd;
+        for (int n = 0; n < 24000; ++n) {
+            (n % 2 == 0 ? roost : roostd) +=
+                Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), roost));
+        QVERIFY(Append(RoostdLog(), roostd));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        // The newest 20000 of both files: rows 4000..23999.
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 20000, TIMEOUT_MS);
+        QCOMPARE(Rows(*window), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 23999") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+        QCOMPARE(Rows(*window), 20000);
+
+        // A line comes: the ring drops its oldest, the list stays at the end.
+        QVERIFY(Append(RoostLog(), Line(24000, 'W', "load", "row 24000")));
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 24000") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(AtEnd(*window));
+        QCOMPARE(Total(*window), 20000);
+        QVERIFY(window->Panel()->property("following").toBool());
     }
 
     // The list gets shorter while it follows (the divider dragged down, the

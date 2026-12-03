@@ -1,9 +1,9 @@
 // The reader of the log plugin on real files in a temporary directory, in a
-// thread of its own as the model runs it: the first page from the end of the
-// files, older pages across `.1`, the budget of a narrow filter, and, while
-// shown, appends, a rotation, a truncation, the one batch in flight and the
-// interval between batches. Nothing here is a mock of the reader: it reads the
-// files the test writes.
+// thread of its own as the model runs it: the first batch from the end of the
+// files across `.1` up to the ring, and, while shown, appends, a rotation, a
+// truncation, the start over after a long hidden stretch, the one batch in
+// flight and the interval between batches. Nothing here is a mock of the
+// reader: it reads the files the test writes.
 
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -52,11 +52,6 @@ void Start(RunningReader& reader, bool shown) {
 void SetShown(RunningReader& reader, bool shown) {
     QMetaObject::invokeMethod(&*reader, &LogReader::SetShown,
                               Qt::QueuedConnection, shown);
-}
-
-void LoadOlder(RunningReader& reader, const LogFilter& filter = {}) {
-    QMetaObject::invokeMethod(&*reader, &LogReader::LoadOlder,
-                              Qt::QueuedConnection, filter, 20000, LogResume{});
 }
 
 }  // namespace
@@ -116,11 +111,12 @@ private slots:
         QVERIFY(reader->BytesRead() > 0);
     }
 
-    void TheFirstPageIsTheNewestFiveHundredLinesFromTheEnd() {
+    void TheInitialBatchIsTheNewestLinesUpToTheRingFromTheEnd() {
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 1200)));
         const qint64 size = QFileInfo(Path()).size();
         LogReaderOptions options = Options();
         options.ChunkBytes = 4096;
+        options.MaxLines = 500;
         RunningReader reader(options);
         Collector collector(&*reader, true);
         Start(reader, false);
@@ -129,13 +125,55 @@ private slots:
         const LogBatch& batch = collector.Batches().at(0);
         QCOMPARE(batch.Kind, LogBatch::Type::Initial);
         QCOMPARE(TextsOf(batch), Texts("a", 700, 500));
-        QVERIFY(batch.OlderLeft);
-        QVERIFY(!batch.BudgetHit);
         // From the end: not the whole file.
         QVERIFY2(qint64(batch.BytesRead) < size * 3 / 4,
                  qPrintable(QString::number(batch.BytesRead)));
         QCOMPARE(batch.Lines.front().Pid, qint64(4242));
         QCOMPARE(batch.Lines.front().Origin, Source::Roost);
+    }
+
+    // No first page and no paging after it: the first batch is as much as the
+    // ring holds, of both files and of the `.1` of the one that was rotated,
+    // merged by time; what is older than the ring is not in it.
+    void TheInitialBatchFillsTheRingFromBothFilesAndDotOne() {
+        QCOMPARE(RING_LINES, 20000);
+        // roost: lines 0..5999 in `.1`, 6000..11999 in the file; roostd:
+        // 12000..23999. The newest 20000 are 4000..23999.
+        QVERIFY(WriteFile(Path("roost.log.1"), Numbered("a", 0, 6000)));
+        QVERIFY(WriteFile(Path(), Numbered("a", 6000, 6000)));
+        QVERIFY(WriteFile(Path("roostd.log"), Numbered("d", 12000, 12000)));
+        RunningReader reader(Options());
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        const LogBatch& batch = collector.Batches().at(0);
+        QCOMPARE(batch.Kind, LogBatch::Type::Initial);
+        QCOMPARE(batch.Lines.size(), size_t(RING_LINES));
+        QCOMPARE(batch.Lines.front().Text, TextOf("a", 4000));
+        QCOMPARE(batch.Lines.front().Origin, Source::Roost);
+        QCOMPARE(batch.Lines.back().Text, TextOf("d", 23999));
+        QCOMPARE(batch.Lines.back().Origin, Source::Roostd);
+        QCOMPARE(TextsOf(batch),
+                 Texts("a", 4000, 8000) + Texts("d", 12000, 12000));
+    }
+
+    // The two files interleave in time: the newest 20000 of both together, not
+    // 20000 of each.
+    void TheRingIsFilledByTimeAcrossTheTwoFiles() {
+        QByteArray roost;
+        QByteArray roostd;
+        for (int n = 0; n < 30000; ++n) {
+            (n % 2 == 0 ? roost : roostd) +=
+                LineAt(n, 'I', QStringLiteral("test"), TextOf("x", n));
+        }
+        QVERIFY(WriteFile(Path(), roost));
+        QVERIFY(WriteFile(Path("roostd.log"), roostd));
+        RunningReader reader(Options());
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+        QCOMPARE(TextsOf(collector.Batches().at(0)), Texts("x", 10000, 20000));
     }
 
     void ALineLongerThanTheChunkIsWhole() {
@@ -164,10 +202,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
         const LogBatch& batch = collector.Batches().at(0);
-        QCOMPARE(TextsOf(batch), Texts("x", 100, 500));
+        QCOMPARE(TextsOf(batch), Texts("x", 0, 600));
         for (size_t i = 0; i < batch.Lines.size(); ++i) {
             QCOMPARE(batch.Lines[i].Origin,
-                     (100 + i) % 2 == 0 ? Source::Roost : Source::Roostd);
+                     i % 2 == 0 ? Source::Roost : Source::Roostd);
         }
     }
 
@@ -194,25 +232,7 @@ private slots:
         QCOMPARE(batch.Lines[2].Severity, Level::Warning);
     }
 
-    void OlderPagesFollowOneAfterAnother() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 1200)));
-        RunningReader reader(Options());
-        Collector collector(&*reader, true);
-        Start(reader, false);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
-        LoadOlder(reader);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
-        LoadOlder(reader);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 3, TIMEOUT_MS);
-
-        QCOMPARE(collector.Batches().at(1).Kind, LogBatch::Type::Older);
-        QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 200, 500));
-        QVERIFY(collector.Batches().at(1).OlderLeft);
-        QCOMPARE(TextsOf(collector.Batches().at(2)), Texts("a", 0, 200));
-        QVERIFY(!collector.Batches().at(2).OlderLeft);
-    }
-
-    void AnOlderPageCrossesIntoTheRotatedFileAtOffsetZero() {
+    void TheInitialBatchCrossesIntoTheRotatedFileAtOffsetZero() {
         QVERIFY(WriteFile(Path(), Numbered("a", 500, 100)));
         // The last line of the rotated file has no newline: it is whole.
         QByteArray rotated = Numbered("a", 0, 500);
@@ -222,14 +242,8 @@ private slots:
         Collector collector(&*reader, true);
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
-        // 100 lines of this file, then 400 of `.1`.
-        QCOMPARE(TextsOf(collector.Batches().at(0)), Texts("a", 100, 500));
-        QVERIFY(collector.Batches().at(0).OlderLeft);
-
-        LoadOlder(reader);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
-        QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 0, 100));
-        QVERIFY(!collector.Batches().at(1).OlderLeft);
+        // 500 lines of `.1`, then 100 of this file.
+        QCOMPARE(TextsOf(collector.Batches().at(0)), Texts("a", 0, 600));
     }
 
     void TheSameFileAsItsRotatedNameIsNotReadTwice() {
@@ -242,74 +256,6 @@ private slots:
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
         QCOMPARE(TextsOf(collector.Batches().at(0)), Texts("a", 0, 100));
-        QVERIFY(!collector.Batches().at(0).OlderLeft);
-    }
-
-    void ANarrowFilterStopsAtTheScanBudgetAndTheNextStepGoesOn() {
-        constexpr int lineCount = 3000;
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, lineCount)));
-        LogReaderOptions options = Options();
-        options.ChunkBytes = 1024;
-        options.PageLines = 100;
-        options.ScanBudgetBytes = 64 * 1024;
-        RunningReader reader(options);
-        Collector collector(&*reader, true);
-        Start(reader, false);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
-        QCOMPARE(TextsOf(collector.Batches().at(0)),
-                 Texts("a", lineCount - 100, 100));
-        QVERIFY(!collector.Batches().at(0).BudgetHit);
-
-        LogFilter filter;
-        filter.Text = QStringLiteral("no such text");
-        quint64 before = collector.Batches().at(0).BytesRead;
-        QStringList older;
-        int step = 0;
-        bool budgetSeen = false;
-        while (collector.Batches().last().OlderLeft) {
-            const qsizetype expected = collector.Batches().size() + 1;
-            LoadOlder(reader, filter);
-            QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), expected,
-                                      TIMEOUT_MS);
-            const LogBatch& batch = collector.Batches().last();
-            // The budget bounds what a step scans, with a block and a line of
-            // slack, and what it scanned comes back so that nothing is lost.
-            QVERIFY2(
-                batch.BytesRead - before <=
-                    quint64(options.ScanBudgetBytes + 2 * options.ChunkBytes),
-                qPrintable(QString::number(batch.BytesRead - before)));
-            before = batch.BytesRead;
-            if (batch.OlderLeft) {
-                QVERIFY(batch.BudgetHit);
-                budgetSeen = true;
-            }
-            older = TextsOf(batch) + older;
-            QVERIFY(++step < 100);
-        }
-        QVERIFY(budgetSeen);
-        QVERIFY(!collector.Batches().last().BudgetHit);
-        QCOMPARE(older, Texts("a", 0, lineCount - 100));
-    }
-
-    void AFilterThatMatchesFindsFiveHundredLinesInOneStep() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 6000)));
-        RunningReader reader(Options());
-        Collector collector(&*reader, true);
-        Start(reader, false);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
-        LogFilter filter;
-        // Only the lines of level F: one in five.
-        filter.MinLevel = Level::Fatal;
-        LoadOlder(reader, filter);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
-        const LogBatch& batch = collector.Batches().at(1);
-        int matching = 0;
-        for (const LogLine& line : batch.Lines) {
-            matching += filter.Matches(line) ? 1 : 0;
-        }
-        QCOMPARE(matching, 500);
-        QVERIFY(!batch.BudgetHit);
-        QVERIFY(batch.OlderLeft);
     }
 
     void TheFilesMayBeMissingAndAppearLater() {
@@ -318,7 +264,6 @@ private slots:
         Start(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
         QVERIFY(collector.Batches().at(0).Lines.empty());
-        QVERIFY(!collector.Batches().at(0).OlderLeft);
 
         // The file is made and then written: a poll between the two sees an
         // empty file, so the lines are waited for, not a batch.
@@ -376,14 +321,6 @@ private slots:
         };
         QTRY_VERIFY_WITH_TIMEOUT(collect() >= 5, TIMEOUT_MS);
         QCOMPARE(live, Texts("a", 600, 5));
-
-        // The older lines are in the file that is now `.1`, not read again.
-        LoadOlder(reader);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            collector.Batches().last().Kind == LogBatch::Type::Older,
-            TIMEOUT_MS);
-        QCOMPARE(TextsOf(collector.Batches().last()), Texts("a", 0, 100));
-        QVERIFY(!collector.Batches().last().OlderLeft);
     }
 
     // A running window keeps writing to the file it has open, which is `.1`
@@ -480,7 +417,7 @@ private slots:
         QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
         LogReaderOptions options = Options();
         options.ChunkBytes = 4096;
-        options.ScanBudgetBytes = 64 * 1024;
+        options.ResetBacklogBytes = 64 * 1024;
         options.PollMs = 3600 * 1000;
         RunningReader reader(options);
         Collector collector(&*reader, true);
@@ -496,10 +433,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
         QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("b", 20, 2));
 
-        // More than the budget while hidden: it starts over.
+        // More than the threshold while hidden: it starts over.
         SetShown(reader, false);
         const QByteArray flood = Numbered("b", 22, 3000);
-        QVERIFY(flood.size() > options.ScanBudgetBytes);
+        QVERIFY(flood.size() > options.ResetBacklogBytes);
         QVERIFY(AppendFile(Path(), flood));
         SetShown(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 3, TIMEOUT_MS);
@@ -544,13 +481,15 @@ private slots:
                      Texts("b", 30, 1));
     }
 
-    // More was written while hidden than a first page: the reader does not
-    // read it all on show, it starts over at the end of the files.
-    void MoreThanAPageWrittenWhileHiddenIsSkippedToTheEnd() {
+    // More was written while hidden than the threshold of the reset: the
+    // reader does not read it all on show, it starts over at the end of the
+    // files, with the newest lines up to the ring.
+    void MoreThanTheResetThresholdWrittenWhileHiddenStartsOverAtTheEnd() {
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         LogReaderOptions options = Options();
         options.ChunkBytes = 4096;
-        options.ScanBudgetBytes = 64 * 1024;
+        options.ResetBacklogBytes = 64 * 1024;
+        options.MaxLines = 500;
         RunningReader reader(options);
         Collector collector(&*reader, true);
         Start(reader, false);
@@ -558,52 +497,42 @@ private slots:
         const quint64 before = collector.Batches().at(0).BytesRead;
 
         const QByteArray flood = Numbered("a", 10, 3000);
-        QVERIFY(flood.size() > options.ScanBudgetBytes);
+        QVERIFY(flood.size() > options.ResetBacklogBytes);
         QVERIFY(AppendFile(Path(), flood));
         SetShown(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
         const LogBatch& batch = collector.Batches().at(1);
         QCOMPARE(batch.Kind, LogBatch::Type::Initial);
         QCOMPARE(TextsOf(batch), Texts("a", 2510, 500));
-        QVERIFY(batch.OlderLeft);
-        // What was read is the page, not the whole append.
+        // What was read is the ring, not the whole append.
         QVERIFY2(batch.BytesRead - before < quint64(flood.size()) / 2,
                  qPrintable(QString::number(batch.BytesRead - before)));
 
-        // It follows the end of the file from there, and goes back from it.
+        // It follows the end of the file from there.
         QVERIFY(AppendFile(Path(), Numbered("a", 3010, 2)));
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 3, TIMEOUT_MS);
         QCOMPARE(collector.Batches().at(2).Kind, LogBatch::Type::Live);
         QCOMPARE(TextsOf(collector.Batches().at(2)), Texts("a", 3010, 2));
-        LoadOlder(reader);
-        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 4, TIMEOUT_MS);
-        QCOMPARE(TextsOf(collector.Batches().at(3)).last(), TextOf("a", 2509));
     }
 
-    // The model drops lines that the reader has handed out: it tells where the
-    // oldest one it kept is, and the next page goes on from there.
-    void AResumeGoesBackBeforeTheOldestLineTheModelKept() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 100)));
+    // The same append under the threshold is read through as live lines.
+    void LessThanTheResetThresholdWrittenWhileHiddenIsReadThrough() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         LogReaderOptions options = Options();
-        options.PageLines = 20;
+        options.ChunkBytes = 4096;
+        options.ResetBacklogBytes = 1024 * 1024;
         RunningReader reader(options);
         Collector collector(&*reader, true);
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
-        const LogBatch& first = collector.Batches().at(0);
-        QCOMPARE(TextsOf(first), Texts("a", 80, 20));
 
-        // The model kept only the newest 5 of them: the line a95 and on.
-        const LogLine& kept = first.Lines.at(15);
-        QCOMPARE(kept.Text, TextOf("a", 95));
-        LogResume resume;
-        resume.Sources[static_cast<size_t>(Source::Roost)] = {
-            LogResume::Kind::Line, kept.File, kept.Offset, kept.OrderMs};
-        QMetaObject::invokeMethod(&*reader, &LogReader::LoadOlder,
-                                  Qt::QueuedConnection, LogFilter{}, 20,
-                                  resume);
+        const QByteArray flood = Numbered("a", 10, 3000);
+        QVERIFY(flood.size() < options.ResetBacklogBytes);
+        QVERIFY(AppendFile(Path(), flood));
+        SetShown(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
-        QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 75, 20));
+        QCOMPARE(collector.Batches().at(1).Kind, LogBatch::Type::Live);
+        QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 10, 3000));
     }
 
     void AFileThatGotShorterIsReadAgainFromZero() {

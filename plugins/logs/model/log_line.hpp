@@ -51,13 +51,9 @@ struct LogLine {
     // line, or for a raw line the time of its neighbour in the same file. Not
     // shown anywhere.
     qint64 OrderMs = 0;
-    // Where the reader found the line: the file and the offset of the line in
-    // it. The model hands them back so that the reader can go on from the
-    // oldest line the model kept (LogResume), and takes the lines of a
-    // truncated file out by the file. Zero for a line that did not come from a
-    // file.
+    // The file the reader found the line in: the model takes the lines of a
+    // truncated file out by it. Zero for a line that did not come from a file.
     FileKey File;
-    qint64 Offset = 0;
 };
 
 // Reads one line of a log file, without its newline, written by the pattern of

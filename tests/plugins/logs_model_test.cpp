@@ -1,8 +1,9 @@
 // The model of the log plugin over the real reader and real files in a
 // temporary directory: nothing exists until the model is shown, the roles of a
-// row, the ring of 20 000 lines, each filter, the older pages and what a
-// truncated file takes out. A QAbstractItemModelTester watches the model
-// through every case.
+// row, the ring of 20 000 lines that the first show fills, each filter over the
+// whole ring, the start over after a long hidden stretch and what a truncated
+// file takes out. A QAbstractItemModelTester watches the model through every
+// case.
 
 #include <QAbstractItemModelTester>
 #include <QFile>
@@ -81,10 +82,9 @@ class LogModelTest : public QObject {
 
     // The reader polls only when shown again, never by its timer: hiding and
     // showing makes the one poll, at the time the test says.
-    LogModel& ShowModelPolledByHand(int maxLines, int pageLines) {
+    LogModel& ShowModelPolledByHand(int maxLines) {
         LogReaderOptions options;
         options.MaxLines = maxLines;
-        options.PageLines = pageLines;
         options.PollMs = 3600 * 1000;
         LogModel& model = MakeModelWith(options);
         model.setShown(true);
@@ -97,7 +97,7 @@ class LogModelTest : public QObject {
         model.setShown(true);
     }
 
-    // Shown, and the first page is in.
+    // Shown, and the first batch is in.
     LogModel& ShowModel(int maxLines = RING_LINES) {
         LogModel& model = MakeModel(maxLines);
         model.setShown(true);
@@ -341,11 +341,15 @@ private slots:
             TIMEOUT_MS);
     }
 
-    void MoreThanAPageWrittenWhileHiddenStartsOverAtTheEnd() {
+    // More was written while hidden than the threshold of the reset: the ring
+    // is replaced by the newest lines of the files (a reset of the model), not
+    // read through and appended.
+    void MoreThanTheResetThresholdWrittenWhileHiddenReplacesTheRing() {
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         LogReaderOptions options;
-        options.ScanBudgetBytes = 32 * 1024;
+        options.ResetBacklogBytes = 32 * 1024;
         options.ChunkBytes = 4096;
+        options.MaxLines = 500;
         // No poll but the one of showing: the append cannot be read in parts
         // as Live lines by a poll between the hiding and the showing.
         options.PollMs = 3600 * 1000;
@@ -354,123 +358,79 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
         QCOMPARE(model.rowCount(), 10);
 
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
         model.setShown(false);
         QVERIFY(AppendFile(Path(), Numbered("a", 10, 3000)));
         model.setShown(true);
-        // Not the 3010 lines: the newest page, in place of what the model had.
+        // Not the 3010 lines: the newest of them up to the ring, in place of
+        // what the model had.
         QTRY_COMPARE_WITH_TIMEOUT(Column(model, "text"), Texts("a", 2510, 500),
                                   TIMEOUT_MS);
-        QVERIFY(model.canLoadOlder());
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1000, TIMEOUT_MS);
-        QCOMPARE(Column(model, "text"), Texts("a", 2010, 1000));
+        QCOMPARE(resets.count(), 1);
     }
 
-    // The ring drops the oldest lines of a file that the reader has read
-    // further back; a truncation of the other file then makes room. The older
-    // page must start where the ring does, not where the reader was.
-    void OlderLinesAfterTheRingDroppedSomeAreContiguous() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 300)));
-        QVERIFY(WriteFile(Path("roostd.log"), Numbered("d", 300, 20)));
-        LogModel& model = ShowModelPolledByHand(100, 50);
-        QCOMPARE(model.total(), 50);  // a270..a299, d300..d319
+    // The same append under the threshold is read through: the rows come in at
+    // the end, with no reset.
+    void LessThanTheResetThresholdWrittenWhileHiddenIsAppended() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        LogReaderOptions options;
+        options.PollMs = 3600 * 1000;
+        LogModel& model = MakeModelWith(options);
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
 
-        // 60 more lines of `a`: the ring drops a270..a279.
-        QVERIFY(AppendFile(Path(), Numbered("a", 300, 60)));
-        PollNow(model);
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 100, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Column(model, "text").first(),
-                                  TextOf("a", 280), TIMEOUT_MS);
-
-        // The file of `d` gets shorter: 20 lines of room.
-        QVERIFY(WriteFile(Path("roostd.log"), QByteArray()));
-        PollNow(model);
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 80, TIMEOUT_MS);
-        QVERIFY(model.canLoadOlder());
-
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 100, TIMEOUT_MS);
-        QCOMPARE(Column(model, "text"), Texts("a", 260, 100));
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        model.setShown(false);
+        QVERIFY(AppendFile(Path(), Numbered("a", 10, 3000)));
+        model.setShown(true);
+        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 3010, TIMEOUT_MS);
+        QCOMPARE(Column(model, "text"), Texts("a", 0, 3010));
+        QCOMPARE(resets.count(), 0);
     }
 
-    // The same, when the older page itself does not fit: the ring filled with
-    // new lines while the page was on its way, and the oldest of the page are
-    // cut.
-    void OlderLinesAfterAPageWasCutAreContiguous() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 300)));
-        QVERIFY(WriteFile(Path("roostd.log"), Numbered("d", 300, 20)));
-        LogModel& model = ShowModelPolledByHand(100, 50);
-        QCOMPARE(model.total(), 50);  // a270..a299, d300..d319
-
-        // 40 new lines are read, and the page of older ones is asked for in the
-        // same step of the GUI: the reader sends the new lines first, which
-        // leave room for 10 of the 50 lines of the page.
-        QVERIFY(AppendFile(Path(), Numbered("a", 300, 40)));
-        PollNow(model);
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 100, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!model.loadingOlder(), TIMEOUT_MS);
-        QCOMPARE(Column(model, "text").first(), TextOf("a", 260));
-
-        QVERIFY(WriteFile(Path("roostd.log"), QByteArray()));
-        PollNow(model);
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 80, TIMEOUT_MS);
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.total(), 100, TIMEOUT_MS);
-        QCOMPARE(Column(model, "text"), Texts("a", 240, 100));
+    // No first page and no paging: the first show fills the ring from both
+    // files and the `.1` of the one that was rotated, and what is older than
+    // the ring is not in the model.
+    void TheFirstShowFillsTheRingFromBothFilesAndDotOne() {
+        // roost: 0..5999 in `.1`, 6000..11999 in the file; roostd:
+        // 12000..23999. The newest 20000 are 4000..23999.
+        QVERIFY(WriteFile(Path("roost.log.1"), Numbered("a", 0, 6000)));
+        QVERIFY(WriteFile(Path(), Numbered("a", 6000, 6000)));
+        QVERIFY(WriteFile(Path("roostd.log"), Numbered("d", 12000, 12000)));
+        LogModel& model = ShowModel();
+        QCOMPARE(model.total(), RING_LINES);
+        QCOMPARE(model.rowCount(), RING_LINES);
+        const QStringList texts = Column(model, "text");
+        QCOMPARE(texts.first(), TextOf("a", 4000));
+        QCOMPARE(texts.last(), TextOf("d", 23999));
+        QVERIFY(!texts.contains(TextOf("a", 3999)));
+        QVERIFY(!texts.contains(TextOf("a", 0)));
+        QCOMPARE(texts, Texts("a", 4000, 8000) + Texts("d", 12000, 12000));
     }
 
-    void OlderPagesAreLoadedAtTheFront() {
+    // The lines that were on "older pages" when there was paging are in the
+    // ring, so a filter finds them.
+    void AFilterSeesLinesThatWouldHaveBeenOnOlderPages() {
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 1200)));
         LogModel& model = ShowModel();
-        QCOMPARE(model.rowCount(), 500);
-        QVERIFY(model.canLoadOlder());
-        QVERIFY(!model.loadingOlder());
+        QCOMPARE(model.total(), 1200);
 
-        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
-        model.loadOlder();
-        QVERIFY(model.loadingOlder());
-        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1000, TIMEOUT_MS);
-        QVERIFY(!model.loadingOlder());
-        QCOMPARE(inserted.count(), 1);
-        QCOMPARE(inserted.first().at(1).toInt(), 0);
-        QCOMPARE(Column(model, "text"), Texts("a", 200, 1000));
-
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1200, TIMEOUT_MS);
-        QCOMPARE(Column(model, "text"), Texts("a", 0, 1200));
-        QVERIFY(!model.canLoadOlder());
-        // Nothing older: nothing is asked.
-        model.loadOlder();
-        QVERIFY(!model.loadingOlder());
-    }
-
-    void OlderLinesThatFailTheFilterAreInTheRingButNotInTheRows() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 1200)));
-        LogModel& model = ShowModel();
+        // Only the lines of level F: one in five, from the whole file.
         model.setMinLevel(QStringLiteral("F"));
-        QCOMPARE(model.rowCount(), 100);
-        model.loadOlder();
-        QTRY_VERIFY_WITH_TIMEOUT(model.total() > 500 && !model.loadingOlder(),
-                                 TIMEOUT_MS);
-        QCOMPARE(model.rowCount(), model.total() / 5);
+        QCOMPARE(model.rowCount(), 240);
+        QCOMPARE(Column(model, "text").first(), TextOf("a", 4));
         for (const QString& level : Column(model, "level")) {
             QCOMPARE(level, QStringLiteral("F"));
         }
         model.setMinLevel(QString());
-        QCOMPARE(model.rowCount(), model.total());
-    }
 
-    void ALinePageThatDoesNotFitTheRingIsCutAtTheOldEnd() {
-        QVERIFY(WriteFile(Path(), Numbered("a", 0, 1200)));
-        LogModel& model = ShowModel(600);
-        QCOMPARE(model.rowCount(), 500);
-        model.loadOlder();
-        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 600, TIMEOUT_MS);
-        QCOMPARE(Column(model, "text"), Texts("a", 600, 600));
-        // The ring is full: the page that was asked for was only as big as the
-        // room, and nothing more is asked.
-        QVERIFY(!model.canLoadOlder());
+        // A text that is in the first lines of the file only: a7, a70..a79,
+        // a700..a799.
+        model.setText(QStringLiteral("a 7"));
+        QCOMPARE(model.rowCount(), 111);
+        QCOMPARE(Column(model, "text").first(), TextOf("a", 7));
+        model.setText(QString());
+        QCOMPARE(model.rowCount(), 1200);
     }
 
     void AFileThatGotShorterTakesItsLinesOutOfTheModel() {
@@ -494,7 +454,7 @@ private slots:
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         QFile window(Path());
         QVERIFY(window.open(QIODevice::WriteOnly | QIODevice::Append));
-        LogModel& model = ShowModelPolledByHand(100, 50);
+        LogModel& model = ShowModelPolledByHand(100);
         QCOMPARE(model.total(), 10);
 
         QVERIFY(roost::RotateLog(Path()).has_value());

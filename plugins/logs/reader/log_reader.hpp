@@ -19,8 +19,9 @@ namespace roost::logs {
 
 // The numbers of the log reader and its model (docs/design/09-budgets.md).
 inline constexpr qsizetype CHUNK_BYTES = 64 * 1024;
-inline constexpr int PAGE_LINES = 500;
-inline constexpr qint64 SCAN_BUDGET_BYTES = 8 * 1024 * 1024;
+// What may pile up in the files while the log is hidden before the reader
+// starts over instead of reading it through.
+inline constexpr qint64 RESET_BACKLOG_BYTES = 8 * 1024 * 1024;
 inline constexpr int POLL_MS = 250;
 inline constexpr int BATCH_MS = 100;
 inline constexpr int RING_LINES = 20000;
@@ -29,53 +30,24 @@ struct LogReaderOptions {
     // The directory of roost.log and roostd.log.
     QString Directory;
     qsizetype ChunkBytes = CHUNK_BYTES;
-    // The lines of the first page, and of each page of older lines that match
-    // the filter, of both files together.
-    int PageLines = PAGE_LINES;
-    // What one step of loading older lines scans, of both files together.
-    qint64 ScanBudgetBytes = SCAN_BUDGET_BYTES;
+    // The bytes the files may gain while hidden, of both together, that are
+    // still read through when shown again; more starts the reader over.
+    qint64 ResetBacklogBytes = RESET_BACKLOG_BYTES;
     int PollMs = POLL_MS;
     int BatchMs = BATCH_MS;
-    // A batch of new lines is cut to the newest of them.
+    // The lines of the Initial batch, and the most of a batch of new lines
+    // (cut to the newest of them): the ring of the model.
     int MaxLines = RING_LINES;
-};
-
-// Where the backward reader of each source goes on from, when the model has
-// dropped lines that the reader has already handed out (the ring filled while
-// an older page was on its way, or a truncation freed room after the oldest
-// lines were dropped): the cursor goes back to the oldest line the model kept,
-// so that the next older page leaves no hole.
-struct LogResume {
-    enum class Kind : quint8 {
-        // Where the reader is is right.
-        Keep,
-        // Just before the line at (File, Offset), the oldest one of the
-        // source the model kept.
-        Line,
-        // The model kept no line of the source, but dropped some: from the end
-        // of the file.
-        End,
-    };
-    struct Cursor {
-        Kind What = Kind::Keep;
-        FileKey File;
-        qint64 Offset = 0;
-        // The order key of that line.
-        qint64 OrderMs = 0;
-    };
-    std::array<Cursor, SOURCE_COUNT> Sources;
 };
 
 // What the reader hands to the GUI: lines oldest first.
 struct LogBatch {
     enum class Type : quint8 {
-        // The first page, the newest lines of both files. The GUI starts over
-        // with it, also when it comes later: the reader jumped to the end of
-        // the files because more than a first page had been written while the
-        // log was hidden.
+        // The newest lines of both files, up to MaxLines. The GUI starts over
+        // with it, also when it comes later: the reader started over because
+        // more than ResetBacklogBytes had been written while the log was
+        // hidden.
         Initial,
-        // A page older than the lines the GUI holds.
-        Older,
         // Lines that were appended.
         Live,
     };
@@ -86,12 +58,6 @@ struct LogBatch {
     // has of those files are no longer in them. Lines of another file of the
     // same source (`.1`) stay. Live only.
     std::array<std::vector<FileKey>, SOURCE_COUNT> Truncated;
-    // There are lines older than the oldest one handed out. Initial and
-    // Older only.
-    bool OlderLeft = false;
-    // The step ended because it scanned its budget, not because it found
-    // enough lines: the GUI offers "load more". Initial and Older only.
-    bool BudgetHit = false;
     // Everything the reader has read from the files so far.
     quint64 BytesRead = 0;
 };
@@ -100,13 +66,11 @@ struct LogBatch {
 // lives in a thread of its own (the model's): every slot runs there, and
 // BatchReady is queued to the GUI. It reads nothing until Start.
 //
-// Start reads the newest PAGE_LINES lines of both files together, in blocks
-// of CHUNK_BYTES from the end of each, and hands them out as the Initial
-// batch. LoadOlder hands out the lines before the ones handed out so far, in
-// order of time across both files, crossing into `<file>.1` at offset 0 of a
-// file unless that is the same file (inode) as the one read; it scans at most
-// SCAN_BUDGET_BYTES, so a filter that matches little stops at the budget with
-// BudgetHit instead of reading the history through.
+// Start reads the newest lines of both files together, until MaxLines of them
+// are there or the files start, in blocks of CHUNK_BYTES from the end of each,
+// in order of time across both files, crossing into `<file>.1` at offset 0 of a
+// file unless that is the same file (inode) as the one read; it hands them out
+// as the Initial batch. Nothing older is read after that.
 //
 // While shown it polls every POLL_MS: fstat, read to the last newline. A file
 // that was replaced (another inode at the path: a rotation) is read to the
@@ -116,7 +80,7 @@ struct LogBatch {
 // Likewise a `<file>.1` that is there at the start (a window rotates the log
 // when it starts): it is followed from its last newline, what is before is
 // history. While hidden it does not poll or read; when shown again it reads
-// what accumulated, unless that is more than SCAN_BUDGET_BYTES: then it starts
+// what accumulated, unless that is more than ResetBacklogBytes: then it starts
 // over as at the first start, with an Initial batch of the newest lines.
 //
 // A batch goes out at most every BATCH_MS, and only one at a time: the next
@@ -142,14 +106,10 @@ public:
     }
 
 public slots:
-    // Loads the first page, then polls when `shown`. Once.
+    // Reads the newest lines, then polls when `shown`. Once.
     void Start(bool shown);
     // Polls while shown, once at once, then every POLL_MS.
     void SetShown(bool shown);
-    // The next page of older lines: up to PAGE_LINES lines that match the
-    // filter, but no more lines than `room` altogether.
-    void LoadOlder(roost::logs::LogFilter filter, int room,
-                   roost::logs::LogResume resume);
     // The GUI has applied the batch it was sent.
     void Acknowledge();
     // Returns when the slots called before it have run; for a call that
@@ -174,9 +134,9 @@ private:
     bool Advance(SourceState& state);
     bool ReadChunk(SourceState& state);
     void Cross(SourceState& state);
-    LogBatch Pull(const LogFilter& filter, int goal, int room,
-                  LogBatch::Type type);
-    void Resume(SourceState& state, const LogResume::Cursor& cursor);
+    // The newest `room` lines of both files, oldest first; ends the backward
+    // readers.
+    LogBatch Pull(int room);
     // Starts over at the end of the files, as at the first start.
     void Restart();
 
@@ -204,8 +164,6 @@ private:
     bool InFlight_ = false;
     bool Started_ = false;
     bool Shown_ = false;
-    // Bytes read by the step running now.
-    qint64 StepBytes_ = 0;
     std::atomic<quint64> BytesRead_{0};
     std::atomic<quint64> Polls_{0};
     std::atomic<bool> Polling_{false};
@@ -214,5 +172,3 @@ private:
 }  // namespace roost::logs
 
 Q_DECLARE_METATYPE(roost::logs::LogBatch)
-Q_DECLARE_METATYPE(roost::logs::LogFilter)
-Q_DECLARE_METATYPE(roost::logs::LogResume)
