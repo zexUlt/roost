@@ -87,6 +87,13 @@ constexpr int GRID_COLUMNS = 2;
 // frames, which build every row of every item, are not in it.
 constexpr int WARMUP_MS = 1000;
 constexpr int MEASURE_MS = 5000;
+// The measurement lasts at least MEASURE_MS and until this many frames are
+// recorded, however slow the machine is; FRAMES_TIMEOUT_MS is only the limit
+// for a window that stopped drawing. Three cases of WARMUP_MS + MEASURE_MS +
+// FRAMES_TIMEOUT_MS stay under the ctest TIMEOUT of 120 s, so a window that
+// stopped drawing fails with its message instead of being killed.
+constexpr std::size_t MIN_FRAMES = 11;
+constexpr int FRAMES_TIMEOUT_MS = 25000;
 
 // What each session must take, and the size of one write of the writer
 // thread (a socket read in the IO thread is of this order).
@@ -427,6 +434,11 @@ public:
         Recording_ = true;
     }
 
+    std::size_t RecordedCount() {
+        const std::scoped_lock lock(Mutex_);
+        return Frames_.size();
+    }
+
     std::vector<Frame> StopRecording() {
         const std::scoped_lock lock(Mutex_);
         Recording_ = false;
@@ -725,6 +737,18 @@ private:
         QElapsedTimer clock;
         clock.start();
         RunFor(MEASURE_MS);
+        // The window above is time, and how many frames fit in it depends on
+        // the machine: under ASan on a loaded runner the ten-item scenario
+        // drew fewer than MIN_FRAMES. The number of frames is the barrier, so
+        // a slow machine measures for longer instead of failing. The writer
+        // keeps feeding, so the frames keep coming; the rates below are over
+        // the time actually elapsed.
+        const auto enough = [&] { return probe.RecordedCount() >= MIN_FRAMES; };
+        QVERIFY2(QTest::qWaitFor(enough, FRAMES_TIMEOUT_MS),
+                 qPrintable(QStringLiteral("too few frames to measure "
+                                           "anything: %1 in %2 ms")
+                                .arg(probe.RecordedCount())
+                                .arg(clock.elapsed())));
         const auto cpuAfter = ThreadCpuNs();
         const auto seconds = static_cast<double>(clock.nsecsElapsed()) / 1e9;
         const auto recorded = probe.StopRecording();
@@ -742,7 +766,6 @@ private:
         QVERIFY2(probe.RenderThreadSeen(),
                  "beforeRendering ran in the GUI thread: the render loop is "
                  "not threaded");
-        QVERIFY2(recorded.size() > 10, "too few frames to measure anything");
 
         const auto column = [&](double Frame::* field) {
             std::vector<double> values;
