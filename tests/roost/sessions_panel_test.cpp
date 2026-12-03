@@ -379,7 +379,9 @@ private slots:
         Press(Qt::Key_K, Qt::ControlModifier);
         Press(Qt::Key_K, Qt::ShiftModifier);
         QCOMPARE(Cursor(), 3);
-        Press(Qt::Key_J, Qt::ControlModifier);
+        // Not ControlModifier: that is Cmd on macOS, and Cmd+J is the key of
+        // logs.togglePanel, whose status item this window does not have.
+        Press(Qt::Key_J, Qt::MetaModifier);
         QCOMPARE(Cursor(), 3);
         Press(Qt::Key_Up);
         Press(Qt::Key_J, Qt::AltModifier);
