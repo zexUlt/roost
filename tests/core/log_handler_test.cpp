@@ -145,8 +145,49 @@ private slots:
         QCOMPARE(InstalledLogCounts().Warnings(), warnings + 2);
     }
 
-    // Copies of one descriptor share the offset and O_APPEND: a write through
-    // the sink after the file was cut lands at its end, not past a hole.
+    // The sink holds a descriptor of its own: the one it was made from may be
+    // closed (roostd closes none, but the handler outlives the code that made
+    // the sink).
+    void DuplicateOutlivesTheDescriptor() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = OpenLog(path);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        QVERIFY(sink.has_value());
+        QCOMPARE(::close(fd), 0);
+
+        sink->Write("after the close\n");
+
+        QCOMPARE(Lines(path), QStringList{QStringLiteral("after the close")});
+    }
+
+    // A copy is the same open file description: the offset is shared with the
+    // descriptor it was made from (a descriptor opened without O_APPEND, so
+    // that only the shared offset puts the second line after the first).
+    void DuplicateSharesTheOffset() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("roostd.log");
+        const int fd = ::open(QFile::encodeName(path).constData(),
+                              O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(fd >= 0);
+        auto sink = LogSink::Duplicate(fd);
+        QVERIFY(sink.has_value());
+
+        sink->Write("through the sink\n");
+        const QByteArray own = "through the descriptor\n";
+        QCOMPARE(::write(fd, own.constData(), static_cast<size_t>(own.size())),
+                 static_cast<ssize_t>(own.size()));
+        ::close(fd);
+
+        QCOMPARE(Lines(path),
+                 (QStringList{"through the sink", "through the descriptor"}));
+    }
+
+    // Copies of one descriptor share O_APPEND: a write through the sink after
+    // the file was cut lands at its end, not past a hole.
     void DuplicateKeepsAppendMode() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -163,6 +204,13 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("second\n"));
+    }
+
+    // An unusable descriptor is an error, not a sink that drops the lines.
+    void DuplicateOfAnInvalidDescriptorFails() {
+        const auto sink = LogSink::Duplicate(-1);
+        QVERIFY(!sink.has_value());
+        QVERIFY(sink.error().contains(QLatin1String("cannot duplicate")));
     }
 
     void RecordsOfThreadsComeOutWhole() {

@@ -11,7 +11,6 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <string_view>
 #include <utility>
 
 #include "core/log_file.hpp"
@@ -23,6 +22,7 @@
 #include "roostd/dump.hpp"
 #include "roostd/keymap_service.hpp"
 #include "roostd/log_counts_service.hpp"
+#include "roostd/log_option.hpp"
 #include "roostd/manifest.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
@@ -73,18 +73,6 @@ bool StopOnSignals(QCoreApplication& app) {
     return true;
 }
 
-// Whether the arguments name --log, for the message pattern: it has to be set
-// before the application object exists, and the parser runs after it.
-bool NamesLogOption(int argc, char* argv[]) {
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view argument(argv[i]);
-        if (argument == "--log" || argument.starts_with("--log=")) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // roostd's fd 2 is its log file now: the records go to it in the format of the
 // window's log, and nowhere else, so that no line comes twice. The sink and the
 // handler stay until the process ends (core/log_handler.hpp), for the threads
@@ -115,7 +103,7 @@ int main(int argc, char* argv[]) {
     // replaces this with the handler that writes the log file.
     roost::InstallLogCounting();
     // Before anything that can log: Qt reads the pattern at its first message.
-    if (NamesLogOption(argc, argv)) {
+    if (roost::NamesLogOption(argc, argv)) {
         roost::InstallLogMessagePattern();
     }
     QCoreApplication app(argc, argv);

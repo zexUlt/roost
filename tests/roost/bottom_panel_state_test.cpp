@@ -354,6 +354,85 @@ private:
         return RestartDaemon() ? OpenWindow() : nullptr;
     }
 
+    // The area open on tools.log with a drag of the divider that is done and
+    // written: the height a drag that is cancelled goes back to. Returns that
+    // height, or a negative number if the setup failed.
+    double OpenOnLogWithADraggedHeight(StateWindow& window) {
+        if (!window.Call("open", "tools.log") ||
+            !QTest::qWaitFor([&] { return window.Shows("tools.log"); },
+                             TIMEOUT_MS)) {
+            return -1;
+        }
+        QQuickItem* area = window.Area();
+        if (!QTest::qWaitFor(
+                [&] {
+                    return area->height() ==
+                           area->property("defaultAreaHeight").toDouble();
+                },
+                TIMEOUT_MS)) {
+            return -1;
+        }
+        window.DragTo(window.HandleCenter().y() - 30);
+        const double kept = window.Dragged();
+        // Written, so that what a cancelled drag does is the only thing the
+        // window has left to write.
+        if (kept <= 0 ||
+            !QTest::qWaitFor(
+                [&] {
+                    return StoredState().value("height").toDouble() == kept;
+                },
+                TIMEOUT_MS) ||
+            !Barrier(window)) {
+            return -1;
+        }
+        return kept;
+    }
+
+    // A window made as main() makes it, in which `choose` is the user's choice
+    // made as soon as the loader has the panels: before the state is read (the
+    // answer of the read comes after the list of plugins, it was asked for
+    // later) and before its height applies.
+    std::unique_ptr<StateWindow> OpenWindowChoosingBeforeTheRead(
+        const std::function<void(BottomPanel&)>& choose) {
+        // The slot lives as long as the window, the function does not.
+        const auto chosen = std::make_shared<bool>(false);
+        const auto stateWasNotThere = std::make_shared<bool>(false);
+        auto window = OpenWindow([&](StateWindow& made) {
+            StateWindow* raw = &made;
+            QObject::connect(
+                made.Loader.get(), &PluginLoader::BottomPanelsChanged,
+                made.Api.get(), [chosen, stateWasNotThere, choose, raw] {
+                    if (*chosen || raw->Panels == nullptr ||
+                        !raw->Panels->Ids().contains("tools.out")) {
+                        return;
+                    }
+                    *chosen = true;
+                    *stateWasNotThere = raw->Dragged() < 0;
+                    choose(*raw->Singleton->bottomPanel());
+                });
+        });
+        if (window == nullptr || !*chosen || !*stateWasNotThere) {
+            return nullptr;
+        }
+        return window;
+    }
+
+    // Stops the roostd that this test started: a request sent after this is
+    // not answered. roostd sleeps in its event loop, so the signal takes it at
+    // once (as in AReadThatFailedIsAskedAgainAtTheNextConnection).
+    static bool StopDaemonProcess(qint64 pid) {
+        return ::kill(static_cast<pid_t>(pid), SIGSTOP) == 0;
+    }
+
+    // SIGCONT for a roostd that this test stopped, as long as it is the one it
+    // started: a pid that was killed and reaped may be another process's now.
+    void ResumeDaemonProcess(qint64 pid) {
+        if (Daemon_ != nullptr && Daemon_->IsRunning() &&
+            Daemon_->ProcessId() == pid) {
+            ::kill(static_cast<pid_t>(pid), SIGCONT);
+        }
+    }
+
 private slots:
     void initTestCase() { roost::SelectControlsStyle(); }
 
@@ -678,26 +757,9 @@ private slots:
                                                          {"panel", "tools.log"},
                                                          {"height", 230}}}}));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
-        bool opened = false;
-        bool stateWasNotThere = false;
-        auto window = OpenWindow([&](StateWindow& made) {
-            StateWindow* raw = &made;
-            QObject::connect(
-                made.Loader.get(), &PluginLoader::BottomPanelsChanged,
-                made.Api.get(), [&, raw] {
-                    if (opened || raw->Panels == nullptr ||
-                        !raw->Panels->Ids().contains("tools.out")) {
-                        return;
-                    }
-                    opened = true;
-                    // The height of the stored state is applied with it.
-                    stateWasNotThere = raw->Dragged() < 0;
-                    raw->Singleton->bottomPanel()->open("tools.out");
-                });
-        });
+        auto window = OpenWindowChoosingBeforeTheRead(
+            [](BottomPanel& panel) { panel.open("tools.out"); });
         QVERIFY(window != nullptr);
-        QVERIFY(opened);
-        QVERIFY(stateWasNotThere);
         QVERIFY(Barrier(*window));
         QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.out"), TIMEOUT_MS);
         QCOMPARE(window->Current(), QString("tools.out"));
@@ -707,6 +769,39 @@ private slots:
             (QJsonObject{
                 {"open", true}, {"panel", "tools.out"}, {"height", 230}}),
             TIMEOUT_MS);
+    }
+
+    // The user opened a panel and closed the area again before the stored state
+    // came: the area is closed when the answer comes, and that is a choice as
+    // much as an open one, so the stored panel does not open over it, and the
+    // close is what is written (the panel the key had is kept).
+    void ACloseMadeBeforeTheStoredStateArrivesIsNotTakenAway() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(
+            Seed(QJsonObject{{"version", 1},
+                             {"bottomPanel", QJsonObject{{"open", true},
+                                                         {"panel", "tools.log"},
+                                                         {"height", 230}}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindowChoosingBeforeTheRead([](BottomPanel& panel) {
+            panel.open("tools.out");
+            panel.close();
+        });
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
+        QVERIFY(!window->Area()->isVisible());
+        QCOMPARE(window->Dragged(), 230.0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{
+                {"open", false}, {"panel", "tools.log"}, {"height", 230}}),
+            TIMEOUT_MS);
+        // And it stays so: nothing opens the area later.
+        QVERIFY(Barrier(*window));
+        QCOMPARE(window->Current(), QString());
     }
 
     // roostd goes while the read of the state is in flight (it is stopped, so
@@ -724,7 +819,10 @@ private slots:
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
         QVERIFY(pid > 0);
-        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        // If the test fails while roostd is stopped, it is let go; once it is
+        // killed and reaped the pid is not touched.
+        const auto resume =
+            qScopeGuard([this, pid] { ResumeDaemonProcess(pid); });
         bool stopped = false;
         // Before the controller's own slot: roostd is stopped before the
         // request of the state is sent.
@@ -818,10 +916,57 @@ private slots:
                                   QString("tools.log"), TIMEOUT_MS);
     }
 
+    // The user's patch is in flight when roostd dies (it is stopped, so that it
+    // does not answer, and killed): the choice is not written, so it is the
+    // choice that is written again when roostd is back, not the stored state
+    // that is applied over it.
+    void AChoiceWhoseAnswerNeverCameIsWrittenAtTheNextConnection() {
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        const qint64 pid = Daemon_->ProcessId();
+        QVERIFY(pid > 0);
+        const auto resume =
+            qScopeGuard([this, pid] { ResumeDaemonProcess(pid); });
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        // The state is read and writable, and nothing is stored for the area.
+        QVERIFY(Barrier(*window));
+        QVERIFY(StoredState().isEmpty());
+        QVERIFY(StopDaemonProcess(pid));
+        QSignalSpy lost(window->Api.get(), &api::Api::Disconnected);
+        QSignalSpy back(window->Api.get(), &api::Api::Connected);
+
+        QVERIFY(window->Call("open", "tools.log"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        // The patch went to a roostd that does not handle it.
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^roost: the state of the bottom panel was not "
+                               "saved"));
+        QCOMPARE(::kill(static_cast<pid_t>(pid), SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(lost.wait(TIMEOUT_MS) || lost.count() > 0);
+        QVERIFY(StoredState().isEmpty());
+
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(back.count() > 0 || back.wait(TIMEOUT_MS));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        QCOMPARE(window->Current(), QString("tools.log"));
+    }
+
     // The area is closed by its plugin in the middle of a drag of the divider
     // (the plugin is loaded again, the area closes and opens again): the drag
-    // is canceled, and that is not a choice of the user, nothing is written.
-    void APluginThatClosesTheAreaInTheMiddleOfADragWritesNothing() {
+    // is canceled, the area is at the height it had before the drag, and that
+    // is not a choice of the user: nothing is written until the user makes
+    // one, and then it is the height from before the drag that is.
+    //
+    // The plugin's close comes inside ResetQuietly, where nothing is written
+    // with or without the guard in OnDragFinished; the guard is held by
+    // TheUserClosingTheAreaInTheMiddleOfADragWritesTheCloseOnce.
+    void APluginThatClosesTheAreaInTheMiddleOfADragCancelsItAndWritesNothing() {
         QTest::failOnWarning(QRegularExpression("^roost:"));
         QVERIFY(AddPlugins());
         QVERIFY(AddDriver());
@@ -829,19 +974,14 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window != nullptr);
         QVERIFY(Barrier(*window));
-        QVERIFY(window->Call("open", "tools.log"));
-        QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            StoredState(),
-            (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
-        QQuickItem* area = window->Area();
-        QTRY_COMPARE_WITH_TIMEOUT(
-            area->height(), area->property("defaultAreaHeight").toDouble(),
-            TIMEOUT_MS);
+        const double kept = OpenOnLogWithADraggedHeight(*window);
+        QVERIFY(kept > 0);
+        QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
 
-        const int y = window->HandleCenter().y() - 30;
+        // Down: the area has room to give, not to take.
+        const int y = window->HandleCenter().y() + 30;
         window->DragBegin(y);
-        QTRY_COMPARE_WITH_TIMEOUT(window->Dragged() > 0, true, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Dragged() < kept, TIMEOUT_MS);
         QSignalSpy canceled(window->Area(), SIGNAL(dragFinished()));
         window->Loader->Reload("tools");
         window->DragEnd(y);
@@ -849,13 +989,65 @@ private slots:
         // controller answers.
         QCOMPARE(canceled.count(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(window->Shows("tools.log"), TIMEOUT_MS);
+        QCOMPARE(window->Dragged(), kept);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), kept, TIMEOUT_MS);
         QVERIFY(Barrier(*window));
-        QCOMPARE(StoredState(),
-                 (QJsonObject{{"open", true}, {"panel", "tools.log"}}));
+        // The barrier's own write is the only one.
+        QCOMPARE(Documents(changed).size(), 1);
+        QCOMPARE(StoredState(), (QJsonObject{{"open", true},
+                                             {"panel", "tools.log"},
+                                             {"height", kept}}));
+
+        // The user's next choice writes the height from before the drag.
+        QVERIFY(window->Call("open", "tools.out"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredState(),
+            (QJsonObject{
+                {"open", true}, {"panel", "tools.out"}, {"height", kept}}),
+            TIMEOUT_MS);
+    }
+
+    // The user closes the area while the divider is held: the close is the
+    // choice and is written once, with the height from before the drag; the
+    // cancel of the drag that comes with it writes nothing of its own.
+    void TheUserClosingTheAreaInTheMiddleOfADragWritesTheCloseOnce() {
+        QTest::failOnWarning(QRegularExpression("^roost:"));
+        QVERIFY(AddPlugins());
+        QVERIFY(AddDriver());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(Barrier(*window));
+        const double kept = OpenOnLogWithADraggedHeight(*window);
+        QVERIFY(kept > 0);
+        QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
+
+        const int y = window->HandleCenter().y() + 30;
+        window->DragBegin(y);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Dragged() < kept, TIMEOUT_MS);
+        QSignalSpy canceled(window->Area(), SIGNAL(dragFinished()));
+        QVERIFY(window->Call("close"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Area()->isVisible(), TIMEOUT_MS);
+        window->DragEnd(y);
+        QCOMPARE(canceled.count(), 1);
+        QCOMPARE(window->Dragged(), kept);
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("open").toBool(true),
+                                  false, TIMEOUT_MS);
+        QVERIFY(Barrier(*window));
+        // The close and the barrier's own write.
+        const QList<QJsonObject> documents = Documents(changed);
+        QCOMPARE(documents.size(), 2);
+        QCOMPARE(
+            documents[0].value("bottomPanel").toObject(),
+            (QJsonObject{
+                {"open", false}, {"panel", "tools.log"}, {"height", kept}}));
     }
 
     // The end of a drag writes the height only, and only while the area is
     // open: the signal of a drag that ends with the area closed writes nothing.
+    // What is written is told by the patch's own effect: the rest of the key
+    // is changed in the store first, and a patch that carried more than the
+    // height would put the area's open and panel over it.
     void TheEndOfADragWritesOnlyTheHeightOfAnOpenArea() {
         QTest::failOnWarning(QRegularExpression("^roost:"));
         QVERIFY(AddPlugins());
@@ -868,11 +1060,20 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredState(),
             (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        // Another panel in the store, as if another writer had been there.
+        window->Api->Store().Patch(
+            "layout",
+            QJsonObject{{"bottomPanel", QJsonObject{{"panel", "other.log"}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
+                                  QString("other.log"), TIMEOUT_MS);
         QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
         window->Area()->setProperty("draggedHeight", 250);
         QVERIFY(QMetaObject::invokeMethod(window->Area(), "dragFinished"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("height").toDouble(),
                                   250.0, TIMEOUT_MS);
+        QCOMPARE(StoredState(),
+                 (QJsonObject{
+                     {"open", true}, {"panel", "other.log"}, {"height", 250}}));
 
         // The area is closed now.
         QVERIFY(window->Call("close"));
