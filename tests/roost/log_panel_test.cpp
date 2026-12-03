@@ -1,0 +1,774 @@
+// The panel, the status item and the key of the log plugin (plugins/logs:
+// LogPanel.qml, LogStatus.qml, the manifest): the real built plugin and its
+// module RoostLogs loaded from its directory, the real window (Main.qml), the
+// real loader, the controllers of the status bar and of the bottom area and the
+// real roostd, over log files in a temporary directory (ROOST_SOCKET names a
+// socket there, so Roost.logs.directory is that directory). Nothing here
+// touches the log of the user. QML warnings fail every case.
+
+#include <QAbstractListModel>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+#include "api/api.hpp"
+#include "api/api_test_support.hpp"
+#include "core/log_handler.hpp"
+#include "core/log_sink.hpp"
+#include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
+#include "helpers/warning_filter.hpp"
+#include "helpers/window_teardown.hpp"
+#include "qml_api/bottom_panel.hpp"
+#include "qml_api/logs.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "qml_api/theme.hpp"
+#include "roost/bottom_panels.hpp"
+#include "roost/controls_style.hpp"
+#include "roost/key_matcher.hpp"
+#include "roost/palette_model.hpp"
+#include "roost/plugin_loader.hpp"
+#include "roost/status_items.hpp"
+
+using namespace roost;
+using namespace roost::api_test;
+
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+constexpr int J_MAC = 0x26;
+constexpr int J_XKB = 44;
+
+const QString PANEL = QStringLiteral("logs.log");
+
+QQuickItem* FindByName(QQuickItem* root, const QString& name) {
+    if (root->objectName() == name) {
+        return root;
+    }
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = FindByName(child, name)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+void FindAllByName(QQuickItem* root, const QString& name,
+                   QList<QQuickItem*>* found) {
+    if (root->objectName() == name) {
+        found->append(root);
+    }
+    for (QQuickItem* child : root->childItems()) {
+        FindAllByName(child, name, found);
+    }
+}
+
+// A line of the format of the log, `n` seconds past noon.
+QByteArray Line(int n, QChar level, const QString& category,
+                const QString& text) {
+    return QStringLiteral("2025-10-09T%1:%2:%3.000 pid=1 %4 %5: %6\n")
+        .arg(12 + n / 3600, 2, 10, QLatin1Char('0'))
+        .arg(n / 60 % 60, 2, 10, QLatin1Char('0'))
+        .arg(n % 60, 2, 10, QLatin1Char('0'))
+        .arg(level)
+        .arg(category)
+        .arg(text)
+        .toUtf8();
+}
+
+bool Append(const QString& path, const QByteArray& content) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Append) &&
+           file.write(content) == content.size();
+}
+
+}  // namespace
+
+// One window of roost over the real roostd, with the plugin logs.
+struct LogWindow {
+    std::unique_ptr<api::Api> Api = std::make_unique<api::Api>();
+    std::unique_ptr<QQmlApplicationEngine> Engine =
+        std::make_unique<QQmlApplicationEngine>();
+    RoostSingleton* Singleton = nullptr;
+    std::unique_ptr<roost::sdk_host::NativePlugins> Natives;
+    std::unique_ptr<PluginLoader> Loader;
+    std::unique_ptr<StatusItems> Items;
+    std::unique_ptr<BottomPanels> Panels;
+    std::unique_ptr<KeyMatcher> Keys;
+
+    ~LogWindow() {
+        // As main() does: the controllers and the loader before the engine.
+        Keys.reset();
+        Panels.reset();
+        Items.reset();
+        Loader.reset();
+        Natives.reset();
+        testing::QuiesceWindows(Engine->rootObjects());
+        Engine.reset();
+        Api.reset();
+    }
+
+    QObject* Root() const { return Engine->rootObjects().first(); }
+    QQuickWindow* Window() const { return qobject_cast<QQuickWindow*>(Root()); }
+    QQuickItem* Area() const {
+        return Root()->findChild<QQuickItem*>("bottomPanelArea");
+    }
+    QString Current() const { return Singleton->bottomPanel()->current(); }
+    // The root of the panel instance, null while the area is closed.
+    QQuickItem* Panel() const {
+        const QVariant current = Root()->property("bottomPanelCurrent");
+        return current.toMap().value("item").value<QQuickItem*>();
+    }
+    QQuickItem* Find(const QString& name) const {
+        return FindByName(Window()->contentItem(), name);
+    }
+    QObject* Model() const {
+        return Panel() == nullptr
+                   ? nullptr
+                   : Panel()->property("logModel").value<QObject*>();
+    }
+    QQuickItem* List() const { return Find("logList"); }
+    // The numbers of the status item, errors first.
+    QStringList Numbers() const {
+        QList<QQuickItem*> labels;
+        FindAllByName(Window()->contentItem(), "logStatusNumber", &labels);
+        QStringList numbers;
+        for (QQuickItem* label : labels) {
+            numbers.append(label->property("text").toString());
+        }
+        return numbers;
+    }
+    // The line with `marker` that the list has made, or null.
+    QQuickItem* LineWith(const QString& marker) const {
+        QList<QQuickItem*> lines;
+        FindAllByName(Window()->contentItem(), "logLine", &lines);
+        for (QQuickItem* line : lines) {
+            if (line->property("text").toString().contains(marker)) {
+                return line;
+            }
+        }
+        return nullptr;
+    }
+};
+
+class LogPanelTest : public QObject {
+    Q_OBJECT
+
+private:
+    QString RoostLog() const { return Logs_->filePath("roost.log"); }
+    QString RoostdLog() const { return Logs_->filePath("roostd.log"); }
+
+    // The built plugin is where roostd and the window look for plugins.
+    bool LinkPlugin() {
+        return QFile::link(QStringLiteral(LOGS_PLUGIN_DIR),
+                           Daemon_->PluginsPath() + "/logs");
+    }
+
+    // A window against the running roostd, with the plugin loaded.
+    std::unique_ptr<LogWindow> OpenWindow() {
+        auto window = std::make_unique<LogWindow>();
+        QSignalSpy connected(window->Api.get(), &api::Api::Connected);
+        window->Singleton = window->Engine->singletonInstance<RoostSingleton*>(
+            "Roost.Api", "Roost");
+        if (window->Singleton == nullptr) {
+            return nullptr;
+        }
+        // The counter of the handler is the process's: what earlier cases
+        // logged is not this window's.
+        window->Singleton->logs()->markSeen();
+        window->Singleton->setApi(*window->Api);
+        window->Api->Connect(Daemon_->SocketPath());
+        if (connected.isEmpty() && !connected.wait(TIMEOUT_MS)) {
+            return nullptr;
+        }
+        if (!QTest::qWaitFor(
+                [&] {
+                    return window->Api->Plugins().IsLoaded() &&
+                           window->Api->Keymap().IsLoaded();
+                },
+                TIMEOUT_MS)) {
+            return nullptr;
+        }
+        window->Engine->loadFromModule("Roost.Shell", "Main");
+        if (window->Engine->rootObjects().isEmpty() ||
+            window->Window() == nullptr) {
+            return nullptr;
+        }
+        window->Window()->resize(1000, 800);
+        if (!QTest::qWaitForWindowExposed(window->Window())) {
+            return nullptr;
+        }
+        window->Natives =
+            std::make_unique<roost::sdk_host::NativePlugins>(*window->Api);
+        window->Loader = std::make_unique<PluginLoader>(
+            *window->Engine, window->Api->Plugins(), *window->Singleton,
+            *window->Natives);
+        window->Items =
+            std::make_unique<StatusItems>(*window->Root(), *window->Loader);
+        window->Panels = std::make_unique<BottomPanels>(
+            *window->Root(), *window->Loader, *window->Singleton->bottomPanel(),
+            *window->Api);
+        window->Keys = std::make_unique<KeyMatcher>(window->Api->Keymap(),
+                                                    window->Api->Commands());
+        return window;
+    }
+
+    // The panel open, tall enough for its lines, and its first page read.
+    bool OpenPanel(LogWindow& window) {
+        window.Singleton->bottomPanel()->open(PANEL);
+        if (window.Current() != PANEL || window.Area() == nullptr) {
+            return false;
+        }
+        window.Area()->setProperty("draggedHeight", 500);
+        return QTest::qWaitFor(
+            [&] {
+                return window.Model() != nullptr &&
+                       window.Model()->property("loaded").toBool() &&
+                       window.List() != nullptr;
+            },
+            TIMEOUT_MS);
+    }
+
+    // Waits for one drawn frame: what the panel did before is on screen.
+    static bool Frame(LogWindow& window) {
+        QSignalSpy swapped(window.Window(), &QQuickWindow::frameSwapped);
+        window.Window()->update();
+        return swapped.wait(TIMEOUT_MS) || !swapped.isEmpty();
+    }
+
+    // The list's own numbers.
+    static double ContentY(const LogWindow& window) {
+        return window.List()->property("contentY").toDouble();
+    }
+    // The last row is at the bottom edge of the list, from the Flickable's own
+    // numbers.
+    static bool AtEnd(const LogWindow& window) {
+        const QQuickItem* list = window.List();
+        return list->property("contentY").toDouble() + list->height() >=
+               list->property("contentHeight").toDouble() +
+                   list->property("originY").toDouble() - 1;
+    }
+    static int Total(const LogWindow& window) {
+        return window.Model()->property("total").toInt();
+    }
+    static int Rows(const LogWindow& window) {
+        return qobject_cast<QAbstractListModel*>(window.Model())->rowCount();
+    }
+
+    // The user flicks the list (positive: the content goes down, the view
+    // up), and it comes to rest.
+    static bool Flick(LogWindow& window, double velocity) {
+        if (!QMetaObject::invokeMethod(window.List(), "flick", Q_ARG(double, 0),
+                                       Q_ARG(double, velocity))) {
+            return false;
+        }
+        return QTest::qWaitFor(
+            [&] { return !window.List()->property("moving").toBool(); },
+            TIMEOUT_MS);
+    }
+
+    // The row that the list shows at its top edge, -1 if none.
+    static int TopRow(const LogWindow& window) {
+        int top = -1;
+        if (!QMetaObject::invokeMethod(window.List(), "indexAt",
+                                       Q_RETURN_ARG(int, top), Q_ARG(double, 0),
+                                       Q_ARG(double, ContentY(window) + 1))) {
+            return -1;
+        }
+        return top;
+    }
+
+    // The text of that row.
+    static QString TopText(const LogWindow& window) {
+        const int top = TopRow(window);
+        if (top < 0) {
+            return {};
+        }
+        auto* model = qobject_cast<QAbstractListModel*>(window.Model());
+        return model->data(model->index(top, 0), Qt::UserRole + 5).toString();
+    }
+
+    // The click of a person on an item.
+    static void Click(LogWindow& window, QQuickItem* item) {
+        const QPointF center =
+            item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        QTest::mouseClick(window.Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+    }
+
+    // A press of the key J with Control (Command on macOS: Qt names it
+    // Control on both).
+    static void PressJ(LogWindow& window) {
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_J, Qt::ControlModifier, J_XKB,
+                        J_MAC, 0x100, QStringLiteral("j"));
+        QCoreApplication::sendEvent(window.Window(), &press);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_J, Qt::ControlModifier,
+                          J_XKB, J_MAC, 0x100, QStringLiteral("j"));
+        QCoreApplication::sendEvent(window.Window(), &release);
+    }
+
+    // Letters typed on the keyboard, to whatever has it.
+    static void Type(LogWindow& window, const char* text) {
+        for (const char* letter = text; *letter != '\0'; ++letter) {
+            QTest::keyClick(window.Window(), *letter);
+        }
+    }
+
+    // A control of the filters: the user gives it the keyboard and moves to the
+    // entry at `index` with the arrow keys, as a person does with a list that
+    // is closed.
+    static bool Choose(LogWindow& window, const QString& name, int index) {
+        QQuickItem* box = window.Find(name);
+        if (box == nullptr) {
+            return false;
+        }
+        box->forceActiveFocus();
+        if (!QTest::qWaitFor([&] { return box->hasActiveFocus(); },
+                             TIMEOUT_MS)) {
+            return false;
+        }
+        for (int guard = 0; guard < 20; ++guard) {
+            const int current = box->property("currentIndex").toInt();
+            if (current == index) {
+                return true;
+            }
+            QTest::keyClick(window.Window(),
+                            current < index ? Qt::Key_Down : Qt::Key_Up);
+        }
+        return false;
+    }
+
+    std::unique_ptr<testing::RoostdProcess> Daemon_;
+    std::unique_ptr<QTemporaryDir> Logs_;
+    std::unique_ptr<testing::ScopedEnv> Socket_;
+    std::unique_ptr<testing::ScopedEnv> Config_;
+    std::unique_ptr<testing::ScopedEnv> PluginsPath_;
+    // The handler that the counting one is under, in the one process.
+    static inline QtMessageHandler PREVIOUS_HANDLER = nullptr;
+
+private slots:
+    void initTestCase() {
+        roost::SelectControlsStyle();
+        InstallLogMessagePattern();
+        InstallLogCounting();
+        // The offscreen platform warns when the minimum size of the window
+        // changes (it has no window manager), and the font database warns once:
+        // WarningFilter() lets them pass and they are no records of roost. They
+        // are kept from the counter (the handler under test), or the numbers of
+        // the status item would depend on the machine and on when the area
+        // resized the window.
+        PREVIOUS_HANDLER = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext& context,
+               const QString& message) {
+                if (!testing::WarningFilter().match(message).hasMatch()) {
+                    return;
+                }
+                PREVIOUS_HANDLER(type, context, message);
+            });
+    }
+
+    void cleanupTestCase() { qInstallMessageHandler(PREVIOUS_HANDLER); }
+
+    void init() {
+        // Any warning of the window, of the plugin's QML or of its module
+        // fails the case (a case that logs on purpose says so).
+        QTest::failOnWarning(testing::WarningFilter());
+        Daemon_ = std::make_unique<testing::RoostdProcess>();
+        QVERIFY(Daemon_->IsValid());
+        Logs_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Logs_->isValid());
+        // The directory of the socket is the log directory of the window.
+        Socket_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_SOCKET", Logs_->filePath("window.sock").toUtf8());
+        Config_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_CONFIG", Daemon_->ConfigPath().toUtf8());
+        PluginsPath_ = std::make_unique<testing::ScopedEnv>(
+            "ROOST_PLUGINS_PATH", Daemon_->PluginsPath().toUtf8());
+        QVERIFY(QDir().mkpath(Daemon_->PluginsPath()));
+        QVERIFY(LinkPlugin());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+    }
+
+    void cleanup() {
+        Daemon_.reset();
+        Socket_.reset();
+        Config_.reset();
+        PluginsPath_.reset();
+        Logs_.reset();
+    }
+
+    // The manifest is read as it stands: the panel and the item are the
+    // plugin's, made without a problem, and the window has no more of them.
+    void ThePanelAndTheItemComeFromThePlugin() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QCOMPARE(window->Items->Ids(), QStringList{"logs/counts"});
+        QCOMPARE(window->Panels->Ids(), QStringList{PANEL});
+        QVERIFY(window->Loader->Problems().isEmpty());
+        // Closed by default: no panel, no room.
+        QVERIFY(window->Current().isEmpty());
+        QVERIFY(!window->Area()->isVisible());
+        QCOMPARE(window->Numbers(), (QStringList{"0", "0"}));
+    }
+
+    // D and I are `textMuted`, W is `warning`, C and F are `error`, and a line
+    // with no level (a raw line of a backend in roostd.log) is `text`.
+    void TheLinesHaveTheColoursOfTheTokens() {
+        QVERIFY(Append(RoostLog(), Line(1, 'D', "cat", "m-debug") +
+                                       Line(2, 'I', "cat", "m-info") +
+                                       Line(3, 'W', "cat", "m-warn") +
+                                       Line(4, 'C', "cat", "m-crit") +
+                                       Line(5, 'F', "cat", "m-fatal")));
+        QVERIFY(Append(RoostdLog(), "m-raw line of a backend\n"));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(Total(*window) == 6, TIMEOUT_MS);
+        const Theme& theme = *window->Singleton->theme();
+        // The tokens differ, or the check would not tell them apart.
+        QVERIFY(theme.textMuted() != theme.text());
+        QVERIFY(theme.warning() != theme.error());
+        QVERIFY(theme.warning() != theme.text());
+
+        const auto colorOf = [&](const QString& marker) {
+            QQuickItem* line = nullptr;
+            [&] {
+                QTRY_VERIFY_WITH_TIMEOUT(
+                    (line = window->LineWith(marker)) != nullptr, TIMEOUT_MS);
+            }();
+            return line == nullptr ? QColor()
+                                   : line->property("color").value<QColor>();
+        };
+        QCOMPARE(colorOf("m-debug"), theme.textMuted());
+        QCOMPARE(colorOf("m-info"), theme.textMuted());
+        QCOMPARE(colorOf("m-warn"), theme.warning());
+        QCOMPARE(colorOf("m-crit"), theme.error());
+        QCOMPARE(colorOf("m-fatal"), theme.error());
+        QCOMPARE(colorOf("m-raw"), theme.text());
+        // The list is in the font of the terminal.
+        QCOMPARE(window->LineWith("m-warn")->property("font").value<QFont>(),
+                 theme.terminalFont());
+    }
+
+    // The item shows the numbers of Roost.logs in the colours of the tokens
+    // (`textMuted` at zero), and a click on it opens the panel, and closes it.
+    void TheStatusItemShowsTheCountsAndAClickTogglesThePanel() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QQuickItem* button = window->Find("logStatusButton");
+        QVERIFY(button != nullptr);
+        const Theme& theme = *window->Singleton->theme();
+        QList<QQuickItem*> numbers;
+        FindAllByName(window->Window()->contentItem(), "logStatusNumber",
+                      &numbers);
+        QCOMPARE(numbers.size(), 2);
+        QCOMPARE(numbers[0]->property("color").value<QColor>(),
+                 theme.textMuted());
+
+        QTest::ignoreMessage(QtWarningMsg, "a warning for the item");
+        qWarning("a warning for the item");
+        QTest::ignoreMessage(QtCriticalMsg, "an error for the item");
+        qCritical("an error for the item");
+        QTest::ignoreMessage(QtCriticalMsg, "another error for the item");
+        qCritical("another error for the item");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"2", "1"}),
+                                  TIMEOUT_MS);
+        QCOMPARE(numbers[0]->property("color").value<QColor>(), theme.error());
+        QCOMPARE(numbers[1]->property("color").value<QColor>(),
+                 theme.warning());
+
+        QVERIFY(window->Current().isEmpty());
+        Click(*window, button);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        Click(*window, button);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+    }
+
+    // Opening the panel marks the counts seen: the item goes to 0 and 0. What
+    // comes while the panel is open is counted again from zero (and is not
+    // marked: only the opening does).
+    void OpeningThePanelMarksTheCountsSeen() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QTest::ignoreMessage(QtWarningMsg, "a warning before the panel");
+        qWarning("a warning before the panel");
+        QTest::ignoreMessage(QtCriticalMsg, "an error before the panel");
+        qCritical("an error before the panel");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"1", "1"}),
+                                  TIMEOUT_MS);
+
+        QVERIFY(OpenPanel(*window));
+        QCOMPARE(window->Singleton->logs()->warnings(), 0);
+        QCOMPARE(window->Singleton->logs()->errors(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "0"}),
+                                  TIMEOUT_MS);
+
+        QTest::ignoreMessage(QtWarningMsg, "a warning while it is open");
+        qWarning("a warning while it is open");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "1"}),
+                                  TIMEOUT_MS);
+
+        // Closed and opened again: seen again.
+        window->Singleton->bottomPanel()->close();
+        QVERIFY(window->Current().isEmpty());
+        QTest::ignoreMessage(QtWarningMsg, "a warning while it is closed");
+        qWarning("a warning while it is closed");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "2"}),
+                                  TIMEOUT_MS);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "0"}),
+                                  TIMEOUT_MS);
+    }
+
+    // logs.togglePanel is in the palette, with `Cmd+J` on macOS and no key on
+    // Linux (Ctrl+J is LF in the terminal); the key and the command run the
+    // same handler.
+    void TheCommandIsInThePaletteAndTheKeyIsMacOnly() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        PaletteModel palette;
+        palette.SetApi(window->Api.get());
+        QTRY_VERIFY_WITH_TIMEOUT(palette.rowOf("logs.togglePanel") >= 0,
+                                 TIMEOUT_MS);
+        const int row = palette.rowOf("logs.togglePanel");
+        QCOMPARE(palette.data(palette.index(row, 0), PaletteModel::PluginRole)
+                     .toString(),
+                 QStringLiteral("logs"));
+#ifdef Q_OS_MACOS
+        QCOMPARE(palette.data(palette.index(row, 0), PaletteModel::KeyRole)
+                     .toString(),
+                 QStringLiteral("Cmd+J"));
+#else
+        QCOMPARE(palette.data(palette.index(row, 0), PaletteModel::KeyRole)
+                     .toString(),
+                 QString());
+#endif
+
+        // The command as the palette runs it.
+        const QFuture<rpc::Result> run =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(run));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        const QFuture<rpc::Result> again =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(again));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+
+        // The key.
+        PressJ(*window);
+#ifdef Q_OS_MACOS
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        PressJ(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+#else
+        // No key: a barrier (a command that does run) after the press, then
+        // the panel is still closed.
+        const QFuture<rpc::Result> barrier =
+            window->Api->Commands().Run("logs.togglePanel");
+        QVERIFY(WaitFor(barrier));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+#endif
+    }
+
+    // The four filters over the lines of both files.
+    void TheFiltersFilter() {
+        QByteArray roost;
+        roost += Line(1, 'D', "alpha", "needle debug");
+        roost += Line(2, 'I', "alpha", "plain info");
+        roost += Line(3, 'W', "beta", "needle warning");
+        roost += Line(4, 'C', "beta", "plain error");
+        QVERIFY(Append(RoostLog(), roost));
+        QVERIFY(Append(RoostdLog(), Line(5, 'W', "gamma", "daemon warning") +
+                                        "a raw line of a backend\n"));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 6, TIMEOUT_MS);
+        QCOMPARE(window->Model()->property("categories").toStringList(),
+                 (QStringList{"alpha", "beta", "gamma"}));
+
+        // The lowest level: Warning and up (index 3) keeps W and C of both
+        // files, and not the raw line.
+        QVERIFY(Choose(*window, "logLevelFilter", 3));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 3, TIMEOUT_MS);
+        QCOMPARE(window->Model()->property("minLevel").toString(), "W");
+
+        // The file: roostd.log only.
+        QVERIFY(Choose(*window, "logSourceFilter", 2));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 1, TIMEOUT_MS);
+        QCOMPARE(window->Model()->property("source").toString(), "roostd");
+        QVERIFY(Choose(*window, "logSourceFilter", 0));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 3, TIMEOUT_MS);
+
+        // The category: "beta" is the third entry (after "All categories" and
+        // "alpha").
+        QVERIFY(Choose(*window, "logCategoryFilter", 2));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 2, TIMEOUT_MS);
+        QCOMPARE(window->Model()->property("category").toString(), "beta");
+
+        // The text, typed in the field.
+        QQuickItem* field = window->Find("logTextFilter");
+        QVERIFY(field != nullptr);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        Type(*window, "NEEDLE");
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 1, TIMEOUT_MS);
+        QCOMPARE(window->Model()->property("text").toString(), "NEEDLE");
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("needle warning") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(window->LineWith("plain error") == nullptr);
+
+        // Nothing matches: the panel says so.
+        Type(*window, "zzz");
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 0, TIMEOUT_MS);
+        QQuickItem* empty = window->Find("logEmpty");
+        QVERIFY(empty != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(empty->isVisible(), TIMEOUT_MS);
+    }
+
+    // The list stays at its end while lines come, stops when the user scrolls
+    // up (new lines do not move it), and goes on when the user is at the end
+    // again.
+    void FollowModeFollowsStopsOnScrollUpAndResumes() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
+                                 TIMEOUT_MS);
+
+        // Lines come: the last one is on screen.
+        QByteArray more;
+        for (int n = 400; n < 450; ++n) {
+            more += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), more));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 450, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 449") != nullptr,
+                                 TIMEOUT_MS);
+
+        // The user scrolls up: the list stops following.
+        const double atTheEnd = ContentY(*window);
+        QVERIFY(Flick(*window, 800));
+        QVERIFY(ContentY(*window) < atTheEnd - 100);
+        QVERIFY(!AtEnd(*window));
+        const double scrolledTo = ContentY(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Panel()->property("following").toBool(), TIMEOUT_MS);
+
+        // Lines come: the list stays where it is. The barrier is the model's
+        // own count and then a drawn frame.
+        QVERIFY(Append(RoostLog(), Line(500, 'W', "load", "row 500")));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 451, TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QVERIFY(Frame(*window));
+        QCOMPARE(ContentY(*window), scrolledTo);
+        QVERIFY(!AtEnd(*window));
+
+        // Back to the end by flicking down: it follows again.
+        for (int i = 0; i < 5 && !AtEnd(*window); ++i) {
+            QVERIFY(Flick(*window, -2500));
+        }
+        QVERIFY(AtEnd(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel()->property("following").toBool(), TIMEOUT_MS);
+        QVERIFY(Append(RoostLog(), Line(501, 'W', "load", "row 501")));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 452, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 501") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(AtEnd(*window));
+    }
+
+    // At the top of the list the panel asks the model for older lines, and the
+    // view stays on the line it showed.
+    void AtTheTopOlderLinesAreLoadedAndTheViewStays() {
+        QByteArray lines;
+        for (int n = 0; n < 1500; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        // The first page is the newest 500 lines.
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 500, TIMEOUT_MS);
+        QVERIFY(window->Model()->property("canLoadOlder").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        // The list at its end does not ask for older lines: it was never at
+        // its top for the user.
+        QVERIFY(Frame(*window));
+        QVERIFY(Frame(*window));
+        QCOMPARE(Total(*window), 500);
+
+        // The user flicks the list up to its top.
+        for (int i = 0; i < 10 && TopRow(*window) != 0; ++i) {
+            QVERIFY(Flick(*window, 2500));
+        }
+        QCOMPARE(TopText(*window), QString("row 1000"));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 1000, TIMEOUT_MS);
+        // The line that was first is still the first one on screen, and the
+        // list is no longer at its top (it would ask again and again).
+        QTRY_COMPARE_WITH_TIMEOUT(TopText(*window), QString("row 1000"),
+                                  TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QCOMPARE(TopText(*window), QString("row 1000"));
+        QCOMPARE(Total(*window), 1000);
+    }
+
+    // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open
+    // with lines of every level, and the item with counts.
+    void ThePanelAndTheItemOnScreen() {
+        QByteArray roost;
+        roost += Line(1, 'I', "roost.plugin.logs", "the panel is shown");
+        roost += Line(2, 'D', "roost.layout", "layout saved");
+        roost += Line(3, 'W', "roost.plugin.notifications", "no sound set");
+        roost += Line(4, 'I', "roost.session", "session started");
+        roost += Line(5, 'C', "roost.plugin.sessions", "the list is broken");
+        QVERIFY(Append(RoostLog(), roost));
+        QVERIFY(Append(RoostdLog(), Line(6, 'W', "roostd", "slow backend") +
+                                        "stderr of a backend, no level\n"));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QTest::ignoreMessage(QtWarningMsg, "a warning on the picture");
+        qWarning("a warning on the picture");
+        QTest::ignoreMessage(QtCriticalMsg, "an error on the picture");
+        qCritical("an error on the picture");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"1", "1"}),
+                                  TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "closed"));
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 7, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("slow backend") != nullptr,
+                                 TIMEOUT_MS);
+        QTest::ignoreMessage(QtWarningMsg, "another warning on the picture");
+        qWarning("another warning on the picture");
+        QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "1"}),
+                                  TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "open"));
+    }
+};
+
+QTEST_MAIN(LogPanelTest)
+#include "log_panel_test.moc"

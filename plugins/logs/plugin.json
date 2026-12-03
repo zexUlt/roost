@@ -4,5 +4,19 @@
   "version": "0.1.0",
   "api": "0",
   "native": { "qt": "6.8", "qmlImportPath": "qml" },
-  "window": { "preload": true }
+  "window": { "preload": true },
+  "contributes": {
+    "commands": [
+      { "id": "logs.togglePanel", "title": "Show or hide the log" }
+    ],
+    "keybindings": [
+      { "command": "logs.togglePanel", "mac": "Cmd+J" }
+    ],
+    "bottomPanels": [
+      { "id": "log", "title": "Log", "qml": "qml/LogPanel.qml" }
+    ],
+    "statusItems": [
+      { "id": "counts", "align": "right", "qml": "qml/LogStatus.qml" }
+    ]
+  }
 }

@@ -1538,6 +1538,19 @@ target_compile_definitions(plugin_preload_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(plugin_preload_test roostd)
 
+# The panel, the status item and the key of the log plugin: the built plugin
+# and its module RoostLogs in the real window against the real roostd, over log
+# files in a temporary directory. The reader runs in a thread of its own and
+# hands batches over Qt's queue (so `threads`, not `threads_std`).
+roost_add_qt_test(log_panel_test roost/log_panel_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(log_panel_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    LOGS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/logs")
+add_dependencies(log_panel_test roostd logs_qml)
+set_tests_properties(log_panel_test PROPERTIES LABELS threads)
+
 # The settings page of the notifications plugin: the real plugin (page and
 # backend) and the real window against the real roostd.
 roost_add_qt_test(notifications_settings_test roost/notifications_settings_test.cpp

@@ -242,6 +242,8 @@ private:
             plugins + "/claude/plugin.json",
             plugins + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
             plugins + "/logs/plugin.json",
+            plugins + "/logs/qml/LogPanel.qml",
+            plugins + "/logs/qml/LogStatus.qml",
             plugins + "/logs/qml/RoostLogs/qmldir",
             plugins + "/logs/qml/RoostLogs/logs_qml.qmltypes",
             plugins + "/logs/qml/RoostLogs/" + LOGS_MODULE_FILE,
