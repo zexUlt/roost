@@ -29,6 +29,9 @@ Item {
     readonly property bool open: !!panel && !!panel.item
     // The user pressed the close button.
     signal closeRequested
+    // The user let go of the divider after moving it: `draggedHeight` is the
+    // one the area keeps (roost::BottomPanels stores it).
+    signal dragFinished
     // The panel in the body is another one, or none: one that had the keyboard
     // is out of the window now, and the keyboard is nowhere.
     signal panelItemChanged
@@ -176,6 +179,15 @@ Item {
 
         property real pressY: 0
         property real pressHeight: 0
+        // The divider moved since the press.
+        property bool moved: false
+
+        function finish() {
+            if (moved) {
+                moved = false;
+                area.dragFinished();
+            }
+        }
 
         objectName: "bottomPanelHandle"
         anchors.left: parent.left
@@ -187,11 +199,15 @@ Item {
         onPressed: mouse => {
             pressY = mapToItem(null, mouse.x, mouse.y).y;
             pressHeight = area.height;
+            moved = false;
         }
         onPositionChanged: mouse => {
             if (pressed) {
+                moved = true;
                 area.dragTo(pressHeight - (mapToItem(null, mouse.x, mouse.y).y - pressY));
             }
         }
+        onReleased: finish()
+        onCanceled: finish()
     }
 }

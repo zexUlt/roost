@@ -314,7 +314,7 @@ int main(int argc, char* argv[]) {
         }
         statusItems.emplace(*engine.rootObjects().first(), *loader);
         bottomPanels.emplace(*engine.rootObjects().first(), *loader,
-                             *roostSingleton->bottomPanel());
+                             *roostSingleton->bottomPanel(), *api);
         if (parser.isSet(devOption)) {
             watcher.emplace(*loader);
         }

@@ -15,6 +15,7 @@ namespace {
 std::atomic<LogSink*> ACTIVE_SINK{nullptr};
 std::atomic<QtMessageHandler> PREVIOUS_HANDLER{nullptr};
 std::atomic<bool> PASS_ON{false};
+std::atomic<bool> INSTALLED{false};
 LogCounter COUNTER;
 
 void Handle(QtMsgType type, const QMessageLogContext& context,
@@ -40,20 +41,31 @@ void Handle(QtMsgType type, const QMessageLogContext& context,
 
 }  // namespace
 
-void InstallLogHandler(LogSink sink, LogPassOn passOn) {
+namespace {
+
+void Install(LogSink* sink, LogPassOn passOn) {
     UninstallLogHandler();
     PASS_ON.store(passOn == LogPassOn::ToPreviousHandler);
-    ACTIVE_SINK.store(new LogSink(std::move(sink)), std::memory_order_release);
+    ACTIVE_SINK.store(sink, std::memory_order_release);
+    INSTALLED.store(true);
     PREVIOUS_HANDLER.store(qInstallMessageHandler(&Handle));
 }
+
+}  // namespace
+
+void InstallLogHandler(LogSink sink, LogPassOn passOn) {
+    Install(new LogSink(std::move(sink)), passOn);
+}
+
+void InstallLogCounting() { Install(nullptr, LogPassOn::ToPreviousHandler); }
 
 const LogCounter& InstalledLogCounts() { return COUNTER; }
 
 void UninstallLogHandler() {
-    LogSink* const sink = ACTIVE_SINK.exchange(nullptr);
-    if (sink == nullptr) {
+    if (!INSTALLED.exchange(false)) {
         return;
     }
+    LogSink* const sink = ACTIVE_SINK.exchange(nullptr);
     qInstallMessageHandler(PREVIOUS_HANDLER.exchange(nullptr));
     delete sink;
 }

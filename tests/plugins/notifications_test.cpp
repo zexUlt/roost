@@ -682,6 +682,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             Lines("a.log"), QStringList{"test|Test notification from roost|"},
             TIMEOUT_MS);
+        // The command writes a.log first and its stdin to a.stdin last: the
+        // file is whole JSON only once the run is over.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !QJsonDocument::fromJson(Content("a.stdin")).isNull(), TIMEOUT_MS);
         const QJsonObject input =
             QJsonDocument::fromJson(Content("a.stdin")).object();
         QCOMPARE(input.value("event").toString(), "test");

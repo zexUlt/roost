@@ -320,9 +320,9 @@ private:
         // The driver of the tests is an item of the status bar.
         window->Items =
             std::make_unique<StatusItems>(*window->Root(), *window->Loader);
-        window->Panels =
-            std::make_unique<BottomPanels>(*window->Root(), *window->Loader,
-                                           *window->Singleton->bottomPanel());
+        window->Panels = std::make_unique<BottomPanels>(
+            *window->Root(), *window->Loader, *window->Singleton->bottomPanel(),
+            *window->Api);
         return window;
     }
 
