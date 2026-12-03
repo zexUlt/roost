@@ -329,18 +329,26 @@ private slots:
         QTest::addColumn<bool>("utf8File");
         QTest::addColumn<bool>("messageHasUrl");
         QTest::addColumn<bool>("filed");
+        QTest::addColumn<bool>("colonAtTheLength");
 
-        QTest::newRow("ascii") << "plugin" << false << true << true;
-        QTest::newRow("cyrillic") << "плагин" << false << true << true;
-        QTest::newRow("latin-1 letter") << "plugín" << false << true << true;
+        QTest::newRow("ascii") << "plugin" << false << true << true << false;
+        QTest::newRow("cyrillic") << "плагин" << false << true << true << false;
+        QTest::newRow("latin-1 letter")
+            << "plugín" << false << true << true << false;
         QTest::newRow("beyond the BMP")
-            << "plug\U0001F600in" << false << true << true;
+            << "plug\U0001F600in" << false << true << true << false;
         QTest::newRow("console.log, cyrillic")
-            << "плагин" << true << false << true;
+            << "плагин" << true << false << true << false;
+        // console.warn(text): the message is not the engine's, and a ':' lies
+        // at the place where the URL of the file would end. Its start is not
+        // the file (it is not what the context is, made with toLatin1), so
+        // the record is filed by the context.
+        QTest::newRow("console.warn, a colon at the length of the file")
+            << "plugin" << true << false << true << true;
         // Not what the engine writes: a "?" in the file of the context, and a
         // message that does not begin with the URL. The file is not known.
         QTest::newRow("no URL in the message")
-            << "плагин" << false << false << false;
+            << "плагин" << false << false << false << false;
     }
 
     void TheFileOfAnEngineWarningIsTakenFromItsMessage() {
@@ -348,6 +356,7 @@ private slots:
         QFETCH(bool, utf8File);
         QFETCH(bool, messageHasUrl);
         QFETCH(bool, filed);
+        QFETCH(bool, colonAtTheLength);
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString path = dir.filePath("window.log");
@@ -359,9 +368,12 @@ private slots:
         const QString url =
             QUrl::fromLocalFile(plugin + "/Said.qml").toString();
         const QByteArray file = utf8File ? url.toUtf8() : url.toLatin1();
-        const QByteArray message =
-            messageHasUrl ? (url + QStringLiteral(":2: said")).toUtf8()
-                          : QByteArrayLiteral("said");
+        QByteArray message = messageHasUrl
+                                 ? (url + QStringLiteral(":2: said")).toUtf8()
+                                 : QByteArrayLiteral("said");
+        if (colonAtTheLength) {
+            message = QByteArray(file.size(), 'x') + ":2: said";
+        }
         SetLogCategoryOfFiles(plugin, PluginLogCategory("a"));
         QMessageLogger(file.constData(), 2, "f", "default")
             .warning("%s", message.constData());

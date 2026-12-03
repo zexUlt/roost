@@ -326,7 +326,7 @@ private slots:
         Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
                   TestClock());
         QThread* const gui = QThread::currentThread();
-        QSignalSpy checked(&logs, &Logs::Checked);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
         std::atomic<int> changes = 0;
         std::atomic<int> changesOutsideTheGuiThread = 0;
         const auto changed = [&] {
@@ -366,7 +366,7 @@ private slots:
         if (timer == nullptr) {
             QFAIL("the Logs has no timer");
         }
-        QSignalSpy checked(&logs, &Logs::Checked);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
         QVERIFY(!timer->isActive());
 
         Barrier(logs);
@@ -387,7 +387,7 @@ private slots:
                   TestClock());
         QSignalSpy warnings(&logs, &Logs::warningsChanged);
         QSignalSpy errors(&logs, &Logs::errorsChanged);
-        QSignalSpy checked(&logs, &Logs::Checked);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
 
         Counter().Count(QtWarningMsg);
         QCOMPARE(logs.warnings(), 0);
@@ -408,8 +408,12 @@ private slots:
     void ABurstOfRecordsIsOneLook() {
         Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
                   TestClock());
+        const QTimer* const timer = logs.findChild<QTimer*>();
+        if (timer == nullptr) {
+            QFAIL("the Logs has no timer");
+        }
         QSignalSpy warnings(&logs, &Logs::warningsChanged);
-        QSignalSpy checked(&logs, &Logs::Checked);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
         // The Logs looks from this event loop, so no round comes in between.
         for (int i = 0; i < 200; ++i) {
             Counter().Count(QtWarningMsg);
@@ -418,13 +422,17 @@ private slots:
             Counter().Count(QtCriticalMsg);
         }
 
-        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, TIMEOUT_MS);
+        // Back from the first look, not later: the wait ends on the signal.
+        QVERIFY(!checked.isEmpty() || checked.wait(TIMEOUT_MS));
         QCOMPARE(logs.warnings(), 200);
         QCOMPARE(logs.errors(), 3);
         // Nothing else was counted, so no round follows: a turn of the loop
         // after the look is the barrier for a second round that could have
         // been posted.
         Barrier(logs);
+        // By state: a timer that is repeating, or armed again by the look,
+        // runs after the barrier whatever its interval.
+        QVERIFY(!timer->isActive());
         QCOMPARE(checked.count(), 1);
         QCOMPARE(warnings.count(), 1);
     }
@@ -440,17 +448,23 @@ private slots:
         if (timer == nullptr) {
             QFAIL("the Logs has no timer");
         }
-        QSignalSpy checked(&logs, &Logs::Checked);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
         QVERIFY(!timer->isActive());
 
         Counter().Count(QtWarningMsg);
         LetTheLogsHearTheRecords(logs);
         QVERIFY(timer->isActive());
         QCOMPARE(logs.warnings(), 0);
+        // QTimer::start restarts a running timer (it is not idempotent), so a
+        // record that armed it again would push the look away by an interval,
+        // and under a steady stream no look would come. A restart is a new
+        // timer id.
+        const int armed = timer->timerId();
 
         Counter().Count(QtCriticalMsg);
         LetTheLogsHearTheRecords(logs);
         QVERIFY(timer->isActive());
+        QCOMPARE(timer->timerId(), armed);
         QCOMPARE(logs.warnings(), 0);
         QCOMPARE(logs.errors(), 0);
         QCOMPARE(checked.count(), 0);

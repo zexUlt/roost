@@ -72,9 +72,12 @@ Logs::Logs(QString directory, const LogCounter& windowCounter, int intervalMs,
     // Observed first, read after: a record that lands in between is told, and
     // looked at with no change to show; one before the read is in the read.
     Window_.SetObserver(this);
-    // A read-modify-write, not a plain store of the flag: the loads in Refresh
-    // may not move above it (a sequentially consistent store does not hold
-    // back later relaxed loads on ARM), so a record that was not told is read.
+    // A read-modify-write, not a plain store of the flag, so that the loads in
+    // Refresh do not move above it on ARMv8 and x86 (a plain store would not
+    // hold them back there). The C++ memory model gives no such order for a
+    // record of a thread that saw no observer: nothing synchronises it with
+    // this thread. If such a record is not in the read, the look for it comes
+    // with the next record.
     Pending_.exchange(false);
     Refresh();
 }
@@ -102,7 +105,7 @@ void Logs::Check() {
     // in Refresh may not move above it (see the constructor).
     Pending_.exchange(false);
     Refresh();
-    emit Checked();
+    emit Looks_.Checked();
 }
 
 QString Logs::roostLog() const {

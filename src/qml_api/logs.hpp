@@ -20,6 +20,16 @@ class Api;
 
 namespace roost {
 
+// The end of each look of Logs at the window's counter, whether a number
+// changed or not: the end of a round, for a test that must know that nothing
+// changed in it. There is no round while no record moves a count. A type of
+// its own, so that the signal is not one of Roost.logs.
+class LogsLooks : public QObject {
+    Q_OBJECT
+signals:
+    void Checked();
+};
+
 // Roost.logs: where the logs are and how many warnings and errors there are
 // that the user has not seen (design/06-panels.md). The log plugin's panel and
 // status item read it; the window and roostd write the files.
@@ -104,10 +114,11 @@ public:
 signals:
     void warningsChanged();
     void errorsChanged();
-    // After each look at the window's counter, whether a number changed or
-    // not: the end of a round, for a test that must know that nothing changed
-    // in it. There is no round while no record moves a count.
-    void Checked();
+
+public:
+    // For tests, C++ only: it is no signal of this type, so plugins do not see
+    // it through Roost.logs.
+    LogsLooks& Looks() { return Looks_; }
 
 private:
     struct Counts {
@@ -133,6 +144,7 @@ private:
     qint64 SeenMs_;
     // Single shot: armed by the first change after a look.
     QTimer Timer_;
+    LogsLooks Looks_;
     // A change has been told and not looked at yet: the call is posted, or the
     // timer runs. Cleared by Check before it reads the counter, so a record
     // after the read is a new wake-up.
