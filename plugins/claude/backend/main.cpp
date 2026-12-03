@@ -14,6 +14,7 @@
 int main(int argc, char** argv) {
     // A write to a closed stdout fails instead of killing the process.
     std::signal(SIGPIPE, SIG_IGN);
+    roost::plugin::InstallStderrLogPattern();
     QCoreApplication app(argc, argv);
 
     roost::claude::AdapterOptions options;

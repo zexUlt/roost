@@ -11,6 +11,7 @@ target_link_libraries(roost_manifest PUBLIC roost_core RoostSdk::sdk)
 add_library(roostd_lib STATIC
     adapter_bridge.cpp
     backend.cpp
+    backend_stderr.cpp
     bus_subscriptions.cpp
     dump.cpp
     keymap_service.cpp

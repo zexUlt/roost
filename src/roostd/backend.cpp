@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "core/protocol.hpp"
+#include "roostd/backend_stderr.hpp"
 
 namespace roost {
 
@@ -38,8 +39,8 @@ Backend::Backend(QString name, QStringList command, QString workingDirectory,
       Command_(std::move(command)),
       WorkingDirectory_(std::move(workingDirectory)),
       Options_(options),
-      Process_(new QProcess(this)) {
-    Process_->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+      Process_(new QProcess(this)),
+      Stderr_(new BackendStderr(Name_, this)) {
     // In a session of its own, Ctrl-C in roostd's terminal does not reach it.
     // Descriptors are not closed here: that walks the whole descriptor limit
     // on every start. roostd opens its own with FD_CLOEXEC instead.
@@ -50,10 +51,16 @@ Backend::Backend(QString name, QStringList command, QString workingDirectory,
     connect(&RestartTimer_, &QTimer::timeout, this, &Backend::Launch);
     connect(Process_, &QProcess::started, this, &Backend::Started);
     connect(Process_, &QProcess::readyReadStandardOutput, this, &Backend::Read);
+    connect(Process_, &QProcess::readyReadStandardError, this,
+            &Backend::ReadStderr);
     connect(
         Process_, &QProcess::finished, this,
         [this](int exitCode, QProcess::ExitStatus status) {
-            // QProcess has read what the process wrote before it exited.
+            // QProcess has read what the process wrote before it exited. Its
+            // last words come before the crash they explain, and are written
+            // when the destructor stops it too (Stopping_).
+            ReadStderr();
+            Stderr_->Finish();
             if (Stopping_) {
                 return;
             }
@@ -187,6 +194,11 @@ void Backend::Read() {
         Break(QStringLiteral("sent a line longer than %1 bytes")
                   .arg(MAX_LINE_LENGTH));
     }
+}
+
+void Backend::ReadStderr() {
+    // Read while it stops too: its last words are what it says on the way out.
+    Stderr_->Feed(Process_->readAllStandardError());
 }
 
 void Backend::Dispatch(const QByteArray& line) {
