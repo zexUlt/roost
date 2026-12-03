@@ -4,6 +4,7 @@
 // category roost.plugin.<id> of the QML files of a plugin. Temporary
 // directories only.
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonObject>
@@ -466,6 +467,25 @@ private slots:
         // base of the old one was.
         logs.follow(Snapshot(AFTER_THE_WINDOW, 1, 0));
         QCOMPARE(logs.warnings(), 3);
+    }
+
+    // A roostd that started after the window but before the last markSeen
+    // (the panel showed its lines while the window was reconnecting): what it
+    // had at its first answer is seen, what comes after is counted.
+    void
+    ARoostdThatStartedBeforeTheLastMarkSeenIsCountedFromItsFirstSnapshot() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        const qint64 started = QDateTime::currentMSecsSinceEpoch();
+        // markSeen in a later millisecond than the start of that roostd.
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() > started,
+                                 TIMEOUT_MS);
+        logs.markSeen();
+        logs.follow(Snapshot(started, 5, 1));
+        QCOMPARE(logs.warnings(), 0);
+        QCOMPARE(logs.errors(), 0);
+        logs.follow(Snapshot(started, 6, 1));
+        QCOMPARE(logs.warnings(), 1);
+        QCOMPARE(logs.errors(), 0);
     }
 
     // The real roostd, which has warnings before the window's Logs exists:

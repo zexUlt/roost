@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -218,25 +219,29 @@ private slots:
         const QString plugin = dir.filePath("plugin");
         const QByteArray file = (plugin + "/Said.qml").toUtf8();
         const QByteArray category = PluginLogCategory("a");
-        constexpr int toggles = 500;
+        constexpr int writers = 2;
         constexpr int records = 400;
 
         const auto say = [&](int number) {
             QMessageLogger(file.constData(), 1, "f", "qml")
                 .warning("record %d", number);
         };
+        // The registry changes for as long as the writers log, so that their
+        // records cross the changes.
+        std::atomic<int> done{0};
         std::vector<std::thread> threads;
         threads.emplace_back([&] {
-            for (int i = 0; i < toggles; ++i) {
+            while (done.load() < writers) {
                 SetLogCategoryOfFiles(plugin, category);
                 DropLogCategoryOfFiles(category);
             }
         });
-        for (int writer = 0; writer < 2; ++writer) {
+        for (int writer = 0; writer < writers; ++writer) {
             threads.emplace_back([&] {
                 for (int i = 0; i < records; ++i) {
                     say(i);
                 }
+                ++done;
             });
         }
         for (auto& thread : threads) {

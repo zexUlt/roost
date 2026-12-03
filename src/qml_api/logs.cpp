@@ -35,7 +35,7 @@ Logs::Logs(QString directory, const LogCounter& windowCounter,
     : QObject(parent),
       Directory_(std::move(directory)),
       Window_(windowCounter),
-      WindowStartMs_(QDateTime::currentMSecsSinceEpoch()),
+      SeenMs_(QDateTime::currentMSecsSinceEpoch()),
       Timer_(this) {
     Refresh();
     Timer_.setInterval(pollIntervalMs);
@@ -108,10 +108,10 @@ void Logs::follow(const QJsonObject& counts) {
         }
         Since_ = start;
         Roostd_ = {.Warnings = *warnings, .Errors = *errors};
-        // A roostd that started before the window has records from before it:
-        // they are not counted, the snapshot is its base. One that started
-        // after the window counts from zero.
-        RoostdBase_ = start < WindowStartMs_ ? Roostd_ : Counts{};
+        // A roostd that started before the window or the last markSeen has
+        // records from before it: they are not counted, the snapshot is its
+        // base. One that started after counts from zero.
+        RoostdBase_ = start < SeenMs_ ? Roostd_ : Counts{};
     }
     Refresh();
 }
@@ -120,6 +120,7 @@ void Logs::markSeen() {
     WindowBase_ = {.Warnings = Window_.Warnings(), .Errors = Window_.Errors()};
     RoostdBase_ = Roostd_;
     Carry_ = {};
+    SeenMs_ = QDateTime::currentMSecsSinceEpoch();
     Refresh();
 }
 

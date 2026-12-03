@@ -60,10 +60,10 @@ bool InstallWindowLog(const QString& path, qint64 rotateAbove) {
     }
     auto opened = LogSink::Open(path, rotateAbove);
     if (!opened) {
-        qWarning("roost: no window log: %s", qPrintable(opened.error()));
         // No file, but the records are still counted (Roost.logs) and filed
-        // under the category of a plugin's QML files.
+        // under the category of a plugin's QML files; this warning too.
         InstallLogCounting();
+        qWarning("roost: no window log: %s", qPrintable(opened.error()));
         return false;
     }
     InstallLogHandler(std::move(*opened), LogPassOn::ToPreviousHandler);

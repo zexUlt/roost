@@ -29,17 +29,17 @@ namespace roost {
 // `warnings` and `errors` (the records of level W, and C and F) are the ones
 // that came after the last markSeen(), or after the start of the window if
 // there was none: the window's own plus roostd's (a roostd that was running
-// before the window counts from its first answer to the window, not from its
-// own start). The window's are the counter of its message
-// handler (InstalledLogCounts), looked at once in POLL_INTERVAL_MS: the handler
-// runs in any thread and does not emit a signal, so the numbers come to the GUI
-// thread by this poll and change only there. Roostd's are `logs.counts`: the
-// event, subscribed before the method is asked (design/04-protocol.md), and
-// the method on each connection. A `since` that differs from the last one is a
-// roostd that started again: its counts began from zero, what markSeen took
-// off the old one does not apply to them, and what the old one had unseen
-// stays until the next markSeen. Without roostd (not connected yet, or gone)
-// the last numbers stay.
+// before the window, or before the last markSeen, counts from its first answer
+// to the window, not from its own start). The window's are the counter of its
+// message handler (InstalledLogCounts), looked at once in POLL_INTERVAL_MS: the
+// handler runs in any thread and does not emit a signal, so the numbers come to
+// the GUI thread by this poll and change only there. Roostd's are
+// `logs.counts`: the event, subscribed before the method is asked
+// (design/04-protocol.md), and the method on each connection. A `since` that
+// differs from the last one is a roostd that started again: its counts began
+// from zero, what markSeen took off the old one does not apply to them, and
+// what the old one had unseen stays until the next markSeen. Without roostd
+// (not connected yet, or gone) the last numbers stay.
 //
 // GUI thread.
 class Logs : public QObject {
@@ -96,9 +96,10 @@ private:
 
     const QString Directory_;
     const LogCounter& Window_;
-    // When this object was made, ms since the epoch, as `since` is: a roostd
-    // that started before it has records from before the window.
-    const qint64 WindowStartMs_;
+    // The last markSeen, or when this object was made if there was none; ms
+    // since the epoch, as `since` is: a roostd that started before it has
+    // records that are seen or from before the window.
+    qint64 SeenMs_;
     QTimer Timer_;
     // What the window's counter had at the last markSeen.
     Counts WindowBase_;
