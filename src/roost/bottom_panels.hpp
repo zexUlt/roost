@@ -47,8 +47,9 @@ namespace roost {
 // panel waits for the first list of plugins only, and one that is not in it is
 // forgotten (the stored state is left as it is, until the user opens a panel).
 // A read that failed with the connection is asked again at the next one; what
-// the user did before the read, or while roostd was away, is written after it
-// instead of the stored state being applied. It is written by its own
+// the user did before the read, while roostd was away, or in a patch that
+// roostd did not answer, is written after it instead of the stored state being
+// applied. It is written by its own
 // `store.patch` when the user opens, closes or switches the panel and, with the
 // height only, when a drag of the divider ends while the area is open
 // (`dragFinished` of the area), not before the document is read and not without
@@ -126,10 +127,14 @@ private:
     bool StateRequested_ = false;
     bool StateWritable_ = false;
     QString Pending_;
-    // The user chose (opened, closed, switched, dragged) and it is not written
-    // yet: before the read, or while roostd was away. The next read keeps it
-    // and writes it instead of applying the stored one.
+    // The user chose (opened, closed, switched, dragged) and the store has not
+    // answered that it is written: before the read, while roostd was away, or
+    // while the patch is in flight (roostd may die with it). The next read
+    // keeps it and writes it instead of applying the stored one.
     bool Chosen_ = false;
+    // The patches sent so far: an answer clears Chosen_ only if no later patch
+    // has been sent.
+    quint64 Sent_ = 0;
     // The stored state was applied (once per session, not at a reconnect).
     bool Applied_ = false;
     // The first list of plugins of this connection is applied.

@@ -290,7 +290,10 @@ void BottomPanels::Persist(bool heightOnly) {
     if (Quiet_ > 0 || !StateWritable_ || !Store_.IsConnected()) {
         return;
     }
-    Chosen_ = false;
+    // Chosen_ stays until the store answers: a roostd that dies with this patch
+    // in flight has not written it, and the write is made again at the next
+    // connection.
+    const quint64 serial = ++Sent_;
     const QString current = Api_.current();
     QJsonObject state;
     if (!heightOnly) {
@@ -312,11 +315,16 @@ void BottomPanels::Persist(bool heightOnly) {
     Store_.Store()
         .Patch(QStringLiteral("layout"),
                QJsonObject{{QStringLiteral("bottomPanel"), state}})
-        .then(this, [](rpc::Result answer) {
+        .then(this, [this, serial](rpc::Result answer) {
             if (!answer) {
                 qWarning(
                     "roost: the state of the bottom panel was not saved: %s",
                     qPrintable(answer.error().Message));
+                return;
+            }
+            // A newer patch has been sent since: its answer clears the choice.
+            if (serial == Sent_) {
+                Chosen_ = false;
             }
         });
 }
