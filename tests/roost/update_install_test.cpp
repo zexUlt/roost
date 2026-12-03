@@ -15,6 +15,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -83,11 +84,42 @@ QString RunTool(const QString& program, const QStringList& arguments) {
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.start(program, arguments);
-    if (!process.waitForFinished(120000) || process.exitCode() != 0) {
+    if (!process.waitForFinished(120000)) {
+        return QStringLiteral("%1 timed out after 120 s: %2")
+            .arg(program, QString::fromUtf8(process.readAll()));
+    }
+    if (process.exitCode() != 0) {
         return QStringLiteral("%1 failed: %2")
             .arg(program, QString::fromUtf8(process.readAll()));
     }
     return {};
+}
+
+// hdiutil, and only hdiutil, is run again when it says "Resource busy"
+// (EBUSY: "hdiutil: create failed - Resource busy", exit 1; hdiutil(1), ERRORS:
+// "Used if necessary exclusive access cannot be obtained"). On a CI runner
+// that happens now and then, with nothing wrong in the test (see
+// actions/runner-images#7522), and the same goes for attach, detach and
+// convert. It is run again until `busyLimitMs` have passed; any other failure
+// is returned at once, with the text of the tool. `partial` is the file the
+// call writes: it is removed before a new try, since convert does not
+// overwrite.
+QString RunHdiutil(const QStringList& arguments, const QString& partial = {}) {
+    constexpr qint64 busyLimitMs = 60000;
+    constexpr int pauseMs = 1000;
+    QElapsedTimer clock;
+    clock.start();
+    for (;;) {
+        const QString failed = RunTool("/usr/bin/hdiutil", arguments);
+        if (!failed.contains("Resource busy") ||
+            clock.elapsed() >= busyLimitMs) {
+            return failed;
+        }
+        if (!partial.isEmpty()) {
+            QFile::remove(partial);
+        }
+        QTest::qWait(pauseMs);
+    }
 }
 
 void Sign(const QString& path) {
@@ -134,13 +166,11 @@ void MakeBundle(const QString& path, const BundleSpec& spec) {
 
 // A .dmg of `folder`, made like tools/package_macos.sh makes its.
 void MakeImage(const QString& image, const QString& folder) {
-    QProcess hdiutil;
-    hdiutil.setProcessChannelMode(QProcess::MergedChannels);
-    hdiutil.start("/usr/bin/hdiutil",
-                  {"create", "-quiet", "-volname", "roost", "-srcfolder",
-                   folder, "-fs", "HFS+", "-format", "UDZO", "-ov", image});
-    QVERIFY(hdiutil.waitForFinished(120000));
-    QVERIFY2(hdiutil.exitCode() == 0, hdiutil.readAll().constData());
+    const QString failed =
+        RunHdiutil({"create", "-volname", "roost", "-srcfolder", folder, "-fs",
+                    "HFS+", "-format", "UDZO", "-ov", image},
+                   image);
+    QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
 }
 
 // An image whose roost.app has a file that cannot be read (mode 0), which a
@@ -151,26 +181,24 @@ void MakeUnreadableImage(const QString& image, const QString& folder,
     const QString writable = scratch + "/writable.dmg";
     const QString mountPoint = scratch + "/writable-mount";
     QVERIFY(QDir().mkpath(mountPoint));
-    QString failed =
-        RunTool("/usr/bin/hdiutil", {"create", "-quiet", "-size", "8m", "-fs",
-                                     "HFS+", "-volname", "roost", writable});
+    QString failed = RunHdiutil({"create", "-size", "8m", "-fs", "HFS+",
+                                 "-volname", "roost", "-ov", writable},
+                                writable);
     QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
-    failed = RunTool("/usr/bin/hdiutil",
-                     {"attach", "-quiet", "-nobrowse", "-noautoopen",
-                      "-mountpoint", mountPoint, writable});
+    failed = RunHdiutil({"attach", "-nobrowse", "-noautoopen", "-mountpoint",
+                         mountPoint, writable});
     QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
     failed = RunTool("/usr/bin/ditto",
                      {folder + "/roost.app", mountPoint + "/roost.app"});
     const QString file =
         mountPoint + "/roost.app/Contents/Resources/marker.txt";
     const bool locked = QFile::setPermissions(file, QFile::Permissions());
-    const QString detached =
-        RunTool("/usr/bin/hdiutil", {"detach", "-quiet", mountPoint});
+    const QString detached = RunHdiutil({"detach", mountPoint});
     QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
     QVERIFY(locked);
     QVERIFY2(detached.isEmpty(), qUtf8Printable(detached));
-    failed = RunTool("/usr/bin/hdiutil", {"convert", "-quiet", writable,
-                                          "-format", "UDZO", "-o", image});
+    failed = RunHdiutil({"convert", writable, "-format", "UDZO", "-o", image},
+                        image);
     QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
 }
 
@@ -898,17 +926,15 @@ private slots:
         QVERIFY(!onReadOnlyVolume(Applications()));
         QTemporaryDir mountPoint;
         QVERIFY(mountPoint.isValid());
-        const QString failed = RunTool(
-            "/usr/bin/hdiutil",
-            {"attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen",
-             "-mountpoint", mountPoint.path(), Images_->filePath("good.dmg")});
+        const QString failed = RunHdiutil(
+            {"attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint",
+             mountPoint.path(), Images_->filePath("good.dmg")});
         QVERIFY2(failed.isEmpty(), qUtf8Printable(failed));
         const bool readOnly =
             onReadOnlyVolume(mountPoint.path() + "/roost.app");
         const QString target = installTargetOf(
             mountPoint.path() + "/roost.app/Contents/MacOS", readOnly);
-        const QString detached = RunTool(
-            "/usr/bin/hdiutil", {"detach", "-quiet", mountPoint.path()});
+        const QString detached = RunHdiutil({"detach", mountPoint.path()});
         QVERIFY(readOnly);
         QCOMPARE(target, QString());
         QVERIFY2(detached.isEmpty(), qUtf8Printable(detached));
