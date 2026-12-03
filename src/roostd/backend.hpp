@@ -20,6 +20,8 @@ class QProcess;
 
 namespace roost {
 
+class BackendStderr;
+
 struct BackendOptions {
     std::chrono::milliseconds FirstRestartDelay{500};
     std::chrono::milliseconds MaxRestartDelay{30'000};
@@ -35,7 +37,8 @@ struct BackendOptions {
 // over stdio, one compact message per line. roostd sends requests and the
 // backend answers them; the backend's notifications come out as Notified, and
 // a request from it is answered by the request handler, with MethodNotFound if
-// there is none or it knows no such method. Its stderr goes to roostd's. Its
+// there is none or it knows no such method. Its stderr is read line by line
+// and logged as records of the category roost.plugin.<id> (BackendStderr). Its
 // stdin closing means it should exit.
 //
 // A backend that exits on its own, fails to start or breaks the protocol has
@@ -98,6 +101,7 @@ signals:
 private:
     void Launch();
     void Read();
+    void ReadStderr();
     void Dispatch(const QByteArray& line);
     void Answer(const QJsonValue& id, const QString& method,
                 const QJsonValue& params);
@@ -114,6 +118,7 @@ private:
     BackendOptions Options_;
 
     QProcess* Process_ = nullptr;
+    BackendStderr* Stderr_ = nullptr;
     QTimer RestartTimer_;
     QElapsedTimer Uptime_;
     QByteArray Buffer_;

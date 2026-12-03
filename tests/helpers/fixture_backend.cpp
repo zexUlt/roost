@@ -5,6 +5,16 @@
 //   fixture.cwd      its working directory
 //   fixture.fds      the pipes and sockets it has open besides stdio
 //   fixture.stderr   writes the args, a string, to its stderr, answers null
+//   fixture.stderrRaw    writes the args, a string, to its stderr as it is
+//                    (no newline added) in one write, answers null
+//   fixture.stderrLines  args {line, count}: writes `line` and a newline
+//                    `count` times, in one write, answers null
+//   fixture.stderrBig    args {prefix, bytes}: writes prefix, `bytes` of 'x'
+//                    and a newline in one go, answers null
+//   fixture.stderrExit   writes the args as stderrRaw does and exits with code
+//                    3 without answering
+//   fixture.stderrAtClose  answers null, and writes the args as stderrRaw does
+//                    when its stdin closes, on the way out
 //   fixture.crash    exits with code 3 without answering
 //   fixture.garbage  prints a line that is not JSON
 //   fixture.stray    answers a request id nobody sent
@@ -62,6 +72,28 @@ namespace {
 void Write(const QByteArray& bytes) {
     std::cout.write(bytes.constData(), bytes.size());
     std::cout.flush();
+}
+
+// The bytes to stderr, whole: a short write goes on.
+void WriteStderr(const QByteArray& bytes) {
+    qsizetype written = 0;
+    while (written < bytes.size()) {
+        const ssize_t n = ::write(STDERR_FILENO, bytes.constData() + written,
+                                  static_cast<size_t>(bytes.size() - written));
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return;
+        }
+        written += n;
+    }
+}
+
+// What fixture.stderrAtClose writes on the way out.
+QByteArray& StderrAtClose() {
+    static QByteArray bytes;
+    return bytes;
 }
 
 void Send(const QJsonObject& message) {
@@ -145,6 +177,31 @@ void Run(const QJsonValue& id, const QString& command, const QJsonValue& args,
         Answer(id, open);
     } else if (command == "fixture.stderr") {
         std::cerr << args.toString().toStdString() << std::endl;
+        Answer(id, QJsonValue());
+    } else if (command == "fixture.stderrRaw") {
+        WriteStderr(args.toString().toUtf8());
+        Answer(id, QJsonValue());
+    } else if (command == "fixture.stderrLines") {
+        const QByteArray line =
+            args.toObject().value("line").toString().toUtf8();
+        QByteArray all;
+        for (qint64 i = 0; i < args.toObject().value("count").toInteger();
+             ++i) {
+            all += line + '\n';
+        }
+        WriteStderr(all);
+        Answer(id, QJsonValue());
+    } else if (command == "fixture.stderrBig") {
+        QByteArray all = args.toObject().value("prefix").toString().toUtf8();
+        all += QByteArray(args.toObject().value("bytes").toInt(), 'x');
+        all += '\n';
+        WriteStderr(all);
+        Answer(id, QJsonValue());
+    } else if (command == "fixture.stderrExit") {
+        WriteStderr(args.toString().toUtf8());
+        std::_Exit(3);
+    } else if (command == "fixture.stderrAtClose") {
+        StderrAtClose() = args.toString().toUtf8();
         Answer(id, QJsonValue());
     } else if (command == "fixture.crash") {
         std::_Exit(3);
@@ -299,6 +356,7 @@ int main(int argc, char** argv) {
     if (!lastWord.isUndefined()) {
         Answer(lastWord, "last word");
     }
+    WriteStderr(StderrAtClose());
     if (lingerMs >= 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(lingerMs));
     }

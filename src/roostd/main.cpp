@@ -135,9 +135,10 @@ int main(int argc, char* argv[]) {
     parser.addOption(dump);
     const QCommandLineOption log(
         QStringLiteral("log"),
-        QStringLiteral("Write stdout and stderr, backends' too, to <file>, "
-                       "keeping the previous one as <file>.1. Opened once "
-                       "roostd holds the socket lock."),
+        QStringLiteral("Write stdout and stderr to <file>, with the stderr "
+                       "of backends as records of roost.plugin.<id>, keeping "
+                       "the previous one as <file>.1. Opened once roostd "
+                       "holds the socket lock."),
         QStringLiteral("file"));
     parser.addOption(log);
     parser.process(app);

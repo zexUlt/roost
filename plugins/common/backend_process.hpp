@@ -19,6 +19,15 @@ namespace roost::plugin {
 // backend's directory, as it would without this.
 QString HomeDirectory();
 
+// The message pattern of a backend: its stderr is read by roostd line by line,
+// and the sd-daemon prefix "<N>" says the level of the record (<2> fatal, <3>
+// critical, <4> warning, <6> info, <7> debug), then "category: " unless it is
+// the default one, then the text. Call it first thing in main(), before the
+// application object exists and while no other thread runs (it takes
+// QT_MESSAGE_PATTERN out of the environment for the call, as Qt ignores
+// qSetMessagePattern when the variable is set).
+void InstallStderrLogPattern();
+
 // Stops a child started in its own session and the process group it leads.
 void StopRun(QProcess& process);
 

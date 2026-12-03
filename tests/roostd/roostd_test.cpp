@@ -451,10 +451,12 @@ private slots:
             client, "commands.run",
             {{"command", "fixture.stderr"}, {"args", "from the backend"}}));
 
-        // roostd's own line and the backend's stderr, nothing on the pipes.
+        // roostd's own line and the backend's stderr, as a record of the
+        // plugin, nothing on the pipes.
         QTRY_VERIFY_WITH_TIMEOUT(
             ReadFile(log).contains("roostd: listening on ") &&
-                ReadFile(log).contains("from the backend\n"),
+                ReadFile(log).contains(
+                    " I roost.plugin.fixture: from the backend\n"),
             TIMEOUT_MS);
         QVERIFY(daemon->readAllStandardOutput().isEmpty());
         QVERIFY(daemon->readAllStandardError().isEmpty());
@@ -493,8 +495,9 @@ private slots:
         QVERIFY(daemon->waitForFinished(TIMEOUT_MS));
     }
 
-    // The file is opened for appending, and backends share its description: a
-    // write after the file was cut lands at the end, not past a hole of NULs.
+    // The file is opened for appending, and roostd writes to it as a backend
+    // used to: a write after the file was cut lands at the end, not past a hole
+    // of NULs.
     void LogFileIsAppendedTo() {
         QVERIFY(AddFixturePlugin());
         const QString log = LogPath();
@@ -515,7 +518,12 @@ private slots:
                  {{"command", "fixture.stderr"}, {"args", "after the cut"}}));
         QTRY_VERIFY_WITH_TIMEOUT(ReadFile(log).contains("after the cut\n"),
                                  TIMEOUT_MS);
-        QVERIFY2(ReadFile(log).startsWith("after the cut\n"),
+        // The record is the first bytes of the file, a timestamp.
+        QVERIFY2(QString::fromUtf8(ReadFile(log))
+                     .contains(QRegularExpression(
+                         QStringLiteral(R"(^\d{4}-\d\d-\d\dT[\d:.]+ pid=\d+ I )"
+                                        R"(roost\.plugin\.fixture: )"
+                                        R"(after the cut\n)"))),
                  ReadFile(log).toHex().constData());
 
         daemon->terminate();

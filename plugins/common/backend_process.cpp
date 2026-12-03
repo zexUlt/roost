@@ -46,6 +46,22 @@ bool WriteLine(QByteArray message) {
 
 }  // namespace
 
+void InstallStderrLogPattern() {
+    constexpr const char* variable = "QT_MESSAGE_PATTERN";
+    const bool wasSet = qEnvironmentVariableIsSet(variable);
+    const QByteArray value = qgetenv(variable);
+    if (wasSet) {
+        qunsetenv(variable);
+    }
+    qSetMessagePattern(QStringLiteral(
+        "<%{if-debug}7%{endif}%{if-info}6%{endif}%{if-warning}4%{endif}"
+        "%{if-critical}3%{endif}%{if-fatal}2%{endif}>"
+        "%{if-category}%{category}: %{endif}%{message}"));
+    if (wasSet) {
+        qputenv(variable, value);
+    }
+}
+
 void StopRun(QProcess& process) {
     if (process.state() == QProcess::NotRunning) {
         return;
@@ -117,7 +133,7 @@ int RunStdio(QCoreApplication& app, const HandleStdio& handle,
         buffer.remove(0, start);
         if (buffer.size() > MAX_LINE_LENGTH) {
             std::fprintf(stderr,
-                         "%s: roostd sent a line longer than %lld bytes\n",
+                         "<3>%s: roostd sent a line longer than %lld bytes\n",
                          qUtf8Printable(app.applicationName()),
                          static_cast<long long>(MAX_LINE_LENGTH));
             input.setEnabled(false);

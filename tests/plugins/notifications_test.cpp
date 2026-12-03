@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
@@ -787,6 +788,11 @@ private slots:
         // event: three events have run it by now.
         QCOMPARE(Stderr().count("the sound player ("), 1);
         QVERIFY(Stderr().contains("player: command not found"));
+        // A warning of the plugin in roostd.log, with no prefix left in it.
+        QVERIFY(Stderr().contains(QRegularExpression(
+            R"( W roost\.plugin\.notifications: notifications: the sound )"
+            R"(player \()")));
+        QVERIFY(!Stderr().contains("<4>"));
     }
 
     void NoCommandRunsWithCustomOffAndTheyStayInTheDocument() {

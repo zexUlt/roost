@@ -9,6 +9,7 @@
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
+    roost::plugin::InstallStderrLogPattern();
     QCoreApplication app(argc, argv);
     QCommandLineParser parser;
     parser.setApplicationDescription("Lists saved Codex sessions for roostd.");
