@@ -658,6 +658,13 @@ QStringList BuiltInPluginsPath(const QString& bundledDirectory) {
     return path;
 }
 
+QString RemoveUserPluginsDirectory(QStringList& path,
+                                   const QString& configDirectory) {
+    const QString user =
+        QDir::cleanPath(configDirectory + QStringLiteral("/plugins"));
+    return path.removeAll(user) > 0 ? user : QString();
+}
+
 QStringList PluginSearchPath(const QString& configDirectory,
                              const QString& bundledDirectory) {
     QStringList path = BuiltInPluginsPath(bundledDirectory);
