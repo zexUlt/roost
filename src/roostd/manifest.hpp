@@ -138,6 +138,15 @@ QString BundledPluginsDirectory(const QString& applicationDirectory);
 // preloads from these, never from the user's directory.
 QStringList BuiltInPluginsPath(const QString& bundledDirectory);
 
+// Takes the user's plugin directory, <configDirectory>/plugins, out of `path`,
+// the built-in directories (ROOST_PLUGINS_PATH may name it, and then it is in
+// BuiltInPluginsPath): a plugin found there is the user's, never built-in.
+// roostd does this before PluginHost::Load and the window before it preloads,
+// so that they agree. Returns the directory (cleaned) if it was in `path`, an
+// empty string if not.
+QString RemoveUserPluginsDirectory(QStringList& path,
+                                   const QString& configDirectory);
+
 // Where plugins are looked for, in load order: BuiltInPluginsPath, then
 // <config directory>/plugins. Each directory is listed once, where it first
 // comes.
