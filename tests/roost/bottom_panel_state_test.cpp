@@ -488,9 +488,12 @@ private slots:
         QVERIFY(window->Call("open", "tools.log"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredState().value("panel").toString(),
                                   QString("tools.log"), TIMEOUT_MS);
+        // roostd writes the file before it sends the change: the barrier
+        // takes the change of the switch in before the count.
+        QVERIFY(Barrier(*window));
         const QList<QJsonObject> documents = Documents(changed);
-        // The probe, two opens, the drag, the switch.
-        QCOMPARE(documents.size(), 5);
+        // The probe, two opens, the drag, the switch, the second probe.
+        QCOMPARE(documents.size(), 6);
         QVERIFY(
             !documents[2].value("bottomPanel").toObject().contains("height"));
         QCOMPARE(
