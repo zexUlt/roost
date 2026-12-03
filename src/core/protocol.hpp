@@ -54,4 +54,10 @@ QString SocketPath();
 // (roostd.start.log, roost.relaunch.log) are in it.
 QString LogDirectory(const QString& socketPath);
 
+// The names of the two logs in that directory: the window's own and roostd's.
+// The window writes the first, DaemonLauncher starts roostd with the second,
+// Roost.logs tells both to the log plugin.
+inline constexpr QLatin1StringView WINDOW_LOG_FILE{"roost.log"};
+inline constexpr QLatin1StringView DAEMON_LOG_FILE{"roostd.log"};
+
 }  // namespace roost::protocol

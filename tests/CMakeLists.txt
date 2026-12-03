@@ -1252,6 +1252,14 @@ target_compile_definitions(roost_sessions_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
 add_dependencies(roost_sessions_test roostd fixture_backend)
 
+# Roost.logs: the counts of the window's records and of roostd's (the real
+# roostd), the base of markSeen, a roostd that starts again, and the category
+# of a plugin's QML records.
+roost_add_qt_test(logs_test qml_api/logs_test.cpp
+    roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml)
+target_compile_definitions(logs_test PRIVATE ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(logs_test roostd)
+
 # The `session` property of TerminalItem: the item opens, draws and feeds a
 # session of the real roostd by itself.
 roost_add_qt_test(terminal_item_session_test qml_api/terminal_item_session_test.cpp
@@ -1297,6 +1305,7 @@ set_tests_properties(
     sessions_panel_test
     warm_switch_test
     roost_sessions_test
+    logs_test
     io_thread_test
     single_session_test
     session_pane_test

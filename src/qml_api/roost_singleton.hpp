@@ -11,10 +11,12 @@
 #include <Qt>
 
 #include "api/api.hpp"
+#include "core/log_handler.hpp"
 #include "qml_api/bottom_panel.hpp"
 #include "qml_api/bus_adapter.hpp"
 #include "qml_api/calling_context.hpp"
 #include "qml_api/commands_adapter.hpp"
+#include "qml_api/logs.hpp"
 #include "qml_api/sessions_model.hpp"
 #include "qml_api/store_adapter.hpp"
 #include "qml_api/theme.hpp"
@@ -40,6 +42,10 @@ class RoostSingleton : public QObject {
     // The colours of the window by role (ADR 009: the built-in plugins read
     // them here too). Present before setApi.
     Q_PROPERTY(roost::Theme* theme READ theme CONSTANT)
+    // The log files and how many warnings and errors are unseen (the log
+    // plugin). Present before setApi; without roostd it counts the window's
+    // own.
+    Q_PROPERTY(roost::Logs* logs READ logs CONSTANT)
     // Whether a newer release is out (design/17-updates.md). Present before
     // setApi, and idle without an API.
     Q_PROPERTY(roost::Updates* updates READ updates CONSTANT)
@@ -70,6 +76,7 @@ public:
     StoreAdapter* store() const { return Store_; }
     BusAdapter* bus() const { return Bus_; }
     Theme* theme() const { return Theme_; }
+    Logs* logs() const { return Logs_; }
     Updates* updates() const { return Updates_; }
     BottomPanel* bottomPanel() const { return BottomPanel_; }
     bool connected() const { return Connected_; }
@@ -101,12 +108,16 @@ public:
     }
 
     // The files under `directory` are the code of `plugin`: see
-    // CallOwners::addPluginDirectory.
+    // CallOwners::addPluginDirectory. Its QML and JS files also log under the
+    // category roost.plugin.<id>, as its native library does
+    // (SetLogCategoryOfFiles).
     void addPluginDirectory(const QString& plugin, const QString& directory) {
         Owners_.addPluginDirectory(plugin, directory);
+        SetLogCategoryOfFiles(directory, PluginLogCategory(plugin));
     }
     void dropPluginDirectory(const QString& plugin) {
         Owners_.dropPluginDirectory(plugin);
+        DropLogCategoryOfFiles(PluginLogCategory(plugin));
     }
 
     // Any method of the dispatcher by name, as host->call of the C SDK does.
@@ -172,6 +183,7 @@ private:
     StoreAdapter* Store_ = nullptr;
     BusAdapter* Bus_ = nullptr;
     Theme* Theme_ = nullptr;
+    Logs* Logs_ = nullptr;
     Updates* Updates_ = nullptr;
     BottomPanel* BottomPanel_ = nullptr;
     bool Connected_ = false;

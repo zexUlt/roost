@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core/log_handler.hpp"
 #include "core/rpc.hpp"
 
 namespace roost::sdk_host {
@@ -280,7 +281,7 @@ struct HostCallbacks {
 };
 
 QByteArray Host::CategoryName(const QString& pluginId) {
-    return QByteArrayLiteral("roost.plugin.") + pluginId.toUtf8();
+    return PluginLogCategory(pluginId);
 }
 
 Host::Host(api::Api& api, const QString& pluginId)
