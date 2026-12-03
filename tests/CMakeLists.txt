@@ -482,6 +482,8 @@ roost_add_qt_test(keymap_service_test roostd/keymap_service_test.cpp roost_test_
 target_compile_definitions(keymap_service_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(keymap_service_test roostd)
+# The pre-scan of roostd's arguments for --log, which sets the message pattern.
+roost_add_qt_test(log_option_test roostd/log_option_test.cpp roostd_lib)
 # logs.counts: the service over a Server of this process, and the real roostd
 # counting its own warnings.
 roost_add_qt_test(log_counts_service_test roostd/log_counts_service_test.cpp roostd_lib roost_test_helpers)
@@ -1535,7 +1537,7 @@ add_dependencies(bottom_panel_test roostd)
 # from an old or a malformed document, restored when its plugin loads late.
 roost_add_qt_test(bottom_panel_state_test roost/bottom_panel_state_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
-    roost_test_helpers Qt6::Qml Qt6::Quick)
+    roost_test_terminal_helpers Qt6::Qml Qt6::Quick)
 target_compile_definitions(bottom_panel_state_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(bottom_panel_state_test roostd)
@@ -1636,11 +1638,11 @@ target_link_libraries(roost_test_logs_fixture PUBLIC logs_lib roost_core Qt6::Te
 # The plugin's parser of a line against FormatLogLine, the real formatter.
 roost_add_qt_test(logs_parse_test plugins/logs_parse_test.cpp roost_test_logs_fixture)
 
-# The reader on real files: the first page, older pages across `.1`, the
-# budget, appends, rotation, truncation, hidden, one batch in flight.
+# The reader on real files: the first batch up to the ring across `.1`,
+# appends, rotation, truncation, hidden and the start over, one batch in flight.
 roost_add_qt_test(logs_reader_test plugins/logs_reader_test.cpp roost_test_logs_fixture)
 
-# The model: lazy start, roles, the ring, the filters, older pages.
+# The model: lazy start, roles, the ring, the filters, the start over.
 roost_add_qt_test(logs_model_test plugins/logs_model_test.cpp roost_test_logs_fixture)
 
 # The built plugin as the window gets it: its manifest through the real

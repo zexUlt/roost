@@ -18,19 +18,21 @@
 namespace roost::logs {
 
 // The model of the log (module RoostLogs): the newest lines of roost.log and
-// roostd.log in a ring of RING_LINES lines, oldest first, and a filter over it.
+// roostd.log in a ring of at most RING_LINES lines and RING_TEXT_BYTES of text
+// (whichever is reached first), oldest first, and a filter over it.
 // The rows are the lines that pass the filter.
 //
 // Nothing is read, and no thread exists, until the model is shown with a
 // directory set: the first `shown` = true (or the first `directory` while
 // shown) creates the reader and its thread (a QThread of the model), which
-// reads the newest page. After that `shown` only starts and stops its polling:
-// hidden, nothing is polled or read. The thread ends with the model. The
-// directory is read once, when the reader is created.
+// reads the newest lines, up to the ring. After that `shown` only starts and
+// stops its polling: hidden, nothing is polled or read. The thread ends with
+// the model. The directory is read once, when the reader is created.
 //
 // Lines arrive in batches from the reader, applied in the GUI thread in one
-// step each: new lines at the end (the oldest drop out of a full ring), older
-// pages at the front by loadOlder(), a truncated file takes its lines out.
+// step each: the first batch (and the one after a long hidden stretch) replaces
+// the ring, new lines go at the end (the oldest drop out of a full ring), a
+// truncated file takes its lines out. Nothing older than the ring is loaded.
 // Rows change by inserts and removes, a change of the filter is a reset.
 // `categories` are those of the lines in the ring: a category goes when its
 // last line leaves the ring.
@@ -58,15 +60,8 @@ class LogModel : public QAbstractListModel {
     Q_PROPERTY(int total READ total NOTIFY totalChanged)
     // Whether the reader exists.
     Q_PROPERTY(bool started READ started NOTIFY startedChanged)
-    // Whether the first page has been applied.
+    // Whether the first batch has been applied.
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
-    // There are older lines in the files and room in the ring for them.
-    Q_PROPERTY(bool canLoadOlder READ canLoadOlder NOTIFY canLoadOlderChanged)
-    // A page of older lines was asked for and has not come.
-    Q_PROPERTY(bool loadingOlder READ loadingOlder NOTIFY loadingOlderChanged)
-    // The last step of loading stopped at its scan budget with too few
-    // matching lines: "load more".
-    Q_PROPERTY(bool budgetHit READ budgetHit NOTIFY budgetHitChanged)
     // What the reader has read from the files, in bytes.
     Q_PROPERTY(quint64 bytesRead READ bytesRead NOTIFY bytesReadChanged)
 
@@ -84,8 +79,8 @@ public:
     explicit LogModel(QObject* parent = nullptr);
     ~LogModel() override;
 
-    // The reader's numbers (chunk, budget, intervals), before it starts. For
-    // tests; QML has no use for them.
+    // The reader's numbers (chunk, reset threshold, intervals, the ring's
+    // bounds), before it starts. For tests; QML has no use for them.
     void SetReaderOptions(const LogReaderOptions& options);
 
     int rowCount(const QModelIndex& parent = {}) const override;
@@ -108,15 +103,7 @@ public:
     int total() const { return static_cast<int>(Lines_.size()); }
     bool started() const { return Reader_ != nullptr; }
     bool loaded() const { return Loaded_; }
-    bool canLoadOlder() const;
-    bool loadingOlder() const { return LoadingOlder_; }
-    bool budgetHit() const { return BudgetHit_; }
     quint64 bytesRead() const { return BytesRead_; }
-
-    // Asks the reader for the next page of older lines, as many as the ring
-    // has room for. Does nothing while one is on its way or when there is no
-    // room or nothing older.
-    Q_INVOKABLE void loadOlder();
 
 signals:
     void directoryChanged();
@@ -129,9 +116,6 @@ signals:
     void totalChanged();
     void startedChanged();
     void loadedChanged();
-    void canLoadOlderChanged();
-    void loadingOlderChanged();
-    void budgetHitChanged();
     void bytesReadChanged();
     // A batch was applied; for tests.
     void batchApplied();
@@ -147,12 +131,7 @@ private:
     }
     void Note(const LogLine& line);
     void Forget(const LogLine& line);
-    // Notes that the line leaves the ring at its old end, with the reader
-    // already past it.
-    void DropFromFront(const LogLine& line);
-    LogResume ResumeCursors() const;
     void Append(std::vector<LogLine>&& lines);
-    void Prepend(std::vector<LogLine>&& lines);
     void DropOldest(size_t count);
     // Takes out the lines of `file`, a file of `source` that got shorter.
     void Truncate(Source source, const FileKey& file);
@@ -165,11 +144,10 @@ private:
     // Lives in Thread_; deleted by it when the thread ends.
     LogReader* Reader_ = nullptr;
     bool Loaded_ = false;
-    bool OlderLeft_ = false;
-    bool LoadingOlder_ = false;
-    bool BudgetHit_ = false;
     quint64 BytesRead_ = 0;
 
+    // The TextBytes of the lines in the ring.
+    qint64 TextBytes_ = 0;
     std::deque<LogLine> Lines_;
     std::int64_t FirstSeq_ = 0;
     // The sequence numbers of the lines that pass the filter, ascending.
@@ -177,10 +155,6 @@ private:
     // The categories of the lines in the ring, and how many lines have each.
     QHash<QString, int> Categories_;
     QStringList CategoryList_;
-    // A line of the source left the ring at its old end, or was cut from an
-    // older page, after the reader handed it out: the reader's cursor of the
-    // source is behind it and must go back before the next older page.
-    std::array<bool, SOURCE_COUNT> Dropped_{};
 };
 
 }  // namespace roost::logs

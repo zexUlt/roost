@@ -80,6 +80,14 @@ void CountingProxy::ReleaseAnswers() {
     }
 }
 
+void CountingProxy::ReleaseFirstHeld() {
+    for (const auto& [client, connection] : Connections_) {
+        if (client && !connection->Held.isEmpty()) {
+            client->write(connection->Held.takeFirst());
+        }
+    }
+}
+
 void CountingProxy::Forward(QLocalSocket& client, Connection& connection,
                             const QByteArray& bytes) {
     constexpr qsizetype lengthSize = 4;

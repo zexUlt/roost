@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QThread>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -196,9 +197,12 @@ void LogReader::Start(bool shown) {
     for (auto& state : Sources_) {
         PrepareLive(*state);
     }
-    StepBytes_ = 0;
-    Enqueue(Pull(LogFilter{}, Options_.PageLines, Options_.MaxLines,
-                 LogBatch::Type::Initial));
+    LogBatch first = Pull(Options_.MaxLines);
+    if (Interrupted()) {
+        // The model is going away: nothing is read or sent any more.
+        return;
+    }
+    Enqueue(std::move(first));
     if (Shown_) {
         PollTimer_.start();
     }
@@ -218,8 +222,8 @@ void LogReader::SetShown(bool shown) {
         for (const auto& state : Sources_) {
             backlog += Backlog(*state);
         }
-        if (backlog > Options_.ScanBudgetBytes) {
-            // More than a first page came while hidden: not read through.
+        if (backlog > Options_.ResetBacklogBytes) {
+            // More came while hidden than is read through.
             Restart();
             emit Polled();
         } else {
@@ -230,16 +234,6 @@ void LogReader::SetShown(bool shown) {
         PollTimer_.stop();
     }
     Polling_ = PollTimer_.isActive();
-}
-
-void LogReader::LoadOlder(LogFilter filter, int room, LogResume resume) {
-    if (!Started_) {
-        return;
-    }
-    for (int i = 0; i < SOURCE_COUNT; ++i) {
-        Resume(*Sources_[i], resume.Sources[static_cast<size_t>(i)]);
-    }
-    Enqueue(Pull(filter, Options_.PageLines, room, LogBatch::Type::Older));
 }
 
 void LogReader::Acknowledge() {
@@ -269,70 +263,19 @@ qint64 LogReader::Backlog(const SourceState& state) const {
 }
 
 // Starts over as at the first start: the files are looked at again from their
-// ends and the newest page goes out as an Initial batch, which the GUI takes
+// ends and the newest lines go out as an Initial batch, which the GUI takes
 // instead of what it has.
 void LogReader::Restart() {
     for (auto& state : Sources_) {
         state->CloseLive();
         state->CloseOld();
-        state->Seg.reset();
-        state->Head.reset();
-        state->Crossed = false;
-        state->NewerMs = std::numeric_limits<qint64>::max();
         state->Offset = 0;
         PrepareLive(*state);
     }
-    Enqueue(Pull(LogFilter{}, Options_.PageLines, Options_.MaxLines,
-                 LogBatch::Type::Initial));
-}
-
-// Puts the backward reader of the source just before the oldest line the model
-// kept, if the model says it dropped older ones that were handed out.
-void LogReader::Resume(SourceState& state, const LogResume::Cursor& cursor) {
-    switch (cursor.What) {
-        case LogResume::Kind::Keep:
-            return;
-        case LogResume::Kind::End:
-            state.Head.reset();
-            state.Seg.reset();
-            state.Crossed = false;
-            state.NewerMs = std::numeric_limits<qint64>::max();
-            if (state.Fd >= 0) {
-                SourceState::Segment segment;
-                segment.Id = state.LiveId;
-                segment.Pos = state.Offset;
-                segment.Main = true;
-                state.Seg = std::move(segment);
-            }
-            return;
-        case LogResume::Kind::Line:
-            break;
+    LogBatch batch = Pull(Options_.MaxLines);
+    if (!Interrupted()) {
+        Enqueue(std::move(batch));
     }
-    for (const QString& candidate :
-         {state.Path, state.Path + QStringLiteral(".1")}) {
-        const int fd = OpenFile(candidate);
-        if (fd < 0) {
-            continue;
-        }
-        struct stat info{};
-        const bool found = ::fstat(fd, &info) == 0 && IdOf(info) == cursor.File;
-        ::close(fd);
-        if (!found) {
-            continue;
-        }
-        SourceState::Segment segment;
-        segment.Id = IdOf(info);
-        segment.Pos = cursor.Offset;
-        segment.Main = candidate == state.Path;
-        state.Head.reset();
-        state.Seg = std::move(segment);
-        state.Crossed = !state.Seg->Main;
-        state.NewerMs = cursor.OrderMs;
-        return;
-    }
-    // The file is gone: nothing older can be read for this source.
-    state.Head.reset();
-    state.Seg.reset();
 }
 
 void LogReader::PrepareLive(SourceState& state) {
@@ -388,7 +331,7 @@ void LogReader::OpenLive(SourceState& state) {
     segment.Main = true;
     state.Seg = std::move(segment);
     while (state.Seg->Pos > 0 && !state.Seg->Pending.contains('\n')) {
-        if (!ReadChunk(state)) {
+        if (Interrupted() || !ReadChunk(state)) {
             break;
         }
     }
@@ -400,6 +343,9 @@ void LogReader::OpenLive(SourceState& state) {
 // Takes the next older line of the source into Head. False when there is none.
 bool LogReader::Advance(SourceState& state) {
     while (state.Seg) {
+        if (Interrupted()) {
+            return false;
+        }
         SourceState::Segment& segment = *state.Seg;
         const qsizetype end = segment.Pending.size() - 1;
         if (end >= 0) {
@@ -414,7 +360,6 @@ bool LogReader::Advance(SourceState& state) {
                 }
                 LogLine parsed = ParseLogLine(line, state.Id);
                 parsed.File = segment.Id;
-                parsed.Offset = segment.Pos + before + 1;
                 if (parsed.Severity == Level::None) {
                     parsed.OrderMs = state.NewerMs;
                 } else {
@@ -450,9 +395,7 @@ bool LogReader::ReadChunk(SourceState& state) {
         segment.Pending.remove(0, segment.Pending.indexOf('\n') + 1);
         return false;
     }
-    BytesRead_.fetch_add(static_cast<quint64>(count),
-                         std::memory_order_relaxed);
-    StepBytes_ += count;
+    CountBlock(count);
     if (segment.CompleteTail) {
         segment.CompleteTail = false;
         if (block.back() != '\n') {
@@ -489,17 +432,28 @@ void LogReader::Cross(SourceState& state) {
     ::close(fd);
 }
 
-// Hands out the lines before the ones handed out so far, newest first from
-// whichever file has the newer one, until `goal` of them match the filter, or
-// `room` lines are collected, or the scan budget is spent.
-LogBatch LogReader::Pull(const LogFilter& filter, int goal, int room,
-                         LogBatch::Type type) {
+bool LogReader::Interrupted() {
+    return QThread::currentThread()->isInterruptionRequested();
+}
+
+void LogReader::CountBlock(qint64 count) {
+    const quint64 total = BytesRead_.fetch_add(static_cast<quint64>(count),
+                                               std::memory_order_relaxed) +
+                          static_cast<quint64>(count);
+    if (Options_.OnBlock) {
+        Options_.OnBlock(total);
+    }
+}
+
+// The newest lines of both files, newest first from whichever file has the
+// newer one, until `room` lines or MaxTextBytes of text are collected, or the
+// files start, or the thread is asked to stop. Then the backward readers are
+// done: nothing older is read again.
+LogBatch LogReader::Pull(int room) {
     LogBatch batch;
-    batch.Kind = type;
-    StepBytes_ = 0;
-    int matched = 0;
-    bool budgetHit = false;
-    while (static_cast<int>(batch.Lines.size()) < room && matched < goal) {
+    batch.Kind = LogBatch::Type::Initial;
+    qint64 bytes = 0;
+    while (static_cast<int>(batch.Lines.size()) < room && !Interrupted()) {
         SourceState* best = nullptr;
         for (auto& state : Sources_) {
             if (!state->Head && state->Seg) {
@@ -513,20 +467,21 @@ LogBatch LogReader::Pull(const LogFilter& filter, int goal, int room,
         if (best == nullptr) {
             break;
         }
-        batch.Lines.push_back(std::move(*best->Head));
-        best->Head.reset();
-        if (filter.Matches(batch.Lines.back())) {
-            ++matched;
-        }
-        if (StepBytes_ >= Options_.ScanBudgetBytes) {
-            budgetHit = true;
+        const qint64 weight = TextBytes(*best->Head);
+        if (bytes + weight > Options_.MaxTextBytes) {
             break;
         }
+        bytes += weight;
+        batch.Lines.push_back(std::move(*best->Head));
+        best->Head.reset();
     }
     std::ranges::reverse(batch.Lines);
-    batch.OlderLeft = std::ranges::any_of(
-        Sources_, [](const auto& s) { return s->Head || s->Seg; });
-    batch.BudgetHit = budgetHit && matched < goal && batch.OlderLeft;
+    for (auto& state : Sources_) {
+        state->Seg.reset();
+        state->Head.reset();
+        state->Crossed = false;
+        state->NewerMs = std::numeric_limits<qint64>::max();
+    }
     return batch;
 }
 
@@ -544,6 +499,8 @@ void LogReader::Poll() {
                            [](const LogLine& a, const LogLine& b) {
                                return a.OrderMs < b.OrderMs;
                            });
+        TrimToRing(batch.Lines, static_cast<size_t>(Options_.MaxLines),
+                   Options_.MaxTextBytes);
         Enqueue(std::move(batch));
     }
     emit Polled();
@@ -568,8 +525,6 @@ void LogReader::ReadLive(SourceState& state, std::vector<LogLine>& lines,
         if (::fstat(state.Fd, &info) == 0 && info.st_size < state.Offset) {
             // Not a rotation: the same file got shorter. Read it again.
             state.Offset = 0;
-            state.Seg.reset();
-            state.Head.reset();
             truncated.push_back(state.LiveId);
         }
         ReadFrom(state, state.Fd, state.Offset, lines);
@@ -640,6 +595,7 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
     const qint64 size = info.st_size;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     std::vector<LogLine> run;
+    qint64 runBytes = 0;
     QByteArray buffer;
     qint64 position = offset;
     while (position < size) {
@@ -648,24 +604,29 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
         if (!ReadAt(fd, position, count, buffer)) {
             break;
         }
-        BytesRead_.fetch_add(static_cast<quint64>(count),
-                             std::memory_order_relaxed);
+        CountBlock(count);
         position += count;
         const qsizetype end = buffer.lastIndexOf('\n') + 1;
         ForEachLine(buffer, end, [&](QByteArrayView line) {
             LogLine parsed = ParseLogLine(line, state.Id);
             parsed.File = IdOf(info);
-            parsed.Offset = offset + (line.data() - buffer.constData());
             if (parsed.Severity == Level::None) {
                 parsed.OrderMs = now;
             }
+            runBytes += TextBytes(parsed);
             run.push_back(std::move(parsed));
         });
         offset += end;
         buffer.remove(0, end);
         // A flood keeps only what the model would keep.
-        if (run.size() > static_cast<size_t>(Options_.MaxLines) * 2) {
-            run.erase(run.begin(), run.end() - Options_.MaxLines);
+        if (run.size() > static_cast<size_t>(Options_.MaxLines) * 2 ||
+            runBytes > Options_.MaxTextBytes * 2) {
+            TrimToRing(run, static_cast<size_t>(Options_.MaxLines),
+                       Options_.MaxTextBytes);
+            runBytes = 0;
+            for (const LogLine& line : run) {
+                runBytes += TextBytes(line);
+            }
         }
     }
     // This file's lines are in order and so are those already in `lines`
@@ -677,9 +638,8 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
                                [](const LogLine& a, const LogLine& b) {
                                    return a.OrderMs < b.OrderMs;
                                });
-    if (lines.size() > static_cast<size_t>(Options_.MaxLines)) {
-        lines.erase(lines.begin(), lines.end() - Options_.MaxLines);
-    }
+    TrimToRing(lines, static_cast<size_t>(Options_.MaxLines),
+               Options_.MaxTextBytes);
 }
 
 void LogReader::Enqueue(LogBatch batch) {
@@ -700,10 +660,8 @@ void LogReader::Enqueue(LogBatch batch) {
         waiting.Lines.insert(waiting.Lines.end(),
                              std::make_move_iterator(batch.Lines.begin()),
                              std::make_move_iterator(batch.Lines.end()));
-        if (waiting.Lines.size() > static_cast<size_t>(Options_.MaxLines)) {
-            waiting.Lines.erase(waiting.Lines.begin(),
-                                waiting.Lines.end() - Options_.MaxLines);
-        }
+        TrimToRing(waiting.Lines, static_cast<size_t>(Options_.MaxLines),
+                   Options_.MaxTextBytes);
     } else {
         Outbox_.push_back(std::move(batch));
     }

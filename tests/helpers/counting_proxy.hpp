@@ -42,6 +42,11 @@ public:
     void HoldAnswers(QString method);
     // Passes on what is held, and holds nothing more.
     void ReleaseAnswers();
+    // Passes on the first frame that is held on each connection (the answer
+    // to the first held request) and keeps the rest held, so that the client
+    // gets one answer of several in flight and the others wait, to be lost
+    // with DropClients.
+    void ReleaseFirstHeld();
 
 private:
     // What the proxy knows of one connection, for holding answers.

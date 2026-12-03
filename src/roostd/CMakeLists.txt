@@ -16,6 +16,7 @@ add_library(roostd_lib STATIC
     dump.cpp
     keymap_service.cpp
     log_counts_service.cpp
+    log_option.cpp
     plugins.cpp
     server.cpp
     session_channels.cpp

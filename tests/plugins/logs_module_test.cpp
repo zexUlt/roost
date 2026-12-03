@@ -94,7 +94,10 @@ LogModel {
         QCOMPARE(model->rowCount(), 18);
         QCOMPARE(object->property("total").toInt(), 30);
         QVERIFY(model->roleNames().values().contains("category"));
-        QVERIFY(QMetaObject::invokeMethod(object.get(), "loadOlder"));
+        // No paging: the model has nothing to load older lines with.
+        QVERIFY(!QMetaObject::invokeMethod(object.get(), "loadOlder"));
+        QVERIFY(!object->property("canLoadOlder").isValid());
+        QVERIFY(!object->property("budgetHit").isValid());
     }
 };
 

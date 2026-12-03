@@ -30,7 +30,9 @@ Item {
     // The user pressed the close button.
     signal closeRequested
     // The user let go of the divider after moving it: `draggedHeight` is the
-    // one the area keeps (roost::BottomPanels stores it).
+    // one the area keeps (roost::BottomPanels stores it). Also sent when the
+    // area closes in the middle of the drag; `draggedHeight` is then what it
+    // was before the drag.
     signal dragFinished
     // The panel in the body is another one, or none: one that had the keyboard
     // is out of the window now, and the keyboard is nowhere.
@@ -179,12 +181,20 @@ Item {
 
         property real pressY: 0
         property real pressHeight: 0
+        // `draggedHeight` at the press: what a cancelled drag goes back to.
+        property real pressDragged: -1
         // The divider moved since the press.
         property bool moved: false
 
         function finish() {
             if (moved) {
                 moved = false;
+                // The area went in the middle of the drag (a plugin closed it,
+                // or the user did): the drag is cancelled, and the height is
+                // the one from before it, not the one the drag reached.
+                if (!area.open) {
+                    area.draggedHeight = pressDragged;
+                }
                 area.dragFinished();
             }
         }
@@ -199,6 +209,7 @@ Item {
         onPressed: mouse => {
             pressY = mapToItem(null, mouse.x, mouse.y).y;
             pressHeight = area.height;
+            pressDragged = area.draggedHeight;
             moved = false;
         }
         onPositionChanged: mouse => {

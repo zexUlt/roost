@@ -470,10 +470,19 @@ private slots:
         QVERIFY(daemon->waitForFinished(TIMEOUT_MS));
     }
 
-    // roostd's own records carry what the window's do: time, pid, level.
+    // roostd's own records carry what the window's do: time, pid, level; with
+    // the file given as `--log file` and as `--log=file`.
+    void LogLinesAreInTheFormatOfTheWindowLog_data() {
+        QTest::addColumn<bool>("withEquals");
+        QTest::newRow("--log file") << false;
+        QTest::newRow("--log=file") << true;
+    }
+
     void LogLinesAreInTheFormatOfTheWindowLog() {
+        QFETCH(const bool, withEquals);
         const QString log = LogPath();
-        const auto daemon = Launch({"--log", log});
+        const auto daemon = Launch(withEquals ? QStringList{"--log=" + log}
+                                              : QStringList{"--log", log});
         QVERIFY(daemon->waitForStarted(TIMEOUT_MS));
         QVERIFY(Greets(SocketPath()));
         QTRY_VERIFY_WITH_TIMEOUT(
