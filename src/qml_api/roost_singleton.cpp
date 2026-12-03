@@ -19,7 +19,8 @@ RoostSingleton::RoostSingleton(QJSEngine& engine)
     : Engine_(engine),
       Theme_(new Theme(this)),
       Logs_(new Logs(protocol::LogDirectory(protocol::SocketPath()),
-                     InstalledLogCounts(), Logs::POLL_INTERVAL_MS, this)),
+                     InstalledLogCounts(), Logs::INTERVAL_MS, Logs::SystemClock,
+                     this)),
       Updates_(new Updates(this)),
       BottomPanel_(new BottomPanel(this)) {}
 

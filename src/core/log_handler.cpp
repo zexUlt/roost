@@ -61,13 +61,38 @@ bool IsScriptFile(QByteArrayView file) {
            file.endsWith(".mjs");
 }
 
+// The file of a record of the QML engine (a ReferenceError and the like), as
+// Qt wrote it: the engine makes the context from `url.toString().toLatin1()`,
+// so a character beyond Latin-1 is a "?" in it, and the path of the file in
+// UTF-8 is not recoverable from the context. The message of such a record
+// begins with the same URL in full ("<url>:<line>: <error>", from
+// QQmlError::toString), as many characters long as the context has bytes. That
+// start is the file if it gives the context the way Qt does (toLatin1), which
+// a message that is not of the engine does not do. Empty if the message does
+// not begin with the file.
+QString FileFromEngineMessage(QByteArrayView file, const QString& message) {
+    const qsizetype length = file.size();
+    if (message.size() <= length || message.at(length) != u':') {
+        return {};
+    }
+    const QString candidate = message.left(length);
+    if (candidate.toLatin1() != file) {
+        return {};
+    }
+    return candidate;
+}
+
 // The category the file of the record is filed under, empty if none.
-QByteArray CategoryOfFile(const QMessageLogContext& context) {
+QByteArray CategoryOfFile(const QMessageLogContext& context,
+                          const QString& message) {
     if (context.file == nullptr || !IsScriptFile(context.file)) {
         return {};
     }
     // The file of a QML record is the URL of the file.
-    QString path = QString::fromUtf8(context.file);
+    QString path = FileFromEngineMessage(context.file, message);
+    if (path.isEmpty()) {
+        path = QString::fromUtf8(context.file);
+    }
     if (path.startsWith(QLatin1String("file:"))) {
         path = QUrl(path).toLocalFile();
     }
@@ -87,7 +112,7 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
             const QString& message) {
     COUNTER.Count(type);
     // A context cannot be copied: a new one with the category.
-    const QByteArray category = CategoryOfFile(original);
+    const QByteArray category = CategoryOfFile(original, message);
     std::optional<QMessageLogContext> filed;
     if (!category.isEmpty()) {
         filed.emplace(original.file, original.line, original.function,

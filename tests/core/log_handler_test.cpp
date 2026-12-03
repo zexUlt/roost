@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -316,6 +317,72 @@ private slots:
                  qsizetype{total});
         QVERIFY(!Lines(path).isEmpty());
         QVERIFY(!PREVIOUS_MESSAGES.isEmpty());
+    }
+
+    // The warnings of the QML engine have the file of the context in Latin-1,
+    // as Qt makes it (url.toString().toLatin1(): a "?" for a character beyond
+    // it, a byte of Latin-1 for the others), and the URL in full at the start
+    // of the message. The category comes from that URL. console.*, whose
+    // context has the file in UTF-8, comes under it by the context.
+    void TheFileOfAnEngineWarningIsTakenFromItsMessage_data() {
+        QTest::addColumn<QString>("directory");
+        QTest::addColumn<bool>("utf8File");
+        QTest::addColumn<bool>("messageHasUrl");
+        QTest::addColumn<bool>("filed");
+        QTest::addColumn<bool>("colonAtTheLength");
+
+        QTest::newRow("ascii") << "plugin" << false << true << true << false;
+        QTest::newRow("cyrillic") << "плагин" << false << true << true << false;
+        QTest::newRow("latin-1 letter")
+            << "plugín" << false << true << true << false;
+        QTest::newRow("beyond the BMP")
+            << "plug\U0001F600in" << false << true << true << false;
+        QTest::newRow("console.log, cyrillic")
+            << "плагин" << true << false << true << false;
+        // console.warn(text): the message is not the engine's, and a ':' lies
+        // at the place where the URL of the file would end. Its start is not
+        // the file (it is not what the context is, made with toLatin1), so
+        // the record is filed by the context.
+        QTest::newRow("console.warn, a colon at the length of the file")
+            << "plugin" << true << false << true << true;
+        // Not what the engine writes: a "?" in the file of the context, and a
+        // message that does not begin with the URL. The file is not known.
+        QTest::newRow("no URL in the message")
+            << "плагин" << false << false << false << false;
+    }
+
+    void TheFileOfAnEngineWarningIsTakenFromItsMessage() {
+        QFETCH(QString, directory);
+        QFETCH(bool, utf8File);
+        QFETCH(bool, messageHasUrl);
+        QFETCH(bool, filed);
+        QFETCH(bool, colonAtTheLength);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("window.log");
+        auto sink = LogSink::Open(path);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+
+        const QString plugin = dir.filePath(directory);
+        const QString url =
+            QUrl::fromLocalFile(plugin + "/Said.qml").toString();
+        const QByteArray file = utf8File ? url.toUtf8() : url.toLatin1();
+        QByteArray message = messageHasUrl
+                                 ? (url + QStringLiteral(":2: said")).toUtf8()
+                                 : QByteArrayLiteral("said");
+        if (colonAtTheLength) {
+            message = QByteArray(file.size(), 'x') + ":2: said";
+        }
+        SetLogCategoryOfFiles(plugin, PluginLogCategory("a"));
+        QMessageLogger(file.constData(), 2, "f", "default")
+            .warning("%s", message.constData());
+        DropLogCategoryOfFiles(PluginLogCategory("a"));
+
+        const QStringList lines = Lines(path);
+        QCOMPARE(lines.size(), 1);
+        QVERIFY2(lines[0].contains(" roost.plugin.a: ") == filed,
+                 qPrintable(lines[0]));
     }
 
     // The registry of the directories (a mutex) is read by every thread that

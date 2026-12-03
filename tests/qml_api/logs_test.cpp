@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -18,7 +19,9 @@
 #include <QTest>
 #include <QThread>
 
+#include <atomic>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <thread>
 
@@ -44,13 +47,29 @@ namespace {
 // connection and logs a warning.
 const QByteArray OVERSIZED_FRAME("\x7f\xff\xff\xff\0", 5);
 
-// How often the Logs under test look at the window's counter.
-constexpr int FAST_POLL_MS = 20;
+// The delay of the Logs under test between a record and the look at the
+// window's counter: short, and long enough for the tests that must see the
+// interval running to read it with no turn of the event loop.
+constexpr int FAST_INTERVAL_MS = 20;
+constexpr int SLOW_INTERVAL_MS = 60'000;
 
 // The `since` of a roostd that started long before the window (it is a
 // millisecond of 1970), and of one that starts after any window of a test.
 constexpr qint64 BEFORE_THE_WINDOW = 1000;
 constexpr qint64 AFTER_THE_WINDOW = 4'000'000'000'000;
+// The time of the clock that a test passes to a Logs: after the first and
+// before the second.
+constexpr qint64 START_OF_THE_WINDOW = 2'000'000'000'000;
+
+// The first doubles that a qint64 and a quint64 do not hold, the largest ones
+// below them (the spacing of doubles there is 1024 and 2048), and the values
+// that are no number.
+constexpr double TWO_POW_63 = 9223372036854775808.0;
+constexpr double TWO_POW_64 = 18446744073709551616.0;
+constexpr double BELOW_TWO_POW_63 = TWO_POW_63 - 1024;
+constexpr double BELOW_TWO_POW_64 = TWO_POW_64 - 2048;
+constexpr double INFINITE = std::numeric_limits<double>::infinity();
+constexpr double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
 
 const char* const PAGE = R"(
 import QtQml
@@ -105,8 +124,31 @@ private:
     }
 
     void MakeLogs() {
+        // The real clock: the `since` of the real roostd is its own.
         Logs_ = std::make_unique<Logs>(QStringLiteral("/unused"), Counter(),
-                                       FAST_POLL_MS);
+                                       FAST_INTERVAL_MS, &Logs::SystemClock);
+    }
+
+    // The clock that the tests of the numbers pass: it stands where the test
+    // puts it.
+    Logs::Clock TestClock() {
+        return [this] { return NowMs_; };
+    }
+
+    // Runs the calls that the thread of a record queued for the Logs, so that
+    // it has been woken (and its timer runs) before the test goes on. The
+    // records of a test come from this thread.
+    static void LetTheLogsHearTheRecords(Logs& logs) {
+        QCoreApplication::sendPostedEvents(&logs, QEvent::MetaCall);
+    }
+
+    // The point in the queue of this thread that everything queued before it
+    // has run by: for "nothing happened", read after it.
+    static void Barrier(QObject& context) {
+        bool reached = false;
+        QMetaObject::invokeMethod(
+            &context, [&reached] { reached = true; }, Qt::QueuedConnection);
+        QTRY_VERIFY_WITH_TIMEOUT(reached, TIMEOUT_MS);
     }
 
     // The real roostd, and the Api over it that is not connected yet.
@@ -194,6 +236,7 @@ private:
     std::unique_ptr<LogCounter> CounterOwner_;
     LogCounter& Counter() { return *CounterOwner_; }
     std::unique_ptr<Logs> Logs_;
+    qint64 NowMs_ = START_OF_THE_WINDOW;
 
 private slots:
     void initTestCase() { InstallLogMessagePattern(); }
@@ -273,15 +316,29 @@ private slots:
         QCOMPARE(page->property("errors").toInt(), 0);
     }
 
-    // The thread of the message handler is not the GUI thread: the numbers
-    // come to the GUI thread by the poll, and the signal is emitted there.
+    // The thread of the message handler is not the GUI thread: the counter
+    // tells the Logs from it, and the numbers change, and the signals are
+    // emitted, in the GUI thread. The signals are connected directly, so that
+    // the slot runs in the thread that emits (a connection with a context
+    // object runs in the thread of the context, whoever emits, and would show
+    // nothing).
     void RecordsOfAnotherThreadComeToTheGuiThread() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         QThread* const gui = QThread::currentThread();
-        bool inGuiThread = true;
-        connect(&logs, &Logs::warningsChanged, &logs, [&] {
-            inGuiThread = inGuiThread && QThread::currentThread() == gui;
-        });
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
+        std::atomic<int> changes = 0;
+        std::atomic<int> changesOutsideTheGuiThread = 0;
+        const auto changed = [&] {
+            ++changes;
+            if (QThread::currentThread() != gui) {
+                ++changesOutsideTheGuiThread;
+            }
+        };
+        connect(&logs, &Logs::warningsChanged, &logs, changed,
+                Qt::DirectConnection);
+        connect(&logs, &Logs::errorsChanged, &logs, changed,
+                Qt::DirectConnection);
 
         std::thread writer([&] {
             for (int i = 0; i < 100; ++i) {
@@ -293,7 +350,143 @@ private slots:
 
         QTRY_COMPARE_WITH_TIMEOUT(logs.warnings(), 100, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(logs.errors(), 1, TIMEOUT_MS);
-        QVERIFY(inGuiThread);
+        QCOMPARE(changesOutsideTheGuiThread.load(), 0);
+        QCOMPARE(changes.load(), 2);
+        QCOMPARE(checked.count(), 1);
+    }
+
+    // The point of the hook: with no record, the Logs does not wake. What
+    // wakes it is its timer, so the state to read is that the timer is not
+    // running (a poll would run it from the start), right after the start and
+    // after a turn of the event loop.
+    void AnIdleLogsDoesNotWake() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        const QTimer* const timer = logs.findChild<QTimer*>();
+        if (timer == nullptr) {
+            QFAIL("the Logs has no timer");
+        }
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
+        QVERIFY(!timer->isActive());
+
+        Barrier(logs);
+        // Records that are not counted wake nothing either.
+        Counter().Count(QtDebugMsg);
+        Counter().Count(QtInfoMsg);
+        LetTheLogsHearTheRecords(logs);
+        Barrier(logs);
+
+        QVERIFY(!timer->isActive());
+        QCOMPARE(checked.count(), 0);
+    }
+
+    // A warning or an error of the window comes to the numbers, with no poll:
+    // it wakes the Logs, which looks at the counter once, an interval later.
+    void ARecordWakesTheLogsAndTheNumbersChange() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        QSignalSpy warnings(&logs, &Logs::warningsChanged);
+        QSignalSpy errors(&logs, &Logs::errorsChanged);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
+
+        Counter().Count(QtWarningMsg);
+        QCOMPARE(logs.warnings(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(logs.warnings(), 1, TIMEOUT_MS);
+        QCOMPARE(logs.errors(), 0);
+        QCOMPARE(warnings.count(), 1);
+        QCOMPARE(errors.count(), 0);
+
+        // The next round is its own wake-up: the flag was cleared by the look.
+        Counter().Count(QtFatalMsg);
+        QTRY_COMPARE_WITH_TIMEOUT(logs.errors(), 1, TIMEOUT_MS);
+        QCOMPARE(logs.warnings(), 1);
+        QCOMPARE(errors.count(), 1);
+        QCOMPARE(checked.count(), 2);
+    }
+
+    // Many records before the look are one look and one change of the numbers.
+    void ABurstOfRecordsIsOneLook() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        const QTimer* const timer = logs.findChild<QTimer*>();
+        if (timer == nullptr) {
+            QFAIL("the Logs has no timer");
+        }
+        QSignalSpy warnings(&logs, &Logs::warningsChanged);
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
+        // The Logs looks from this event loop, so no round comes in between.
+        for (int i = 0; i < 200; ++i) {
+            Counter().Count(QtWarningMsg);
+        }
+        for (int i = 0; i < 3; ++i) {
+            Counter().Count(QtCriticalMsg);
+        }
+
+        // Back from the first look, not later: the wait ends on the signal.
+        QVERIFY(!checked.isEmpty() || checked.wait(TIMEOUT_MS));
+        QCOMPARE(logs.warnings(), 200);
+        QCOMPARE(logs.errors(), 3);
+        // Nothing else was counted, so no round follows: a turn of the loop
+        // after the look is the barrier for a second round that could have
+        // been posted.
+        Barrier(logs);
+        // By state: a timer that is repeating, or armed again by the look,
+        // runs after the barrier whatever its interval.
+        QVERIFY(!timer->isActive());
+        QCOMPARE(checked.count(), 1);
+        QCOMPARE(warnings.count(), 1);
+    }
+
+    // The numbers do not change at once: the first record starts an interval,
+    // and the records inside it join the look at its end. "Not yet" is read
+    // with no turn of the event loop since the records (the interval cannot
+    // end in between), so it does not depend on how long the rest takes.
+    void RecordsInsideTheIntervalAreOneLookAtItsEnd() {
+        Logs logs(QStringLiteral("/unused"), Counter(), SLOW_INTERVAL_MS,
+                  TestClock());
+        const QTimer* const timer = logs.findChild<QTimer*>();
+        if (timer == nullptr) {
+            QFAIL("the Logs has no timer");
+        }
+        QSignalSpy checked(&logs.Looks(), &LogsLooks::Checked);
+        QVERIFY(!timer->isActive());
+
+        Counter().Count(QtWarningMsg);
+        LetTheLogsHearTheRecords(logs);
+        QVERIFY(timer->isActive());
+        QCOMPARE(logs.warnings(), 0);
+        // QTimer::start restarts a running timer (it is not idempotent), so a
+        // record that armed it again would push the look away by an interval,
+        // and under a steady stream no look would come. A restart is a new
+        // timer id.
+        const int armed = timer->timerId();
+
+        Counter().Count(QtCriticalMsg);
+        LetTheLogsHearTheRecords(logs);
+        QVERIFY(timer->isActive());
+        QCOMPARE(timer->timerId(), armed);
+        QCOMPARE(logs.warnings(), 0);
+        QCOMPARE(logs.errors(), 0);
+        QCOMPARE(checked.count(), 0);
+    }
+
+    // The observer is taken back with the object: a record after it is told to
+    // nobody (the counter would call the freed object).
+    void AGoneLogsIsNotTold() {
+        auto logs = std::make_unique<Logs>(QStringLiteral("/unused"), Counter(),
+                                           FAST_INTERVAL_MS, TestClock());
+        QPointer<Logs> weak(logs.get());
+        logs.reset();
+        QVERIFY(!weak);
+        Counter().Count(QtWarningMsg);
+        Barrier(*this);
+
+        // The slot is free for another.
+        Logs again(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                   TestClock());
+        QCOMPARE(again.warnings(), 1);
+        Counter().Count(QtWarningMsg);
+        QTRY_COMPARE_WITH_TIMEOUT(again.warnings(), 2, TIMEOUT_MS);
     }
 
     void TheCountsAreTheWindowsPlusRoostds() {
@@ -381,7 +574,8 @@ private slots:
     }
 
     void ASnapshotThatIsBelowWhatIsKnownOfTheSameStartIsOlder() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 1));
         QCOMPARE(logs.warnings(), 3);
         QCOMPARE(logs.errors(), 1);
@@ -399,7 +593,8 @@ private slots:
     }
 
     void ASnapshotThatIsNotCountsIsIgnored() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 1));
         logs.follow({});
         logs.follow({{"since", "5"}, {"warnings", 9}, {"errors", 9}});
@@ -412,8 +607,68 @@ private slots:
         QCOMPARE(logs.errors(), 1);
     }
 
+    // The start and the counts are checked against the range before they are
+    // cast: a value beyond a qint64 or a quint64 is not a number of roostd.
+    // 2^63 and 2^64 are the first values that do not fit (the cast of 2^64
+    // saturates on arm64 to a value that compares equal to it).
+    void ASnapshotWithANumberOutOfRangeIsIgnored_data() {
+        QTest::addColumn<QJsonValue>("since");
+        QTest::addColumn<QJsonValue>("warnings");
+        const QJsonValue start(static_cast<double>(AFTER_THE_WINDOW));
+        const QJsonValue four(4.0);
+
+        QTest::newRow("start 2^63") << QJsonValue(TWO_POW_63) << four;
+        QTest::newRow("start 1e30") << QJsonValue(1e30) << four;
+        QTest::newRow("start +inf") << QJsonValue(INFINITE) << four;
+        QTest::newRow("start -inf") << QJsonValue(-INFINITE) << four;
+        QTest::newRow("start NaN") << QJsonValue(NOT_A_NUMBER) << four;
+        QTest::newRow("start negative") << QJsonValue(-1.0) << four;
+        QTest::newRow("start fraction") << QJsonValue(1.5) << four;
+        QTest::newRow("count 2^64") << start << QJsonValue(TWO_POW_64);
+        QTest::newRow("count 1e30") << start << QJsonValue(1e30);
+        QTest::newRow("count +inf") << start << QJsonValue(INFINITE);
+        QTest::newRow("count -inf") << start << QJsonValue(-INFINITE);
+        QTest::newRow("count NaN") << start << QJsonValue(NOT_A_NUMBER);
+        QTest::newRow("count negative") << start << QJsonValue(-1.0);
+        QTest::newRow("count -0.5") << start << QJsonValue(-0.5);
+        QTest::newRow("count fraction") << start << QJsonValue(0.5);
+    }
+
+    void ASnapshotWithANumberOutOfRangeIsIgnored() {
+        QFETCH(QJsonValue, since);
+        QFETCH(QJsonValue, warnings);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        logs.follow({{"since", since}, {"warnings", warnings}, {"errors", 0}});
+        QCOMPARE(logs.warnings(), 0);
+        // Nothing of it is kept: the first snapshot that is whole starts from
+        // its own numbers.
+        logs.follow(Snapshot(AFTER_THE_WINDOW, 2, 0));
+        QCOMPARE(logs.warnings(), 2);
+    }
+
+    // The largest numbers that fit are taken (the range is not one too
+    // narrow): a start just below 2^63 and a count just below 2^64.
+    void TheLargestNumbersThatFitAreTaken() {
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        logs.follow(
+            {{"since", BELOW_TWO_POW_63}, {"warnings", 4}, {"errors", 0}});
+        QCOMPARE(logs.warnings(), 4);
+        logs.follow(
+            {{"since", BELOW_TWO_POW_63}, {"warnings", 6}, {"errors", 0}});
+        QCOMPARE(logs.warnings(), 6);
+        // Another start: the count of the old stays, the new one is added.
+        logs.follow({{"since", AFTER_THE_WINDOW},
+                     {"warnings", BELOW_TWO_POW_64},
+                     {"errors", 0}});
+        QCOMPARE(static_cast<quint64>(logs.warnings()),
+                 static_cast<quint64>(BELOW_TWO_POW_64) + 6);
+    }
+
     void TheBaseOfAnOldStartDoesNotApplyToTheNewOne() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         logs.follow(Snapshot(AFTER_THE_WINDOW, 10, 2));
         logs.markSeen();
         QCOMPARE(logs.warnings(), 0);
@@ -434,7 +689,8 @@ private slots:
     // What the old roostd had unseen stays across any number of starts, for
     // warnings and errors both, until markSeen.
     void TheUnseenOfAnOldStartStaysUntilMarkSeen() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         logs.follow(Snapshot(AFTER_THE_WINDOW, 3, 2));
         logs.follow(Snapshot(AFTER_THE_WINDOW + 1, 1, 1));
         QCOMPARE(logs.warnings(), 4);
@@ -453,7 +709,8 @@ private slots:
     // A roostd that was running before the window: what it had is not
     // counted, what comes after is.
     void ARoostdThatStartedBeforeTheWindowIsCountedFromItsFirstSnapshot() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
         logs.follow(Snapshot(BEFORE_THE_WINDOW, 10, 2));
         QCOMPARE(logs.warnings(), 0);
         QCOMPARE(logs.errors(), 0);
@@ -474,11 +731,11 @@ private slots:
     // had at its first answer is seen, what comes after is counted.
     void
     ARoostdThatStartedBeforeTheLastMarkSeenIsCountedFromItsFirstSnapshot() {
-        Logs logs(QStringLiteral("/unused"), Counter(), FAST_POLL_MS);
-        const qint64 started = QDateTime::currentMSecsSinceEpoch();
+        Logs logs(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                  TestClock());
+        const qint64 started = NowMs_;
         // markSeen in a later millisecond than the start of that roostd.
-        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() > started,
-                                 TIMEOUT_MS);
+        NowMs_ = started + 1;
         logs.markSeen();
         logs.follow(Snapshot(started, 5, 1));
         QCOMPARE(logs.warnings(), 0);
@@ -545,6 +802,38 @@ private slots:
         QCOMPARE(Logs_->warnings(), 0);
         QVERIFY(WarnInRoostd(&now));
         QTRY_COMPARE_WITH_TIMEOUT(Logs_->warnings(), 1, TIMEOUT_MS);
+    }
+
+    // The warning of the engine about a file (a ReferenceError) under a plugin
+    // directory whose name has characters beyond Latin-1.
+    void AReferenceErrorUnderANonLatin1PluginPathIsFiledUnderThePlugin() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString logPath = dir.filePath("window.log");
+        auto sink = LogSink::Open(logPath);
+        QVERIFY(sink.has_value());
+        InstallLogHandler(std::move(*sink), LogPassOn::No);
+
+        const QString plugin = dir.filePath(QStringLiteral("плагин/demo"));
+        QVERIFY(QDir().mkpath(plugin));
+        QVERIFY(Write(plugin + "/Broken.qml",
+                      "import QtQml\n"
+                      "QtObject { Component.onCompleted: missingName }\n"));
+
+        QQmlEngine engine;
+        auto* const roost =
+            engine.singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(roost != nullptr);
+        roost->addPluginDirectory("demo", plugin);
+        QQmlComponent component(&engine,
+                                QUrl::fromLocalFile(plugin + "/Broken.qml"));
+        const std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+
+        const QStringList lines = Lines(logPath).filter("ReferenceError");
+        QCOMPARE(lines.size(), 1);
+        QVERIFY2(lines[0].contains(" roost.plugin.demo: "),
+                 qPrintable(lines[0]));
     }
 
     void AQmlFileOfAPluginLogsUnderTheCategoryOfThePlugin() {

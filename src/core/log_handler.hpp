@@ -64,8 +64,9 @@ QByteArray PluginLogCategory(const QString& pluginId);
 // before the handler. Both spellings of the directory are taken, as given and
 // canonical, so a symbolic link in the path does not hide a file. A file that
 // is not .qml, .js or .mjs is left alone. Qt gives the engine's warnings the
-// file in Latin-1: under a directory with other characters they keep their
-// category (console.* does not). Any thread; a category has one
+// file in Latin-1 (a "?" for a character beyond it), so the file is taken from
+// the start of their message, which has the URL in full; a directory with any
+// characters works. Any thread; a category has one
 // directory, a second call for it replaces the first. The handler must be
 // installed for it to apply.
 void SetLogCategoryOfFiles(const QString& directory,
