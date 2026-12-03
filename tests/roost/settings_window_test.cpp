@@ -2369,6 +2369,196 @@ private slots:
         VerifyNotChanged(*window, odd);
     }
 
+    // The Keys page of a window over plugins that fill the categories: the
+    // `shell` plugin with commands of three namespaces and one with none of
+    // them; a plugin with a name that has a command with a terminal.* id, and
+    // one without a name that declares terminal.copy of the shell again. After
+    // the fixture and the shell by directory name, so that they own the
+    // commands.
+    std::unique_ptr<SettingsWindow> OpenKeysByCategory() {
+        KeymapEdited_ = true;
+        if (!Daemon_->Stop() || !WriteFile(KeymapPath(), "[]\n")) {
+            return nullptr;
+        }
+        const QString plugins = Daemon_->PluginsPath();
+        if (!WriteFile(
+                plugins + "/shell/plugin.json",
+                R"({"id": "shell", "name": "Shell", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "shell.palette", "title": "Command palette"},
+                  {"id": "layout.splitRight", "title": "Split right"},
+                  {"id": "terminal.copy", "title": "Copy"},
+                  {"id": "shell.about", "title": "About"},
+                  {"id": "stray.thing", "title": "Stray"}]}})") ||
+            !WriteFile(
+                plugins + "/zzz-sessions/plugin.json",
+                R"({"id": "zzz-sessions", "name": "Sessions", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "terminal.sneaky", "title": "Sneaky"},
+                  {"id": "zzz-sessions.list", "title": "List"}]}})") ||
+            !WriteFile(plugins + "/zzz-nameless/plugin.json",
+                       R"({"id": "zzz-nameless", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "terminal.copy", "title": "Taken"},
+                  {"id": "zzz-nameless.run", "title": "Run"}]}})") ||
+            !StartDaemon()) {
+            return nullptr;
+        }
+        auto window = OpenWindow();
+        if (!window) {
+            return nullptr;
+        }
+        Choose(*window, "keys");
+        return window;
+    }
+
+    // What the page shows, top to bottom: a heading as "# <title>", a row as
+    // its command id.
+    static QStringList PageOrder(const SettingsWindow& window) {
+        QList<std::pair<qreal, QString>> items;
+        for (QQuickItem* heading : window.FindAll("keymapCategory")) {
+            if (heading->isVisible()) {
+                items.append({InPage(window, heading).y(),
+                              "# " + heading->property("text").toString()});
+            }
+        }
+        for (QQuickItem* row : window.FindAll("keymapRow")) {
+            items.append({InPage(window, row).y(), row->property("modelData")
+                                                       .toMap()
+                                                       .value("command")
+                                                       .toString()});
+        }
+        std::ranges::sort(items, {}, &std::pair<qreal, QString>::first);
+        QStringList order;
+        for (const auto& item : items) {
+            order.append(item.second);
+        }
+        return order;
+    }
+
+    // The commands under one heading of `order`, empty when it has none.
+    static QStringList Under(const QStringList& order, const QString& title) {
+        QStringList commands;
+        bool inside = false;
+        for (const QString& entry : order) {
+            if (entry.startsWith("# ")) {
+                inside = entry == "# " + title;
+            } else if (inside) {
+                commands.append(entry);
+            }
+        }
+        return commands;
+    }
+
+    // The headings of `order`, in order.
+    static QStringList Headings(const QStringList& order) {
+        QStringList titles;
+        for (const QString& entry : order) {
+            if (entry.startsWith("# ")) {
+                titles.append(entry.mid(2));
+            }
+        }
+        return titles;
+    }
+
+    // The commands of the shell are under the heading of the namespace of
+    // their id; one with none of the namespaces is under Window.
+    void TheShellCommandsAreUnderTheirNamespace() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(Under(PageOrder(*window), "Terminal"),
+                                  QStringList{"terminal.copy"}, TIMEOUT_MS);
+        const QStringList order = PageOrder(*window);
+        QCOMPARE(Under(order, "Window"),
+                 (QStringList{"shell.palette", "shell.about", "stray.thing"}));
+        QCOMPARE(Under(order, "Layout"), QStringList{"layout.splitRight"});
+    }
+
+    // The commands of a plugin are under its name, or its id when it has no
+    // name.
+    void ThePluginCommandsAreUnderThePluginName() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Under(PageOrder(*window), "Sessions"),
+            (QStringList{"terminal.sneaky", "zzz-sessions.list"}), TIMEOUT_MS);
+        const QStringList order = PageOrder(*window);
+        QCOMPARE(Under(order, "zzz-nameless"), QStringList{"zzz-nameless.run"});
+        QCOMPARE(Under(order, FIXTURE), (QStringList{HELLO, OTHER}));
+    }
+
+    // A plugin picks its ids freely: terminal.sneaky is not under Terminal.
+    void APluginCommandWithATerminalIdIsNotUnderTerminal() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Under(PageOrder(*window), "Sessions").contains("terminal.sneaky"),
+            TIMEOUT_MS);
+        QVERIFY(
+            !Under(PageOrder(*window), "Terminal").contains("terminal.sneaky"));
+    }
+
+    // The shell's categories first, then the plugins' in the order of the
+    // plugins (by directory: zzz-nameless is before zzz-sessions), not by
+    // title.
+    void TheCategoriesAreInTheOrderOfTheShellThenThePlugins() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Headings(PageOrder(*window)),
+            (QStringList{"Window", "Layout", "Terminal", FIXTURE,
+                         "zzz-nameless", "Sessions"}),
+            TIMEOUT_MS);
+    }
+
+    // Each heading is one for a screen reader, with its title as the name.
+    void EachCategoryHeadingIsAnAccessibleHeading() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        int headings = 0;
+        for (QQuickItem* heading : window->FindAll("keymapCategory")) {
+            if (!heading->isVisible()) {
+                continue;
+            }
+            ++headings;
+            QAccessibleInterface* item =
+                QAccessible::queryAccessibleInterface(heading);
+            QVERIFY(item != nullptr);
+            QCOMPARE(item->role(), QAccessible::Heading);
+            QCOMPARE(item->text(QAccessible::Name),
+                     heading->property("text").toString());
+        }
+        QCOMPARE(headings, 6);
+    }
+
+    // A command that two plugins declare is one row, in the category of the
+    // plugin roostd gave it to (terminal.copy: the shell's, not the later
+    // plugin's).
+    void ACommandOfTwoPluginsIsOneRowInOneCategory() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        const QStringList order = PageOrder(*window);
+        QCOMPARE(order.count("terminal.copy"), 1);
+        QVERIFY(!Under(order, "zzz-nameless").contains("terminal.copy"));
+        QCOMPARE(Under(order, "Terminal"), QStringList{"terminal.copy"});
+    }
+
+    // The page with its headings, for a person to look at
+    // (ROOST_TEST_SNAPSHOTS names the directory; without it nothing is saved).
+    void TheKeysPageWithCategoriesIsDrawn() {
+        auto window = OpenKeysByCategory();
+        QVERIFY(window);
+        ResizeWindow(*window, QSize(std::max(MinimumWidth(*window), 900), 900));
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "keys"));
+    }
+
     // The window of the test gets this size, as a user dragging its edge
     // does; the layout follows at the polish of the next frame. A size below
     // the least one is for the window system to refuse (the offscreen one
