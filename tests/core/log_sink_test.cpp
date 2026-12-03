@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 #include "core/log_sink.hpp"
@@ -113,7 +114,10 @@ int RunAsChild(int argc, char** argv) {
         const int lines = QString::fromLocal8Bit(argv[4]).toInt();
         const int size = QString::fromLocal8Bit(argv[5]).toInt();
         InstallLogMessagePattern();
-        auto sink = LogSink::Open(path);
+        // No rotation at the open: the other child may have written more
+        // than ROTATE_ABOVE_BYTES already, and a rotation would move its
+        // lines to `path.1`. The case is about appending, not rotating.
+        auto sink = LogSink::Open(path, std::numeric_limits<qint64>::max());
         if (!sink) {
             return 2;
         }
