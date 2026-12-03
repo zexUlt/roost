@@ -764,9 +764,11 @@ ApplicationWindow {
     // the plugins' follow in their order. `heading`: the title of the
     // category on its first row, empty on the others.
     function buildKeyRows(pluginList, bindings) {
-        const commands = {};
+        // No prototype: a plugin picks ids and names, and "constructor" or
+        // "toString" must not be found by `in` as a key that is not there.
+        const commands = Object.create(null);
         const order = [];
-        const categories = {};
+        const categories = Object.create(null);
         const categoryOrder = [];
         const categoryFor = title => {
             if (!(title in categories)) {
@@ -797,7 +799,7 @@ ApplicationWindow {
                     commands[item.id] = {
                         "title": item.title ?? item.id,
                         "rows": rows,
-                        "groups": {},
+                        "groups": Object.create(null),
                         "names": []
                     };
                     order.push(item.id);

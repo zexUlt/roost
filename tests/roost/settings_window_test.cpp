@@ -2375,9 +2375,10 @@ private slots:
     // one without a name that declares terminal.copy of the shell again. After
     // the fixture and the shell by directory name, so that they own the
     // commands.
-    std::unique_ptr<SettingsWindow> OpenKeysByCategory() {
+    std::unique_ptr<SettingsWindow> OpenKeysByCategory(
+        const QByteArray& keymap = "[]\n") {
         KeymapEdited_ = true;
-        if (!Daemon_->Stop() || !WriteFile(KeymapPath(), "[]\n")) {
+        if (!Daemon_->Stop() || !WriteFile(KeymapPath(), keymap)) {
             return nullptr;
         }
         const QString plugins = Daemon_->PluginsPath();
@@ -2610,6 +2611,40 @@ private slots:
         }
     }
 
+    // A plugin picks the name of its category and the ids of its commands:
+    // names and ids that are keys of Object.prototype ("constructor",
+    // "toString", "valueOf") are ordinary ones. The page has their headings
+    // and rows, and the other categories are as without them.
+    void NamesAndIdsOfObjectPrototypeAreOrdinaryOnThePage() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+        const QString plugins = Daemon_->PluginsPath();
+        QVERIFY(WriteFile(
+            plugins + "/zzz-ctor/plugin.json",
+            R"({"id": "zzz-ctor", "name": "constructor", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "constructor", "title": "Ctor"},
+                  {"id": "zzz-ctor.run", "title": "Run"}]}})"));
+        QVERIFY(WriteFile(
+            plugins + "/zzz-string/plugin.json",
+            R"({"id": "zzz-string", "name": "toString", "version": "0.1.0", "api": "0",
+                "contributes": {"commands": [
+                  {"id": "valueOf", "title": "Value"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Headings(PageOrder(*window)),
+            (QStringList{FIXTURE, "constructor", "toString"}), TIMEOUT_MS);
+        const QStringList order = PageOrder(*window);
+        QCOMPARE(Under(order, FIXTURE), (QStringList{HELLO, OTHER}));
+        QCOMPARE(Under(order, "constructor"),
+                 (QStringList{"constructor", "zzz-ctor.run"}));
+        QCOMPARE(Under(order, "toString"), QStringList{"valueOf"});
+    }
+
     // The keyboard goes up into the first row of a category: the heading of
     // the category is in view with the button, not above it.
     void TheKeyboardIntoTheFirstRowOfACategoryShowsItsHeading() {
@@ -2657,6 +2692,69 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(add)), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(layout)),
                                  TIMEOUT_MS);
+    }
+
+    // The first row of a category is taller than the view (eight keys, each
+    // with its ×), so the heading and the last × do not fit together. The
+    // keyboard arrives from below at that ×: it is in view with its ring and
+    // the heading is cut, not the other way round.
+    void AViewTooShortForTheHeadingKeepsTheControl() {
+        QStringList entries;
+        for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+            entries.append(QString(R"({"command": "layout.splitRight", )"
+                                   R"("key": "Ctrl+Alt+%1"})")
+                               .arg(key));
+        }
+        const QByteArray keymap = ("[" + entries.join(", ") + "]\n").toUtf8();
+        auto window = OpenKeysByCategory(keymap);
+        QVERIFY(window);
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(scroll != nullptr);
+        window->Window()->setHeight(1);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        auto* flickable = scroll->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flickable != nullptr);
+        const auto view = [&] {
+            return scroll->mapRectToScene(
+                QRectF(0, 0, scroll->width(), scroll->height()));
+        };
+        const auto sceneRect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        QQuickItem* layout = nullptr;
+        for (QQuickItem* item : window->FindAll("keymapCategory")) {
+            if (item->isVisible() &&
+                item->property("text").toString() == "Layout") {
+                layout = item;
+            }
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ButtonOf(*window, "layout.splitRight",
+                                          "removeKeyButton", 7) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* add =
+            ButtonOf(*window, "layout.splitRight", "removeKeyButton", 7);
+        QVERIFY(layout != nullptr && add != nullptr);
+        // The ring is the space of the control that the page leaves around it.
+        const qreal ring = window->Object.get()->property("ringSpace").toReal();
+        QVERIFY(ring > 0);
+        QVERIFY(flickable->setProperty(
+            "contentY",
+            qMax(0.0, flickable->property("contentHeight").toReal() -
+                          flickable->height())));
+        QTRY_VERIFY_WITH_TIMEOUT(sceneRect(add).bottom() < view().top(),
+                                 TIMEOUT_MS);
+        // Both do not fit: the view is lower than the heading's top to the
+        // button's bottom with its ring.
+        QVERIFY(view().height() <
+                sceneRect(add).bottom() - sceneRect(layout).top() + ring);
+        add->forceActiveFocus(Qt::BacktabFocusReason);
+        QCOMPARE(Focused(*window), add);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view().top() <= sceneRect(add).top() - ring &&
+                sceneRect(add).bottom() + ring <= view().bottom(),
+            TIMEOUT_MS);
     }
 
     // The page with its headings, for a person to look at
