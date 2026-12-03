@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -25,6 +26,10 @@ inline constexpr qint64 RESET_BACKLOG_BYTES = 8 * 1024 * 1024;
 inline constexpr int POLL_MS = 250;
 inline constexpr int BATCH_MS = 100;
 inline constexpr int RING_LINES = 20000;
+// The text the ring may hold, in bytes of QString (TextBytes). Lines are not
+// the only bound: a backend's stderr line is up to 64 KiB, and 20 000 of those
+// would be gigabytes.
+inline constexpr qint64 RING_TEXT_BYTES = 16 * 1024 * 1024;
 
 struct LogReaderOptions {
     // The directory of roost.log and roostd.log.
@@ -38,6 +43,12 @@ struct LogReaderOptions {
     // The lines of the Initial batch, and the most of a batch of new lines
     // (cut to the newest of them): the ring of the model.
     int MaxLines = RING_LINES;
+    // The most of TextBytes of those lines: whichever of the two bounds is
+    // reached first ends the read, and the newest lines are what stays.
+    qint64 MaxTextBytes = RING_TEXT_BYTES;
+    // Called in the reader's thread after each block read from a file, with
+    // what has been read so far. For tests (a barrier inside a long read).
+    std::function<void(quint64)> OnBlock;
 };
 
 // What the reader hands to the GUI: lines oldest first.
@@ -67,10 +78,13 @@ struct LogBatch {
 // BatchReady is queued to the GUI. It reads nothing until Start.
 //
 // Start reads the newest lines of both files together, until MaxLines of them
-// are there or the files start, in blocks of CHUNK_BYTES from the end of each,
-// in order of time across both files, crossing into `<file>.1` at offset 0 of a
-// file unless that is the same file (inode) as the one read; it hands them out
-// as the Initial batch. Nothing older is read after that.
+// or MaxTextBytes of their text are there, or the files start, in blocks of
+// CHUNK_BYTES from the end of each, in order of time across both files,
+// crossing into `<file>.1` at offset 0 of a file unless that is the same file
+// (inode) as the one read; it hands them out as the Initial batch. Nothing
+// older is read after that. The read stops between blocks when the thread it
+// runs in is asked to interrupt (QThread::requestInterruption), and then hands
+// out nothing: the model asks before it waits for the thread.
 //
 // While shown it polls every POLL_MS: fstat, read to the last newline. A file
 // that was replaced (another inode at the path: a rotation) is read to the
@@ -134,9 +148,13 @@ private:
     bool Advance(SourceState& state);
     bool ReadChunk(SourceState& state);
     void Cross(SourceState& state);
-    // The newest `room` lines of both files, oldest first; ends the backward
-    // readers.
+    // The newest lines of both files (at most `room` of them and
+    // MaxTextBytes of text), oldest first; ends the backward readers.
     LogBatch Pull(int room);
+    // Whether the thread was asked to stop.
+    static bool Interrupted();
+    // Counts what a block read, and tells the hook of the options.
+    void CountBlock(qint64 count);
     // Starts over at the end of the files, as at the first start.
     void Restart();
 

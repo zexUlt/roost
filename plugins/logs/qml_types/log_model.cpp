@@ -19,7 +19,9 @@ LogModel::LogModel(QObject* parent) : QAbstractListModel(parent) {
 }
 
 LogModel::~LogModel() {
-    // The reader is deleted by the thread when it finishes.
+    // The reader is deleted by the thread when it finishes. A first read that
+    // is still going stops between blocks instead of being waited for.
+    Thread_.requestInterruption();
     Thread_.quit();
     Thread_.wait();
 }
@@ -162,12 +164,14 @@ void LogModel::setText(const QString& text) {
 QStringList LogModel::categories() const { return CategoryList_; }
 
 void LogModel::Note(const LogLine& line) {
+    TextBytes_ += TextBytes(line);
     if (!line.Category.isEmpty()) {
         ++Categories_[line.Category];
     }
 }
 
 void LogModel::Forget(const LogLine& line) {
+    TextBytes_ -= TextBytes(line);
     if (line.Category.isEmpty()) {
         return;
     }
@@ -211,16 +215,25 @@ void LogModel::DropOldest(size_t count) {
 
 void LogModel::Append(std::vector<LogLine>&& lines) {
     const size_t capacity = static_cast<size_t>(ReaderOptions_.MaxLines);
-    if (lines.size() > capacity) {
-        lines.erase(lines.begin(),
-                    lines.end() - static_cast<std::ptrdiff_t>(capacity));
-    }
+    const qint64 maxBytes = ReaderOptions_.MaxTextBytes;
+    TrimToRing(lines, capacity, maxBytes);
     if (lines.empty()) {
         return;
     }
-    if (Lines_.size() + lines.size() > capacity) {
-        DropOldest(Lines_.size() + lines.size() - capacity);
+    qint64 incoming = 0;
+    for (const LogLine& line : lines) {
+        incoming += TextBytes(line);
     }
+    // The oldest lines that do not fit by count or by bytes go first.
+    size_t drop = 0;
+    qint64 held = TextBytes_;
+    while (drop < Lines_.size() &&
+           (Lines_.size() - drop + lines.size() > capacity ||
+            held + incoming > maxBytes)) {
+        held -= TextBytes(Lines_[drop]);
+        ++drop;
+    }
+    DropOldest(drop);
     std::vector<std::int64_t> added;
     for (LogLine& line : lines) {
         const std::int64_t seq =
@@ -267,15 +280,11 @@ void LogModel::Apply(const LogBatch& batch) {
             Lines_.clear();
             Visible_.clear();
             Categories_.clear();
+            TextBytes_ = 0;
             FirstSeq_ = 0;
             std::vector<LogLine> lines = std::move(copy.Lines);
-            const size_t capacity =
-                static_cast<size_t>(ReaderOptions_.MaxLines);
-            if (lines.size() > capacity) {
-                lines.erase(
-                    lines.begin(),
-                    lines.end() - static_cast<std::ptrdiff_t>(capacity));
-            }
+            TrimToRing(lines, static_cast<size_t>(ReaderOptions_.MaxLines),
+                       ReaderOptions_.MaxTextBytes);
             for (LogLine& line : lines) {
                 Note(line);
                 if (Filter_.Matches(line)) {

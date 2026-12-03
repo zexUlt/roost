@@ -738,13 +738,18 @@ private slots:
         const quint64 read = BytesRead(*window);
         QVERIFY(read > 0);
 
-        // The user flicks the list up to its top (a stronger flick than the
-        // default: 1500 rows are some 27000 px).
+        // The list is put near its top (row 100 at the top edge, a few
+        // thousand px), and one flick up takes it to the top and ends a
+        // movement of the user's (`movementEnded`, which is where the panel
+        // decides whether it follows the end). A flick at the very top would
+        // not move, and end nothing.
         QVERIFY(window->List()->setProperty("flickDeceleration", 30000));
         QVERIFY(window->List()->setProperty("maximumFlickVelocity", 50000));
-        for (int i = 0; i < 10 && TopRow(*window) != 0; ++i) {
-            QVERIFY(Flick(*window, 45000));
-        }
+        QVERIFY(QMetaObject::invokeMethod(window->List(), "positionViewAtIndex",
+                                          Q_ARG(int, 100),
+                                          Q_ARG(int, 0 /* Beginning */)));
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(*window), 100, TIMEOUT_MS);
+        QVERIFY(Flick(*window, 45000));
         QCOMPARE(TopRow(*window), 0);
         QCOMPARE(TopText(*window), QString("row 0"));
         QVERIFY(Frame(*window));

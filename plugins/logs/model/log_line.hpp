@@ -4,6 +4,9 @@
 #include <QString>
 #include <QtTypes>
 
+#include <cstddef>
+#include <vector>
+
 namespace roost::logs {
 
 // The level letter of a line, in the order of the filter: a line the parser
@@ -55,6 +58,18 @@ struct LogLine {
     // truncated file out by it. Zero for a line that did not come from a file.
     FileKey File;
 };
+
+// What the line weighs in the ring: the bytes of its text and category as
+// QString holds them (two per UTF-16 unit). The ring is bounded by this as well
+// as by the number of lines.
+inline qint64 TextBytes(const LogLine& line) {
+    return (line.Text.size() + line.Category.size()) *
+           static_cast<qint64>(sizeof(QChar));
+}
+
+// Drops the oldest lines (the front) until at most `maxLines` lines of at most
+// `maxBytes` of TextBytes together are left.
+void TrimToRing(std::vector<LogLine>& lines, size_t maxLines, qint64 maxBytes);
 
 // Reads one line of a log file, without its newline, written by the pattern of
 // roost::LOG_MESSAGE_PATTERN (src/core/log_sink.hpp,

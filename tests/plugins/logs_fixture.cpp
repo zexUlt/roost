@@ -1,6 +1,7 @@
 #include "plugins/logs_fixture.hpp"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QMetaObject>
 
@@ -42,6 +43,21 @@ QByteArray Numbered(const QString& tag, int first, int count) {
     return out;
 }
 
+QString LongTextOf(const QString& tag, int n, int chars) {
+    QString text = TextOf(tag, n) + QLatin1Char(' ');
+    text.resize(chars, QLatin1Char('x'));
+    return text;
+}
+
+QByteArray Long(const QString& tag, int first, int count, int chars) {
+    QByteArray out;
+    for (int n = first; n < first + count; ++n) {
+        out += LineAt(n, 'I', QStringLiteral("test.") + tag,
+                      LongTextOf(tag, n, chars));
+    }
+    return out;
+}
+
 bool WriteFile(const QString& path, const QByteArray& content) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
@@ -69,9 +85,26 @@ RunningReader::~RunningReader() {
     Thread_.wait();
 }
 
+void RunningReader::Interrupt() { Thread_.requestInterruption(); }
+
 void RunningReader::Sync() {
     QMetaObject::invokeMethod(Reader_, &LogReader::Sync,
                               Qt::BlockingQueuedConnection);
+}
+
+std::function<void(quint64)> FirstBlockBarrier::Hook() {
+    return [this](quint64) {
+        if (Blocks.fetch_add(1) != 0) {
+            return;
+        }
+        Waiting = true;
+        QElapsedTimer deadline;
+        deadline.start();
+        while (!QThread::currentThread()->isInterruptionRequested() &&
+               deadline.elapsed() < 10000) {
+            QThread::usleep(200);
+        }
+    };
 }
 
 Collector::Collector(LogReader* reader, bool acknowledge)

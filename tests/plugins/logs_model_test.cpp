@@ -42,6 +42,20 @@ QStringList Column(const QAbstractItemModel& model, const QByteArray& role) {
     return values;
 }
 
+// What the rows of an unfiltered model weigh in the ring (TextBytes).
+qint64 RingBytes(const QAbstractItemModel& model) {
+    qint64 bytes = 0;
+    const int text = model.roleNames().key("text");
+    const int category = model.roleNames().key("category");
+    for (int row = 0; row < model.rowCount(); ++row) {
+        const QModelIndex index = model.index(row, 0);
+        bytes += (model.data(index, text).toString().size() +
+                  model.data(index, category).toString().size()) *
+                 qint64(sizeof(QChar));
+    }
+    return bytes;
+}
+
 }  // namespace
 
 class LogModelTest : public QObject {
@@ -406,6 +420,85 @@ private slots:
         QVERIFY(!texts.contains(TextOf("a", 3999)));
         QVERIFY(!texts.contains(TextOf("a", 0)));
         QCOMPARE(texts, Texts("a", 4000, 8000) + Texts("d", 12000, 12000));
+    }
+
+    // The ring is bounded by the text too: the first show of long lines holds
+    // the newest of them up to the bound, not 20 000 lines.
+    void LongLinesFillTheRingByBytesNotByLines() {
+        constexpr int chars = 1000;
+        QVERIFY(WriteFile(Path(), Long("a", 0, 3000, chars)));
+        LogReaderOptions options;
+        options.MaxTextBytes = 1024 * 1024;
+        LogModel& model = MakeModelWith(options);
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
+
+        QVERIFY(model.total() < 3000);
+        QVERIFY(model.total() > 400);
+        const qint64 bytes = RingBytes(model);
+        QVERIFY2(bytes <= options.MaxTextBytes,
+                 qPrintable(QString::number(bytes)));
+        // One more line would not fit.
+        QVERIFY(bytes + (chars + 6) * 2 > options.MaxTextBytes);
+        const QStringList texts = Column(model, "text");
+        QCOMPARE(texts.last(), LongTextOf("a", 2999, chars));
+        QCOMPARE(texts.first(), LongTextOf("a", 3000 - model.total(), chars));
+    }
+
+    // Lines that arrive live keep the ring under the bound: the oldest go out
+    // as the new ones come in, by bytes before the 20 000 lines are there.
+    void LiveLongLinesKeepTheRingUnderTheTextBound() {
+        constexpr int chars = 1000;
+        QVERIFY(WriteFile(Path(), Long("a", 0, 300, chars)));
+        LogReaderOptions options;
+        options.MaxTextBytes = 1024 * 1024;
+        options.PollMs = 3600 * 1000;
+        LogModel& model = MakeModelWith(options);
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
+        QCOMPARE(model.total(), 300);
+
+        int next = 300;
+        for (int step = 0; step < 4; ++step) {
+            model.setShown(false);
+            QVERIFY(AppendFile(Path(), Long("a", next, 300, chars)));
+            model.setShown(true);
+            next += 300;
+            QTRY_COMPARE_WITH_TIMEOUT(Column(model, "text").last(),
+                                      LongTextOf("a", next - 1, chars),
+                                      TIMEOUT_MS);
+            const qint64 bytes = RingBytes(model);
+            QVERIFY2(bytes <= options.MaxTextBytes,
+                     qPrintable(QString::number(bytes)));
+        }
+        // 1200 lines were written, the ring cannot hold them.
+        QVERIFY(model.total() < 1200);
+        QVERIFY(model.total() > 400);
+        QCOMPARE(Column(model, "text").first(),
+                 LongTextOf("a", next - model.total(), chars));
+    }
+
+    // The window closes (or the plugin reloads) right after the first show: the
+    // model does not wait for the whole first read. The barrier holds the
+    // reader in its first block until the model asks its thread to stop; a
+    // model that does not ask lets it read the whole file (after the deadline
+    // of the barrier).
+    void TheModelGoingAwayStopsTheFirstRead() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 40000)));
+        QVERIFY(QFileInfo(Path()).size() > 200 * 4096);
+        FirstBlockBarrier barrier;
+        LogReaderOptions options;
+        options.ChunkBytes = 4096;
+        options.MaxLines = 1000000;
+        options.MaxTextBytes = qint64(1) << 40;
+        options.OnBlock = barrier.Hook();
+        LogModel& model = MakeModelWith(options);
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(barrier.Waiting.load(), TIMEOUT_MS);
+
+        Tester_.reset();
+        Model_.reset();
+        QCOMPARE(barrier.Blocks.load(), 1);
     }
 
     // The lines that were on "older pages" when there was paging are in the

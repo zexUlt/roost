@@ -88,6 +88,48 @@ class LogReaderTest : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(polled.count() >= 2, TIMEOUT_MS);
     }
 
+    // A reader with the default options that is shown after the files gained
+    // as many lines of 1000 characters as fit in RESET_BACKLOG_BYTES, plus
+    // `extra` more: the second batch must be of kind `expected`.
+    void ShowAfterABacklogOf(int extra, LogBatch::Type expected) {
+        QCOMPARE(RESET_BACKLOG_BYTES, qint64(8 * 1024 * 1024));
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
+        RunningReader reader(Options());
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        QByteArray backlog;
+        int count = 0;
+        for (;;) {
+            const QByteArray line = Long("b", 10 + count, 1, 1000);
+            if (backlog.size() + line.size() > RESET_BACKLOG_BYTES) {
+                break;
+            }
+            backlog += line;
+            ++count;
+        }
+        for (int i = 0; i < extra; ++i) {
+            backlog += Long("b", 10 + count + i, 1, 1000);
+        }
+        // Just under, or just over: within one line of the threshold.
+        if (extra == 0) {
+            QVERIFY(backlog.size() <= RESET_BACKLOG_BYTES);
+            QVERIFY(backlog.size() > RESET_BACKLOG_BYTES - 2000);
+        } else {
+            QVERIFY(backlog.size() > RESET_BACKLOG_BYTES);
+            QVERIFY(backlog.size() < RESET_BACKLOG_BYTES + 2000);
+        }
+        QVERIFY(AppendFile(Path(), backlog));
+        SetShown(reader, true);
+        QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
+        QCOMPARE(collector.Batches().at(1).Kind, expected);
+        if (expected == LogBatch::Type::Live) {
+            // Every line of it, none lost.
+            QCOMPARE(collector.Batches().at(1).Lines.size(), size_t(count));
+        }
+    }
+
 private slots:
     void init() {
         // A reader that is deleted in a thread that is not its own.
@@ -174,6 +216,113 @@ private slots:
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
         QCOMPARE(TextsOf(collector.Batches().at(0)), Texts("x", 10000, 20000));
+    }
+
+    // The ring is bounded by the text too: long lines fill it before 20 000 of
+    // them are there. The newest lines stay, none is cut.
+    void LongLinesFillTheRingByBytesNotByLines() {
+        constexpr int chars = 1000;
+        QVERIFY(WriteFile(Path(), Long("a", 0, 3000, chars)));
+        LogReaderOptions options = Options();
+        options.MaxTextBytes = 1024 * 1024;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        const LogBatch& batch = collector.Batches().at(0);
+        QCOMPARE(batch.Kind, LogBatch::Type::Initial);
+        qint64 bytes = 0;
+        for (const LogLine& line : batch.Lines) {
+            bytes += TextBytes(line);
+        }
+        const qint64 perLine = TextBytes(batch.Lines.back());
+        // As many of the newest lines as fit, and not one more.
+        QCOMPARE(qint64(batch.Lines.size()), options.MaxTextBytes / perLine);
+        QVERIFY(bytes <= options.MaxTextBytes);
+        QVERIFY(bytes + perLine > options.MaxTextBytes);
+        QVERIFY(batch.Lines.size() < size_t(RING_LINES));
+        const int first = 3000 - int(batch.Lines.size());
+        QCOMPARE(batch.Lines.front().Text, LongTextOf("a", first, chars));
+        QCOMPARE(batch.Lines.back().Text, LongTextOf("a", 2999, chars));
+        // From the end: the files are not read through.
+        QVERIFY2(qint64(batch.BytesRead) < QFileInfo(Path()).size() / 2,
+                 qPrintable(QString::number(batch.BytesRead)));
+    }
+
+    // The default bound, with the longest lines a backend can write (64 KiB):
+    // the ring is a hundred-odd lines, 16 MiB, not 20 000 lines of 64 KiB.
+    void LinesOf64KiBFillTheDefaultRingByBytes() {
+        QCOMPARE(RING_TEXT_BYTES, qint64(16 * 1024 * 1024));
+        constexpr int chars = 64 * 1024;
+        QVERIFY(WriteFile(Path("roostd.log"), Long("d", 0, 300, chars)));
+        RunningReader reader(Options());
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        const LogBatch& batch = collector.Batches().at(0);
+        const qint64 perLine = TextBytes(batch.Lines.back());
+        QCOMPARE(qint64(batch.Lines.size()), RING_TEXT_BYTES / perLine);
+        QCOMPARE(batch.Lines.back().Text, LongTextOf("d", 299, chars));
+        // Only what is kept was read, and one block more.
+        QVERIFY2(qint64(batch.BytesRead) <
+                     qint64(batch.Lines.size() + 2) * (chars + 100),
+                 qPrintable(QString::number(batch.BytesRead)));
+    }
+
+    // Live lines are cut to the bound too: the batch that a poll hands out
+    // holds the newest of what was appended, in bytes as well as in lines.
+    void LiveLongLinesAreKeptUnderTheTextBound() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 5)));
+        LogReaderOptions options = Options();
+        options.MaxTextBytes = 1024 * 1024;
+        options.PollMs = 3600 * 1000;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        constexpr int chars = 1000;
+        QVERIFY(AppendFile(Path(), Long("b", 10, 3000, chars)));
+        SetShown(reader, true);
+        QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
+        const LogBatch& batch = collector.Batches().at(1);
+        QCOMPARE(batch.Kind, LogBatch::Type::Live);
+        qint64 bytes = 0;
+        for (const LogLine& line : batch.Lines) {
+            bytes += TextBytes(line);
+        }
+        QVERIFY2(bytes <= options.MaxTextBytes,
+                 qPrintable(QString::number(bytes)));
+        QVERIFY(batch.Lines.size() < 3000);
+        QCOMPARE(batch.Lines.back().Text, LongTextOf("b", 3009, chars));
+    }
+
+    // The first read can be stopped from outside, between blocks: the barrier
+    // holds the reader in its first block until the thread is asked to stop,
+    // and then it reads no more of a file that has hundreds of blocks and
+    // hands nothing out.
+    void TheFirstReadStopsWhenTheThreadIsAskedTo() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 40000)));
+        QVERIFY(QFileInfo(Path()).size() > 200 * 4096);
+        FirstBlockBarrier barrier;
+        LogReaderOptions options = Options();
+        options.ChunkBytes = 4096;
+        // The ring would take the whole file.
+        options.MaxLines = 1000000;
+        options.MaxTextBytes = qint64(1) << 40;
+        options.OnBlock = barrier.Hook();
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_VERIFY_WITH_TIMEOUT(barrier.Waiting.load(), TIMEOUT_MS);
+
+        reader.Interrupt();
+        reader.Sync();
+        QCoreApplication::processEvents();
+        QCOMPARE(barrier.Blocks.load(), 1);
+        QVERIFY(collector.Batches().isEmpty());
     }
 
     void ALineLongerThanTheChunkIsWhole() {
@@ -533,6 +682,16 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
         QCOMPARE(collector.Batches().at(1).Kind, LogBatch::Type::Live);
         QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 10, 3000));
+    }
+
+    // The default threshold is 8 MiB of what the files gained while hidden: a
+    // backlog just under it is read on, one just over it starts over.
+    void ABacklogJustUnderTheDefaultResetThresholdIsReadOn() {
+        ShowAfterABacklogOf(0, LogBatch::Type::Live);
+    }
+
+    void ABacklogJustOverTheDefaultResetThresholdStartsOver() {
+        ShowAfterABacklogOf(1, LogBatch::Type::Initial);
     }
 
     void AFileThatGotShorterIsReadAgainFromZero() {

@@ -18,7 +18,8 @@
 namespace roost::logs {
 
 // The model of the log (module RoostLogs): the newest lines of roost.log and
-// roostd.log in a ring of RING_LINES lines, oldest first, and a filter over it.
+// roostd.log in a ring of at most RING_LINES lines and RING_TEXT_BYTES of text
+// (whichever is reached first), oldest first, and a filter over it.
 // The rows are the lines that pass the filter.
 //
 // Nothing is read, and no thread exists, until the model is shown with a
@@ -78,9 +79,8 @@ public:
     explicit LogModel(QObject* parent = nullptr);
     ~LogModel() override;
 
-    // The reader's numbers (chunk, reset threshold, intervals), before it
-    // starts. For
-    // tests; QML has no use for them.
+    // The reader's numbers (chunk, reset threshold, intervals, the ring's
+    // bounds), before it starts. For tests; QML has no use for them.
     void SetReaderOptions(const LogReaderOptions& options);
 
     int rowCount(const QModelIndex& parent = {}) const override;
@@ -146,6 +146,8 @@ private:
     bool Loaded_ = false;
     quint64 BytesRead_ = 0;
 
+    // The TextBytes of the lines in the ring.
+    qint64 TextBytes_ = 0;
     std::deque<LogLine> Lines_;
     std::int64_t FirstSeq_ = 0;
     // The sequence numbers of the lines that pass the filter, ascending.

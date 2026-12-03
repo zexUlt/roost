@@ -143,8 +143,9 @@ LogLine ParseLogLine(QByteArrayView line, Source source) {
         return Raw(line, source);
     }
     // The shape is checked: the digits are read by hand, in local time as
-    // QDateTime::fromString does (it costs tens of microseconds a line, which
-    // the first batch of 20 000 lines pays 20 000 times).
+    // QDateTime::fromString does. fromString costs tens of microseconds a line
+    // (the first batch of 20 000 lines pays that 20 000 times); what stays is
+    // toMSecsSinceEpoch below, the conversion of local time to UTC.
     const auto digits = [&line](int from, int count) {
         int value = 0;
         for (int i = from; i < from + count; ++i) {
@@ -152,10 +153,15 @@ LogLine ParseLogLine(QByteArrayView line, Source source) {
         }
         return value;
     };
-    const QDateTime time(
-        QDate(digits(0, 4), digits(5, 2), digits(8, 2)),
-        QTime(digits(11, 2), digits(14, 2), digits(17, 2), digits(20, 3)),
-        QTimeZone::LocalTime);
+    // The time is checked on its own: QDateTime(valid date, invalid time) is
+    // valid in Qt 6 (midnight), so `T24:00:00.000` would pass for a time.
+    const QDate date(digits(0, 4), digits(5, 2), digits(8, 2));
+    const QTime clock(digits(11, 2), digits(14, 2), digits(17, 2),
+                      digits(20, 3));
+    if (!date.isValid() || !clock.isValid()) {
+        return Raw(line, source);
+    }
+    const QDateTime time(date, clock, QTimeZone::LocalTime);
     if (!time.isValid()) {
         return Raw(line, source);
     }
@@ -176,6 +182,21 @@ LogLine ParseLogLine(QByteArrayView line, Source source) {
     }
     result.Text = Unescape(rest);
     return result;
+}
+
+void TrimToRing(std::vector<LogLine>& lines, size_t maxLines, qint64 maxBytes) {
+    qint64 bytes = 0;
+    for (const LogLine& line : lines) {
+        bytes += TextBytes(line);
+    }
+    size_t drop = 0;
+    while (drop < lines.size() &&
+           (lines.size() - drop > maxLines || bytes > maxBytes)) {
+        bytes -= TextBytes(lines[drop]);
+        ++drop;
+    }
+    lines.erase(lines.begin(),
+                lines.begin() + static_cast<std::ptrdiff_t>(drop));
 }
 
 bool LogFilter::IsEmpty() const {
