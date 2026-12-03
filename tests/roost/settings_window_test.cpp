@@ -598,6 +598,18 @@ private:
         return notes;
     }
 
+    // The row of a command is not `changed` and has no Reset button.
+    static void VerifyNotChanged(const SettingsWindow& window,
+                                 const QString& command) {
+        QQuickItem* row = KeyRow(window, command);
+        QVERIFY2(row != nullptr, qPrintable(command));
+        QQuickItem* reset = ButtonOf(window, command, "resetKeysButton");
+        QVERIFY2(reset != nullptr, qPrintable(command));
+        QVERIFY2(!reset->isVisible(), qPrintable(command));
+        QVERIFY2(!row->property("modelData").toMap().value("changed").toBool(),
+                 qPrintable(command));
+    }
+
     // The user has the keyboard on a control (reached by Tab, which is what
     // gives it the focus here) and presses a key. The control is found when
     // it is ready and used with no wait in between.
@@ -2286,6 +2298,75 @@ private slots:
                  .first()
                  ->isVisible(),
             TIMEOUT_MS);
+    }
+
+    // A later plugin that declares a command id of an earlier one, or binds a
+    // key to a command it does not own, adds no row and no default key: the
+    // command has one row, with the keys of its own plugin, and nothing in it
+    // is changed. A key it binds for its own command, which the earlier
+    // plugin binds too, is its own row's, shown as held.
+    void WhatRoostdIgnoredIsNotOnThePage() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+        // After the fixture by directory name, so that the fixture owns HELLO.
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-later/plugin.json",
+                          R"({"id": "zzz-later", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [
+                    {"id": "settings-fixture.hello", "title": "Taken"},
+                    {"id": "zzz-later.run", "title": "Later"}],
+                  "keybindings": [
+                    {"command": "settings-fixture.hello", "key": "Ctrl+Alt+K"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+J"},
+                    {"command": "zzz-later.run", "key": "Ctrl+Alt+Z"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString later = "zzz-later.run";
+        // The page is built from one answer: once the row of the later plugin
+        // has its key, the rest of the page is what the answer gave.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, later),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        QCOMPARE(window->FindAll("keymapRow").size(), 3);
+        QCOMPARE(KeysOf(*window, HELLO), QStringList{"Ctrl+Alt+J"});
+        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
+        QCOMPARE(KeyRow(*window, HELLO)
+                     ->property("modelData")
+                     .toMap()
+                     .value("title"),
+                 QString("Hello"));
+        QVERIFY(HeldNotes(*window, HELLO).isEmpty());
+        QCOMPARE(HeldNotes(*window, later).size(), 1);
+        for (const QString& command : {HELLO, OTHER, later}) {
+            VerifyNotChanged(*window, command);
+        }
+    }
+
+    // A key of the plugin's own command that roostd ignores but the window
+    // does not take for a key the user took off: a chord that does not parse,
+    // a bare key with no `when`. Neither makes the row changed.
+    void AKeyThatActsNowhereDoesNotChangeTheRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(KeymapPath(), "[]\n"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/zzz-odd/plugin.json",
+                          R"({"id": "zzz-odd", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "zzz-odd.run", "title": "Odd"}],
+                  "keybindings": [
+                    {"command": "zzz-odd.run", "key": "Ctrl+Alt+Z"},
+                    {"command": "zzz-odd.run", "key": "Ctrl+Bogus"},
+                    {"command": "zzz-odd.run", "key": "Q"}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        const QString odd = "zzz-odd.run";
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, odd),
+                                  QStringList{"Ctrl+Alt+Z"}, TIMEOUT_MS);
+        VerifyNotChanged(*window, odd);
     }
 
     // The window of the test gets this size, as a user dragging its edge

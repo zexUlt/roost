@@ -134,7 +134,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
             }
             QJsonArray loaded;
             for (const PluginManifest& plugin : self->Registry_.Plugins()) {
-                const QJsonObject entry = PluginListEntry(plugin);
+                const QJsonObject entry = self->Registry_.ListEntry(plugin);
                 loaded.append(entry);
             }
             QJsonObject disabledNames;

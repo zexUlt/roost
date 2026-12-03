@@ -40,6 +40,11 @@ QString KeyChords::sameKey(const QString& text) const {
     return chord ? WriteKeyChord(api::MatchForm(*chord)) : QString();
 }
 
+bool KeyChords::isBare(const QString& text) const {
+    const auto chord = ParseKeyChord(text, HostPlatform());
+    return chord && IsBareKey(*chord);
+}
+
 QStringList KeyChords::parts(const QString& text) const {
     return SplitKeyChordText(text);
 }

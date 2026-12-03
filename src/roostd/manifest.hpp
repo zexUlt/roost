@@ -218,6 +218,15 @@ public:
     // In load order.
     const std::vector<PluginManifest>& Plugins() const { return Plugins_; }
 
+    // The entry of a plugin of Plugins() in the answer of plugins.list: as
+    // PluginListEntry, but `contributes.commands` lacks a command whose id an
+    // earlier plugin has, and `contributes.keybindings` lacks a key whose
+    // command the plugin does not own. These do not depend on the platform of
+    // the window. A key ignored for the platform or for another plugin's key
+    // stays: the window resolves it itself. Everything else in `contributes`
+    // is as the manifest has it.
+    QJsonObject ListEntry(const PluginManifest& plugin) const;
+
     const QStringList& Problems() const { return Problems_; }
 
     // The ids of the installed plugins left out by the settings, in load
@@ -240,7 +249,16 @@ public:
 private:
     void KeyProblem(QString problem);
 
+    // What of a plugin's commands and keybindings ListEntry keeps, by their
+    // position in the manifest.
+    struct Kept {
+        QList<bool> Commands;
+        QList<bool> Keybindings;
+    };
+
     std::vector<PluginManifest> Plugins_;
+    // In step with Plugins_.
+    std::vector<Kept> Kept_;
     QHash<QString, std::size_t> ById_;
     QHash<QString, std::size_t> Commands_;
     // By KeyOf(chord, when).

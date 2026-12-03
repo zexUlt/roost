@@ -44,6 +44,11 @@ public:
     // `shift+ctrl+n` are one; so are `Ctrl++` and `Ctrl+Shift+=`.
     Q_INVOKABLE QString sameKey(const QString& text) const;
 
+    // Whether `text` parses (as the window's platform reads it) and is a key
+    // that the terminal or a field of text needs: no Cmd, Ctrl or Alt, and
+    // not F1 to F24. Such a key is bound only with a `when`.
+    Q_INVOKABLE bool isBare(const QString& text) const;
+
     // The keys of a chord text, each one apart, for the keycaps of a row:
     // "Cmd+Shift+=" is ["Cmd", "Shift", "="], "Cmd++" is ["Cmd", "+"]. The
     // text is not checked, and no platform reads it.

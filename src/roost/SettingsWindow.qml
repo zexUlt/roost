@@ -756,7 +756,10 @@ ApplicationWindow {
         for (const plugin of pluginList) {
             for (const binding of plugin.contributes?.keybindings ?? []) {
                 const text = contributedKey(binding, platformName);
-                if (text !== "" && binding.command in commands) {
+                // A key that does not parse here, or a bare key with no
+                // `when`, is bound by no one: it is not one the user took off.
+                const acts = keyChords.sameKey(text) !== "" && !(keyChords.isBare(text) && (binding.when ?? "") === "");
+                if (acts && binding.command in commands) {
                     groupOf(commands[binding.command], undefined, binding.when).contributed.push(text);
                 }
             }
