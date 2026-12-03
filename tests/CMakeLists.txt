@@ -490,6 +490,9 @@ roost_add_qt_test(log_counts_service_test roostd/log_counts_service_test.cpp roo
 target_compile_definitions(log_counts_service_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(log_counts_service_test roostd)
+# Threads log into the counter and the service is told through Qt's queue (so
+# `threads`, not `threads_std`).
+set_tests_properties(log_counts_service_test PROPERTIES LABELS threads)
 # The stderr of a backend as log records: the real roostd, the fixture backend
 # and the claude adapter behind a fake `claude`.
 roost_add_qt_test(backend_stderr_test roostd/backend_stderr_test.cpp roostd_lib roost_test_helpers)

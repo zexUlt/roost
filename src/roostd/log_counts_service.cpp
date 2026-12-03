@@ -19,9 +19,7 @@ LogCountsService::LogCountsService(Server& server, const LogCounter& counter,
       Server_(server),
       Counter_(counter),
       Since_(sinceMs),
-      Timer_(this),
-      PublishedWarnings_(counter.Warnings()),
-      PublishedErrors_(counter.Errors()) {
+      Timer_(this) {
     // The handler stays with the server; it finds the service gone, if it is.
     const QPointer<LogCountsService> self(this);
     const bool registered = Server_.Register(
@@ -36,12 +34,42 @@ LogCountsService::LogCountsService(Server& server, const LogCounter& counter,
     Q_ASSERT(registered);
     Q_UNUSED(registered);
 
+    Timer_.setSingleShot(true);
     Timer_.setInterval(intervalMs);
     connect(&Timer_, &QTimer::timeout, this, &LogCountsService::Check);
-    Timer_.start();
+    // Observed first, read after: a record that lands in between is told, and
+    // looked at with no change to publish; one before the read is not news.
+    Counter_.SetObserver(this);
+    // A read-modify-write, not a plain store of the flag: the loads below may
+    // not move above it (a sequentially consistent store does not hold back
+    // later relaxed loads on ARM), so a record that was not told is read.
+    Pending_.exchange(false);
+    PublishedWarnings_ = Counter_.Warnings();
+    PublishedErrors_ = Counter_.Errors();
 }
 
+LogCountsService::~LogCountsService() {
+    // Returns after the threads that are inside CountsChanged have left it.
+    Counter_.SetObserver(nullptr);
+}
+
+void LogCountsService::CountsChanged() noexcept {
+    // Qt's own queue is the only way into this thread. It does not log, and
+    // if it did, the flag is already set, so the record would not post again.
+    if (!Pending_.exchange(true)) {
+        QMetaObject::invokeMethod(this, &LogCountsService::Arm,
+                                  Qt::QueuedConnection);
+    }
+}
+
+void LogCountsService::Arm() { Timer_.start(); }
+
 QJsonObject LogCountsService::Counts() const {
+    // Two relaxed loads, not one snapshot: a record that lands between them
+    // may show a warning count that is one newer than the error count, or the
+    // other way. The counts only grow, so such a pair never goes back, and
+    // the record that tore it also woke the service (CountsChanged), whose
+    // next look and event have the pair that is whole.
     return {
         {QStringLiteral("since"), Since_},
         {QStringLiteral("warnings"), static_cast<qint64>(Counter_.Warnings())},
@@ -50,6 +78,12 @@ QJsonObject LogCountsService::Counts() const {
 }
 
 void LogCountsService::Check() {
+    // Before the read: a record after it wakes the service again. Cleared here
+    // and not in Arm, so that the records inside the interval join its event
+    // (cleared in Arm, each record would restart the interval, and under a
+    // steady stream no event would come). An exchange, not a store: the loads
+    // below may not move above it (see the constructor).
+    Pending_.exchange(false);
     const quint64 warnings = Counter_.Warnings();
     const quint64 errors = Counter_.Errors();
     if (warnings != PublishedWarnings_ || errors != PublishedErrors_) {
