@@ -1077,13 +1077,15 @@ private slots:
         QSignalSpy checked(&updates, &Updates::checked);
         QTest::ignoreMessage(
             QtWarningMsg,
-            QRegularExpression(": HTTP 500; the offer stays as it was$"));
+            QRegularExpression(": HTTP 500; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         updates.follow({});
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 4, TIMEOUT_MS);
 
         QTest::ignoreMessage(
             QtWarningMsg,
-            QRegularExpression(": HTTP 503; the offer stays as it was$"));
+            QRegularExpression(": HTTP 503; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         Server_->Answer(503, "later");
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 8, TIMEOUT_MS);
 
@@ -1092,7 +1094,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= good + 2, TIMEOUT_MS);
         QTest::ignoreMessage(
             QtWarningMsg,
-            QRegularExpression(": HTTP 503; the offer stays as it was$"));
+            QRegularExpression(": HTTP 503; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         Server_->Answer(503, "later");
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= good + 6, TIMEOUT_MS);
         QVERIFY(Server_->Requests() >= 10);
@@ -2086,7 +2089,8 @@ private slots:
             QtWarningMsg,
             QRegularExpression(
                 "roost: the check for a beta build failed: HTTP 500; the "
-                "offer stays as it was$"));
+                "offer stays as it was and the check runs again on its "
+                "timer$"));
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::Failing(500, "oops"));
         const qsizetype before = checked.size();

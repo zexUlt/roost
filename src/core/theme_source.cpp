@@ -65,8 +65,9 @@ ResolvedTheme ResolveTheme(const QJsonObject& settings) {
     ResolvedTheme resolved{.Id = DEFAULT_THEME_ID, .Tokens = {}, .Problem = {}};
     const auto defaults = ReadTokens(QString::fromLatin1(DEFAULT_THEME_FILE));
     if (!defaults) {
-        resolved.Problem =
-            QStringLiteral("the default theme is missing or not valid");
+        resolved.Problem = QStringLiteral(
+            "the default theme is missing or not valid; it gives no "
+            "tokens");
         return resolved;
     }
     resolved.Tokens = *defaults;

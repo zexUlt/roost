@@ -827,7 +827,7 @@ void Updates::failed(const QString& reason) {
     if (reason != LastFailure_) {
         qWarning(
             "roost: the check for a newer release failed: %s; the offer stays "
-            "as it was",
+            "as it was and the check runs again on its timer",
             qUtf8Printable(reason));
         LastFailure_ = reason;
     }
@@ -837,7 +837,7 @@ void Updates::betaFailed(const QString& reason) {
     if (reason != LastBetaFailure_) {
         qWarning(
             "roost: the check for a beta build failed: %s; the offer stays as "
-            "it was",
+            "it was and the check runs again on its timer",
             qUtf8Printable(reason));
         LastBetaFailure_ = reason;
     }

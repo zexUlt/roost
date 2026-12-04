@@ -275,7 +275,9 @@ void Adapter::HandlePage(const QJsonObject& page) {
         const QJsonObject thread = value.toObject();
         const QString id = thread.value("id").toString();
         if (!IsSessionId(id)) {
-            qWarning("codex app-server: skipping a thread with an invalid id");
+            qWarning(
+                "codex app-server: a thread has an invalid id; it is left out "
+                "of the list");
             continue;
         }
         if (!thread.value("ephemeral").toBool() &&

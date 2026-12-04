@@ -106,8 +106,8 @@ public:
                 if (const auto set = entry.Session->SetColors(lock, colors);
                     !set) {
                     qWarning(
-                        "channel %u: cannot set the colors: %s; the terminal "
-                        "keeps its colors",
+                        "channel %u: cannot set the colours: %s; the terminal "
+                        "keeps its colours",
                         channel, qPrintable(set.error()));
                 }
             }

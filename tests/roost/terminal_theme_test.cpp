@@ -354,7 +354,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             DaemonErrors_.contains(QRegularExpression(
                 "roostd: terminal colours of theme \"test\" are ignored: .+; "
-                "the default is used")),
+                "the default terminal colours are used")),
             TIMEOUT_MS);
     }
 };

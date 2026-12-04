@@ -144,7 +144,7 @@ Theme::Theme(QObject* parent)
     if (!load(theme.Tokens)) {
         qWarning(
             "roost: the default theme is not valid; the tokens that are not "
-            "valid keep their value");
+            "valid have no colour");
     }
     FocusBase_ = Focus_;
 }
@@ -399,14 +399,17 @@ bool Theme::load(const QJsonObject& tokens) {
         const ResolvedTerminalColors resolved =
             ResolveTerminalColors(terminalTokens);
         if (resolved.Fallback) {
-            qWarning("roost: theme: %s; the default terminal colours are used",
-                     qUtf8Printable(resolved.Problem));
+            qWarning(
+                "roost: theme: terminal colours are ignored: %s; the default "
+                "terminal colours are used",
+                qUtf8Printable(resolved.Problem));
             taken = false;
             terminalTokens = ResolveTheme({}).Tokens;
         }
         if (!resolved.Colors) {
             qWarning(
-                "roost: theme: the default has no terminal colours: %s; the "
+                "roost: theme: the default theme has no terminal colours: %s; "
+                "the "
                 "terminal colours stay as they were",
                 qUtf8Printable(resolved.Problem));
             taken = false;

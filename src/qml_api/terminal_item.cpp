@@ -953,8 +953,10 @@ void TerminalItem::runSelection(const SelectionStep& step) {
     {
         const auto lock = Session_->Lock();
         if (const auto done = step(lock); !done) {
-            qWarning("TerminalItem: %s; the selection is left as it was",
-                     qPrintable(done.error()));
+            qWarning(
+                "TerminalItem: %s; the selection stops here and may be "
+                "partly changed",
+                qPrintable(done.error()));
         }
         selected = Session_->HasSelection(lock).value_or(false);
         autoscroll = Session_->SelectionAutoscroll(lock).value_or(

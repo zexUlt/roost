@@ -55,9 +55,11 @@ void answer(QJSEngine& engine, const QJSValue& callback, const QString& what,
             const rpc::Result& result) {
     if (!callback.isCallable()) {
         if (!result) {
-            qWarning("roost: %s failed: %s (%d); no callback to tell",
-                     qPrintable(what), qPrintable(result.error().Message),
-                     result.error().Code);
+            qWarning(
+                "roost: %s failed: %s (%d); it is only logged, "
+                "there is no callback to tell",
+                qPrintable(what), qPrintable(result.error().Message),
+                result.error().Code);
         }
         return;
     }

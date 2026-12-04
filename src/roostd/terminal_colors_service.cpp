@@ -51,7 +51,7 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
         theme.Problem =
             QStringLiteral(
                 "terminal colours of theme \"%1\" are ignored: %2; the "
-                "default is used")
+                "default terminal colours are used")
                 .arg(theme.Id, resolved.Problem);
     }
     if (theme.Problem != Logged_) {
@@ -63,8 +63,8 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     if (!resolved.Colors) {
         // Not even the default theme: the terminals keep what they have.
         qWarning(
-            "roostd: the default theme has no terminal colors: %s; the "
-            "terminals keep their colors",
+            "roostd: the default theme has no terminal colours: %s; the "
+            "terminals keep their colours",
             qUtf8Printable(resolved.Problem));
         return;
     }

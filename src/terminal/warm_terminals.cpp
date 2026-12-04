@@ -380,21 +380,23 @@ void WarmTerminals::PumpResize(Entry& entry) {
     entry.SentSize = entry.Grid;
     entry.ResizeInFlight = true;
     Io_.Resize(channel, columns, rows)
-        .then(this, [this, key = entry.Key,
-                     channel](const rpc::Result& result) {
-            Entry* const now = Find(key);
-            if (now == nullptr || now->Channel != channel) {
-                return;
-            }
-            now->ResizeInFlight = false;
-            if (!result) {
-                // Not fatal: if the session is gone, Closed or
-                // Disconnected follows and sets the real status.
-                qWarning("roost: resize failed: %s; the next resize goes on",
-                         qPrintable(result.error().Message));
-            }
-            PumpResize(*now);
-        });
+        .then(this,
+              [this, key = entry.Key, channel](const rpc::Result& result) {
+                  Entry* const now = Find(key);
+                  if (now == nullptr || now->Channel != channel) {
+                      return;
+                  }
+                  now->ResizeInFlight = false;
+                  if (!result) {
+                      // Not fatal: if the session is gone, Closed or
+                      // Disconnected follows and sets the real status.
+                      qWarning(
+                          "roost: resize failed: %s; the terminal keeps its "
+                          "old size until the next resize",
+                          qPrintable(result.error().Message));
+                  }
+                  PumpResize(*now);
+              });
 }
 
 void WarmTerminals::SetStatus(Entry& entry, EPaneStatus status,

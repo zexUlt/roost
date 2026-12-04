@@ -174,8 +174,10 @@ private:
         if (Closed_) {
             return;
         }
-        qWarning("roostd: closing a connection: %s; its client is cut off",
-                 qUtf8Printable(reason));
+        qWarning(
+            "roostd: closing a connection: %s; the client gets a "
+            "disconnect",
+            qUtf8Printable(reason));
         Shut();
         Socket_->abort();
     }
@@ -404,8 +406,11 @@ void Server::Accept() {
     while (QLocalSocket* socket = Listener_->nextPendingConnection()) {
         const std::optional<uid_t> uid = PeerUid(socket->socketDescriptor());
         if (!uid || *uid != ::geteuid()) {
-            qWarning("roostd: refused a connection from uid %lld; it is closed",
-                     uid ? static_cast<long long>(*uid) : -1LL);
+            qWarning(
+                "roostd: refused a connection from uid %lld: only the "
+                "user of the daemon may connect; the client gets a "
+                "disconnect",
+                uid ? static_cast<long long>(*uid) : -1LL);
             socket->abort();
             socket->deleteLater();
             continue;

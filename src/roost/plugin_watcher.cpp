@@ -140,8 +140,8 @@ void PluginWatcher::Sync() {
         QStringList named = unwatched.first(
             std::min<qsizetype>(unwatched.size(), NAMED_UNWATCHED));
         qWarning(
-            "roost --dev: %lld of %lld paths do not fit the limit of %d "
-            "; they are not watched: %s%s",
+            "roost --dev: %lld of %lld paths do not fit the limit of %d; "
+            "they are not watched: %s%s",
             static_cast<long long>(unwatched.size()),
             static_cast<long long>(unwatched.size() + wanted.size()), MaxPaths_,
             qPrintable(named.join(u", ")),
