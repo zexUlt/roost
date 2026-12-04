@@ -384,6 +384,25 @@ private slots:
         QCOMPARE(EVENTS, QStringList{"init ok #1"});
     }
 
+    // `roost --check` says the same as the problem strip: the readiness reason
+    // has the text of the problem, not the loader's internal name "(native)".
+    void TheReadinessCheckSaysWhatTheProblemStripSays() {
+        QVERIFY(AddPlugin("ok"));
+        QVERIFY(AddPlugin("other_minor"));
+        QVERIFY(Boot("ok." + PANEL_NAME));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr, TIMEOUT_MS);
+        QCOMPARE(Loader_->Problems().size(), 1);
+        const auto problem = Loader_->Problems().first();
+
+        const Shell::Readiness readiness = Shell_->CheckReadiness();
+        QVERIFY(readiness.Failed);
+        QVERIFY2(readiness.Reason.contains("plugin other_minor is ignored: " +
+                                           problem.Message),
+                 qPrintable(readiness.Reason));
+        QVERIFY2(!readiness.Reason.contains("(native)"),
+                 qPrintable(readiness.Reason));
+    }
+
     // roostd refuses the plugin for its SDK ("1.0"), so the window never opens
     // its library: the static initializer would write the file. The good
     // plugin is the barrier "plugins.list received and applied": the loader

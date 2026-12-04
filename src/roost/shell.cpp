@@ -321,12 +321,7 @@ Shell::~Shell() {
 Shell::Readiness Shell::CheckReadiness() const {
     QStringList failures;
     for (const auto& problem : Loader_.Problems()) {
-        failures.append(
-            problem.Panel.isEmpty()
-                ? QStringLiteral("plugin %1: %2")
-                      .arg(problem.Plugin, problem.Message)
-                : QStringLiteral("plugin %1, panel %2: %3")
-                      .arg(problem.Plugin, problem.Panel, problem.Message));
+        failures.append(problem.Text());
     }
     for (const Slot& slot : Slots_) {
         failures.append(slot.LinkProblems);
