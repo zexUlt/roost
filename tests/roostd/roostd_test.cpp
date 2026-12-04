@@ -263,7 +263,7 @@ private slots:
         QCOMPARE(problems.size(), 1);
         QVERIFY2(problems.at(0).toString().contains(
                      "in " + Dir_->filePath("config/plugins/fixture") +
-                     " is not loaded"),
+                     " is ignored"),
                  qPrintable(problems.at(0).toString()));
 
         daemon->terminate();

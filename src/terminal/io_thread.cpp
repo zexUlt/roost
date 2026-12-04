@@ -281,8 +281,9 @@ private:
             // (design.md §4), and the answer that makes the channel known is
             // processed before both. Output for an unknown channel is a
             // protocol violation, or the tail of a channel that was closed or
-            // ended: there is no terminal to give it to, so it is dropped.
-            qWarning("output for channel %u, which has no session", channel);
+            // ended: there is no terminal to give it to, so it is dropped. Not
+            // a failure that needs action: a debug line.
+            qDebug("output for channel %u, which has no session", channel);
             return;
         }
         {

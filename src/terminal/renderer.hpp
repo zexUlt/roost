@@ -142,6 +142,8 @@ private:
     // terminal says is dirty.
     QList<quint16> LinkRows_;
     bool Stale_ = true;
+    // The last Update failed and said so: the next failure stays quiet.
+    bool Failed_ = false;
     std::atomic<int> RowsRebuilt_ = 0;
 };
 

@@ -45,8 +45,8 @@ QVariantList NotifyArguments(const QString& title, const QString& body,
             QVariant::fromValue<qint32>(-1)};
 }
 
-LinuxDesktopNotifier::LinuxDesktopNotifier(Connect connect)
-    : Connect_(std::move(connect)), Bus_(QString()) {}
+LinuxDesktopNotifier::LinuxDesktopNotifier(Connect connect, NotifierLog log)
+    : Connect_(std::move(connect)), Log_(std::move(log)), Bus_(QString()) {}
 
 QDBusConnection LinuxDesktopNotifier::SessionBus() {
     return QDBusConnection::sessionBus();
@@ -54,8 +54,7 @@ QDBusConnection LinuxDesktopNotifier::SessionBus() {
 
 void LinuxDesktopNotifier::Warn(const QString& message) {
     if (!std::exchange(Warned_, true)) {
-        qWarning("roost: no desktop notifications: %s",
-                 qUtf8Printable(message));
+        Log_(QStringLiteral("no desktop notifications: ") + message);
     }
 }
 

@@ -13,7 +13,7 @@ public:
 
 }  // namespace
 
-std::unique_ptr<DesktopNotifier> MakeDesktopNotifier() {
+std::unique_ptr<DesktopNotifier> MakeDesktopNotifier(NotifierLog /*log*/) {
     return std::make_unique<NoDesktopNotifier>();
 }
 

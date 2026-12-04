@@ -40,26 +40,35 @@ namespace {
 constexpr int TIMEOUT_MS = 10000;
 const QString PLUGIN = QStringLiteral("notifications");
 
+// The category of the log of the plugin (PluginLogCategory): what a line that
+// the library wrote through its host has, and a line it wrote to Qt straight
+// does not.
+const QString CATEGORY = QStringLiteral("roost.plugin.notifications");
+
 #ifdef Q_OS_MACOS
 // UNUserNotificationCenter needs roost.app: this process has none.
 const QString NO_NOTIFICATIONS =
-    QStringLiteral("roost: desktop notifications need roost.app");
+    CATEGORY + QStringLiteral(": desktop notifications need roost.app");
 #else
 const QString NO_NOTIFICATIONS =
-    QStringLiteral("roost: no desktop notifications: no session bus");
+    CATEGORY + QStringLiteral(": no desktop notifications: no session bus");
 #endif
 
-// The warnings of roost in the process ("roost: ..."), in order, whoever says
-// them: the library's are the ones that are looked for, and the warnings of Qt
-// or of the platform are not what the test is about. The rest goes on to the
-// handler of QTest.
+// The warnings of the library in the process ("<category>: <text>"), in order,
+// whoever says them: the lines of the category of the plugin, and the lines
+// that start with "roost: ", as those of the library did before they went
+// through its host. The warnings of Qt or of the platform are not what the
+// test is about. The rest goes on to the handler of QTest.
 QStringList WARNINGS;
 QtMessageHandler PREVIOUS_HANDLER = nullptr;
 
 void Capture(QtMsgType type, const QMessageLogContext& context,
              const QString& message) {
-    if (type == QtWarningMsg && message.startsWith(QStringLiteral("roost: "))) {
-        WARNINGS.append(message);
+    if (type == QtWarningMsg &&
+        (message.startsWith(QStringLiteral("roost: ")) ||
+         QLatin1String(context.category) == CATEGORY)) {
+        WARNINGS.append(QLatin1String(context.category) + QStringLiteral(": ") +
+                        message);
         return;
     }
     PREVIOUS_HANDLER(type, context, message);

@@ -49,7 +49,11 @@ FocusMemory& Memory() {
 class NotificationsWindow {
 public:
     explicit NotificationsWindow(roost::sdk::Host& host)
-        : Notifier_(roost::notifications::MakeDesktopNotifier()),
+        : Notifier_(roost::notifications::MakeDesktopNotifier(
+              [&host](const QString& warning) {
+                  host.Log(roost::sdk::ELogLevel::Warning,
+                           warning.toStdString());
+              })),
           Controller_(host, *Notifier_, WindowId(), Memory()) {}
 
 private:
