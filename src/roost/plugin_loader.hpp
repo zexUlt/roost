@@ -125,13 +125,15 @@ public:
     // What a problem is about. Set where the problem is added: a panel id may
     // look like any of the names in parentheses below.
     enum class EKind {
-        Panel,       // a panel; Panel is its id
-        Native,      // the library of the plugin
-        PanelList,   // the list of panels
-        PanelEntry,  // a panel entry without a usable id
-        Settings,    // the settings page
-        Status,      // a status item, or the list of them
-        Bottom,      // a bottom panel, or the list of them
+        Panel,        // a panel; Panel is its id
+        Native,       // the library of the plugin
+        PanelList,    // the list of panels
+        PanelEntry,   // a panel entry without a usable id
+        Settings,     // the settings page
+        Status,       // a status item, or the list of them
+        Bottom,       // a bottom panel, or the list of them
+        Declaration,  // a declared input or output of a panel: Panel is the
+                      // panel's id, Declared names the declaration
     };
 
     // A panel that cannot be offered, or another part of a plugin that cannot
@@ -145,6 +147,8 @@ public:
         QString Panel;
         QString Message;
         EKind Kind = EKind::Panel;
+        // For EKind::Declaration: the declaration, `input "x"`; else empty.
+        QString Declared;
 
         // The text for the problem strip: "<what> is ignored: <Message>"
         // (docs/design/20-code.md, "Как сбой доходит до человека").
@@ -446,6 +450,10 @@ private:
                     const QString& message);
     void AddProblem(const QString& plugin, const ProblemName& name,
                     const QString& message);
+    // A declared input or output of a panel that the root lacks: declared is
+    // `input "x"`, reason says why. The panel itself is created.
+    void AddDeclarationProblem(const QString& plugin, const QString& panel,
+                               const QString& declared, const QString& reason);
     void DropProblems(const QString& plugin);
     // The declared names that the root has no property for.
     void CheckDeclared(const Plugin& plugin, const PanelType& type,

@@ -476,7 +476,7 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             QRegularExpression("roost: cannot move the old roost.app to the "
-                               "Trash: it stays at .*/roost-old-"));
+                               "Trash; it stays at .*/roost-old-"));
         const auto done = installPackage(request);
         // The update is in place, which is what counts.
         QVERIFY2(done.has_value(),

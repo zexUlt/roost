@@ -504,7 +504,8 @@ private slots:
         // roostd (backend_stderr.hpp): "<4>" at the start is what makes it a W
         // record of roost.plugin.codex there. It is set up by main().
         QVERIFY(Process_.readAllStandardError().contains(
-            "<4>codex app-server: skipping a thread with an invalid id"));
+            "<4>codex app-server: a thread has an invalid id; it is left out "
+            "of the list"));
     }
 
     void ReportsAnAppServerError() {

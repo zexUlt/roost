@@ -238,7 +238,7 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
                            .LinkOutput = {}});
         }
         if (Slots_.isEmpty()) {
-            qWarning("roost: the window has no panel slot");
+            qWarning("roost: the window has no panel slot; no panel is shown");
         }
     }
 
@@ -901,8 +901,10 @@ void Shell::SaveLayout() {
                        : QStringLiteral("the layout was not saved: %1")
                              .arg(answer.error().Message);
             if (!answer) {
-                qWarning("roost: the layout was not saved: %s",
-                         qPrintable(answer.error().Message));
+                qWarning(
+                    "roost: the layout was not saved: %s; the document keeps "
+                    "the old layout",
+                    qPrintable(answer.error().Message));
             }
             if (problem != WriteProblem_) {
                 WriteProblem_ = problem;

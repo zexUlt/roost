@@ -113,8 +113,10 @@ bool CommandsAdapter::registerCommand(const QString& command,
         },
         focused);
     if (!added) {
-        qWarning("roost: no handler set for the command %s: the id is empty",
-                 qUtf8Printable(command));
+        qWarning(
+            "roost: no handler set for the command %s: the id is empty; the "
+            "command does nothing here",
+            qUtf8Printable(command));
     }
     return added;
 }

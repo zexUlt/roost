@@ -180,7 +180,8 @@ void KeymapService::Load(const QJsonObject& table) {
             binding.value(QStringLiteral("key")).toString(), HostPlatform());
         if (!chord || command.isEmpty()) {
             qWarning(
-                "keymap: a binding of roostd is not used: %s",
+                "keymap: a binding of roostd has no valid key or command; it "
+                "is not used: %s",
                 qUtf8Printable(QString::fromUtf8(
                     QJsonDocument(binding).toJson(QJsonDocument::Compact))));
             continue;

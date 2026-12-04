@@ -132,8 +132,8 @@ bool DaemonLauncher::StartProcess() {
         command.Environment = Login_->Environment();
     }
     if (const auto started = Start_(command); !started) {
-        qWarning("roost: cannot start %s: %s", qPrintable(Command_.Program),
-                 qPrintable(started.error()));
+        qWarning("roost: cannot start %s: %s; the window shows the failure",
+                 qPrintable(Command_.Program), qPrintable(started.error()));
         SetFailure(
             QStringLiteral("Could not start roostd: %1").arg(started.error()));
         SetStarting(false);

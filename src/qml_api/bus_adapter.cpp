@@ -37,8 +37,10 @@ qulonglong BusAdapter::subscribe(const QString& pattern, QObject* owner,
             const QJSValue returned =
                 callback.call({QJSValue(name), engine->toScriptValue(payload)});
             if (returned.isError()) {
-                qWarning("roost: a bus callback for %s threw: %s",
-                         qPrintable(name), qPrintable(returned.toString()));
+                qWarning(
+                    "roost: a bus callback for %s threw: %s; the event is "
+                    "dropped for it",
+                    qPrintable(name), qPrintable(returned.toString()));
             }
         });
     if (!id) {

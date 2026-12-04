@@ -353,7 +353,11 @@ private slots:
 
         // The size is taken, the family is not.
         QTRY_COMPARE_WITH_TIMEOUT(Shown().size(), 1, TIMEOUT_MS);
-        QVERIFY2(Shown().first().contains(family), qPrintable(Shown().first()));
+        QCOMPARE(Shown().first(),
+                 QString("settings.terminalFont.family \"%1\" is ignored: it "
+                         "is not an installed monospace font; the system "
+                         "monospace font is used")
+                     .arg(family));
         QCOMPARE(ProblemSettings(), QStringList{"terminalFont"});
         QVERIFY(StripShown());
         QVERIFY(IsFixedPitch(terminal->font()));
@@ -392,8 +396,12 @@ private slots:
 
         QTRY_COMPARE_WITH_TIMEOUT(Shown().size(), 2, TIMEOUT_MS);
         QCOMPARE(Terminal()->font(), DefaultTerminalFont());
-        QVERIFY(Shown().at(0).contains("settings.terminalFont.size"));
-        QVERIFY(Shown().at(1).contains("settings.uiFontSize"));
+        QCOMPARE(Shown().at(0),
+                 QString("settings.terminalFont.size is ignored: it must be a "
+                         "number from 6 to 72; the default size is used"));
+        QCOMPARE(Shown().at(1),
+                 QString("settings.uiFontSize is ignored: it must be a number "
+                         "from 6 to 72; the default size is used"));
         // Each entry names the key of the document it is about.
         QCOMPARE(ProblemSettings(),
                  (QStringList{"terminalFont", "uiFontSize"}));
@@ -581,8 +589,10 @@ private slots:
         QCOMPARE(ProblemSettings(), QStringList{"uiFont"});
         // The strip is its own binding: it gets the problem on its own turn.
         QTRY_COMPARE_WITH_TIMEOUT(Shown().size(), 1, TIMEOUT_MS);
-        QVERIFY2(Shown().first().contains("Roost No Such Family 4711"),
-                 qPrintable(Shown().first()));
+        QCOMPARE(Shown().first(),
+                 QString("settings.uiFont.family \"Roost No Such Family "
+                         "4711\" is ignored: it is not an installed font; the "
+                         "system font is used"));
 
         WriteSettings(UiFont(family));
         QTRY_COMPARE_WITH_TIMEOUT(familyOf(button), family, TIMEOUT_MS);

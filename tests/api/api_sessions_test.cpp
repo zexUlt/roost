@@ -524,7 +524,8 @@ private slots:
         QSignalSpy inserted(&Api_->Sessions(),
                             &api::SessionService::RowInserted);
         QTest::ignoreMessage(QtWarningMsg,
-                             "session.stateChanged without an agent or an id");
+                             "session.stateChanged without an agent or an id; "
+                             "the event is dropped");
         // roostd takes only a well-formed session, so the bus is used to say
         // what roostd would never send.
         const QFuture<rpc::Result> published = Api_->Bus().Publish(
@@ -553,7 +554,8 @@ private slots:
         QVERIFY(WaitFor(published));
         for (int i = 0; i < 2; ++i) {
             QTest::ignoreMessage(QtWarningMsg,
-                                 "session.removed without an agent or an id");
+                                 "session.removed without an agent or an id; "
+                                 "the event is dropped");
         }
         published =
             Api_->Bus().Publish("session.removed", QJsonObject{{"id", "s1"}});
