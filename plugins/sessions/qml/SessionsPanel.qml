@@ -388,6 +388,7 @@ FocusScope {
             }
             return;
         }
+        dismissError();
         if (!isSame(selected, ref)) {
             selected = ref;
         }
@@ -865,6 +866,7 @@ FocusScope {
         if (ref === null) {
             return;
         }
+        dismissError();
         if (kind === "category") {
             openPrompt(kind, ref, sessionsList.cursorCategory ?? "");
         } else {
@@ -978,7 +980,6 @@ FocusScope {
                 return false;
             }
             if (act) {
-                dismissError();
                 askForSession("delete", "remove", "Delete", "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk.");
             }
             return true;
@@ -987,13 +988,11 @@ FocusScope {
                 return false;
             }
             if (act) {
-                dismissError();
                 askArchive();
             }
             return true;
         case Qt.Key_R:
             if (act) {
-                dismissError();
                 if (shift) {
                     askRespawnAll();
                 } else {
@@ -1006,7 +1005,6 @@ FocusScope {
                 return false;
             }
             if (act) {
-                dismissError();
                 openNewSessionPrompt();
             }
             return true;
@@ -1045,28 +1043,35 @@ FocusScope {
         noticeTimer.restart();
     }
 
-    // The failure of a command: stays until the next command or Esc. It ends
-    // the outcome that was waiting for the command ("Deleting…").
-    function showError(text) {
+    // The failure of a command: stays until the next command that applies to
+    // its row, or Esc. The outcome line is not touched (the outcome of another
+    // command may be on it); only `waiting`, the line this command put there
+    // while it ran ("Deleting…"), goes with it.
+    function showError(text, waiting) {
         console.warn("sessions: " + text);
-        notice = "";
-        noticeTimer.stop();
+        if (waiting !== undefined && notice === waiting) {
+            notice = "";
+        }
         noticeError = text;
     }
 
-    // The next command of the list and Esc take a failure away.
+    // The next command that applies to its row (a key that does nothing on a
+    // header is none) and Esc take a failure away.
     function dismissError() {
         noticeError = "";
     }
 
     // The line under the list for a list that is not saved. A list that is
-    // read-only keeps its changes in the window only; after a failed write the
-    // next change writes again.
+    // read-only (the read failed, or the document is of another version) keeps
+    // its changes in the window only: the next read of the stored list
+    // (SessionsList::restore: a reconnect to roostd, a change by another
+    // writer) puts the document of the store over them. After a failed write
+    // the next change writes again; a window that closes before loses it.
     function storeProblemText(problem, readOnly) {
         if (problem === "") {
             return "";
         }
-        return readOnly ? "Changes to the list are not saved: " + problem + ". They are kept until the window closes." : "The last change to the list was not saved: " + problem + ". It is saved with the next change.";
+        return readOnly ? "Changes to the list are not saved: " + problem + ". They are kept until the window closes or the stored list is read again." : "The last change to the list was not saved: " + problem + ". It is saved with the next change, or lost if the window closes before.";
     }
 
     // callback(error, result) of a command `<agent>.<verb>`.
@@ -1101,13 +1106,14 @@ FocusScope {
         if (ref === null) {
             return;
         }
+        dismissError();
         const title = titleOf(ref);
         agentsWithCommand(verb, agents => {
             if (!canAsk()) {
                 return;
             }
             if (!agents.has(ref.agent)) {
-                showNotice(label + " unavailable for " + ref.agent);
+                showError(label + " unavailable for " + ref.agent);
                 return;
             }
             askQuestion({
@@ -1165,6 +1171,7 @@ FocusScope {
         if (ref === null) {
             return;
         }
+        dismissError();
         if (sessionsList.viewArchive) {
             sessionsList.setArchived(ref, false);
             return;
@@ -1216,6 +1223,7 @@ FocusScope {
     }
 
     function askRespawnAll() {
+        dismissError();
         agentsWithCommand("respawnAll", supported => {
             if (!canAsk()) {
                 return;
@@ -1264,7 +1272,7 @@ FocusScope {
             "session": ref.id
         }, error => {
             if (error) {
-                showError("Not deleted: " + failure(error));
+                showError("Not deleted: " + failure(error), "Deleting…");
                 return;
             }
             showNotice("\"" + title + "\" deleted");
@@ -1305,7 +1313,7 @@ FocusScope {
             "session": ref.id
         }, error => {
             if (error) {
-                showError("Not stopped: " + failure(error));
+                showError("Not stopped: " + failure(error), "Stopping…");
                 return;
             }
             showNotice("\"" + title + "\" archived and stopped");
@@ -1318,7 +1326,7 @@ FocusScope {
             "session": ref.id
         }, error => {
             if (error) {
-                showError("Not respawned: " + failure(error));
+                showError("Not respawned: " + failure(error), "Respawning…");
                 return;
             }
             showNotice("\"" + title + "\" respawned");
@@ -1349,7 +1357,7 @@ FocusScope {
                     if (failed === "") {
                         showNotice("Respawned all");
                     } else {
-                        showError("Not respawned: " + failed);
+                        showError("Not respawned: " + failed, "Respawning all…");
                     }
                 }
             });
@@ -1360,6 +1368,7 @@ FocusScope {
     // category, the directory as the default of its step. The agent is chosen
     // when the completed prompt is submitted.
     function openNewSessionPrompt() {
+        dismissError();
         const base = newSessionBase();
         promptNew = {
             "agent": base.agent,

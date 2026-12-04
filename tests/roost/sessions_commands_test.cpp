@@ -251,6 +251,15 @@ private:
                    ? line->property("text").toString()
                    : QString();
     }
+    // A delete that fails: waits for its line on the failure line.
+    void FailADelete() {
+        QVERIFY(Put("rm.exit", "1"));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("^sessions: Not deleted: "));
+        AskAndConfirm(Qt::Key_D);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not deleted: "),
+                                 TIMEOUT_MS);
+    }
     // Calls a function of the panel, as the panel does itself.
     QVariant CallPanel(const char* function, const QVariant& argument) {
         QVariant returned;
@@ -1107,14 +1116,26 @@ private slots:
             return;
         }
         MoveTo(id);
+        // The refusal is a failure: it stays, and the outcome of another
+        // command on the line above it does not go.
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "showNotice",
+                                          Q_ARG(QVariant, QString("Another"))));
+        QTRY_COMPARE_WITH_TIMEOUT(Notice(), QString("Another"), TIMEOUT_MS);
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Delete unavailable for codex$"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Respawn unavailable for codex$"));
 
         Press(Qt::Key_D);
         QTRY_COMPARE_WITH_TIMEOUT(
-            Notice(), QString("Delete unavailable for codex"), TIMEOUT_MS);
+            Failure(), QString("Delete unavailable for codex"), TIMEOUT_MS);
+        QCOMPARE(Notice(), QString("Another"));
         QVERIFY(Confirm().isEmpty());
         Press(Qt::Key_R);
         QTRY_COMPARE_WITH_TIMEOUT(
-            Notice(), QString("Respawn unavailable for codex"), TIMEOUT_MS);
+            Failure(), QString("Respawn unavailable for codex"), TIMEOUT_MS);
         QVERIFY(Confirm().isEmpty());
         QVERIFY(Commands().isEmpty());
 
@@ -2162,8 +2183,8 @@ private slots:
         Decline(Qt::Key_Escape);
     }
 
-    // What the failure line says when roostd gave no reason, and what the line
-    // of a list that is not saved says: what is lost and what holds.
+    // What the failure line says when roostd gave no reason. (The line of a
+    // list that is not saved is read from the label in sessions_view_test.)
     void TheTextsOfFailuresSayWhatHappenedAndWhatToDo() {
         FailOnWarnings();
         Start();
@@ -2174,25 +2195,153 @@ private slots:
         QVERIFY2(!none.isEmpty() && !none.contains("the command failed"),
                  qPrintable(none));
         QVERIFY2(none.contains("no reason"), qPrintable(none));
+    }
 
-        QVariant readOnly;
-        QVariant failedWrite;
-        QVERIFY(QMetaObject::invokeMethod(
-            PanelOf(LIST), "storeProblemText", Q_RETURN_ARG(QVariant, readOnly),
-            Q_ARG(QVariant, QString("the store read failed")),
-            Q_ARG(QVariant, true)));
-        QVERIFY(QMetaObject::invokeMethod(
-            PanelOf(LIST), "storeProblemText",
-            Q_RETURN_ARG(QVariant, failedWrite),
-            Q_ARG(QVariant, QString("the store write failed")),
-            Q_ARG(QVariant, false)));
-        QCOMPARE(readOnly.toString(),
-                 QString("Changes to the list are not saved: the store read "
-                         "failed. They are kept until the window closes."));
-        QCOMPARE(failedWrite.toString(),
-                 QString("The last change to the list was not saved: the "
-                         "store write failed. It is saved with the next "
-                         "change."));
+    // Not respawned, of one session and of all: the failure line, and the
+    // line of the respawn that was running goes with it.
+    void NotRespawnedGoesToTheFailureLine() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("respawn.exit", "1"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not respawned: .*No job matching"));
+
+        AskAndConfirm(Qt::Key_R);
+
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not respawned: "),
+                                 TIMEOUT_MS);
+        QVERIFY(Failure().contains("No job matching"));
+        QVERIFY(Notice().isEmpty());
+    }
+
+    void NotRespawnedAllGoesToTheFailureLine() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("respawn.exit", "1"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not respawned: .*No job matching"));
+
+        AskAndConfirm(Qt::Key_R, Qt::ShiftModifier);
+
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not respawned: "),
+                                 TIMEOUT_MS);
+        QVERIFY(Failure().contains("No job matching"));
+        QVERIFY(Notice().isEmpty());
+    }
+
+    // A command that applies to the row takes the failure of the one before
+    // away: the keys of the commands that ask (d, x, r), and of the prompts
+    // (n, c, e).
+    void TheKeysOfTheCommandsTakeTheFailureAway_data() {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<bool>("asks");
+        QTest::newRow("d") << int(Qt::Key_D) << true;
+        QTest::newRow("x") << int(Qt::Key_X) << true;
+        QTest::newRow("r") << int(Qt::Key_R) << true;
+        QTest::newRow("n") << int(Qt::Key_N) << false;
+        QTest::newRow("c") << int(Qt::Key_C) << false;
+        QTest::newRow("e") << int(Qt::Key_E) << false;
+    }
+
+    void TheKeysOfTheCommandsTakeTheFailureAway() {
+        QFETCH(int, key);
+        QFETCH(bool, asks);
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FailADelete();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        if (asks) {
+            Ask(static_cast<Qt::Key>(key));
+            QVERIFY(Failure().isEmpty());
+            Decline(Qt::Key_Escape);
+        } else {
+            Press(static_cast<Qt::Key>(key));
+            QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
+            QVERIFY(Failure().isEmpty());
+            Press(Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
+        }
+    }
+
+    // Enter on a session opens it: that is a command of the list as well.
+    void OpeningASessionTakesTheFailureAway() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FailADelete();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        OpenAndBack(1);
+
+        QVERIFY(Failure().isEmpty());
+    }
+
+    // d, x and r do nothing on a header, and leave the failure where it is.
+    void KeysThatDoNothingOnAHeaderKeepTheFailure() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FailADelete();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Z);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
+
+        Press(Qt::Key_D);
+        Press(Qt::Key_X);
+        Press(Qt::Key_R);
+        Press(Qt::Key_C);
+        Press(Qt::Key_E);
+
+        QVERIFY(Confirm().isEmpty());
+        QVERIFY(Failure().startsWith("Not deleted: "));
+        // Esc, with nothing else to do on the list, takes it away.
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().isEmpty(), TIMEOUT_MS);
+    }
+
+    // Esc with a search on drops the search first; the failure goes with the
+    // next Esc.
+    void EscDropsTheSearchBeforeTheFailure() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FailADelete();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(List()->setProperty("query", "beta"));
+
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(List()->property("query").toString().isEmpty(),
+                                 TIMEOUT_MS);
+        QVERIFY(Failure().startsWith("Not deleted: "));
+
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().isEmpty(), TIMEOUT_MS);
     }
 };
 
