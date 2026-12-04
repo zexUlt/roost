@@ -29,6 +29,7 @@
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
 #include "core/version.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/refusing_server.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/warning_filter.hpp"
@@ -768,6 +769,78 @@ private slots:
         QVERIFY(disconnected.size() >
                 QString("Disconnected from roostd, reconnecting.").size());
         QVERIFY(!retry->isVisible());
+    }
+
+    // The banner is heard when it says something new: the loss of roostd
+    // politely, a refusal at once.
+    void TheBannerIsAnnouncedWhenItChanges() {
+        const roost::testing::Announcements announced;
+        QVERIFY(Boot(Daemon_->SocketPath()));
+        auto* text = Root()->findChild<QQuickItem*>("connectionText");
+        QVERIFY(text != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("disconnected"),
+                                  TIMEOUT_MS);
+        const QString disconnected = text->property("text").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(disconnected),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(disconnected),
+                 QAccessible::AnnouncementPoliteness::Polite);
+    }
+
+    void ARefusalIsAnnouncedAtOnce() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        roost::testing::RefusingServer server;
+        QVERIFY(server.Listen(dir.filePath("old.sock")));
+        const roost::testing::Announcements announced;
+        QVERIFY(Boot(dir.filePath("old.sock")));
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("refused"), TIMEOUT_MS);
+        const QString refusal = Root()
+                                    ->findChild<QQuickItem*>("connectionText")
+                                    ->property("text")
+                                    .toString();
+        QVERIFY(!refusal.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(refusal),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(refusal),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+    }
+
+    // A problem is announced when it enters the strip, once: the strip builds
+    // its list again when another problem comes, and the first is not said
+    // again. The refusal of a font is one of them.
+    void AProblemOfTheStripIsAnnouncedOnce() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: keymap.json is ignored: it is not "
+                               "JSON: "));
+        const roost::testing::Announcements announced;
+        QVERIFY(BootWithKeymap("not json at all"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("keymap.json is ignored: it is not JSON: "), TIMEOUT_MS);
+        QString keymap;
+        for (const QString& problem : ShownProblems()) {
+            if (problem.contains("keymap.json is ignored")) {
+                keymap = problem;
+            }
+        }
+        QVERIFY(!keymap.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(keymap),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(keymap),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+
+        const QString font = "Terminal font size was not saved: no room";
+        QVERIFY(QMetaObject::invokeMethod(
+            Root(), "refuseFont", Q_ARG(QVariant, font),
+            Q_ARG(QVariant, Root()->property("terminalFontSize"))));
+        QVERIFY(StripHas(font));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(font), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(font),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        // The list was built again for the font, in the same step.
+        QCOMPARE(announced.CountOf(keymap), 1);
     }
 
     void ARefusalWithoutDataHasNoVersionsAndKeepsTheRestartHint() {

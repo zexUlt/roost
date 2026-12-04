@@ -22,6 +22,13 @@ Label {
         return "roost v" + updates.newest + " is out";
     }
     color: failed ? Roost.theme.error : Roost.theme.attention
+    // The error of the install is heard when it appears; the offer and the
+    // progress are not (a share every percent would talk over the reader).
+    onTextChanged: shown => {
+        if (shown !== "" && shown === Roost.updates.installError) {
+            Accessible.announce(shown, Accessible.Assertive);
+        }
+    }
     wrapMode: Text.Wrap
     maximumLineCount: 4
     elide: Text.ElideRight

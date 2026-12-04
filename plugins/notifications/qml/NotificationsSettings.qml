@@ -1048,6 +1048,11 @@ Item {
                         font: Roost.theme.smallFont
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+                        onTextChanged: shown => {
+                            if (shown !== "") {
+                                Accessible.announce(shown, Accessible.Assertive);
+                            }
+                        }
                     }
 
                     Label {
@@ -1060,6 +1065,11 @@ Item {
                         font: Roost.theme.smallFont
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+                        onTextChanged: shown => {
+                            if (shown !== "") {
+                                Accessible.announce(shown, Accessible.Assertive);
+                            }
+                        }
                     }
 
                     Label {
@@ -1069,6 +1079,12 @@ Item {
                         text: root.resultLine(row.result)
                         color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
                         font: Roost.theme.smallFont
+                        // The result of a test run, heard when it comes.
+                        onTextChanged: shown => {
+                            if (shown !== "") {
+                                Accessible.announce(shown, Accessible.Polite);
+                            }
+                        }
                     }
 
                     Label {

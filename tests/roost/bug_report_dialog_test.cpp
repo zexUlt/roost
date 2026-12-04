@@ -18,11 +18,16 @@
 
 #include <memory>
 
+#include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
 #include "roost/controls_style.hpp"
 
 using namespace roost;
+
+namespace {
+constexpr int TIMEOUT_MS = 10000;
+}  // namespace
 
 Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
 Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
@@ -237,6 +242,40 @@ private slots:
                      ->property("text")
                      .toString()
                      .isEmpty());
+    }
+
+    // The error and the saved zip are heard when they appear: the keyboard is
+    // on the button, not on the text.
+    void TheErrorAndTheSavedZipAreAnnounced() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY_WITH_TIMEOUT(Dialog()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        const testing::Announcements announced;
+
+        QFile blocker(Dir_.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("blocker/out"));
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+        auto* errorText = Window_->findChild<QQuickItem*>("errorText");
+        const QString error = errorText->property("text").toString();
+        QVERIFY(!error.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(error), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(error),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("announced"));
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+        QVERIFY(Dialog()->property("done").toBool());
+        const QString saved = Window_->findChild<QQuickItem*>("zipPathText")
+                                  ->property("text")
+                                  .toString();
+        QVERIFY(saved.startsWith("Saved: "));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(saved), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(saved),
+                 QAccessible::AnnouncementPoliteness::Polite);
     }
 
     void AReopenedDialogShowsNoOldError() {

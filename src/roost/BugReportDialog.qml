@@ -152,6 +152,15 @@ Dialog {
             color: Roost.theme.windowError
             text: bugReport.error
             visible: bugReport.error !== "" && !root.done
+            // An error that the user must hear when it appears: the focus is
+            // not on it.
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            onTextChanged: {
+                if (text !== "") {
+                    Accessible.announce(text, Accessible.Assertive);
+                }
+            }
         }
 
         SelectableText {
@@ -160,6 +169,12 @@ Dialog {
             wrapMode: TextEdit.WrapAnywhere
             text: "Saved: " + bugReport.zipPath
             visible: root.done
+            // The result, heard when the zip is written.
+            onVisibleChanged: {
+                if (visible) {
+                    Accessible.announce(text, Accessible.Polite);
+                }
+            }
         }
 
         SelectableText {

@@ -1777,6 +1777,13 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
                     text: [root.readError, root.error].filter(s => s !== "").join("\n")
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                    onTextChanged: shown => {
+                        if (shown !== "") {
+                            Accessible.announce(shown, Accessible.Assertive);
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -2303,6 +2310,13 @@ ApplicationWindow {
 
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
+                            // The result of a round is heard when it comes;
+                            // "Checking..." is not a result.
+                            onTextChanged: shown => {
+                                if (shown !== "" && !Roost.updates.checking) {
+                                    Accessible.announce(shown, Accessible.Polite);
+                                }
+                            }
                         }
 
                         FormButton {
@@ -2440,6 +2454,13 @@ ApplicationWindow {
                                     wrapMode: Text.Wrap
                                     color: Roost.theme.error
                                     text: root.restartFailure
+                                    Accessible.role: Accessible.AlertMessage
+                                    Accessible.name: text
+                                    onTextChanged: shown => {
+                                        if (shown !== "") {
+                                            Accessible.announce(shown, Accessible.Assertive);
+                                        }
+                                    }
                                 }
 
                                 Label {
@@ -2663,6 +2684,12 @@ ApplicationWindow {
                         visible: root.keysWriting
                         color: Roost.theme.textMuted
                         text: "Saving the keys\u2026"
+                        // A status, heard when it shows.
+                        onVisibleChanged: {
+                            if (visible) {
+                                Accessible.announce(text, Accessible.Polite);
+                            }
+                        }
                     }
 
                     Label {

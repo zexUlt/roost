@@ -423,6 +423,16 @@ ApplicationWindow {
                             return "Disconnected from roostd, reconnecting. " + root.connectionMessage;
                         }
                     }
+                    // Heard when the banner says something new, as the
+                    // warning of the key dialog is: a failure at once, the
+                    // progress of a start or a reconnect politely. The text
+                    // also changes while the window is connected, and the
+                    // banner is then not shown.
+                    onTextChanged: shown => {
+                        if (root.connection !== "connected" && shown !== "") {
+                            Accessible.announce(shown, root.connection === "refused" || root.connection === "startFailed" ? Accessible.Assertive : Accessible.Polite);
+                        }
+                    }
                 }
 
                 Button {
@@ -538,11 +548,37 @@ ApplicationWindow {
         }
 
         Rectangle {
+            id: problemsStrip
+
             objectName: "problemsStrip"
             Layout.fillWidth: true
             visible: root.shownProblems.length > 0
             implicitHeight: Math.min(problemsList.contentHeight, 96) + 8
             color: Roost.theme.problemsBackground
+
+            // The problems that the assistive technology has been told of: a
+            // problem is announced when it enters the strip, not each time
+            // the list is built again.
+            property var announced: []
+
+            function announceNew() {
+                for (const problem of root.shownProblems) {
+                    if (announced.indexOf(problem) < 0) {
+                        Accessible.announce(problem, Accessible.Assertive);
+                    }
+                }
+                announced = root.shownProblems;
+            }
+
+            Component.onCompleted: announceNew()
+
+            Connections {
+                target: root
+
+                function onShownProblemsChanged() {
+                    problemsStrip.announceNew();
+                }
+            }
 
             ListView {
                 id: problemsList

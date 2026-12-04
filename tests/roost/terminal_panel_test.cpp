@@ -31,11 +31,13 @@
 
 #include "api/api.hpp"
 #include "core/rpc_client.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/process_lifeline.hpp"
 #include "helpers/warning_filter.hpp"
 #include "helpers/window_teardown.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/terminal_item.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
@@ -569,6 +571,53 @@ private slots:
                                 }),
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("failed"), TIMEOUT_MS);
+    }
+
+    // The failure to open is heard when it appears, at once, and is drawn in
+    // the colour of the error, not in the muted one of the other states.
+    void TheFailureToOpenIsAnnouncedAndDrawnAsAnError() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const roost::testing::Announcements announced;
+
+        Select(Ref(UNKNOWN));
+
+        QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("failed"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StatusText()->isVisible(), TIMEOUT_MS);
+        const QString text = StatusTextNow();
+        QVERIFY(text.startsWith("Could not open the session: "));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(StatusText()->property("color").value<QColor>(),
+                 Singleton_->theme()->error());
+    }
+
+    // The end of a session is heard politely; it is no failure, so it keeps
+    // the muted colour.
+    void TheEndOfASessionIsAnnounced() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const roost::testing::Announcements announced;
+
+        OpenAndEnd();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        const QString text = StatusTextNow();
+        QVERIFY(text.startsWith("Session ended: "));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Polite);
+        QCOMPARE(StatusText()->property("color").value<QColor>(),
+                 Singleton_->theme()->textMuted());
     }
 
     void AChosenSessionNeverReadsNoSessionBeforeTheItemHasASize() {
