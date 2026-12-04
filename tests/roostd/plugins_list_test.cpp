@@ -322,7 +322,8 @@ private slots:
                  QString("odd"));
         const QJsonArray problems = answer.value("problems").toArray();
         QCOMPARE(problems.size(), 1);
-        QVERIFY2(problems.at(0).toString().contains("plugin odd: \"name\""),
+        QVERIFY2(problems.at(0).toString().contains(
+                     "name of plugin odd is ignored: \"name\""),
                  qPrintable(problems.at(0).toString()));
     }
 };
