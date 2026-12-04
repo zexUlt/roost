@@ -18,6 +18,7 @@
 #include <QTest>
 
 #include <optional>
+#include <tuple>
 
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
@@ -98,15 +99,15 @@ private:
                file.commit();
     }
 
-    // The categories of the document `sessions` as the daemon finds it.
-    bool SeedCategories() const {
-        return WriteConfig(
-            "sessions.json",
-            QJsonDocument(
-                QJsonObject{{"version", 1},
-                            {"categories", QJsonObject{{KeyOf(BETA), "Ops"},
-                                                       {KeyOf(DELTA), "Ops"}}}})
-                .toJson());
+    // The document `sessions` as the daemon finds it: BETA and DELTA in the
+    // category Ops when `categories`, and the keys of `more` (names, archived).
+    bool SeedDocument(bool categories, QJsonObject more) const {
+        more.insert("version", 1);
+        if (categories) {
+            more.insert("categories", QJsonObject{{KeyOf(BETA), "Ops"},
+                                                  {KeyOf(DELTA), "Ops"}});
+        }
+        return WriteConfig("sessions.json", QJsonDocument(more).toJson());
     }
 
     // Whether the table of the window has `key` for `command` in the list.
@@ -208,12 +209,14 @@ private:
 
     // `categories`: BETA and DELTA are in the category Ops (the list shows it
     // first, and the cursor starts in it).
-    void Start(bool categories = false) {
+    // `more`: other keys of the document, see SeedDocument.
+    void Start(bool categories = false, const QJsonObject& more = {},
+               int rows = 4) {
         FailOnWarnings();
-        if (categories) {
-            QVERIFY(SeedCategories());
+        if (categories || !more.isEmpty()) {
+            QVERIFY(SeedDocument(categories, more));
         }
-        Boot(4, RECORDING_CLAUDE);
+        Boot(rows, RECORDING_CLAUDE);
     }
 
     QObject* PaletteOf() {
@@ -266,13 +269,22 @@ private:
         QAbstractItemModel* const model = PaletteModel();
         QVERIFY(model != nullptr);
         const QHash<int, QByteArray> names = model->roleNames();
-        QTRY_COMPARE_WITH_TIMEOUT(
-            model
+        const auto current = [&] {
+            return model
                 ->data(model->index(PaletteOf()->property("currentRow").toInt(),
                                     0),
                        names.key("commandId", -1))
-                .toString(),
-            command, TIMEOUT_MS);
+                .toString();
+        };
+        // The id typed is the first match, but a longer id that holds it may
+        // rank above it (`sessions.toggleArchive` for `sessions.archive`): Down
+        // to the row of the command.
+        std::ignore =
+            QTest::qWaitFor([&] { return current() == command; }, 500);
+        for (int step = 0; step < 5 && current() != command; ++step) {
+            Press(Qt::Key_Down);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(current(), command, TIMEOUT_MS);
         Press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!PaletteOf()->property("visible").toBool(),
                                  TIMEOUT_MS);
@@ -589,6 +601,178 @@ private slots:
         QCOMPARE(TextOf("sessionsPromptInput"), ALPHA_TITLE);
         Press(Qt::Key_Escape);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+    }
+
+    // The list of the session in the terminal is hidden: its category folded or
+    // the search not finding it. The commands of the palette take the category
+    // and the name from the data of the list, not from a row: set category and
+    // rename open their fields with the real values, fold and pin act on the
+    // real category.
+    void PaletteCommandsInATerminalReadTheSessionWhoseRowIsHidden_data() {
+        QTest::addColumn<QString>("hidden");
+        QTest::addColumn<QString>("command");
+        for (const QString hidden : {"fold", "search"}) {
+            for (const QString command :
+                 {"setCategory", "rename", "pinCategory", "foldCategory"}) {
+                QTest::newRow(qPrintable(hidden + "-" + command))
+                    << hidden << command;
+            }
+        }
+    }
+
+    void PaletteCommandsInATerminalReadTheSessionWhoseRowIsHidden() {
+        QFETCH(QString, hidden);
+        QFETCH(QString, command);
+        const QString given = QStringLiteral("Release notes");
+        Start(true, QJsonObject{{"names", QJsonObject{{KeyOf(BETA), given}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        int row = -1;
+        for (int session = 0; session < Count(); ++session) {
+            if (IdAt(session) == BETA) {
+                row = session;
+            }
+        }
+        QVERIFY(row >= 0);
+        OpenRow(row);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        BackToList();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int all = Count();
+        if (hidden == "fold") {
+            Press(Qt::Key_Z);
+            QTRY_VERIFY_WITH_TIMEOUT(Count() < all, TIMEOUT_MS);
+        } else {
+            QVERIFY(List()->setProperty("query", "no session is named so"));
+            QTRY_COMPARE_WITH_TIMEOUT(Count(), 0, TIMEOUT_MS);
+        }
+        GiveTheTerminalTheKeyboard();
+        RunFromThePalette("sessions." + command);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (command == "setCategory") {
+            // The field has the category of the session, and Enter keeps it.
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("category"),
+                                      TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
+                                      QString("Ops"), TIMEOUT_MS);
+            Press(Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+            WAIT_FOR_EFFECTS();
+            QCOMPARE(StoredDocument()
+                         .value("categories")
+                         .toObject()
+                         .value(KeyOf(BETA))
+                         .toString(),
+                     QString("Ops"));
+        } else if (command == "rename") {
+            // The field has the name the user gave, not the agent's title.
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"),
+                                      TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"), given,
+                                      TIMEOUT_MS);
+            Press(Qt::Key_Escape);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+        } else if (command == "pinCategory") {
+            QTRY_COMPARE_WITH_TIMEOUT(
+                StoredDocument().value("pinned").toArray(), QJsonArray{"Ops"},
+                TIMEOUT_MS);
+        } else {
+            // The fold toggles: Ops was folded by z, and is not by the search.
+            QTRY_COMPARE_WITH_TIMEOUT(
+                StoredDocument().value("folded").toArray(),
+                hidden == "fold" ? QJsonArray{} : QJsonArray{"Ops"},
+                TIMEOUT_MS);
+        }
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The question of x is about the session, not the view of the list: from a
+    // terminal with the list in the Archive view, the session that is not
+    // archived is asked about, and one that is archived is restored with the
+    // list in the Sessions view.
+    void ArchiveFromATerminalDecidesBySessionNotByView() {
+        Start(false, QJsonObject{{"archived", QJsonArray{KeyOf(BETA)}}}, 3);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenRow(0);
+        QCOMPARE(SelectedId(), ALPHA);
+        BackToList();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(List()->setProperty("viewArchive", true));
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 1, TIMEOUT_MS);
+        GiveTheTerminalTheKeyboard();
+        RunFromThePalette("sessions.archive");
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle").contains(ALPHA_TITLE),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    void ArchiveFromATerminalRestoresItsArchivedSession() {
+        Start(false, QJsonObject{{"archived", QJsonArray{KeyOf(BETA)}}}, 3);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(List()->setProperty("viewArchive", true));
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 1, TIMEOUT_MS);
+        OpenRow(0);
+        QCOMPARE(SelectedId(), BETA);
+        BackToList();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(List()->setProperty("viewArchive", false));
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 3, TIMEOUT_MS);
+        GiveTheTerminalTheKeyboard();
+        RunFromThePalette("sessions.archive");
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
+        QVERIFY(!Asking());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StoredDocument().value("archived").toArray().isEmpty(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The commands of the agent in the palette act on the list only when the
+    // keyboard is in it. With the keyboard in no panel (a dialog or the bottom
+    // area has it) the command goes to the owner that had it last, the list;
+    // the list does not ask about the row under its cursor then.
+    void AgentCommandsOfThePaletteAskNothingWhenTheListHasNoKeyboard() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The list is the panel that had the keyboard last: it gets it again.
+        GiveTheTerminalTheKeyboard();
+        GiveTheListTheKeyboard();
+        // An item of no panel takes the keyboard, as a dialog does.
+        QQuickItem outside;
+        outside.setParentItem(Window()->contentItem());
+        outside.forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(outside.hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!ListView()->hasActiveFocus() && !Terminal()->hasActiveFocus());
+        for (const QString& command : {"claude.remove", "claude.respawn"}) {
+            RunFromThePalette(command);
+            WAIT_FOR_EFFECTS();
+            QVERIFY2(!Asking(), qPrintable(command));
+        }
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
     // A window with no list: the palette's command says why nothing happened,

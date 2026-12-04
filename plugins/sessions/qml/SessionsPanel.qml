@@ -171,13 +171,14 @@ FocusScope {
         return false;
     }
 
-    // The title the list shows for the session; its row is in view, being the
-    // cursor's. The title of the agent, or the id, if it is not.
+    // The title the list shows for the session, read from the data of the
+    // list, not from a row: the row is hidden by a folded category, the search
+    // or the other tab or view. The title of the agent, or the id, if the list
+    // does not know the session.
     function titleOf(ref) {
-        const row = sessionsList.rowOf(ref);
-        const item = row >= 0 ? list.itemAtIndex(row) : null;
-        if (item && item.model && item.model.title) {
-            return item.model.title;
+        const known = sessionsList.sessionOf(ref);
+        if (known && known.title) {
+            return known.title;
         }
         const data = sessionData(ref);
         return data && data.title ? data.title : ref.id;
@@ -440,12 +441,11 @@ FocusScope {
     }
 
     // The category of the session `ref`, "" for none, null when the session is
-    // not in the list. The category is the tenth role of sessionsList from
-    // Qt.UserRole (kind, key, agent, id, title, agentTitle, state, cwd,
-    // startedAt, category).
+    // not in the list. Read from the data of the list, not from a row: the row
+    // of a session of the terminal may be hidden.
     function categoryOf(ref) {
-        const row = sessionsList.rowOf(ref);
-        return row < 0 ? null : sessionsList.data(sessionsList.index(row, 0), Qt.UserRole + 9);
+        const known = sessionsList.sessionOf(ref);
+        return known ? known.category : null;
     }
 
     // z and p act on the category of the cursor: of the session under it, or of
@@ -1419,7 +1419,9 @@ FocusScope {
             return;
         }
         dismissError();
-        if (sessionsList.viewArchive) {
+        // The session decides, not the view: a terminal asks about its own.
+        const known = sessionsList.sessionOf(ref);
+        if (known ? known.archived : sessionsList.viewArchive) {
             sessionsList.setArchived(ref, false);
             return;
         }

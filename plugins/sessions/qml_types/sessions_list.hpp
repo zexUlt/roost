@@ -135,6 +135,11 @@ public:
     // on a header.
     Q_INVOKABLE int rowOf(const QVariant& ref) const;
     Q_INVOKABLE QVariant refAt(int row) const;
+    // What the list knows of a session {agent, id}, whether or not a row
+    // shows it (a folded category, the search, the other tab or view hide the
+    // row): {category, title, archived}, null if it is not listed. The title is
+    // the one the row shows: the name the user gave, else the agent's.
+    Q_INVOKABLE QVariant sessionOf(const QVariant& ref) const;
 
     // Folds, pins, tabs. A category is its name, "" the uncategorized.
     Q_INVOKABLE void toggleFold(const QString& category);

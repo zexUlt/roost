@@ -406,6 +406,23 @@ QVariant SessionsList::refAt(int row) const {
                        {QStringLiteral("id"), Rows_[row].Id}};
 }
 
+QVariant SessionsList::sessionOf(const QVariant& ref) const {
+    const QString key = keyOf(ref);
+    if (key.isEmpty()) {
+        return nullVariant();
+    }
+    for (const SessionEntry& entry : State_.Entries()) {
+        if (SessionKey(entry.Agent, entry.Id) == key) {
+            return QVariantMap{
+                {QStringLiteral("category"), entry.Category},
+                {QStringLiteral("title"),
+                 entry.Name.isEmpty() ? entry.AgentTitle : entry.Name},
+                {QStringLiteral("archived"), entry.Archived}};
+        }
+    }
+    return nullVariant();
+}
+
 // Edits.
 
 void SessionsList::toggleFold(const QString& category) {

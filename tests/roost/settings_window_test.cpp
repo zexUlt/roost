@@ -189,6 +189,33 @@ bool AddPlugin(testing::RoostdProcess& daemon, const QString& id,
                               files, native, name);
 }
 
+// The built plugin `id` in the plugins directory of the daemon, as built: its
+// directory linked, but for `claude`: its manifest is copied and its backend
+// is a script that only reads its input (no adapter is run, and no `claude`).
+bool AddBuiltIn(testing::RoostdProcess& daemon, const QString& id) {
+    const QString built = QStringLiteral(ROOST_PLUGINS_DIR) + u'/' + id;
+    const QString target = daemon.PluginsPath() + u'/' + id;
+    if (id != "claude") {
+        return QDir().mkpath(daemon.PluginsPath()) &&
+               QFile::link(built, target);
+    }
+    QFile manifestFile(built + "/plugin.json");
+    if (!manifestFile.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonObject manifest =
+        QJsonDocument::fromJson(manifestFile.readAll()).object();
+    manifest.insert("backend",
+                    QJsonObject{{"command", QJsonArray{"backend/idle"}}});
+    if (!WriteFile(target + "/backend/idle", "#!/bin/sh\ncat > /dev/null\n") ||
+        !QFile::setPermissions(target + "/backend/idle", QFile::ReadOwner |
+                                                             QFile::WriteOwner |
+                                                             QFile::ExeOwner)) {
+        return false;
+    }
+    return WriteFile(target + "/plugin.json", QJsonDocument(manifest).toJson());
+}
+
 // The first entry of the terminal family box.
 QString DefaultFamilyEntry(const Theme& theme) {
     return QStringLiteral("System monospace (%1)")
@@ -2207,6 +2234,54 @@ private slots:
         QCOMPARE(requested.size(), 1);
         QCOMPARE(requested.first().at(0).toUrl(),
                  QUrl::fromLocalFile(KeymapPath()));
+    }
+
+    // The keys of the list commands that the built manifests of `sessions` and
+    // `claude` declare are on the Keys page: a row for the command and the
+    // panel the key is for, the key of the window in another row.
+    void TheKeysPageListsTheKeysOfTheListCommands() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "sessions"));
+        QVERIFY(AddBuiltIn(*Daemon_, "claude"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        // The keys of the rows of the command that are for `when`; null when
+        // there is no such row.
+        const auto keysFor = [&](const QString& command, const QString& when) {
+            for (QQuickItem* row : window->FindAll("keymapRow")) {
+                const QVariantMap data = row->property("modelData").toMap();
+                if (data.value("command").toString() == command &&
+                    data.value("when").toString() == when) {
+                    QStringList keys;
+                    for (QQuickItem* key : FindAll(row, "keymapKey")) {
+                        keys.append(key->property("text").toString());
+                    }
+                    const QQuickItem* const label =
+                        FindAll(row, "keymapCommand").value(0);
+                    keys.append(label == nullptr
+                                    ? QString()
+                                    : label->property("text").toString());
+                    return keys;
+                }
+            }
+            return QStringList();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(
+            keysFor("sessions.next", "sessions.list"),
+            (QStringList{"J", "sessions.next  (sessions.list)"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            keysFor("claude.remove", "sessions.list"),
+            (QStringList{"D", "claude.remove  (sessions.list)"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            keysFor("claude.respawnAll", "sessions.list").value(0) == "Shift+R",
+            TIMEOUT_MS);
+        // The key of the window for the same command is a row of its own.
+        const QStringList windowKey = keysFor("claude.remove", "");
+        QVERIFY(!windowKey.isEmpty());
+        QVERIFY(!windowKey.first().isEmpty());
+        QVERIFY(windowKey.first() != "D");
     }
 
     // "Add key", the combination pressed in the dialog: one write sets the

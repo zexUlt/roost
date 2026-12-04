@@ -71,10 +71,9 @@
 - `shell.about`: нужна раз, есть в меню roost (macOS) и на панели инструментов (Linux).
 - `notifications.test`: проверка настройки, раз за сеанс настроек; кнопка на странице уведомлений.
 - `claude.stop`: частые случаи закрывают клавиши перезапуска и удаления сессии в фокусе (таблица, `claude.respawn` и `claude.remove`); остановка отдельно бывает редко.
-- `claude.respawnAll`: редкая групповая команда.
 - `claude.newSession`: `⌘N` запускает `sessions.newSession`, которая спрашивает агента; вторая клавиша для той же формы лишняя.
 
-`claude.respawn` и `claude.remove` в список не входят: их клавиши для сессии в фокусе и для списка в таблице.
+`claude.respawn` и `claude.remove` в список не входят: их клавиши для сессии в фокусе и для списка в таблице. `claude.respawnAll` тоже: у неё есть клавиша списка `⇧R` (таблица).
 
 Откуда клавиши: Ghostty — `src/config/Config.zig` (https://github.com/ghostty-org/ghostty), iTerm2 — https://iterm2.com/documentation-one-page.html, Warp — https://docs.warp.dev/getting-started/keyboard-shortcuts. `⌘W` в HIG закрывает окно. В roost он закрывает панель, как в Ghostty: панель здесь — единица работы, а последнюю панель `layout.close` не закрывает, так что окно этой клавишей не закрыть. `⌃PgDn` / `⌃PgUp` — переключение вкладок в GNOME Terminal (`org.gnome.Terminal.gschema.xml`).
 
@@ -92,7 +91,7 @@
 [
   { "key": "Ctrl+Alt+N", "mac": "Cmd+Alt+N", "command": "claude.newSession" },
   { "key": "Ctrl+Shift+M", "mac": "Cmd+Shift+N", "command": "claude.newSession", "args": { "category": "work" } },
-  { "key": "N", "command": "sessions.next", "when": "sessions.list", "repeat": true },
+  { "key": "G", "command": "sessions.next", "when": "sessions.list", "repeat": true },
   { "mac": "Cmd+W", "command": null }
 ]
 ```
