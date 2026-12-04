@@ -67,6 +67,8 @@ Dialog {
                 root.confirmed();
                 root.close();
             }
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
         }
 
         FormButton {
@@ -76,6 +78,9 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
+            // The style's button answers Space only: Enter on Cancel declines.
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
         }
     }
 }

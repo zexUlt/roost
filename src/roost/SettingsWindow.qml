@@ -1276,6 +1276,15 @@ ApplicationWindow {
 
     objectName: "settingsWindow"
     title: "Settings"
+    // On macOS: a title and a close button, no minimize, zoom or full-screen
+    // button (Apple HIG, Settings: "Dim a settings window's minimize and
+    // maximize buttons"). With Qt.CustomizeWindowHint and no
+    // Qt.WindowFullscreenButtonHint Qt gives the window the collection
+    // behaviour FullScreenAuxiliary instead of FullScreenPrimary
+    // (QCocoaWindow::setWindowFlags in qtbase), so while the main window is
+    // full screen this one opens over it and not as a space of its own. Linux
+    // keeps the flags of a plain window.
+    flags: Qt.platform.os === "osx" ? (Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint) : Qt.Window
     width: 640
     height: 560
     // The window is no smaller than its layout: no category is cut and the
@@ -1567,6 +1576,22 @@ ApplicationWindow {
         onConfirmed: root.restartRequested()
     }
 
+    // Every close (Escape, Cmd+W, the close button) ends the edit first, so a
+    // value that is being typed is written as if Return was pressed: a field
+    // writes on editingFinished, which it emits when it loses the focus.
+    onClosing: contentItem.forceActiveFocus()
+
+    // Cmd+W (Ctrl+W on Linux) closes the window. While the capture dialog is
+    // open the key is the answer of the user, as every key there: the modal
+    // popup takes it before the shortcut. The shortcut is always enabled (the
+    // two of Main.qml are off while the keymap is loaded) and is read before
+    // KeyMatcher, so a Cmd+W from keymap.json does not run in this window.
+    Shortcut {
+        context: Qt.WindowShortcut
+        sequences: [StandardKey.Close]
+        onActivated: root.close()
+    }
+
     KeyCaptureDialog {
         id: captureDialog
 
@@ -1602,6 +1627,12 @@ ApplicationWindow {
     RowLayout {
         id: content
 
+        // Escape closes the window when the focused control has not used it:
+        // an open list of a combo box, the text of the family box (it goes back
+        // to the shown value) and the capture dialog take it first, so only an
+        // Escape that nobody accepted comes up here. Not a Shortcut: it would
+        // take the Escape of the family text before the box.
+        Keys.onEscapePressed: root.close()
         anchors.fill: parent
         anchors.margins: root.contentMargin
         spacing: 0

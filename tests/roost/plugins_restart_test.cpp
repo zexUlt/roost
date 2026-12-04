@@ -289,6 +289,8 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
 
         QCOMPARE(restarts.count(), 0);
+        // Escape closes the question only, not the settings window.
+        QVERIFY(SettingsWindow()->isVisible());
         QCOMPARE(Starts_, 1);
         QVERIFY(testing::DetachedDaemons::IsAlive(oldPid));
         QVERIFY(Api_->IsConnected());

@@ -651,6 +651,13 @@ private:
                (focused == list || list->isAncestorOf(focused));
     }
 
+    // The window is on screen with the keyboard, as a user finds it after
+    // Cmd+, (shell.settings).
+    static bool IsOnScreen(const SettingsWindow& window) {
+        return QTest::qWaitForWindowExposed(window.Window(), TIMEOUT_MS) &&
+               QTest::qWaitForWindowActive(window.Window(), TIMEOUT_MS);
+    }
+
     // What shell.settings does: the window opens, on the category of `target`.
     static bool OpenAt(const SettingsWindow& window, const QVariant& target) {
         return QMetaObject::invokeMethod(window.Object.get(), "open",
@@ -5896,6 +5903,215 @@ Item {
         QVERIFY(!Document("settings").contains("terminalFont"));
         QCOMPARE(box->property("currentText"),
                  QVariant(DefaultFamilyEntry(*theme)));
+    }
+
+    // The close key of the platform (StandardKey.Close): Cmd+W on macOS, where
+    // Qt's Control is Command, and Ctrl+W on Linux.
+    void TheCloseKeyClosesTheWindow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+    }
+
+    // From a control of a page too: the focus is not on the list.
+    void TheCloseKeyClosesTheWindowFromAControlOfAPage() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+    }
+
+    // In the capture dialog every key is the answer of the user, Cmd+W (Ctrl+W)
+    // too: it is the key of the command, and the window stays.
+    void TheCloseKeyInTheCaptureDialogIsTheKeyThatIsCaptured() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        Choose(*window, "keys");
+        QVERIFY(OpenCapture(*window, HELLO));
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        const QString chord = ON_MAC ? "Cmd+W" : "Ctrl+W";
+        QTRY_VERIFY_WITH_TIMEOUT(KeysOf(*window, HELLO).contains(chord),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QVERIFY(window->Window()->isVisible());
+    }
+
+    // The focus is on the list of categories when the window opens, and no
+    // control uses Escape there.
+    void EscapeWithNothingUsingItClosesTheWindow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasKeyboard(*window), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+    }
+
+    // A text field that keeps no Escape of its own: the key comes up to the
+    // window.
+    void EscapeInATextFieldWithoutAnEditToRevertClosesTheWindow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+    }
+
+    // Escape in an open list closes the list and not the window.
+    void EscapeInAnOpenListClosesOnlyTheList() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* box = window->Find("terminalFamilyBox");
+        QVERIFY(box != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(box->width() > 0 && box->height() > 0,
+                                 TIMEOUT_MS);
+        QCOMPARE(
+            testing::OpenedRowTexts(window->Window(), box, 1, TIMEOUT_MS, true)
+                .size(),
+            1);
+        auto* popup = box->property("popup").value<QObject*>();
+        QVERIFY(popup != nullptr);
+        QVERIFY(popup->property("opened").toBool());
+
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        // The key is delivered at once: what it closed is closed by now.
+        QVERIFY(window->Window()->isVisible());
+    }
+
+    // Escape in the text of the family box with an edit: the text goes back
+    // and the window stays; the Escape after that has nothing to revert.
+    void EscapeInTheFamilyTextRevertsAndKeepsTheWindow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        const Theme* theme = window->Singleton->theme();
+        QQuickItem* box = FocusFamilyText(*window);
+        QVERIFY(box != nullptr);
+        auto* input = box->property("contentItem").value<QQuickItem*>();
+
+        TypeText(window->Window(), "Roost No Such Family");
+        QCOMPARE(input->property("text"), QVariant("Roost No Such Family"));
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text"),
+                                  QVariant(DefaultFamilyEntry(*theme)),
+                                  TIMEOUT_MS);
+        QVERIFY(window->Window()->isVisible());
+    }
+
+    // Escape in the capture dialog declines the key and closes the dialog
+    // only; the window stays, and the next Escape closes it.
+    void EscapeInTheCaptureDialogClosesOnlyTheDialog() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        Choose(*window, "keys");
+        QVERIFY(OpenCapture(*window, HELLO));
+        QVERIFY(DialogIsOpen(*window));
+
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QVERIFY(window->Window()->isVisible());
+
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+    }
+
+    // A size that is typed and not confirmed is written when the window
+    // closes, as if Return was pressed.
+    void EscapeWritesTheSizeThatIsBeingTyped() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "14");
+        QCOMPARE(field->property("text"), QVariant("14"));
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("settings"),
+                                  (QJsonObject{{"uiFontSize", 14}}),
+                                  TIMEOUT_MS);
+    }
+
+    // The same by the close key, for another of the three fields built so.
+    void TheCloseKeyWritesTheTerminalSizeThatIsBeingTyped() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("terminalSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "15");
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("terminalFont").toObject(),
+            (QJsonObject{{"size", 15}}), TIMEOUT_MS);
+    }
+
+    // A text the field rejects is not written, as on Return.
+    void ClosingDoesNotWriteASizeTheFieldRejects() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "big");
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        // A barrier: the write that follows is heard, and by then a write of
+        // the rejected text would have been.
+        QVERIFY(window->Edit("terminalSizeField", "15"));
+        QTRY_VERIFY_WITH_TIMEOUT(Document("settings").contains("terminalFont"),
+                                 TIMEOUT_MS);
+        QVERIFY(!Document("settings").contains("uiFontSize"));
+    }
+
+    // macOS: a title and a close button, no minimize, zoom or full-screen
+    // button; with CustomizeWindowHint and no WindowFullscreenButtonHint Qt
+    // sets FullScreenAuxiliary, and the window opens over a full-screen main
+    // window. Linux keeps the flags of a plain window.
+    void TheFlagsOfTheWindowAreThoseOfThePlatform() {
+        auto window = OpenWindow(false);
+        QVERIFY(window);
+        const Qt::WindowFlags flags = window->Window()->flags();
+        if (ON_MAC) {
+            QVERIFY(flags.testFlag(Qt::Window));
+            QVERIFY(flags.testFlag(Qt::CustomizeWindowHint));
+            QVERIFY(flags.testFlag(Qt::WindowTitleHint));
+            QVERIFY(flags.testFlag(Qt::WindowCloseButtonHint));
+            QVERIFY(!flags.testFlag(Qt::WindowMinimizeButtonHint));
+            QVERIFY(!flags.testFlag(Qt::WindowMaximizeButtonHint));
+            QVERIFY(!flags.testFlag(Qt::WindowFullscreenButtonHint));
+        } else {
+            QCOMPARE(flags, Qt::WindowFlags(Qt::Window));
+        }
     }
 
     // A document that changes while the list is open does not touch the
