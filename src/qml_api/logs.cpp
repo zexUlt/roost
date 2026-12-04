@@ -132,8 +132,10 @@ void Logs::attach(api::Api& api) {
             follow(payload.toObject());
         });
     if (!subscription) {
-        qWarning("roost: Roost.logs cannot subscribe to %s: %s",
-                 qPrintable(EVENT), qPrintable(subscription.error().Message));
+        qWarning(
+            "roost: Roost.logs cannot subscribe to %s: %s; the counts "
+            "follow only a fetch",
+            qPrintable(EVENT), qPrintable(subscription.error().Message));
     }
     connect(&api, &api::Api::Connected, this, &Logs::Fetch);
     if (api.IsConnected()) {

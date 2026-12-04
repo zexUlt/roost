@@ -59,8 +59,10 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     }
     if (!resolved.Colors) {
         // Not even the default theme: the terminals keep what they have.
-        qWarning("roostd: the default theme has no terminal colors: %s",
-                 qUtf8Printable(resolved.Problem));
+        qWarning(
+            "roostd: the default theme has no terminal colors: %s; the "
+            "terminals keep their colors",
+            qUtf8Printable(resolved.Problem));
         return;
     }
     if (Applied_ == *resolved.Colors) {

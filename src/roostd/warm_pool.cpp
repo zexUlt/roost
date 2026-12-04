@@ -104,8 +104,10 @@ std::expected<WarmSession*, QString> WarmPool::Open(const WarmSessionKey& key,
     }
     if (Colors_) {
         if (const auto set = terminal->SetColors(*Colors_); !set) {
-            qWarning("roostd: cannot set the colors of a terminal: %s",
-                     qPrintable(set.error()));
+            qWarning(
+                "roostd: cannot set the colors of a terminal: %s; it keeps "
+                "its colors",
+                qPrintable(set.error()));
         }
     }
     auto* session =
@@ -126,10 +128,11 @@ void WarmPool::SetColors(const TerminalColors& colors) {
     Colors_ = colors;
     for (WarmSession* session : Sessions_) {
         if (const auto set = session->SetColors(colors); !set) {
-            qWarning("roostd: cannot set the colors of %s %s: %s",
-                     qPrintable(session->Key().Agent),
-                     qPrintable(session->Key().Session),
-                     qPrintable(set.error()));
+            qWarning(
+                "roostd: cannot set the colors of %s %s: %s; it keeps "
+                "its colors",
+                qPrintable(session->Key().Agent),
+                qPrintable(session->Key().Session), qPrintable(set.error()));
         }
     }
 }

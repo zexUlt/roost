@@ -245,7 +245,7 @@ void NativeLibrary::CheckNotLive() const {
         Image_->Owner = nullptr;
         qWarning(
             "plugin %s: the handle that called init is destroyed before "
-            "Shutdown",
+            "Shutdown; the plugin stays initialized",
             Info_->id);
         Q_ASSERT(false);
     }

@@ -141,7 +141,7 @@ void PluginWatcher::Sync() {
             std::min<qsizetype>(unwatched.size(), NAMED_UNWATCHED));
         qWarning(
             "roost --dev: %lld of %lld paths do not fit the limit of %d "
-            "and are not watched: %s%s",
+            "; they are not watched: %s%s",
             static_cast<long long>(unwatched.size()),
             static_cast<long long>(unwatched.size() + wanted.size()), MaxPaths_,
             qPrintable(named.join(u", ")),
@@ -201,8 +201,9 @@ void PluginWatcher::Sync() {
     }
     const QStringList failed = Watcher_.addPaths(missing);
     if (!failed.isEmpty()) {
-        qWarning("roost --dev: cannot watch: %s",
-                 qPrintable(failed.join(u", ")));
+        qWarning(
+            "roost --dev: cannot watch: %s; a change in them does not reload",
+            qPrintable(failed.join(u", ")));
     }
     // A change between the signature and addPaths has no event: look again.
     for (const QString& path : missing) {

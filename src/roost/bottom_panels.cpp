@@ -318,7 +318,8 @@ void BottomPanels::Persist(bool heightOnly) {
         .then(this, [this, serial](rpc::Result answer) {
             if (!answer) {
                 qWarning(
-                    "roost: the state of the bottom panel was not saved: %s",
+                    "roost: the state of the bottom panel was not saved: %s; "
+                    "the document keeps the old state",
                     qPrintable(answer.error().Message));
                 return;
             }

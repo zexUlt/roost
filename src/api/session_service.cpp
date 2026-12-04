@@ -201,7 +201,8 @@ void SessionService::OnEvent(const QString& name, const QJsonValue& payload) {
     const QJsonObject row = payload.toObject();
     if (row.value(AGENT).toString().isEmpty() ||
         row.value(ID).toString().isEmpty()) {
-        qWarning("%s without an agent or an id", qUtf8Printable(name));
+        qWarning("%s without an agent or an id; the event is dropped",
+                 qUtf8Printable(name));
         return;
     }
     if (InFlight_ > 0) {

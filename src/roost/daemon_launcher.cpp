@@ -133,8 +133,8 @@ bool DaemonLauncher::StartProcess() {
     }
     QString error;
     if (!Start_(command, error)) {
-        qWarning("roost: cannot start %s: %s", qPrintable(Command_.Program),
-                 qPrintable(error));
+        qWarning("roost: cannot start %s: %s; the window shows the failure",
+                 qPrintable(Command_.Program), qPrintable(error));
         SetFailure(QStringLiteral("Could not start roostd: %1").arg(error));
         SetStarting(false);
         return false;

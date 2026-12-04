@@ -412,23 +412,23 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one published event two.hello, which is "
-            "not under one.");
+            "not under one; the event is dropped");
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one published event oneother.hello, "
-            "which is not under one.");
+            "which is not under one; the event is dropped");
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one published an event without a valid "
-            "name");
+            "name; the event is dropped");
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one published an event without a valid "
-            "name");
+            "name; the event is dropped");
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one published event one.big, too big for "
-            "a frame");
+            "a frame; the event is dropped");
         BackendSends({
             Notification("bus.publish",
                          QJsonObject{{"name", "one.hello"},

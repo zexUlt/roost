@@ -176,12 +176,14 @@ TerminalItem::TerminalItem(QQuickItem* parent) : QQuickItem(parent) {
         KeyEncoder_.emplace(std::move(*encoder));
         KeyEncoder_->SetMacosOptionAsAlt(KeyOptions_.OptionAsAlt);
     } else {
-        qWarning("TerminalItem: %s", qPrintable(encoder.error()));
+        qWarning("TerminalItem: %s; keys are not sent to the program",
+                 qPrintable(encoder.error()));
     }
     if (auto encoder = VtMouseEncoder::Create()) {
         MouseEncoder_.emplace(std::move(*encoder));
     } else {
-        qWarning("TerminalItem: %s", qPrintable(encoder.error()));
+        qWarning("TerminalItem: %s; the mouse is not sent to the program",
+                 qPrintable(encoder.error()));
     }
     AutoscrollTimer_.setInterval(AUTOSCROLL_INTERVAL_MS);
     connect(&AutoscrollTimer_, &QTimer::timeout, this,
@@ -542,13 +544,15 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
         const auto lock = Session_->Lock();
         if (const auto synced = Session_->SyncKeyEncoder(lock, *KeyEncoder_);
             !synced) {
-            qWarning("TerminalItem: %s", qPrintable(synced.error()));
+            qWarning("TerminalItem: %s; the key is not sent",
+                     qPrintable(synced.error()));
             return;
         }
     }
     const auto bytes = KeyEncoder_->Encode(*key);
     if (!bytes) {
-        qWarning("TerminalItem: %s", qPrintable(bytes.error()));
+        qWarning("TerminalItem: %s; the key is not sent",
+                 qPrintable(bytes.error()));
         return;
     }
     if (bytes->isEmpty()) {
@@ -589,7 +593,8 @@ void TerminalItem::scrollToBottom() {
         const auto lock = Session_->Lock();
         const auto atBottom = Session_->ViewportAtBottom(lock);
         if (!atBottom) {
-            qWarning("TerminalItem: %s", qPrintable(atBottom.error()));
+            qWarning("TerminalItem: %s; the viewport is not moved",
+                     qPrintable(atBottom.error()));
             return;
         }
         if (*atBottom) {
@@ -597,7 +602,8 @@ void TerminalItem::scrollToBottom() {
         }
         if (const auto scrolled = Session_->ScrollViewportToBottom(lock);
             !scrolled) {
-            qWarning("TerminalItem: %s", qPrintable(scrolled.error()));
+            qWarning("TerminalItem: %s; the viewport stays where it is",
+                     qPrintable(scrolled.error()));
             return;
         }
     }
@@ -621,7 +627,8 @@ void TerminalItem::paste(const QString& text) {
     }
     const auto bytes = VtTerminal::EncodePaste(text, bracketed);
     if (!bytes) {
-        qWarning("TerminalItem: %s", qPrintable(bytes.error()));
+        qWarning("TerminalItem: %s; the paste is not sent",
+                 qPrintable(bytes.error()));
         return;
     }
     if (!bytes->isEmpty()) {
@@ -701,7 +708,8 @@ QByteArray TerminalItem::encodeMouse(const QList<MouseEvent>& events) {
         if (const auto synced =
                 Session_->SyncMouseEncoder(lock, *MouseEncoder_, geometry);
             !synced) {
-            qWarning("TerminalItem: %s", qPrintable(synced.error()));
+            qWarning("TerminalItem: %s; the mouse is not sent",
+                     qPrintable(synced.error()));
             return {};
         }
     }
@@ -709,7 +717,8 @@ QByteArray TerminalItem::encodeMouse(const QList<MouseEvent>& events) {
     for (const auto& event : events) {
         const auto encoded = MouseEncoder_->Encode(event);
         if (!encoded) {
-            qWarning("TerminalItem: %s", qPrintable(encoded.error()));
+            qWarning("TerminalItem: %s; the mouse is not sent",
+                     qPrintable(encoded.error()));
             return {};
         }
         bytes += *encoded;
@@ -744,7 +753,10 @@ bool TerminalItem::mouseTracked() const {
     const auto lock = Session_->Lock();
     const auto modes = Session_->ReadWheelModes(lock);
     if (!modes) {
-        qWarning("TerminalItem: %s", qPrintable(modes.error()));
+        qWarning(
+            "TerminalItem: %s; the program is taken as not tracking the "
+            "mouse",
+            qPrintable(modes.error()));
         return false;
     }
     return modes->MouseTracking;
@@ -941,7 +953,8 @@ void TerminalItem::runSelection(const SelectionStep& step) {
     {
         const auto lock = Session_->Lock();
         if (const auto done = step(lock); !done) {
-            qWarning("TerminalItem: %s", qPrintable(done.error()));
+            qWarning("TerminalItem: %s; the selection is left as it was",
+                     qPrintable(done.error()));
         }
         selected = Session_->HasSelection(lock).value_or(false);
         autoscroll = Session_->SelectionAutoscroll(lock).value_or(
@@ -994,7 +1007,8 @@ void TerminalItem::copy() {
         text = Session_->SelectedText(lock);
     }
     if (!text) {
-        qWarning("TerminalItem: %s", qPrintable(text.error()));
+        qWarning("TerminalItem: %s; nothing is copied",
+                 qPrintable(text.error()));
         return;
     }
     if (!text->isEmpty()) {
@@ -1051,7 +1065,8 @@ std::optional<VtTerminal::Link> TerminalItem::linkAt(
                                 static_cast<quint16>(cell->y()));
     }
     if (!link) {
-        qWarning("TerminalItem: %s", qPrintable(link.error()));
+        qWarning("TerminalItem: %s; no link is taken under the pointer",
+                 qPrintable(link.error()));
         return std::nullopt;
     }
     return *link;
@@ -1179,7 +1194,8 @@ void TerminalItem::wheelEvent(QWheelEvent* event) {
         const auto lock = Session_->Lock();
         const auto read = Session_->ReadWheelModes(lock);
         if (!read) {
-            qWarning("TerminalItem: %s", qPrintable(read.error()));
+            qWarning("TerminalItem: %s; the wheel is not handled",
+                     qPrintable(read.error()));
             return;
         }
         modes = *read;
@@ -1207,7 +1223,8 @@ void TerminalItem::wheelEvent(QWheelEvent* event) {
             scrolled = synced.has_value();
         }
         if (!synced) {
-            qWarning("TerminalItem: %s", qPrintable(synced.error()));
+            qWarning("TerminalItem: %s; the wheel is not handled",
+                     qPrintable(synced.error()));
             return;
         }
     }
@@ -1226,7 +1243,8 @@ void TerminalItem::wheelEvent(QWheelEvent* event) {
     const auto append =
         [&bytes](const std::expected<QByteArray, QString>& piece) {
             if (!piece) {
-                qWarning("TerminalItem: %s", qPrintable(piece.error()));
+                qWarning("TerminalItem: %s; the wheel is not sent",
+                         qPrintable(piece.error()));
                 return false;
             }
             bytes += *piece;

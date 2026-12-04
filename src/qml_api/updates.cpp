@@ -363,8 +363,10 @@ void Updates::dismiss() {
                QJsonObject{{QStringLiteral("dismissed"), version}})
         .then(this, [](const rpc::Result& answer) {
             if (!answer) {
-                qWarning("roost: the dismissal of the update was not saved: %s",
-                         qUtf8Printable(answer.error().Message));
+                qWarning(
+                    "roost: the dismissal of the update was not saved: %s; "
+                    "the update is offered again after a restart",
+                    qUtf8Printable(answer.error().Message));
             }
         });
 }
@@ -573,8 +575,10 @@ void Updates::endInstall(const QString& error) {
 
 void Updates::onInstalled(const std::expected<InstallDone, QString>& result) {
     if (!result) {
-        qWarning("roost: the install of the update failed: %s",
-                 qUtf8Printable(result.error()));
+        qWarning(
+            "roost: the install of the update failed: %s; it is shown as "
+            "failed",
+            qUtf8Printable(result.error()));
         endInstall(result.error());
         return;
     }
@@ -821,16 +825,20 @@ void Updates::readBetaAnswer(QNetworkReply& reply) {
 
 void Updates::failed(const QString& reason) {
     if (reason != LastFailure_) {
-        qWarning("roost: the check for a newer release failed: %s",
-                 qUtf8Printable(reason));
+        qWarning(
+            "roost: the check for a newer release failed: %s; the offer stays "
+            "as it was",
+            qUtf8Printable(reason));
         LastFailure_ = reason;
     }
 }
 
 void Updates::betaFailed(const QString& reason) {
     if (reason != LastBetaFailure_) {
-        qWarning("roost: the check for a beta build failed: %s",
-                 qUtf8Printable(reason));
+        qWarning(
+            "roost: the check for a beta build failed: %s; the offer stays as "
+            "it was",
+            qUtf8Printable(reason));
         LastBetaFailure_ = reason;
     }
 }

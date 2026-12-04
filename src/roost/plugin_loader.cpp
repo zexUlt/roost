@@ -236,7 +236,7 @@ void PluginLoader::Preload(const QString& bundledDirectory) {
         if (const QString user = RemoveUserPluginsDirectory(path, *config);
             !user.isEmpty()) {
             qWarning(
-                "roost: preload: %s is the user's plugin directory and is not "
+                "roost: preload: %s is the user's plugin directory; it is not "
                 "preloaded from",
                 qUtf8Printable(user));
         }
@@ -248,7 +248,8 @@ void PluginLoader::Preload(const QString& bundledDirectory) {
         if (!manifest) {
             // roostd reports the same manifest in the problems of plugins.list
             // once it answers.
-            qWarning("roost: preload: %s", qUtf8Printable(manifest.error()));
+            qWarning("roost: preload: %s; the plugin is not preloaded",
+                     qUtf8Printable(manifest.error()));
             continue;
         }
         // The first plugin with an id wins, as in roostd, preloaded or not.
@@ -275,7 +276,9 @@ std::vector<PluginLoader::Declared> PluginLoader::ReadDeclared() const {
         const QJsonObject object = entry.toObject();
         const QString id = object.value("id").toString();
         if (id.isEmpty() || seen.contains(id)) {
-            qWarning("roost: plugins.list has an entry without a usable id");
+            qWarning(
+                "roost: plugins.list has an entry without a usable id; the "
+                "entry is skipped");
             continue;
         }
         seen.insert(id);
@@ -1067,7 +1070,8 @@ void PluginLoader::AddProblem(const QString& plugin, const ProblemName& name,
     const bool hasId = name.Kind != EKind::Native &&
                        name.Kind != EKind::PanelList &&
                        name.Kind != EKind::PanelEntry && !name.Panel.isEmpty();
-    qWarning("roost: plugin %s, panel %s: %s", qPrintable(plugin),
+    qWarning("roost: plugin %s, panel %s: %s; it is ignored",
+             qPrintable(plugin),
              qPrintable(hasId ? name.Panel : QStringLiteral("(no id)")),
              qPrintable(message));
     Problems_.append({plugin, name.Panel, message, name.Kind});

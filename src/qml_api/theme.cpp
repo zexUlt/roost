@@ -142,7 +142,9 @@ Theme::Theme(QObject* parent)
         qWarning("roost: %s", qUtf8Printable(theme.Problem));
     }
     if (!load(theme.Tokens)) {
-        qWarning("roost: the default theme is not valid");
+        qWarning(
+            "roost: the default theme is not valid; the tokens that are not "
+            "valid keep their value");
     }
     FocusBase_ = Focus_;
 }
@@ -403,8 +405,10 @@ bool Theme::load(const QJsonObject& tokens) {
             terminalTokens = ResolveTheme({}).Tokens;
         }
         if (!resolved.Colors) {
-            qWarning("roost: theme: the default has no terminal colours: %s",
-                     qUtf8Printable(resolved.Problem));
+            qWarning(
+                "roost: theme: the default has no terminal colours: %s; the "
+                "terminal colours stay as they were",
+                qUtf8Printable(resolved.Problem));
             taken = false;
         } else {
             TerminalTokens_ = terminalTokens;

@@ -16,8 +16,10 @@ void BottomPanel::Set(const QString& id) {
 
 void BottomPanel::Open(const QString& id, const char* call) {
     if (id.isEmpty() || !Preparer_ || !Preparer_(id)) {
-        qWarning("roost: Roost.bottomPanel.%s: no bottom panel \"%s\"", call,
-                 qPrintable(id));
+        qWarning(
+            "roost: Roost.bottomPanel.%s: no bottom panel \"%s\"; "
+            "nothing is opened",
+            call, qPrintable(id));
         return;
     }
     Set(id);

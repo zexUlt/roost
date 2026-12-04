@@ -155,7 +155,9 @@ void BusService::OnNotified(const QString& method, const QJsonValue& params,
         rpc::ToInteger(object.value(QStringLiteral("subscription")));
     const QJsonValue name = object.value(QStringLiteral("name"));
     if (!subscription || !name.isString()) {
-        qWarning("bus.event without a subscription or a name");
+        qWarning(
+            "bus.event without a subscription or a name; the event is "
+            "dropped");
         return;
     }
     QJsonValue value = object.value(QStringLiteral("payload"));

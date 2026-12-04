@@ -63,7 +63,10 @@ std::expected<void, QString> NativePlugins::Load(const QString& pluginId,
     // have live QML, and shutting it down here would pull the library from
     // under it.
     if (Plugins_.contains(pluginId)) {
-        qWarning("roost: plugin %s is loaded already", qPrintable(pluginId));
+        qWarning(
+            "roost: plugin %s is loaded already; the second load is "
+            "refused",
+            qPrintable(pluginId));
         return std::unexpected(
             QStringLiteral("plugin %1: already loaded").arg(pluginId));
     }

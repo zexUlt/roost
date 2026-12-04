@@ -907,7 +907,7 @@ void KeymapService::Sync() {
         }
     }
     if (!reported.isEmpty()) {
-        qWarning("roostd: cannot watch %s",
+        qWarning("roostd: cannot watch %s; a change in them does not reload",
                  qUtf8Printable(reported.join(u", ")));
     }
     // A change between the signature and addPaths has no event: look again.
@@ -972,7 +972,7 @@ void KeymapService::PublishAll() {
         };
         if (!Server::EventFitsAFrame(CHANGED, payload)) {
             qWarning(
-                "roostd: the keymap for %s is too big for a frame and is "
+                "roostd: the keymap for %s is too big for a frame; it is "
                 "not published",
                 qUtf8Printable(PlatformName(platform)));
             continue;

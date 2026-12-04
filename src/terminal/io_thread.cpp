@@ -105,8 +105,10 @@ public:
                 const auto lock = entry.Session->Lock();
                 if (const auto set = entry.Session->SetColors(lock, colors);
                     !set) {
-                    qWarning("channel %u: cannot set the colors: %s", channel,
-                             qPrintable(set.error()));
+                    qWarning(
+                        "channel %u: cannot set the colors: %s; the terminal "
+                        "keeps its colors",
+                        channel, qPrintable(set.error()));
                 }
             }
             MarkUpdated(channel, entry);
@@ -230,8 +232,10 @@ private:
     void OnSnapshot(std::uint32_t channel, const QByteArray& bytes) {
         const auto opening = Opening_.find(channel);
         if (opening == Opening_.end()) {
-            qWarning("snapshot for channel %u, which is not being opened",
-                     channel);
+            qWarning(
+                "snapshot for channel %u, which is not being opened; the "
+                "snapshot is dropped",
+                channel);
             return;
         }
         const SharedPromise<OpenResult> promise = std::move(opening->second);
@@ -252,8 +256,10 @@ private:
         if (Colors_) {
             const auto lock = (*session)->Lock();
             if (const auto set = (*session)->SetColors(lock, *Colors_); !set) {
-                qWarning("channel %u: cannot set the colors: %s", channel,
-                         qPrintable(set.error()));
+                qWarning(
+                    "channel %u: cannot set the colors: %s; the terminal keeps "
+                    "its colors",
+                    channel, qPrintable(set.error()));
             }
         }
         Entry entry{
@@ -304,7 +310,7 @@ private:
             rpc::ToInteger(object.value(QStringLiteral("channel")));
         if (!channel || *channel <= 0 ||
             *channel > std::numeric_limits<std::uint32_t>::max()) {
-            qWarning("session.closed without a channel");
+            qWarning("session.closed without a channel; the event is dropped");
             return;
         }
         const auto number = static_cast<std::uint32_t>(*channel);

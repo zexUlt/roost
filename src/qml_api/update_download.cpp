@@ -87,7 +87,7 @@ void UpdateDownload::cancel() {
 
 void UpdateDownload::fail(const QString& reason) {
     dropAttempt();
-    qWarning("roost: the download of the update failed: %s",
+    qWarning("roost: the download of the update failed: %s; it is given up",
              qUtf8Printable(reason));
     setState(EState::Failed, reason);
 }

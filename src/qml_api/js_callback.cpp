@@ -22,7 +22,8 @@ QJsonValue toJson(QJSEngine& engine, const QJSValue& value) {
     const QJSValue text = json.property(QStringLiteral("stringify"))
                               .callWithInstance(json, {value});
     if (text.isError()) {
-        qWarning("roost: a value is not JSON: %s", qPrintable(text.toString()));
+        qWarning("roost: a value is not JSON: %s; it is dropped",
+                 qPrintable(text.toString()));
         return QJsonValue::Undefined;
     }
     if (!text.isString()) {
@@ -54,8 +55,9 @@ void answer(QJSEngine& engine, const QJSValue& callback, const QString& what,
             const rpc::Result& result) {
     if (!callback.isCallable()) {
         if (!result) {
-            qWarning("roost: %s failed: %s (%d)", qPrintable(what),
-                     qPrintable(result.error().Message), result.error().Code);
+            qWarning("roost: %s failed: %s (%d); no callback to tell",
+                     qPrintable(what), qPrintable(result.error().Message),
+                     result.error().Code);
         }
         return;
     }
@@ -71,8 +73,8 @@ void answer(QJSEngine& engine, const QJSValue& callback, const QString& what,
     }
     const QJSValue returned = callback.call(arguments);
     if (returned.isError()) {
-        qWarning("roost: the callback of %s threw: %s", qPrintable(what),
-                 qPrintable(returned.toString()));
+        qWarning("roost: the callback of %s threw: %s; its result is dropped",
+                 qPrintable(what), qPrintable(returned.toString()));
     }
 }
 
