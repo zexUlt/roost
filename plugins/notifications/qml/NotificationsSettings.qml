@@ -56,6 +56,12 @@ Item {
     // row id} for a command, {raw: value} for an item that is no object (kept
     // in place, the page has no row for it).
     property var order: []
+    // The command that "Remove" took out last, for the line with Undo: {row:
+    // its fields, index: its place among the rows, place: its place in
+    // `order` (-1 when it was not in the document), original: its object in
+    // the document}. Null when there is nothing to give back: the next change
+    // of the page or the closing of the window ends it.
+    property var removed: null
 
     // What the backend takes for a missing field (backend/settings.hpp): the
     // banner on, the sound off, the commands on, the events blocked and failed,
@@ -280,6 +286,8 @@ Item {
     // One patch of `settings`. The answer of the last write of a run of them
     // reads the document again.
     function write(settings) {
+        // The next change of the page ends the offer to give a command back.
+        removed = null;
         const epoch = writeEpoch;
         // A call that cannot be made (the page has no store to call) has no
         // answer to wait for.
@@ -375,6 +383,7 @@ Item {
 
     // A new row is on the page only: it is written when it has a command.
     function addCommand() {
+        removed = null;
         rows.append({
             "rowId": nextRowId++,
             "name": freeName(),
@@ -391,11 +400,34 @@ Item {
     // Takes the row out. The keyboard goes to the name of the next row, of the
     // previous one for the last, to Add command for none: the control that had
     // it goes with the row.
+    // A written command is offered back: the line under the list says it and
+    // has Undo (design.md §19, "Опасные действия"); a row that holds nothing
+    // yet has nothing to give back.
     function removeCommand(index) {
         const wasWritten = isWritten(index);
+        let gone = null;
+        if (wasWritten) {
+            const row = rows.get(index);
+            const place = order.findIndex(entry => entry.key === row.rowId);
+            gone = {
+                "row": {
+                    "name": row.name,
+                    "run": row.run,
+                    "blocked": row.blocked,
+                    "done": row.done,
+                    "failed": row.failed,
+                    "isEnabled": row.isEnabled,
+                    "saved": row.saved
+                },
+                "index": index,
+                "place": place,
+                "original": place >= 0 ? originals[row.rowId] : undefined
+            };
+        }
         rows.remove(index);
         if (wasWritten) {
             writeCommands();
+            removed = gone;
         }
         const next = commands.itemAt(Math.min(index, rows.count - 1));
         if (next) {
@@ -403,6 +435,31 @@ Item {
         } else {
             addButton.forceActiveFocus(Qt.TabFocusReason);
         }
+    }
+
+    // Puts the removed command back where it was, with the fields it had, and
+    // writes it. The keyboard goes to its name.
+    function undoRemove() {
+        const gone = removed;
+        removed = null;
+        if (gone === null) {
+            return;
+        }
+        const rowId = nextRowId++;
+        const index = Math.min(gone.index, rows.count);
+        rows.insert(index, Object.assign({
+            "rowId": rowId
+        }, gone.row));
+        if (gone.original !== undefined) {
+            originals[rowId] = gone.original;
+            const next = order.slice();
+            next.splice(Math.min(gone.place, next.length), 0, {
+                "key": rowId
+            });
+            order = next;
+        }
+        writeCommands();
+        commands.itemAt(index)?.focusName();
     }
 
     // The line of the last run of a command: "exit 0 · 12:03", "timeout ·
@@ -1087,6 +1144,47 @@ Item {
                         text: row.showAll ? "Show less" : "Show all"
                         onClicked: row.showAll = !row.showAll
                     }
+                }
+            }
+        }
+
+        // The outcome of "Remove", which cannot be taken back otherwise: the
+        // line stays (it does not fade, it is the only way back) until the
+        // next change of the page or the closing of the window.
+        RowLayout {
+            objectName: "commandUndoLine"
+            Layout.fillWidth: true
+            visible: root.removed !== null && customBox.checked
+            spacing: 8
+
+            Label {
+                objectName: "commandUndoText"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Roost.theme.textSecondary
+                text: root.removed === null ? "" : "Command \"" + root.removed.row.name + "\" removed"
+                // Heard when it appears, as the other outcomes.
+                onTextChanged: shown => {
+                    if (shown !== "") {
+                        Accessible.announce(shown + ", Undo is available", Accessible.Polite);
+                    }
+                }
+            }
+
+            PageButton {
+                objectName: "commandUndo"
+                text: "Undo"
+                Accessible.name: root.removed === null ? "Undo" : "Undo removing " + root.removed.row.name
+                onClicked: root.undoRemove()
+            }
+        }
+
+        Connections {
+            target: root.Window.window
+
+            function onVisibleChanged() {
+                if (root.Window.window && !root.Window.window.visible) {
+                    root.removed = null;
                 }
             }
         }

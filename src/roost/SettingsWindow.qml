@@ -121,6 +121,12 @@ ApplicationWindow {
     // The table that follows a write makes the rows anew, and the control that
     // had the keyboard goes with them (it is off during the write besides).
     property var keysFocus: null
+    // What the last "Reset" took out, for the line with Undo (design.md §19,
+    // "Опасные действия"): {title, params}, the params being the
+    // keymap.setCommand that gives the row the keys it had. Null when there
+    // is nothing to undo: the next write of the keys, a table that another
+    // writer made, or the closing of the window ends it.
+    property var keysUndo: null
 
     readonly property var terminalFont: settingsDocument.terminalFont ?? ({})
     // The families of the terminal font box. The list of the installed ones is
@@ -709,6 +715,11 @@ ApplicationWindow {
 
     function applyKeymap(bindings) {
         keymap = bindings ?? [];
+        // A table that the window's own write did not make: the keys may have
+        // changed under the line, and Undo would write over the change.
+        if (!keysWriting) {
+            keysUndo = null;
+        }
         // The table that follows the write: the first after its answer.
         if (keysWriting && keysAnswered) {
             endWrite(null);
@@ -1064,6 +1075,7 @@ ApplicationWindow {
             });
             return;
         }
+        keysUndo = null;
         const id = ++keysWriteId;
         keysWriting = true;
         keysAnswered = false;
@@ -1148,7 +1160,48 @@ ApplicationWindow {
             return;
         }
         keepFocus(row, []);
-        writeKeys(answered => Roost.call("keymap.resetCommand", targetOf(row.command, row.args, row.when), answered), showWrite);
+        const target = targetOf(row.command, row.args, row.when);
+        // What the row has now, on both platforms, as keymap.setCommand takes
+        // it: read with the write, from the table as it is then.
+        let undo = null;
+        writeKeys(answered => {
+            Roost.call("keymap.get", {
+                "platform": otherPlatformName
+            }, (err, result) => {
+                if (err) {
+                    answered(err);
+                    return;
+                }
+                undo = {
+                    "title": row.title,
+                    "params": Object.assign({}, target, {
+                        "entries": entriesOf(keysIn(keymap, row.command, row.args, row.when), keysIn(result.bindings ?? [], row.command, row.args, row.when))
+                    })
+                };
+                Roost.call("keymap.resetCommand", target, answered);
+            });
+        }, err => {
+            showWrite(err);
+            // A reset that takes nothing out has nothing to give back.
+            if (!err && row.changed === true) {
+                keysUndo = undo;
+            }
+        });
+    }
+
+    // Gives the row the keys that "Reset" took out, in one keymap.setCommand.
+    function undoResetKeys() {
+        const undo = keysUndo;
+        const refusal = pluginRefusal();
+        if (undo === null || keysWriting || refusal !== null) {
+            return;
+        }
+        keepFocus({
+            "command": undo.params.command,
+            "args": undo.params.args,
+            "when": undo.params.when ?? ""
+        }, []);
+        writeKeys(answered => Roost.call("keymap.setCommand", undo.params, answered), showWrite);
     }
 
     function addKey(row) {
@@ -1382,6 +1435,8 @@ ApplicationWindow {
             // The list of the installed families is read again at the next
             // opening of the window.
             installedFamilies = [];
+            // The window closed: the line with Undo goes.
+            keysUndo = null;
         }
         if (!visible) {
             return;
@@ -2679,6 +2734,39 @@ ApplicationWindow {
                             if (shown !== "") {
                                 Accessible.announce(shown, Accessible.Assertive);
                             }
+                        }
+                    }
+
+                    // The outcome of "Reset", which cannot be taken back by a
+                    // second look at the file: the line stays (it does not fade,
+                    // it is the only way back) until the next change of the keys
+                    // or the closing of the window.
+                    RowLayout {
+                        objectName: "keysUndoLine"
+                        Layout.fillWidth: true
+                        visible: root.keysUndo !== null
+                        spacing: 8
+
+                        Label {
+                            objectName: "keysUndoText"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: Roost.theme.textSecondary
+                            text: root.keysUndo === null ? "" : "Keys of " + root.keysUndo.title + " reset"
+                            // Heard when it appears, as the other outcomes.
+                            onTextChanged: shown => {
+                                if (shown !== "") {
+                                    Accessible.announce(shown + ", Undo is available", Accessible.Polite);
+                                }
+                            }
+                        }
+
+                        FormButton {
+                            objectName: "keysUndoButton"
+                            text: "Undo"
+                            enabled: !root.keysWriting
+                            Accessible.name: root.keysUndo === null ? "Undo" : "Undo the reset of the keys of " + root.keysUndo.title
+                            onClicked: root.undoResetKeys()
                         }
                     }
 

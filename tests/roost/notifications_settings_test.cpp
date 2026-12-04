@@ -1083,6 +1083,91 @@ private slots:
         QCOMPARE(Focused(*window), InRow(*window, 0, "commandName"));
     }
 
+    // The user is on a control (reached by Tab, which is what gives it the
+    // keyboard here) and presses a key.
+    static void PressOn(const NotificationsWindow& window,
+                        const std::function<QQuickItem*()>& find, Qt::Key key) {
+        QTRY_VERIFY_WITH_TIMEOUT(find() != nullptr && find()->isVisible() &&
+                                     find()->isEnabled() && find()->width() > 0,
+                                 TIMEOUT_MS);
+        find()->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(Focused(window), find());
+        QTest::keyClick(window.Window(), key);
+    }
+
+    static QJsonObject Command(const QString& name, const QString& run) {
+        return QJsonObject{{"name", name},
+                           {"run", run},
+                           {"events", Events({"blocked", "done"})},
+                           {"enabled", true},
+                           {"keptByThePage", name}};
+    }
+
+    // Remove acts at once and offers the way back (19-ux.md, "Опасные
+    // действия"): a line under the list with Undo, the keyboard on the row that
+    // took the place; Undo by the keyboard puts the command back in its place
+    // with every field it had, the ones the page does not know included.
+    void RemoveActsAtOnceAndUndoPutsTheCommandBack() {
+        const QJsonArray commands{Command("a", "true"), Command("b", "echo b"),
+                                  Command("c", "true")};
+        auto window = OpenWithCommands(commands);
+        QVERIFY(window);
+        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+
+        PressOn(
+            *window, [&] { return InRow(*window, 1, "commandRemove"); },
+            Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Settings().value("commands").toArray(),
+            (QJsonArray{Command("a", "true"), Command("c", "true")}),
+            TIMEOUT_MS);
+        QVERIFY(window->Find("commandUndoLine")->isVisible());
+        QCOMPARE(window->Find("commandUndoText")->property("text").toString(),
+                 QString("Command \"b\" removed"));
+        QCOMPARE(Focused(*window), InRow(*window, 1, "commandName"));
+        QCOMPARE(TextIn(*window, 1, "commandName"), QString("c"));
+
+        PressOn(
+            *window, [&] { return window->Find("commandUndo"); },
+            Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray(),
+                                  commands, TIMEOUT_MS);
+        QCOMPARE(TextIn(*window, 1, "commandName"), QString("b"));
+        QCOMPARE(TextIn(*window, 1, "commandRun"), QString("echo b"));
+        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+        QCOMPARE(Focused(*window), InRow(*window, 1, "commandName"));
+    }
+
+    // The line does not fade, and the next change of the page ends it: a
+    // command that was added meanwhile would meet the restored one by name.
+    void TheUndoLineStaysUntilTheNextChange() {
+        auto window =
+            OpenWithCommands({Command("a", "true"), Command("b", "true")});
+        QVERIFY(window);
+        ClickInRow(*window, 0, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        QVERIFY(window->Find("commandUndoLine")->isVisible());
+        ClickInRow(*window, 0, "commandBlocked");
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("commandUndoLine")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
+                                  1, TIMEOUT_MS);
+    }
+
+    // A row with no command typed holds nothing to give back: no line.
+    void ARowThatHoldsNothingIsRemovedWithoutAnOffer() {
+        auto window = OpenWithCommands({});
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        ClickNamed(*window, "addCommand");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        ClickInRow(*window, 0, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 0), TIMEOUT_MS);
+        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+    }
+
     // Tab goes through every control of a row, in reading order, and on to the
     // button below.
     void TabReachesTheControlsOfACommandRow() {

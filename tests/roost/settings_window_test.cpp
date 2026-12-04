@@ -2307,6 +2307,79 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // Reset acts at once and offers the way back (19-ux.md, "Опасные
+    // действия"): a line with Undo, which stays; Undo by the keyboard writes
+    // the file as it was before the reset, and the line goes.
+    void ResetOffersUndoAndUndoWritesTheFileAsItWas() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+        // The plugin's key is off, the file's key is on.
+        PressOn(
+            *window,
+            [&] { return RemoveButtonOf(*window, HELLO, "Ctrl+Alt+J"); },
+            Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+H"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        const QJsonArray before = KeymapFile();
+        QVERIFY(before.size() > 0);
+        const QString title = KeyRow(*window, HELLO)
+                                  ->property("modelData")
+                                  .toMap()["title"]
+                                  .toString();
+        // Removing a key is not a reset: no line.
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+
+        PressOn(
+            *window,
+            [&] { return ButtonOf(*window, HELLO, "resetKeysButton"); },
+            Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile().size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QCOMPARE(DialogText(*window, "keysUndoText"),
+                 "Keys of " + title + " reset");
+        // The keyboard is not lost with the button that went away: it is on
+        // "Add key" of the row.
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  ButtonOf(*window, HELLO, "addKeyButton"),
+                                  TIMEOUT_MS);
+
+        PressOn(
+            *window, [&] { return window->Find("keysUndoButton"); },
+            Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+H"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile(), before);
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+    }
+
+    // The line does not fade and the next change of the keys ends it.
+    void TheUndoLineOfResetGoesWithTheNextChangeOfTheKeys() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QVERIFY(IsShown(*window, "keysUndoLine"));
+        ClickInRow(*window, HELLO, "removeKeyButton");
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+    }
+
     // A later plugin that declares a command id of an earlier one, or binds a
     // key to a command it does not own, adds no row and no default key: the
     // command has one row, with the keys of its own plugin, and nothing in it
@@ -4582,6 +4655,10 @@ Item {
             TIMEOUT_MS);
         QVERIFY(DialogIsOpen(*window));
         QVERIFY(window->Find("keyConflictConfirm")->isVisible());
+        // The main button names the action (19-ux.md), not "Confirm".
+        QCOMPARE(
+            window->Find("keyConflictConfirm")->property("text").toString(),
+            QString("Move key"));
         QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
 
         ClickInDialog(*window, "keyCaptureCancel");
