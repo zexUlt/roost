@@ -45,10 +45,13 @@ private:
             .FirstReconnectDelay = 20ms, .MaxReconnectDelay = 40ms});
         Launcher_ = std::make_unique<DaemonLauncher>(
             *Api_, command, startTimeout,
-            [this, spawn](const DaemonLauncher::Command& toStart,
-                          QString& error) {
+            [this, spawn](const DaemonLauncher::Command& toStart)
+                -> std::expected<void, QString> {
                 ++Starts_;
-                return !spawn || DaemonLauncher::StartDetached(toStart, error);
+                if (!spawn) {
+                    return {};
+                }
+                return DaemonLauncher::StartDetached(toStart);
             });
         Engine_ = std::make_unique<QQmlApplicationEngine>();
         Singleton_ =

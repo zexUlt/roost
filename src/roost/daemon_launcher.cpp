@@ -46,7 +46,8 @@ DaemonLauncher::Command DaemonLauncher::CommandFor(
             startLog};
 }
 
-bool DaemonLauncher::StartDetached(const Command& command, QString& error) {
+std::expected<void, QString> DaemonLauncher::StartDetached(
+    const Command& command) {
     QProcess process;
     process.setProgram(command.Program);
     process.setArguments(command.Arguments);
@@ -69,10 +70,9 @@ bool DaemonLauncher::StartDetached(const Command& command, QString& error) {
                        QProcess::UnixProcessFlag::ResetSignalHandlers;
     process.setUnixProcessParameters(parameters);
     if (!process.startDetached()) {
-        error = process.errorString();
-        return false;
+        return std::unexpected(process.errorString());
     }
-    return true;
+    return {};
 }
 
 DaemonLauncher::DaemonLauncher(
@@ -131,11 +131,11 @@ bool DaemonLauncher::StartProcess() {
     if (Login_ != nullptr) {
         command.Environment = Login_->Environment();
     }
-    QString error;
-    if (!Start_(command, error)) {
+    if (const auto started = Start_(command); !started) {
         qWarning("roost: cannot start %s: %s", qPrintable(Command_.Program),
-                 qPrintable(error));
-        SetFailure(QStringLiteral("Could not start roostd: %1").arg(error));
+                 qPrintable(started.error()));
+        SetFailure(
+            QStringLiteral("Could not start roostd: %1").arg(started.error()));
         SetStarting(false);
         return false;
     }

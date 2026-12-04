@@ -24,6 +24,7 @@ public:
         : QObject(&runner),
           Job_(std::move(job)),
           StderrBytes_(options.StderrBytes),
+          Pipe_(options.Pipe),
           Runner_(runner),
           Process_(this),
           Timer_(this) {
@@ -99,9 +100,10 @@ public:
         // however that ends: the watchdog kills its group when the backend
         // closes the write end of the lifeline, which the system does too
         // when the backend is killed.
-        if (!Lifeline_.Open()) {
+        if (const auto opened = Lifeline_.Open(Pipe_); !opened) {
             End(std::nullopt, QStringLiteral("failed to start"),
-                QStringLiteral("no pipe for the lifeline of the command"));
+                QStringLiteral("no pipe for the lifeline of the command: %1")
+                    .arg(opened.error()));
             return;
         }
         Process_.setChildProcessModifier([process = &Process_,
@@ -171,6 +173,7 @@ private:
 
     CommandJob Job_;
     qsizetype StderrBytes_;
+    plugin::ChildLifeline::PipeFunction Pipe_;
     CommandRunner& Runner_;
     QProcess Process_;
     QTimer Timer_;

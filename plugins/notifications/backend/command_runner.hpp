@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 
+#include "common/child_lifeline.hpp"
+
 namespace roost::notifications {
 
 // One run of a user's command: `bash -c <Run>`.
@@ -50,6 +52,8 @@ struct RunnerOptions {
     int MaxQueued = 64;
     // The part of stderr kept.
     qsizetype StderrBytes = 2000;
+    // The pipe(2) of the lifeline of a command; a test makes it fail.
+    plugin::ChildLifeline::PipeFunction Pipe = &::pipe;
 };
 
 // Runs the commands of the user (design.md §5, M8): each in a

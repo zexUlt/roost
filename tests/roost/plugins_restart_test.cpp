@@ -134,17 +134,18 @@ private:
         if (withLauncher) {
             Launcher_ = std::make_unique<DaemonLauncher>(
                 *Api_, RoostdCommand(), 15s,
-                [this](const DaemonLauncher::Command& toStart, QString& error) {
+                [this](const DaemonLauncher::Command& toStart)
+                    -> std::expected<void, QString> {
                     ++Starts_;
                     if (RefuseStart_) {
-                        error = QStringLiteral("refused by the test");
-                        return false;
+                        return std::unexpected(
+                            QStringLiteral("refused by the test"));
                     }
                     if (HoldStart_) {
                         Held_ = toStart;
-                        return true;
+                        return {};
                     }
-                    return DaemonLauncher::StartDetached(toStart, error);
+                    return DaemonLauncher::StartDetached(toStart);
                 });
         }
         Engine_ = std::make_unique<QQmlApplicationEngine>();
@@ -559,9 +560,10 @@ private slots:
         QVERIFY(testing::SaveSnapshot(SettingsWindow(), "restarting"));
 
         HoldStart_ = false;
-        QString error;
-        QVERIFY2(DaemonLauncher::StartDetached(*Held_, error),
-                 qPrintable(error));
+        const auto started = DaemonLauncher::StartDetached(*Held_);
+        if (!started) {
+            QFAIL(qPrintable(started.error()));
+        }
         QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
         WaitPluginsRead("alpha");
         QTRY_VERIFY_WITH_TIMEOUT(!SwitchIsOn("alpha"), TIMEOUT_MS);
@@ -678,9 +680,10 @@ private slots:
         QVERIFY(Root()->property("daemonFailure").toString().isEmpty());
 
         HoldStart_ = false;
-        QString error;
-        QVERIFY2(DaemonLauncher::StartDetached(*Held_, error),
-                 qPrintable(error));
+        const auto started = DaemonLauncher::StartDetached(*Held_);
+        if (!started) {
+            QFAIL(qPrintable(started.error()));
+        }
         QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
         WaitPluginsRead("alpha");
         // A later callout, for another plugin.
@@ -745,9 +748,10 @@ private slots:
     // --no-spawn: nothing could start the new roostd, so the button is there
     // and disabled, and the callout tells how to restart it by hand.
     void WithoutALauncherTheButtonIsDisabledWithTheHint() {
-        QString error;
-        QVERIFY2(DaemonLauncher::StartDetached(RoostdCommand(), error),
-                 qPrintable(error));
+        const auto started = DaemonLauncher::StartDetached(RoostdCommand());
+        if (!started) {
+            QFAIL(qPrintable(started.error()));
+        }
         Boot(false);
         OpenPluginsPage();
         const qint64 pid = RoostdPid();

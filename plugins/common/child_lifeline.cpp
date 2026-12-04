@@ -6,6 +6,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 
 namespace roost::plugin {
 
@@ -78,18 +80,18 @@ void CloseAllBut(int keep) {
 
 ChildLifeline::~ChildLifeline() { Close(); }
 
-bool ChildLifeline::Open() {
+std::expected<void, QString> ChildLifeline::Open(PipeFunction pipe) {
     Close();
     int ends[2] = {-1, -1};
-    if (::pipe(ends) != 0) {
-        return false;
+    if (pipe(ends) != 0) {
+        return std::unexpected(QString::fromLocal8Bit(std::strerror(errno)));
     }
     for (const int fd : ends) {
         ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     }
     Read_ = ends[0];
     Write_ = ends[1];
-    return true;
+    return {};
 }
 
 void ChildLifeline::Close() {

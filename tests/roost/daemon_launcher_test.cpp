@@ -70,10 +70,13 @@ private:
 
     // Counts the starts, and starts for real unless `spawn` is off.
     DaemonLauncher::StartFunction Counting(bool spawn = true) {
-        return [this, spawn](const DaemonLauncher::Command& command,
-                             QString& error) {
+        return [this, spawn](const DaemonLauncher::Command& command)
+                   -> std::expected<void, QString> {
             ++Starts_;
-            return !spawn || DaemonLauncher::StartDetached(command, error);
+            if (!spawn) {
+                return {};
+            }
+            return DaemonLauncher::StartDetached(command);
         };
     }
 
@@ -299,14 +302,32 @@ private slots:
         DaemonLauncher launcher(
             api, {QStringLiteral("/nonexistent/roostd"), {}, QString()},
             DaemonLauncher::DEFAULT_START_TIMEOUT,
-            [this](const DaemonLauncher::Command& command, QString& error) {
+            [this](const DaemonLauncher::Command& command) {
                 ++Starts_;
-                return DaemonLauncher::StartDetached(command, error);
+                return DaemonLauncher::StartDetached(command);
             });
         api.Connect(Socket());
         QTRY_VERIFY_WITH_TIMEOUT(Starts_.load() >= 2, TIMEOUT_MS);
         QVERIFY2(launcher.Failure().startsWith("Could not start roostd: "),
                  qPrintable(launcher.Failure()));
+        QVERIFY(!launcher.Starting());
+    }
+
+    // The reason a start gives is the failure the window shows, word for word.
+    void TheReasonOfAFailedStartIsTheFailure() {
+        api::Api api(FastRetry());
+        int calls = 0;
+        DaemonLauncher launcher(
+            api, Command(), DaemonLauncher::DEFAULT_START_TIMEOUT,
+            [&calls](const DaemonLauncher::Command&)
+                -> std::expected<void, QString> {
+                ++calls;
+                return std::unexpected(QStringLiteral("no such luck"));
+            });
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(calls >= 1, TIMEOUT_MS);
+        QCOMPARE(launcher.Failure(),
+                 QStringLiteral("Could not start roostd: no such luck"));
         QVERIFY(!launcher.Starting());
     }
 
@@ -316,12 +337,12 @@ private slots:
         int calls = 0;
         DaemonLauncher launcher(
             api, Command(), DaemonLauncher::DEFAULT_START_TIMEOUT,
-            [&calls](const DaemonLauncher::Command& command, QString& error) {
+            [&calls](const DaemonLauncher::Command& command)
+                -> std::expected<void, QString> {
                 if (++calls == 1) {
-                    error = "first one fails";
-                    return false;
+                    return std::unexpected(QStringLiteral("first one fails"));
                 }
-                return DaemonLauncher::StartDetached(command, error);
+                return DaemonLauncher::StartDetached(command);
             });
         QSignalSpy connected(&api, &api::Api::Connected);
         api.Connect(Socket());

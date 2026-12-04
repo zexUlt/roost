@@ -8,6 +8,8 @@
 #include <QTest>
 #include <QThread>
 
+#include <cerrno>
+#include <cstring>
 #include <vector>
 
 #include "helpers/scoped_env.hpp"
@@ -26,6 +28,12 @@ CommandJob Job(const QString& name, const QString& run) {
                       .Event = QStringLiteral("blocked"),
                       .Environment = QProcessEnvironment::systemEnvironment(),
                       .Input = {}};
+}
+
+// A pipe(2) that fails as a process out of descriptors does.
+int PipeWithoutDescriptors(int[2]) {
+    errno = EMFILE;
+    return -1;
 }
 
 }  // namespace
@@ -122,6 +130,21 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Results_.size(), std::size_t{1}, TIMEOUT_MS);
         QCOMPARE(Results_[0].Error, "failed to start");
         QVERIFY(!Results_[0].ExitCode);
+        QCOMPARE(runner.RunningCount(), 0);
+    }
+
+    // The reason of the system is in the result, not only that there was no
+    // pipe.
+    void ACommandWithoutAPipeForItsLifelineSaysWhy() {
+        CommandRunner runner(RunnerOptions{.Pipe = &PipeWithoutDescriptors},
+                             Collect());
+        QVERIFY(runner.Submit(Job("lost", "true")));
+        QTRY_COMPARE_WITH_TIMEOUT(Results_.size(), std::size_t{1}, TIMEOUT_MS);
+        QCOMPARE(Results_[0].Error, "failed to start");
+        QVERIFY(!Results_[0].ExitCode);
+        QCOMPARE(Results_[0].Stderr,
+                 QStringLiteral("no pipe for the lifeline of the command: ") +
+                     QString::fromLocal8Bit(std::strerror(EMFILE)));
         QCOMPARE(runner.RunningCount(), 0);
     }
 };
