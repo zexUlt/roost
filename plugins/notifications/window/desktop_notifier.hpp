@@ -2,7 +2,9 @@
 
 #include <QObject>
 #include <QString>
+#include <QtLogging>
 
+#include <functional>
 #include <memory>
 
 namespace roost::notifications {
@@ -39,7 +41,16 @@ signals:
     void Activated(const QString& id, const QString& activationToken);
 };
 
+// Where a notifier says that it cannot show: one line, a warning. The plugin
+// gives the log of its host (the plugin's own category, as for a third-party
+// plugin); a notifier made without one writes to Qt's log.
+using NotifierLog = std::function<void(const QString& warning)>;
+
+inline void WarnToQt(const QString& warning) {
+    qWarning("roost: %s", qUtf8Printable(warning));
+}
+
 // The notifier of this platform.
-std::unique_ptr<DesktopNotifier> MakeDesktopNotifier();
+std::unique_ptr<DesktopNotifier> MakeDesktopNotifier(NotifierLog log);
 
 }  // namespace roost::notifications
