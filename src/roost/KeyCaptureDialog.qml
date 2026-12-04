@@ -6,8 +6,8 @@ import Roost.Api
 // The capture of a key for a command (design.md §16, "Запись из окна"): the
 // user presses the combination, and the dialog says it by `captured`; the
 // window decides what follows. Escape and Cancel decline. While `conflict`
-// is set the dialog does not capture: it shows the warning with Confirm and
-// Cancel, and `confirmed` is Confirm (the dialog stays until the window
+// is set the dialog does not capture: it shows the warning with "Move key" and
+// Cancel, and `confirmed` is "Move key" (the dialog stays until the window
 // closes it). The look is the one of the other dialogs
 // (a card, the accepting button primary), see design.md §18.
 //
@@ -26,7 +26,7 @@ Dialog {
     // when nothing is.
     property string problem: ""
     // A write of the window is under way: no key is taken (the window drops it,
-    // and the dialog says why), Confirm waits.
+    // and the dialog says why), "Move key" waits.
     property bool busy: false
 
     // The user pressed a chord; `chord` is its text, as the table writes it.
@@ -171,7 +171,9 @@ Dialog {
 
         FormButton {
             objectName: "keyConflictConfirm"
-            text: "Confirm"
+            // The verb of the action (design.md §19): the key moves from the
+            // command that holds it to this one.
+            text: "Move key"
             primary: true
             visible: root.conflict !== ""
             enabled: !root.busy

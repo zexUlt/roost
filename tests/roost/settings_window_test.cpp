@@ -2339,6 +2339,203 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // Reset acts at once and offers the way back (19-ux.md, "Опасные
+    // действия"): a line with Undo, which stays; Undo by the keyboard writes
+    // the file as it was before the reset, and the line goes.
+    void ResetOffersUndoAndUndoWritesTheFileAsItWas() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+        // The plugin's key is off, the file's key is on.
+        PressOn(
+            *window,
+            [&] { return RemoveButtonOf(*window, HELLO, "Ctrl+Alt+J"); },
+            Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+H"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        const QJsonArray before = KeymapFile();
+        QVERIFY(before.size() > 0);
+        const QString title = KeyRow(*window, HELLO)
+                                  ->property("modelData")
+                                  .toMap()["title"]
+                                  .toString();
+        // Removing a key is not a reset: no line.
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+
+        PressOn(
+            *window,
+            [&] { return ButtonOf(*window, HELLO, "resetKeysButton"); },
+            Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile().size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QCOMPARE(DialogText(*window, "keysUndoText"),
+                 "Keys of " + title + " reset");
+        // The keyboard is not lost with the button that went away: it is on
+        // "Add key" of the row.
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  ButtonOf(*window, HELLO, "addKeyButton"),
+                                  TIMEOUT_MS);
+        // The line is where the action was: right under the row that was
+        // reset, not at the head of the page.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QQuickItem* row = KeyRow(*window, HELLO);
+                const QQuickItem* line = window->Find("keysUndoLine");
+                if (row == nullptr || line == nullptr) {
+                    return false;
+                }
+                const qreal gap =
+                    line->mapToScene(QPointF()).y() -
+                    row->mapToScene(QPointF(0, row->height())).y();
+                return gap >= 0 && gap < 24;
+            }(),
+            TIMEOUT_MS);
+
+        // The user goes to Undo with Tab from where the keyboard is: the
+        // next control after "Add key" of the row.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("keysUndoButton"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  QStringList{"Ctrl+Alt+H"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile(), before);
+        QVERIFY(!IsShown(*window, "keysUndoLine"));
+        // The keyboard is not left on the Undo button that went away: it is on
+        // "Add key" of the restored row, as after Reset.
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  ButtonOf(*window, HELLO, "addKeyButton"),
+                                  TIMEOUT_MS);
+    }
+
+    // The line does not fade and the next change of the keys ends it.
+    void TheUndoLineOfResetGoesWithTheNextChangeOfTheKeys() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QVERIFY(IsShown(*window, "keysUndoLine"));
+        ClickInRow(*window, HELLO, "removeKeyButton");
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+    }
+
+    // The line is announced once for a reset: not again when the rows of the
+    // page are made anew (the line is made with its row), and Undo says
+    // nothing of it.
+    void TheUndoLineIsAnnouncedOncePerReset() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        const QString title = KeyRow(*window, HELLO)
+                                  ->property("modelData")
+                                  .toMap()["title"]
+                                  .toString();
+        const Announcements announced;
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        // Only the line is counted: the page also says "Saving the keys…".
+        const QString undo = "Keys of " + title + " reset, Undo is available";
+        QCOMPARE(announced.CountOf(undo), 1);
+
+        // A new list of the plugins makes the rows of the page anew, the line
+        // with them: it is not a second reset.
+        QVERIFY(IsShown(*window, "keysUndoLine"));
+        QVariantList plugins = window->Object->property("plugins").toList();
+        QVERIFY(!plugins.isEmpty());
+        QVariantMap first = plugins.first().toMap();
+        first.insert("refreshed", true);
+        plugins.first() = first;
+        QSignalSpy rowsChanged(window->Object.get(), SIGNAL(keyRowsChanged()));
+        QVERIFY(window->Object->setProperty("plugins", plugins));
+        QCOMPARE(rowsChanged.count(), 1);
+        // The rows are made at the next frame.
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QCOMPARE(announced.CountOf(undo), 1);
+
+        // Undo is no reset: the rows are made anew, and nothing is said.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("keysUndoButton"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(announced.CountOf(undo), 1);
+    }
+
+    // The keyboard stays near the row that was reset, and the line under the
+    // row is the only way back: it is brought into view, also when the row is
+    // at the bottom of the visible part.
+    void TheUndoLineOfResetIsBroughtIntoView() {
+        QStringList entries;
+        for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+            entries.append(QString(R"({"command": "layout.splitRight", )"
+                                   R"("key": "Ctrl+Alt+%1"})")
+                               .arg(key));
+        }
+        const QByteArray keymap = ("[" + entries.join(", ") + "]\n").toUtf8();
+        auto window = OpenKeysByCategory(keymap);
+        QVERIFY(window);
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(scroll != nullptr);
+        window->Window()->setHeight(300);
+        QTRY_VERIFY_WITH_TIMEOUT(scroll->height() < 260, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        auto* flickable = scroll->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flickable != nullptr);
+        const auto view = [&] {
+            return scroll->mapRectToScene(
+                QRectF(0, 0, scroll->width(), scroll->height()));
+        };
+        const auto sceneRect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeyRow(*window, "layout.splitRight") != nullptr, TIMEOUT_MS);
+        // The row ends at the bottom edge of the view.
+        const auto rowBottom = [&] {
+            return KeyRow(*window, "layout.splitRight")
+                ->mapToItem(
+                    flickable->property("contentItem").value<QQuickItem*>(),
+                    QPointF(0, KeyRow(*window, "layout.splitRight")->height()))
+                .y();
+        };
+        QVERIFY(flickable->setProperty(
+            "contentY", qMax(0.0, rowBottom() - flickable->height())));
+        ClickInRow(*window, "layout.splitRight", "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keysUndoButton") != nullptr &&
+                view().contains(sceneRect(window->Find("keysUndoButton"))),
+            TIMEOUT_MS);
+    }
+
     // A later plugin that declares a command id of an earlier one, or binds a
     // key to a command it does not own, adds no row and no default key: the
     // command has one row, with the keys of its own plugin, and nothing in it
@@ -4614,6 +4811,10 @@ Item {
             TIMEOUT_MS);
         QVERIFY(DialogIsOpen(*window));
         QVERIFY(window->Find("keyConflictConfirm")->isVisible());
+        // The main button names the action (19-ux.md), not "Confirm".
+        QCOMPARE(
+            window->Find("keyConflictConfirm")->property("text").toString(),
+            QString("Move key"));
         QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
 
         ClickInDialog(*window, "keyCaptureCancel");

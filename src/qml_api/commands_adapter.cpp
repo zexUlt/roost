@@ -29,6 +29,17 @@ void CommandsAdapter::run(const QString& command, const QJSValue& args,
                callback);
 }
 
+void CommandsAdapter::runByPerson(const QString& command,
+                                  const QJSValue& args) {
+    if (Owners_.contextFor(Engine_, this,
+                           QStringLiteral("commands.runByPerson")) == nullptr) {
+        return;
+    }
+    // A failure is told to the window, which shows it in the strip (design.md
+    // §19, "Сообщения"), and the next command of a person takes it away.
+    Api_.Commands().RunByPerson(command, toJson(Engine_, args));
+}
+
 bool CommandsAdapter::registerCommand(const QString& command,
                                       const QJSValue& handler) {
     if (!handler.isCallable()) {
