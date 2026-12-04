@@ -370,6 +370,22 @@ private slots:
             {"warning", "surface", 4.5},
             {"error", "surface", 4.5},
             {"windowError", "canvas", 4.5},
+            // Pairs the window draws that nothing else covers: the keycaps,
+            // the strip buttons and the sessions search on `controlBackground`;
+            // a waiting row and the unread count of a header row on the
+            // cursor and the hover; the marks of the palette; the log
+            // counters under the open panel; the bug report error on `surface`.
+            {"text", "controlBackground", 4.5},
+            {"attention", "cursorFocused", 4.5},
+            {"attention", "cursorUnfocused", 4.5},
+            {"attention", "hoverBackground", 4.5},
+            {"accent", "cursorFocused", 4.5},
+            {"accent", "cursorUnfocused", 4.5},
+            {"accent", "hoverBackground", 4.5},
+            {"warning", "selectedBackground", 4.5},
+            {"warning", "hoverBackground", 4.5},
+            {"error", "hoverBackground", 4.5},
+            {"windowError", "surface", 4.5},
             {"primaryText", "primary", 4.5},
             {"primaryText", "primaryHover", 4.5},
             // The palette's hint is text in `focus` (design.md §18).
@@ -383,6 +399,13 @@ private slots:
             {"surface", "textMuted", 3.0},
         };
         for (const Pair& pair : pairs) {
+            // A token that is not a colour (a typo in the name) reads as an
+            // invalid QColor, which has a contrast of its own.
+            for (const char* token : {pair.Front, pair.Back}) {
+                QVERIFY2(color(token).isValid(),
+                         qPrintable(QStringLiteral("no colour token: %1")
+                                        .arg(QLatin1String(token))));
+            }
             const double ratio = Contrast(color(pair.Front), color(pair.Back));
             QVERIFY2(ratio >= pair.Least,
                      qPrintable(QStringLiteral("%1 on %2: %3")

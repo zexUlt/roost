@@ -1,0 +1,7 @@
+	libstdc++.so.6 => /usr/lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007f0000001000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f0000002000)
+	libQt6Core.so.6 => /usr/lib/x86_64-linux-gnu/libQt6Core.so.6 (0x00007f0000000000)
+	libQt6Gui.so.6 => /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6 (0x00007f0000000000)
+	libQt6Quick.so.6 => /usr/lib/x86_64-linux-gnu/libQt6Quick.so.6 (0x00007f0000000000)
+	libQt6DBus.so.6 => /usr/lib/x86_64-linux-gnu/libQt6DBus.so.6 (0x00007f0000000000)
+	libQt6Test.so.6 => /usr/lib/x86_64-linux-gnu/libQt6Test.so.6 (0x00007f0000000000)

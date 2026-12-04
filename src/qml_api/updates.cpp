@@ -123,14 +123,13 @@ bool isAssetName(const QString& name) {
 
 }  // namespace
 
-QString packageAssetName(const QString& version) {
-    const QString arch = QSysInfo::buildCpuArchitecture();
-#if defined(Q_OS_MACOS)
-    // tools/package_macos.sh: roost-<version>-macos-$(uname -m).dmg.
-    return QStringLiteral("roost-%1-macos-%2.dmg").arg(version, arch);
-#elif defined(Q_OS_LINUX)
+QString packageAssetName(const QString& version, EPlatform platform,
+                         const QString& arch) {
+    if (platform == EPlatform::Mac) {
+        // tools/package_macos.sh: roost-<version>-macos-$(uname -m).dmg.
+        return QStringLiteral("roost-%1-macos-%2.dmg").arg(version, arch);
+    }
     // tools/package_linux.sh: the AppImage names carry no version.
-    Q_UNUSED(version);
     if (arch == u"x86_64") {
         return QStringLiteral("roost-x86_64.AppImage");
     }
@@ -138,19 +137,19 @@ QString packageAssetName(const QString& version) {
         return QStringLiteral("roost-aarch64.AppImage");
     }
     return {};
-#else
-    Q_UNUSED(version);
-    Q_UNUSED(arch);
-    return {};
-#endif
+}
+
+QString packageAssetName(const QString& version) {
+    return packageAssetName(version, HostPlatform(),
+                            QSysInfo::buildCpuArchitecture());
+}
+
+bool betaPackageExists(EPlatform platform, const QString& arch) {
+    return platform == EPlatform::Mac && arch == u"arm64";
 }
 
 bool betaPackageExists() {
-#if defined(Q_OS_MACOS)
-    return QSysInfo::buildCpuArchitecture() == u"arm64";
-#else
-    return false;
-#endif
+    return betaPackageExists(HostPlatform(), QSysInfo::buildCpuArchitecture());
 }
 
 QString assetUrlPrefix(const QString& tag) {
