@@ -13,6 +13,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -138,6 +139,116 @@ private:
     void Click(const char* name) {
         QVERIFY(QMetaObject::invokeMethod(Item(name), "clicked"));
     }
+
+    // The question of the banner (not the one of the settings window, which
+    // has the same name and is a child of that window).
+    QObject* Dialog() {
+        for (QObject* found : Root()->findChildren<QObject*>("restartDialog")) {
+            const auto* anchor = found->property("parent").value<QQuickItem*>();
+            if (anchor != nullptr && anchor->window() == Window()) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+    bool DialogOpen() {
+        return Dialog() != nullptr && Dialog()->property("visible").toBool();
+    }
+    QQuickItem* InDialog(const char* name) {
+        return Dialog() == nullptr ? nullptr
+                                   : Dialog()->findChild<QQuickItem*>(name);
+    }
+    QQuickWindow* Window() { return qobject_cast<QQuickWindow*>(Root()); }
+    static QPoint CenterOf(QQuickItem* item) {
+        return item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
+            .toPoint();
+    }
+    // The click of a user on a button of the window.
+    void MouseClick(QQuickItem* button) {
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->width() > 0 && button->height() > 0,
+                                 TIMEOUT_MS);
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          CenterOf(button));
+    }
+    // The question is open and its buttons are laid out.
+    void WaitDialog() {
+        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("confirmButton") != nullptr &&
+                                     InDialog("cancelButton") != nullptr &&
+                                     InDialog("confirmButton")->isVisible(),
+                                 TIMEOUT_MS);
+    }
+    QQuickItem* Focused() { return Window()->activeFocusItem(); }
+    static bool InPanelSlot(const QQuickItem* item) {
+        for (; item != nullptr; item = item->parentItem()) {
+            if (item->objectName() == "panelSlot") {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Tab until the keyboard is on `target`; bounded.
+    void TabTo(QQuickItem* target) {
+        QVERIFY(target != nullptr);
+        for (int step = 0; step < 300 && !target->hasActiveFocus(); ++step) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(target->hasActiveFocus(), TIMEOUT_MS);
+    }
+    // The window is refused and the keyboard opens the question from the
+    // button of the banner: Space, the keyboard on Cancel.
+    void OpenByKeyboard() {
+        StartOld({"--exit-delay", "300"});
+        Boot();
+        WaitRefused();
+        QVERIFY(QTest::qWaitForWindowExposed(Window()));
+        TabTo(Item("restartButton"));
+        QTest::keyClick(Window(), Qt::Key_Space);
+        WaitDialog();
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("cancelButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+    // Tab to the button, Space asks (the keyboard
+    // on Cancel), and Escape or Enter on Cancel send nothing; the keyboard is
+    // back on the button.
+    void DeclineByKeyboard(Qt::Key key) {
+        OpenByKeyboard();
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        QTest::keyClick(Window(), key);
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+        QCOMPARE(restarts.count(), 0);
+        QVERIFY(!QFile::exists(Marker()));
+        QVERIFY(OldAlive());
+        QCOMPARE(Starts_, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(Item("restartButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+    // The question is closed, the keyboard is somewhere that exists and is
+    // not the button that goes away with the restart; Space does nothing
+    // there, which the end of the restart (the barrier) shows.
+    void CheckKeyboardAfterYes() {
+        QQuickItem* focused = Focused();
+        QVERIFY(focused != nullptr && focused->isVisible());
+        QVERIFY(focused != Item("restartButton"));
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("connected"),
+                                  TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
+        QCOMPARE(Starts_, 1);
+        QVERIFY(Focused() != nullptr);
+    }
+    // The button of the banner and the answer to its question: yes.
+    void Restart() {
+        Click("restartButton");
+        WaitDialog();
+        MouseClick(InDialog("confirmButton"));
+    }
+
     // The window is up against the old roostd: refused, the banner shown.
     void WaitRefused() {
         QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("refused"), TIMEOUT_MS);
@@ -255,6 +366,94 @@ private slots:
         QVERIFY(!QFile::exists(Marker()));
     }
 
+    // The button asks first: the question names the cost, the keyboard is on
+    // Cancel, and Cancel closes it with nothing sent to the old roostd (the
+    // barrier is the `closed` of the dialog). The mouse did not give the
+    // keyboard to the button, so it goes back to the panel that had it.
+    void TheButtonAsksAndCancelRestartsNothing() {
+        StartOld();
+        Boot();
+        WaitRefused();
+        QVERIFY(QTest::qWaitForWindowExposed(Window()));
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+        // The mouse does not give the button the keyboard: a panel has it.
+        QQuickItem* before = Focused();
+        QVERIFY(before != nullptr);
+        QVERIFY(InPanelSlot(before));
+
+        MouseClick(Item("restartButton"));
+        WaitDialog();
+        QCOMPARE(Dialog()->property("title").toString(),
+                 QString("Restart roostd?"));
+        QVERIFY2(Dialog()->property("text").toString().contains(
+                     "Claude sessions keep running"),
+                 qPrintable(Dialog()->property("text").toString()));
+        QCOMPARE(InDialog("confirmButton")->property("text").toString(),
+                 QString("Restart"));
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("cancelButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        MouseClick(InDialog("cancelButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+
+        QCOMPARE(restarts.count(), 0);
+        QVERIFY(!QFile::exists(Marker()));
+        QVERIFY(OldAlive());
+        QCOMPARE(Starts_, 0);
+        QVERIFY(Visible("restartButton"));
+        // Where it was before the question, not on the button.
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(), before, TIMEOUT_MS);
+        QVERIFY(!Item("restartButton")->hasActiveFocus());
+    }
+
+    // The same with the keyboard (Escape, Enter on Cancel): the keyboard is
+    // back on the button it was on.
+    void EscapeOnTheQuestionOfTheBannerSendsNothing() {
+        DeclineByKeyboard(Qt::Key_Escape);
+    }
+    void EnterOnCancelOfTheBannerQuestionSendsNothing() {
+        DeclineByKeyboard(Qt::Key_Return);
+    }
+
+    // Tab from Cancel to Restart and Enter: exactly one restart, and the
+    // keyboard is not left on the button that goes away.
+    void EnterOnRestartOfTheBannerQuestionRestartsOnce() {
+        OpenByKeyboard();
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        TabTo(InDialog("confirmButton"));
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+        CheckKeyboardAfterYes();
+        QCOMPARE(restarts.count(), 1);
+    }
+
+    // The answer yes sends one restart, and only that one.
+    void TheButtonAsksAndTheMainButtonRestartsOnce() {
+        StartOld({"--exit-delay", "300"});
+        Boot();
+        WaitRefused();
+        QVERIFY(QTest::qWaitForWindowExposed(Window()));
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+
+        MouseClick(Item("restartButton"));
+        WaitDialog();
+        QCOMPARE(restarts.count(), 0);
+        QVERIFY(!QFile::exists(Marker()));
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        MouseClick(InDialog("confirmButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+
+        CheckKeyboardAfterYes();
+        QCOMPARE(restarts.count(), 1);
+    }
+
     // The click: SIGTERM to the old one, the lock is released, the real roostd
     // is started and the window connects; the banner goes.
     void TheClickReplacesTheOldRoostd() {
@@ -265,7 +464,7 @@ private slots:
         QCOMPARE(testing::DetachedDaemons::PidOf(Lock()), oldPid);
         Boot();
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Old_->state(), QProcess::NotRunning,
                                   TIMEOUT_MS);
@@ -302,7 +501,7 @@ private slots:
         QVERIFY(!QFile::exists(Marker()));
         QCOMPARE(Starts_, 0);
 
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Old_->state(), QProcess::NotRunning,
                                   TIMEOUT_MS);
@@ -369,7 +568,7 @@ private slots:
         Boot(true, DaemonLauncher::DEFAULT_STOP_TIMEOUT, settings);
         WaitRefused();
         QVERIFY(!QFile::exists(ran));
-        Click("restartButton");
+        Restart();
         QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("connected"),
                                   TIMEOUT_MS);
         QVERIFY(QFile::exists(ran));
@@ -383,7 +582,7 @@ private slots:
         StartOld({}, "not-roostd");
         Boot();
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(BannerText().contains("Could not restart"),
                                  TIMEOUT_MS);
         QVERIFY2(BannerText().contains("not-roostd"), qPrintable(BannerText()));
@@ -428,7 +627,7 @@ private slots:
         file.close();
         Boot();
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(BannerText().contains("Could not restart"),
                                  TIMEOUT_MS);
         QVERIFY2(BannerText().contains(QString::number(otherPid)),
@@ -456,7 +655,7 @@ private slots:
         StartOld({"--ignore-term"});
         Boot(true, 400ms);
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(BannerText().contains("did not exit"),
                                  TIMEOUT_MS);
@@ -480,7 +679,7 @@ private slots:
         StartOld({"--ignore-term"});
         Boot(true, 400ms);
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         // The other roostd: its own socket, a live process of the test.
         QProcess other;
@@ -527,7 +726,7 @@ private slots:
         StartOld({"--ignore-term"});
         Boot(true, 400ms);
         WaitRefused();
-        Click("restartButton");
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QFile file(Lock());
         QVERIFY(file.open(QIODevice::ReadOnly));

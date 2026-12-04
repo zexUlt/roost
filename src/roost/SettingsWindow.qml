@@ -1568,6 +1568,16 @@ ApplicationWindow {
         }
     }
 
+    // The question before "Restart roostd" of the Plugins page: this window
+    // has its own, the one of Main.qml would open in the main window.
+    RestartDialog {
+        id: restartDialog
+
+        // The condition that shows and enables the button of the callout.
+        needed: root.turningOff.length + root.turningOn.length > 0 && root.restartable && !root.restarting && root.pendingDisabled === null
+        onRestartConfirmed: root.restartRequested()
+    }
+
     // Every close (Escape, Cmd+W, the close button) ends the edit first, so a
     // value that is being typed is written as if Return was pressed: a field
     // writes on editingFinished, which it emits when it loses the focus.
@@ -2420,7 +2430,7 @@ ApplicationWindow {
                                     visible: !root.restarting
                                     wrapMode: Text.Wrap
                                     color: Roost.theme.bannerText
-                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex, Gemini). Claude sessions keep running and the window reconnects to them."
+                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex). Claude sessions keep running and the window reconnects to them."
                                 }
 
                                 Label {
@@ -2443,13 +2453,15 @@ ApplicationWindow {
                             }
 
                             FormButton {
+                                id: pluginsRestartButton
+
                                 objectName: "pluginsRestartButton"
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                                 // Not while the switch is being written: roostd
                                 // would go before the file has the change.
                                 enabled: root.restartable && !root.restarting && root.pendingDisabled === null
                                 text: "Restart roostd"
-                                onClicked: root.restartRequested()
+                                onClicked: restartDialog.ask(pluginsRestartButton)
                             }
                         }
                     }

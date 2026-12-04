@@ -5,7 +5,8 @@ import Roost.Api
 
 // A yes/no question before something that cannot be taken back at once: a
 // title, a text, the main button with the label of the action and Cancel.
-// Escape and Cancel decline. The dialog changes nothing itself: the main
+// Escape and Cancel decline; Enter presses the button that has the keyboard
+// (Cancel at first). The dialog changes nothing itself: the main
 // button is `confirmed`. The look is the one of the other dialogs (a card, the
 // accepting button primary), see docs/design/18-style.md.
 Dialog {
@@ -67,6 +68,8 @@ Dialog {
                 root.confirmed();
                 root.close();
             }
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
         }
 
         FormButton {
@@ -76,6 +79,9 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
+            // The style's button answers Space only: Enter on Cancel declines.
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
         }
     }
 }
