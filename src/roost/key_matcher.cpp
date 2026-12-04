@@ -132,7 +132,7 @@ std::optional<KeyChord> KeyMatcher::ChordOf(const QKeyEvent& event) {
         }
         chord.Ctrl = modifiers.testFlag(Qt::ControlModifier);
     }
-    return api::MatchForm(std::move(chord));
+    return MatchForm(std::move(chord));
 }
 
 QString KeyMatcher::PanelTypeOf(const QQuickItem* focus) {

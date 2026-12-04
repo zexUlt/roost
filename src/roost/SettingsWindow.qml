@@ -779,7 +779,8 @@ ApplicationWindow {
     // one. A key that the plugins give the row and the table does not have is
     // either one that the user took off (a record of the file that Reset
     // takes out), or one that another entry holds (`held`: Reset of this row
-    // does not touch that entry, so it does not help). `changed`: the user has
+    // does not touch that entry, so it does not help). `shadowed`: a key of a
+    // row for any panel that a key of a panel type has too, and where. `changed`: the user has
     // a key of the row in the file, or took a key of its plugins off.
     //
     // The rows are in categories, by the plugin that has the command in
@@ -911,6 +912,23 @@ ApplicationWindow {
                         });
                     }
                 }
+                // A key of a row for any panel that a key of a panel type has
+                // too does not work in that panel: the lookup tries the pair
+                // with `when` first.
+                const shadowed = [];
+                if (group.when === "") {
+                    for (const key of group.keys) {
+                        for (const panelKey of bindings) {
+                            if ((panelKey.when ?? "") !== "" && panelKey.command !== id && keyChords.sameKey(panelKey.key) === keyChords.sameKey(key.text)) {
+                                shadowed.push({
+                                    "key": key.text,
+                                    "when": panelKey.when,
+                                    "command": panelKey.command
+                                });
+                            }
+                        }
+                    }
+                }
                 command.rows.push({
                     "command": id,
                     "title": command.title,
@@ -918,6 +936,7 @@ ApplicationWindow {
                     "when": group.when,
                     "keys": group.keys,
                     "held": held,
+                    "shadowed": shadowed,
                     "changed": group.keys.some(k => k.source === "user") || takenOff,
                     "heading": ""
                 });
@@ -3131,6 +3150,23 @@ ApplicationWindow {
                                             color: Roost.theme.textMuted
                                             font: Roost.theme.smallFont
                                             text: modelData.key + " is held by " + root.titleOf(modelData.command)
+                                        }
+                                    }
+
+                                    // A key of the row that a key of a panel type
+                                    // has too: in that panel the other command runs.
+                                    Repeater {
+                                        model: keyRow.modelData.shadowed
+
+                                        delegate: Label {
+                                            required property var modelData
+
+                                            objectName: "keymapShadowed"
+                                            width: Math.min(implicitWidth, keysFlow.width)
+                                            wrapMode: Text.Wrap
+                                            color: Roost.theme.warning
+                                            font: Roost.theme.smallFont
+                                            text: modelData.key + " is shadowed in " + modelData.when + " by " + root.titleOf(modelData.command)
                                         }
                                     }
                                 }

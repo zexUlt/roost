@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "api/thread_check.hpp"
-#include "terminal/physical_keys.hpp"
 
 namespace roost::api {
 
@@ -25,25 +24,6 @@ QString IndexKey(const KeyChord& chord, const QString& when) {
 }
 
 }  // namespace
-
-KeyChord MatchForm(KeyChord chord) {
-    if (!chord.Shift || chord.Key.size() != 1) {
-        return chord;
-    }
-    const int code = chord.Key.front().unicode();
-    for (const SymbolKey& symbol : SymbolKeys()) {
-        if (code == symbol.Unshifted) {
-            chord.Key = QString(QChar(symbol.Shifted));
-            chord.Shift = false;
-            return chord;
-        }
-        if (code == symbol.Shifted) {
-            chord.Shift = false;
-            return chord;
-        }
-    }
-    return chord;
-}
 
 KeymapService::KeymapService(IoThread& io, BusService& bus, QObject* parent)
     : QObject(parent), Io_(io), Bus_(bus) {

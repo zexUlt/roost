@@ -291,7 +291,7 @@ private slots:
                 HostPlatform());
             QVERIFY2(chord.has_value(), entry.Command);
             const api::KeyBinding* binding =
-                Api_->Keymap().Find(api::MatchForm(*chord), {});
+                Api_->Keymap().Find(MatchForm(*chord), {});
             QVERIFY2(binding != nullptr, entry.Command);
             QCOMPARE(binding->Command, QString(entry.Command));
         }
@@ -476,13 +476,13 @@ private slots:
         pressed.Key = "}";
         pressed.Shift = true;
         pressed.Ctrl = true;
-        QCOMPARE(WriteKeyChord(api::MatchForm(pressed)),
-                 WriteKeyChord(api::MatchForm(*manifest)));
+        QCOMPARE(WriteKeyChord(MatchForm(pressed)),
+                 WriteKeyChord(MatchForm(*manifest)));
         const auto previous = ParseKeyChord("Ctrl+Shift+[", EPlatform::Linux);
         QVERIFY(previous.has_value());
         pressed.Key = "{";
-        QCOMPARE(WriteKeyChord(api::MatchForm(pressed)),
-                 WriteKeyChord(api::MatchForm(*previous)));
+        QCOMPARE(WriteKeyChord(MatchForm(pressed)),
+                 WriteKeyChord(MatchForm(*previous)));
     }
 };
 
