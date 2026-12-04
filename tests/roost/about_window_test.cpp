@@ -225,6 +225,34 @@ private slots:
         QVERIFY(AboutText("/s", {}).startsWith(copied));
     }
 
+    // Copy changes nothing that can be seen, so it says so under the buttons,
+    // for a moment; the keyboard does it as the mouse does.
+    void CopyByTheKeyboardSaysCopiedForAMoment() {
+        QTest::failOnWarning(testing::WarningFilter());
+        Open();
+        QVERIFY(QTest::qWaitForWindowActive(About_));
+        // Short, so that the end of the notice is waited for, not guessed.
+        QVERIFY(About_->setProperty("noticeMs", 300));
+        QClipboard* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("kept");
+        QQuickItem* button = Item("aboutCopyButton");
+        QVERIFY(button != nullptr);
+        QCOMPARE(Text("aboutNotice"), QString());
+        const qreal height = About_->height();
+        for (int i = 0; i < 4 && !button->hasActiveFocus(); ++i) {
+            QTest::keyClick(About_, Qt::Key_Tab);
+        }
+        QVERIFY(button->hasActiveFocus());
+        QTest::keyClick(About_, Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), VersionLines(),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Text("aboutNotice"), QString("Copied"),
+                                  TIMEOUT_MS);
+        QCOMPARE(About_->height(), height);
+        QTRY_COMPARE_WITH_TIMEOUT(Text("aboutNotice"), QString(), TIMEOUT_MS);
+        QCOMPARE(About_->height(), height);
+    }
+
     // Escape and the Close button close the window.
     void EscapeAndTheCloseButtonCloseTheWindow() {
         QTest::failOnWarning(testing::WarningFilter());

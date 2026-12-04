@@ -17,6 +17,11 @@ ApplicationWindow {
     readonly property url projectPage: "https://github.com/zexUlt/roost"
     // The C++ side; a test reads it.
     readonly property alias info: info
+    // What the last action did, under the buttons: Copy changes nothing in the
+    // window, so the result is said in words (docs/design/19-ux.md,
+    // "Сообщения"). It goes after `noticeMs`.
+    property string notice: ""
+    property int noticeMs: 3000
 
     // The user pressed the button of the project page.
     signal linkOpened(url page)
@@ -26,6 +31,12 @@ ApplicationWindow {
         if (root.opensUrls) {
             Qt.openUrlExternally(root.projectPage);
         }
+    }
+
+    function copyVersion() {
+        info.copyVersion();
+        root.notice = "Copied";
+        noticeTimer.restart();
     }
 
     // Shows the window, or raises the one that is shown.
@@ -64,6 +75,21 @@ ApplicationWindow {
 
     AboutInfo {
         id: info
+    }
+
+    Timer {
+        id: noticeTimer
+
+        interval: root.noticeMs
+        onTriggered: root.notice = ""
+    }
+
+    // A window that is shown again starts without the last notice.
+    onVisibleChanged: {
+        if (!visible) {
+            noticeTimer.stop();
+            root.notice = "";
+        }
     }
 
     ColumnLayout {
@@ -152,13 +178,30 @@ ApplicationWindow {
             FormButton {
                 objectName: "aboutCopyButton"
                 text: "Copy"
-                onClicked: info.copyVersion()
+                onClicked: root.copyVersion()
             }
 
             FormButton {
                 objectName: "aboutCloseButton"
                 text: "Close"
                 onClicked: root.close()
+            }
+        }
+
+        // Always there, so that the window does not change its height when
+        // the notice comes and goes.
+        Label {
+            objectName: "aboutNotice"
+            Layout.alignment: Qt.AlignHCenter
+            text: root.notice
+            font: Roost.theme.metaFont
+            color: Roost.theme.textSecondary
+            Accessible.role: Accessible.StatusBar
+            Accessible.name: text
+            onTextChanged: shown => {
+                if (shown !== "") {
+                    Accessible.announce(shown, Accessible.Polite);
+                }
             }
         }
     }
