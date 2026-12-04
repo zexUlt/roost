@@ -496,6 +496,22 @@ Item {
         view.takeKeyboard(best.panel);
     }
 
+    // Moves the keyboard to the next panel (step 1) or the previous one (-1) in
+    // reading order, top to bottom and left to right, the bottom area last; it
+    // wraps. Without a current panel on screen the first (the last for -1).
+    function focusStep(step) {
+        const panels = view.visiblePanels();
+        if (panels.length === 0) {
+            return;
+        }
+        // Tops that differ by a few pixels (a card, a divider) are one row.
+        panels.sort((a, b) => Math.abs(a.y - b.y) > 4 ? a.y - b.y : a.x - b.x);
+        const from = view.currentPanel(panels);
+        const at = from === undefined ? -1 : panels.indexOf(from);
+        const to = at < 0 ? (step > 0 ? 0 : panels.length - 1) : (at + step + panels.length) % panels.length;
+        view.takeKeyboard(panels[to]);
+    }
+
     // Opens the form of a new session in the list of the keyboard (the same one
     // as focusList): the keyboard goes to its Task field. The lists hidden:
     // nothing happens, as with focusList there is no list to open it in. A list
@@ -544,6 +560,8 @@ Item {
         Roost.commands.registerCommand("layout.focusRight", () => view.focusDirection(1, 0));
         Roost.commands.registerCommand("layout.focusUp", () => view.focusDirection(0, -1));
         Roost.commands.registerCommand("layout.focusDown", () => view.focusDirection(0, 1));
+        Roost.commands.registerCommand("layout.focusNext", () => view.focusStep(1));
+        Roost.commands.registerCommand("layout.focusPrevious", () => view.focusStep(-1));
         // The reset asks nothing: the old layout is in the history, `layout.undo`
         // brings it back.
         Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));

@@ -1,7 +1,8 @@
 // The keys that move the keyboard between panels (16-keymap.md, "Навигация по
 // панелям"): by direction, Cmd+Alt+arrows on macOS and Ctrl+Shift+arrows on
 // Linux (the commands `layout.focusLeft`, `layout.focusRight`, `layout.focusUp`
-// and `layout.focusDown`).
+// and `layout.focusDown`), and round the panels, Cmd+] / Cmd+[ and
+// Ctrl+Shift+] / Ctrl+Shift+[ (`layout.focusNext`, `layout.focusPrevious`).
 // The window is the real one, the keys go through it and the real keymap table
 // of roostd; the panel of the bottom area is an Item of the test, as the
 // helper window has no plugin that contributes one. HOME, ROOST_SOCKET and
@@ -15,6 +16,8 @@
 
 #include <optional>
 
+#include "api/keymap_service.hpp"
+#include "core/key_chord.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 
@@ -33,9 +36,18 @@ namespace {
 #ifdef Q_OS_MACOS
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
     Qt::ControlModifier | Qt::AltModifier;
+constexpr Qt::KeyboardModifiers STEP_MODIFIERS = Qt::ControlModifier;
+// What Qt reports for the key of `]` and `[`: with Shift, on a US layout, the
+// key is the brace.
+constexpr Qt::Key NEXT_KEY = Qt::Key_BracketRight;
+constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BracketLeft;
 #else
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
+constexpr Qt::KeyboardModifiers STEP_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+constexpr Qt::Key NEXT_KEY = Qt::Key_BraceRight;
+constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BraceLeft;
 #endif
 
 const QString BOTTOM = QStringLiteral("@bottom");
@@ -179,6 +191,16 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(Active(), to, TIMEOUT_MS);
     }
 
+    void Next(const QString& to) {
+        Press(NEXT_KEY, STEP_MODIFIERS);
+        QTRY_COMPARE_WITH_TIMEOUT(Active(), to, TIMEOUT_MS);
+    }
+
+    void Previous(const QString& to) {
+        Press(PREVIOUS_KEY, STEP_MODIFIERS);
+        QTRY_COMPARE_WITH_TIMEOUT(Active(), to, TIMEOUT_MS);
+    }
+
     // The bottom area with a panel that is an Item of the test.
     void OpenBottomArea() {
         QQmlComponent component(Engine_.get());
@@ -226,8 +248,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        for (const char* command : {"layout.focusLeft", "layout.focusRight",
-                                    "layout.focusUp", "layout.focusDown"}) {
+        for (const char* command :
+             {"layout.focusLeft", "layout.focusRight", "layout.focusUp",
+              "layout.focusDown", "layout.focusNext", "layout.focusPrevious"}) {
             QVERIFY2(Api_->Commands().HasLocal(command), command);
         }
     }
@@ -307,6 +330,29 @@ private slots:
         Focus("list");
         Go(Qt::Key_Right, "shown");
         Go(Qt::Key_Left, "list");
+        Next("shown");
+        Next("list");
+        Previous("shown");
+        Previous("list");
+    }
+
+    // Round the panels in reading order, and back; the last is followed by
+    // the first.
+    void NextAndPreviousGoRoundTheVisiblePanels() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("list");
+        Next("top-left");
+        Next("top-right");
+        Next("bottom");
+        Next("list");
+        Previous("bottom");
+        Previous("top-right");
+        Previous("top-left");
+        Previous("list");
     }
 
     // The panel of the bottom area is one of the panels while it is open: it
@@ -333,6 +379,12 @@ private slots:
         // The list and "bottom" both touch the area: the one that had the
         // keyboard last, which is the list, is the way up.
         Go(Qt::Key_Up, "list");
+        Focus("top-right");
+        Next("bottom");
+        Next(BOTTOM);
+        Next("list");
+        Previous(BOTTOM);
+        Previous("bottom");
     }
 
     // The window does not take Cmd+Left (Ctrl+Left) from a field of text: the
@@ -369,6 +421,24 @@ private slots:
         // until then.
         QVERIFY(search->hasActiveFocus());
         Go(Qt::Key_Right, "top-left");
+    }
+
+    // Linux presses Ctrl+Shift+] as the brace with Shift; the key of the
+    // manifest matches it. Platform-independent: the table form of both.
+    void TheBraceWithShiftIsTheKeyOfTheBracket() {
+        const auto manifest = ParseKeyChord("Ctrl+Shift+]", EPlatform::Linux);
+        QVERIFY(manifest.has_value());
+        KeyChord pressed;
+        pressed.Key = "}";
+        pressed.Shift = true;
+        pressed.Ctrl = true;
+        QCOMPARE(WriteKeyChord(api::MatchForm(pressed)),
+                 WriteKeyChord(api::MatchForm(*manifest)));
+        const auto previous = ParseKeyChord("Ctrl+Shift+[", EPlatform::Linux);
+        QVERIFY(previous.has_value());
+        pressed.Key = "{";
+        QCOMPARE(WriteKeyChord(api::MatchForm(pressed)),
+                 WriteKeyChord(api::MatchForm(*previous)));
     }
 };
 
