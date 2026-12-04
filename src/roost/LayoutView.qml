@@ -53,6 +53,20 @@ Item {
     property string pendingFocus: ""
     // The first leaf that waits to take the keyboard at start, "" if none.
     property string startFocus: ""
+    // The bottom area (BottomPanelArea) the layout sits above, or null: its
+    // panel is one of those the focus commands go to.
+    property Item bottomArea: null
+    // Instance id -> when the panel had the keyboard last (a counter); the
+    // tie of the focus by direction goes to the panel with the highest.
+    property var focusedAt: ({})
+    property int focusClock: 0
+
+    onLastFocusedChanged: {
+        if (view.lastFocused !== "") {
+            view.focusClock += 1;
+            view.focusedAt[view.lastFocused] = view.focusClock;
+        }
+    }
 
     // A new layout may have no panel of `lastFocused`. A close of the shell
     // names the neighbour that takes the keyboard (`pendingFocus`), and the ring
@@ -378,6 +392,110 @@ Item {
         }
     }
 
+    // The panels the focus commands go between, with their rectangles in the
+    // coordinates of the view: the slots whose panel is loaded and on screen (a
+    // tab that is not shown, a hidden list and a slot with no room are out) and
+    // the panel of the bottom area while it is open (instance "", `bottom`).
+    function visiblePanels() {
+        const panels = [];
+        for (const id of Object.keys(view.slots)) {
+            const slot = view.slots[id];
+            if (slot.panel === null || !slot.visible || slot.width <= 0 || slot.height <= 0) {
+                continue;
+            }
+            const at = slot.mapToItem(view, 0, 0);
+            panels.push({
+                instance: id,
+                bottom: false,
+                x: at.x,
+                y: at.y,
+                width: slot.width,
+                height: slot.height
+            });
+        }
+        const area = view.bottomArea;
+        if (area !== null && area.open && area.visible && area.panel.item !== null) {
+            const at = area.mapToItem(view, 0, 0);
+            panels.push({
+                instance: "",
+                bottom: true,
+                x: at.x,
+                y: at.y,
+                width: area.width,
+                height: area.height
+            });
+        }
+        return panels;
+    }
+
+    // The panel of `panels` the keyboard is in, else the one the layout
+    // commands act on (targetInstance); undefined if that one is not on screen.
+    function currentPanel(panels) {
+        const area = view.bottomArea;
+        for (let item = view.Window.activeFocusItem; area !== null && item !== null; item = item.parent) {
+            if (item === area) {
+                return panels.find(panel => panel.bottom);
+            }
+        }
+        const target = view.targetInstance();
+        return panels.find(panel => !panel.bottom && panel.instance === target);
+    }
+
+    function takeKeyboard(panel) {
+        if (panel.bottom) {
+            view.bottomArea.panel.item.forceActiveFocus();
+        } else {
+            view.slotOf(panel.instance).forceActiveFocus();
+        }
+    }
+
+    // Moves the keyboard to the panel in the direction (dx, dy: a step of the
+    // axes, -1 left or up): the panel that touches the edge of the current one
+    // on that side and overlaps it on the other axis; of several, the one that
+    // had the keyboard last. At the edge of the window nothing happens.
+    function focusDirection(dx, dy) {
+        const panels = view.visiblePanels();
+        const from = view.currentPanel(panels);
+        if (from === undefined) {
+            return;
+        }
+        // Pixels that rounding and the line of a divider may leave between
+        // two panels that touch.
+        const slack = 2;
+        const found = [];
+        for (const panel of panels) {
+            if (panel === from) {
+                continue;
+            }
+            const gap = dx > 0 ? panel.x - (from.x + from.width) : dx < 0 ? from.x - (panel.x + panel.width) : dy > 0 ? panel.y - (from.y + from.height) : from.y - (panel.y + panel.height);
+            const overlap = dx !== 0 ? Math.min(panel.y + panel.height, from.y + from.height) - Math.max(panel.y, from.y) : Math.min(panel.x + panel.width, from.x + from.width) - Math.max(panel.x, from.x);
+            if (gap >= -slack && overlap > slack) {
+                found.push({
+                    panel: panel,
+                    gap: gap
+                });
+            }
+        }
+        if (found.length === 0) {
+            return;
+        }
+        const nearest = Math.min(...found.map(entry => entry.gap));
+        let best = null;
+        for (const entry of found) {
+            if (entry.gap > nearest + slack) {
+                continue;
+            }
+            const stamp = view.focusedAt[entry.panel.instance] ?? 0;
+            if (best === null || stamp > best.stamp) {
+                best = {
+                    panel: entry.panel,
+                    stamp: stamp
+                };
+            }
+        }
+        view.takeKeyboard(best.panel);
+    }
+
     // Opens the form of a new session in the list of the keyboard (the same one
     // as focusList): the keyboard goes to its Task field. The lists hidden:
     // nothing happens, as with focusList there is no list to open it in. A list
@@ -421,6 +539,11 @@ Item {
         for (const id of Object.keys(actions)) {
             Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));
         }
+        // The focus commands move the keyboard, they edit nothing.
+        Roost.commands.registerCommand("layout.focusLeft", () => view.focusDirection(-1, 0));
+        Roost.commands.registerCommand("layout.focusRight", () => view.focusDirection(1, 0));
+        Roost.commands.registerCommand("layout.focusUp", () => view.focusDirection(0, -1));
+        Roost.commands.registerCommand("layout.focusDown", () => view.focusDirection(0, 1));
         // The reset asks nothing: the old layout is in the history, `layout.undo`
         // brings it back.
         Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));

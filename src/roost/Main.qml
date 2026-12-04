@@ -515,6 +515,7 @@ ApplicationWindow {
             Layout.minimumHeight: layoutView.minimumHeight
             tree: root.layoutTree
             listTypes: root.listPanelTypes
+            bottomArea: bottomPanelArea
             onSlotCreated: slot => root.slotCreated(slot)
             onSplitResized: (path, sizes) => root.splitResized(path, sizes)
             onTabChosen: (path, index) => root.tabChosen(path, index)
@@ -528,6 +529,8 @@ ApplicationWindow {
         // contributes (`contributes.bottomPanels`) and `Roost.bottomPanel`
         // shows.
         BottomPanelArea {
+            id: bottomPanelArea
+
             objectName: "bottomPanelArea"
             above: layoutView
             panel: root.bottomPanelCurrent

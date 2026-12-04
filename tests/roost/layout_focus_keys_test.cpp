@@ -1,0 +1,376 @@
+// The keys that move the keyboard between panels (16-keymap.md, "Навигация по
+// панелям"): by direction, Cmd+Alt+arrows on macOS and Ctrl+Shift+arrows on
+// Linux (the commands `layout.focusLeft`, `layout.focusRight`, `layout.focusUp`
+// and `layout.focusDown`).
+// The window is the real one, the keys go through it and the real keymap table
+// of roostd; the panel of the bottom area is an Item of the test, as the
+// helper window has no plugin that contributes one. HOME, ROOST_SOCKET and
+// ROOST_CONFIG are temporary.
+
+#include <QDir>
+#include <QQmlComponent>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QTest>
+
+#include <optional>
+
+#include "helpers/layout_window.hpp"
+#include "helpers/scoped_env.hpp"
+
+using namespace roost;
+using namespace roost::testing;
+
+// The static plugins of the modules Roost.Api and Roost.Shell, linked into this
+// executable.
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+// The keys as the manifest of `shell` has them: Qt's Control is Command on
+// macOS, and the key there is Cmd+Alt; elsewhere Ctrl+Shift.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
+    Qt::ControlModifier | Qt::AltModifier;
+#else
+constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+
+const QString BOTTOM = QStringLiteral("@bottom");
+
+LayoutNode ListLeaf(const QString& instance) {
+    LayoutNode node;
+    node.Instance = instance;
+    node.Panel = LIST;
+    return node;
+}
+
+LayoutNode TerminalLeaf(const QString& instance) {
+    LayoutNode node;
+    node.Instance = instance;
+    node.Panel = TERMINAL;
+    node.Links.insert("session",
+                      {.From = "list", .Output = "selected", .Problem = {}});
+    return node;
+}
+
+LayoutNode Split(bool horizontal, std::vector<LayoutNode> children,
+                 std::vector<LayoutSize> sizes) {
+    LayoutNode split;
+    split.Kind = ELayoutNodeKind::Split;
+    split.Horizontal = horizontal;
+    split.Children = std::move(children);
+    split.Sizes = std::move(sizes);
+    return split;
+}
+
+// The list on the left, the whole height; to its right two terminals side by
+// side, "top-left" and "top-right", and "bottom" under both.
+Layout ListTwoTerminalsAndOneBelow() {
+    std::vector<LayoutNode> top;
+    top.push_back(TerminalLeaf("top-left"));
+    top.push_back(TerminalLeaf("top-right"));
+    std::vector<LayoutNode> right;
+    right.push_back(
+        Split(true, std::move(top), {LayoutSize::Rest(), LayoutSize::Rest()}));
+    right.push_back(TerminalLeaf("bottom"));
+    std::vector<LayoutNode> root;
+    root.push_back(ListLeaf("list"));
+    root.push_back(Split(false, std::move(right),
+                         {LayoutSize::Rest(), LayoutSize::Rest()}));
+    return {.Root = Split(true, std::move(root),
+                          {LayoutSize::Px(320), LayoutSize::Rest()})};
+}
+
+// The list on the left, the whole height; to its right "short", 120 pixels
+// high, and "tall" under it: the list touches both, and the corner of the list
+// is nearer to "short".
+Layout ListShortAndTall() {
+    std::vector<LayoutNode> right;
+    right.push_back(TerminalLeaf("short"));
+    right.push_back(TerminalLeaf("tall"));
+    std::vector<LayoutNode> root;
+    root.push_back(ListLeaf("list"));
+    root.push_back(Split(false, std::move(right),
+                         {LayoutSize::Px(120), LayoutSize::Rest()}));
+    return {.Root = Split(true, std::move(root),
+                          {LayoutSize::Px(320), LayoutSize::Rest()})};
+}
+
+// The list, and a stack of two terminals: "shown" is on its page, "hidden" is
+// not.
+Layout ListAndStack() {
+    LayoutNode tabs;
+    tabs.Kind = ELayoutNodeKind::Tabs;
+    tabs.Active = 0;
+    tabs.Children = {TerminalLeaf("shown"), TerminalLeaf("hidden")};
+    std::vector<LayoutNode> root;
+    root.push_back(ListLeaf("list"));
+    root.push_back(std::move(tabs));
+    return {.Root = Split(true, std::move(root),
+                          {LayoutSize::Px(320), LayoutSize::Rest()})};
+}
+
+}  // namespace
+
+class LayoutFocusKeysTest : public LayoutWindow {
+    Q_OBJECT
+
+private:
+    std::optional<ScopedEnv> Home_;
+    std::optional<ScopedEnv> Socket_;
+    std::optional<ScopedEnv> Config_;
+
+    // The instance id of the panel that has the keyboard, BOTTOM for the
+    // panel of the bottom area, empty when it is in none.
+    QString Active() {
+        for (const QQuickItem* item = Window()->activeFocusItem();
+             item != nullptr; item = item->parentItem()) {
+            if (item->objectName() == "panelSlot") {
+                return item->property("instanceId").toString();
+            }
+            if (item->objectName() == "fakeBottomPanel") {
+                return BOTTOM;
+            }
+        }
+        return {};
+    }
+
+    void Boot(Layout layout, const QStringList& instances,
+              const QStringList& notShown = {}) {
+        FailOnWarnings();
+        LayoutWindow::Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Shell_->SetLayout(std::move(layout));
+        for (const QString& instance : instances) {
+            QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(instance) != nullptr,
+                                     TIMEOUT_MS);
+        }
+        // The slots of the first layout are deleted a turn later.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlotCount(), static_cast<int>(instances.size()), TIMEOUT_MS);
+        // A key before the panels are laid out finds no panel to go to.
+        for (const QString& instance : instances) {
+            if (notShown.contains(instance)) {
+                continue;
+            }
+            const QQuickItem* slot = SlotByInstance(instance);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                slot->isVisible() && slot->width() > 0 && slot->height() > 0,
+                TIMEOUT_MS);
+        }
+    }
+
+    void Focus(const QString& instance) {
+        QQuickItem* slot = SlotByInstance(instance);
+        QVERIFY(slot != nullptr);
+        slot->forceActiveFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(Active(), instance, TIMEOUT_MS);
+    }
+
+    // A key of the focus by direction, and the panel that has the keyboard
+    // after it.
+    void Go(Qt::Key key, const QString& to) {
+        Press(key, FOCUS_MODIFIERS);
+        QTRY_COMPARE_WITH_TIMEOUT(Active(), to, TIMEOUT_MS);
+    }
+
+    // The bottom area with a panel that is an Item of the test.
+    void OpenBottomArea() {
+        QQmlComponent component(Engine_.get());
+        component.setData(
+            "import QtQuick\nItem { objectName: \"fakeBottomPanel\" }", QUrl());
+        auto* item = qobject_cast<QQuickItem*>(component.create());
+        QVERIFY2(item != nullptr, qPrintable(component.errorString()));
+        item->setParent(Root());
+        QVERIFY(Root()->setProperty(
+            "bottomPanelCurrent",
+            QVariantMap{{"pluginId", "test"},
+                        {"id", "bottom"},
+                        {"fullId", "test.bottom"},
+                        {"title", "Bottom"},
+                        {"item", QVariant::fromValue(item)}}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Root()->findChild<QQuickItem*>("bottomPanelArea")->isVisible(),
+            TIMEOUT_MS);
+        // The area is laid out under the layout.
+        QTRY_VERIFY_WITH_TIMEOUT(item->height() > 0 && item->width() > 0,
+                                 TIMEOUT_MS);
+    }
+
+private slots:
+    void init() {
+        Prepare();
+        QVERIFY(QDir().mkpath(Dir_->filePath("home")));
+        Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
+        Socket_.emplace("ROOST_SOCKET", SocketPath().toUtf8());
+        Config_.emplace("ROOST_CONFIG", Dir_->filePath("config").toUtf8());
+    }
+
+    void cleanup() {
+        Teardown();
+        Config_.reset();
+        Socket_.reset();
+        Home_.reset();
+    }
+
+    // The keys are entries of the table of roostd, the commands have handlers
+    // in the window.
+    void TheCommandsAreInTheWindowAndTheKeysInTheTable() {
+        FailOnWarnings();
+        LayoutWindow::Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const char* command : {"layout.focusLeft", "layout.focusRight",
+                                    "layout.focusUp", "layout.focusDown"}) {
+            QVERIFY2(Api_->Commands().HasLocal(command), command);
+        }
+    }
+
+    // A step to the panel on the side and back again; the edge of the window
+    // is a stop, and the key after it that does move the keyboard shows that
+    // the key before it did not.
+    void ByDirectionTheKeyboardGoesToThePanelOnThatSide() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("top-left");
+        Go(Qt::Key_Right, "top-right");
+        Go(Qt::Key_Left, "top-left");
+        Go(Qt::Key_Down, "bottom");
+        Go(Qt::Key_Left, "list");
+        // The edge of the window: nothing moves.
+        Go(Qt::Key_Left, "list");
+        Go(Qt::Key_Up, "list");
+        Go(Qt::Key_Down, "list");
+        // The barrier: the key that does move, and where it lands says that
+        // the keys before it did nothing.
+        Go(Qt::Key_Right, "bottom");
+        Go(Qt::Key_Down, "bottom");
+        Go(Qt::Key_Right, "bottom");
+        Go(Qt::Key_Up, "top-left");
+    }
+
+    // Of the panels that touch the edge, the one that had the keyboard last
+    // takes it: down from either terminal is "bottom", and up from "bottom"
+    // is the one it came from.
+    void OfSeveralPanelsTheOneThatHadTheKeyboardLastTakesIt() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("top-right");
+        Go(Qt::Key_Down, "bottom");
+        Go(Qt::Key_Up, "top-right");
+        Go(Qt::Key_Left, "top-left");
+        Go(Qt::Key_Down, "bottom");
+        Go(Qt::Key_Up, "top-left");
+        // The list touches "top-left" and "bottom": the step back from the
+        // list is the one it came from.
+        Go(Qt::Key_Left, "list");
+        Go(Qt::Key_Right, "top-left");
+        Go(Qt::Key_Down, "bottom");
+        Go(Qt::Key_Left, "list");
+        Go(Qt::Key_Right, "bottom");
+    }
+
+    // Panels of different heights: the step back is not the panel with the
+    // nearest corner but the one that had the keyboard.
+    void WithPanelsOfDifferentHeightsTheStepBackReturns() {
+        Boot(ListShortAndTall(), {"list", "short", "tall"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("tall");
+        Go(Qt::Key_Left, "list");
+        Go(Qt::Key_Right, "tall");
+        Go(Qt::Key_Up, "short");
+        Go(Qt::Key_Left, "list");
+        Go(Qt::Key_Right, "short");
+        Go(Qt::Key_Down, "tall");
+    }
+
+    // A tab that is not shown is not a panel to go to.
+    void ATabThatIsNotShownIsSkipped() {
+        Boot(ListAndStack(), {"list", "shown", "hidden"}, {"hidden"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("list");
+        Go(Qt::Key_Right, "shown");
+        Go(Qt::Key_Left, "list");
+    }
+
+    // The panel of the bottom area is one of the panels while it is open: it
+    // is below the layout, it takes the keyboard and gives it back, and it is
+    // the last in the round.
+    void ThePanelOfTheBottomAreaTakesPartWhileItIsOpen() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Focus("bottom");
+        // No bottom area: down is the edge of the window.
+        Go(Qt::Key_Down, "bottom");
+        OpenBottomArea();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Go(Qt::Key_Down, BOTTOM);
+        Go(Qt::Key_Down, BOTTOM);
+        Go(Qt::Key_Up, "bottom");
+        Focus("list");
+        Go(Qt::Key_Down, BOTTOM);
+        // The list and "bottom" both touch the area: the one that had the
+        // keyboard last, which is the list, is the way up.
+        Go(Qt::Key_Up, "list");
+    }
+
+    // The window does not take Cmd+Left (Ctrl+Left) from a field of text: the
+    // caret moves and the keyboard stays in the field.
+    void TheKeysOfTheFieldStayTheFieldsInTheSearch() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // Neither "top-left" nor "bottom" has the keyboard last: the one the
+        // key at the end goes to is "top-left".
+        Focus("bottom");
+        Focus("top-left");
+        Focus("list");
+        QTest::keyClick(Window(), Qt::Key_Slash);
+        QQuickItem* search = PanelByInstance("list")->findChild<QQuickItem*>(
+            "sessionsSearchInput");
+        QVERIFY(search != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(search->hasActiveFocus(), TIMEOUT_MS);
+        for (const char letter : QByteArrayView("one two")) {
+            QTest::keyClick(Window(), letter);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString("one two"), TIMEOUT_MS);
+        QCOMPARE(search->property("cursorPosition").toInt(), 7);
+        // The plain Command or Control key is not the window's: the caret
+        // moves (the offscreen platform has Qt's generic bindings, where it is
+        // a word back; on the Mac itself it is the start of the line).
+        Press(Qt::Key_Left, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("cursorPosition").toInt(), 4,
+                                  TIMEOUT_MS);
+        // The barrier: the key of the focus runs after, and the field had it
+        // until then.
+        QVERIFY(search->hasActiveFocus());
+        Go(Qt::Key_Right, "top-left");
+    }
+};
+
+QTEST_MAIN(LayoutFocusKeysTest)
+#include "layout_focus_keys_test.moc"
