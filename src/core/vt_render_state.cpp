@@ -1,13 +1,12 @@
 #include "core/vt_render_state.hpp"
 
-#include "core/ghostty_result.hpp"
-#include "core/vt_terminal.hpp"
-
 #include <ghostty/vt.h>
-
 #include <array>
 #include <cstdint>
 #include <utility>
+
+#include "core/ghostty_result.hpp"
+#include "core/vt_terminal.hpp"
 
 namespace roost {
 

@@ -1,9 +1,5 @@
 #include "qml_api/terminal_item.hpp"
 
-#include "api/api.hpp"
-#include "core/vt_terminal.hpp"
-#include "qml_api/roost_singleton.hpp"
-
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJSValue>
@@ -23,6 +19,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+
+#include "api/api.hpp"
+#include "core/vt_terminal.hpp"
+#include "qml_api/roost_singleton.hpp"
 
 namespace roost {
 

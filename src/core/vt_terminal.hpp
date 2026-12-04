@@ -1,8 +1,5 @@
 #pragma once
 
-#include "core/terminal_theme.hpp"
-#include "core/vt_mouse_encoder.hpp"
-
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
@@ -12,6 +9,9 @@
 #include <expected>
 #include <functional>
 #include <memory>
+
+#include "core/terminal_theme.hpp"
+#include "core/vt_mouse_encoder.hpp"
 
 namespace roost {
 

@@ -1,12 +1,5 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-#include "core/vt_mouse_encoder.hpp"
-#include "terminal/qt_key_mapping.hpp"
-#include "terminal/renderer.hpp"
-#include "terminal/session_pane.hpp"
-#include "terminal/terminal_session.hpp"
-
 #include <QtQml/qqmlregistration.h>
 #include <QFont>
 #include <QList>
@@ -20,6 +13,13 @@
 #include <functional>
 #include <memory>
 #include <optional>
+
+#include "core/vt_key_encoder.hpp"
+#include "core/vt_mouse_encoder.hpp"
+#include "terminal/qt_key_mapping.hpp"
+#include "terminal/renderer.hpp"
+#include "terminal/session_pane.hpp"
+#include "terminal/terminal_session.hpp"
 
 class QMimeData;
 

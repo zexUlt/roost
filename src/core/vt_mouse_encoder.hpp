@@ -1,13 +1,13 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-
 #include <QByteArray>
 #include <QString>
 #include <QtTypes>
 
 #include <expected>
 #include <memory>
+
+#include "core/vt_key_encoder.hpp"
 
 namespace roost {
 

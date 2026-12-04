@@ -1,10 +1,5 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-#include "core/vt_mouse_encoder.hpp"
-#include "core/vt_render_state.hpp"
-#include "core/vt_terminal.hpp"
-
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
@@ -14,6 +9,11 @@
 #include <expected>
 #include <memory>
 #include <mutex>
+
+#include "core/vt_key_encoder.hpp"
+#include "core/vt_mouse_encoder.hpp"
+#include "core/vt_render_state.hpp"
+#include "core/vt_terminal.hpp"
 
 namespace roost {
 

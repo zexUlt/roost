@@ -16,6 +16,8 @@
 #include "notifications/window/desktop_notifier.hpp"
 #include "notifications/window/window_notifications.hpp"
 
+namespace roost {
+
 namespace {
 
 using roost::notifications::DesktopNotifier;
@@ -57,4 +59,6 @@ private:
 
 }  // namespace
 
-ROOST_PLUGIN_CLASS(NotificationsWindow)
+}  // namespace roost
+
+ROOST_PLUGIN_CLASS(roost::NotificationsWindow)
