@@ -32,7 +32,8 @@ class MacDesktopNotifier : public DesktopNotifier {
     Q_OBJECT
 
 public:
-    MacDesktopNotifier();
+    // `log` takes the one warning of the notifier.
+    explicit MacDesktopNotifier(NotifierLog log = &WarnToQt);
     ~MacDesktopNotifier() override;
 
     void Show(const QString& id, const QString& title,

@@ -397,7 +397,8 @@ private slots:
         QVERIFY2(error.contains("terminal.qml"), qPrintable(error));
         QVERIFY(Placeholder(TERMINAL)->isVisible());
         QCOMPARE(Placeholder(TERMINAL)->property("text").toString(), error);
-        QVERIFY(HasProblem("plugin terminal, panel terminal.view: "));
+        QVERIFY(
+            HasProblem("panel terminal.view of plugin terminal is ignored: "));
         // roostd's problems come in their own answer, after the panels.
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("broken-manifest"), TIMEOUT_MS);
         QVERIFY(!HasProblem("plugin sessions"));
@@ -527,8 +528,8 @@ private slots:
                             BARE_PANEL));
         QTRY_VERIFY_WITH_TIMEOUT(BothPanelsShown(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
-            HasProblem("plugin terminal, panel terminal.view: declared "
-                       "input \"session\""),
+            HasProblem("panel terminal.view of plugin terminal is ignored: "
+                       "declared input \"session\""),
             TIMEOUT_MS);
         QVERIFY(Slot(TERMINAL)->property("linkInput").toString().isEmpty());
         QVERIFY(!Placeholder(TERMINAL)->isVisible());

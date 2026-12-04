@@ -54,6 +54,45 @@ const QString AGENT = QStringLiteral("fix-agent");
 const QString PLUGIN = QStringLiteral("notifications");
 const char* const TOKEN_VARIABLE = "XDG_ACTIVATION_TOKEN";
 
+// The category of the log of the plugin (PluginLogCategory).
+const char* const PLUGIN_CATEGORY = "roost.plugin.notifications";
+
+// The warnings of the library, as "<category>: <text>", while it lives: those
+// of the category of the plugin, and those that start with "roost: ", as the
+// library's did before they went through its host. The warnings of Qt or of
+// the platform are not what the test is about.
+class WarningCapture {
+public:
+    WarningCapture() {
+        INSTANCE = this;
+        PREVIOUS = qInstallMessageHandler(&WarningCapture::Handle);
+    }
+    ~WarningCapture() {
+        qInstallMessageHandler(PREVIOUS);
+        INSTANCE = nullptr;
+    }
+    WarningCapture(const WarningCapture&) = delete;
+    WarningCapture& operator=(const WarningCapture&) = delete;
+
+    QStringList Lines;
+
+private:
+    static void Handle(QtMsgType type, const QMessageLogContext& context,
+                       const QString& message) {
+        if (type == QtWarningMsg && INSTANCE != nullptr &&
+            (message.startsWith(QStringLiteral("roost: ")) ||
+             QLatin1String(context.category) == PLUGIN_CATEGORY)) {
+            INSTANCE->Lines.append(QLatin1String(context.category) +
+                                   QStringLiteral(": ") + message);
+            return;
+        }
+        PREVIOUS(type, context, message);
+    }
+
+    static inline WarningCapture* INSTANCE = nullptr;
+    static inline QtMessageHandler PREVIOUS = nullptr;
+};
+
 bool WaitFor(const QFuture<rpc::Result>& future) {
     if (future.isFinished()) {
         return true;
@@ -598,6 +637,39 @@ private slots:
         QVERIFY(Barrier(*window));
         QVERIFY(window->Activations.empty());
         QVERIFY(opened.empty());
+    }
+
+    // What the library cannot do it says in the log of its plugin, as a
+    // third-party plugin does through its host, not in Qt's log straight.
+    void TheWarningsOfTheLibraryAreInTheLogOfThePlugin() {
+        QVERIFY(Start());
+        const auto window = OpenFocused();
+        QVERIFY(window);
+        const QString id = ShowOne(*window, "l1", "Log me");
+        QVERIFY(!id.isEmpty());
+
+        WarningCapture capture;
+        // sessions.open is registered by nobody here: the open is refused.
+        window->Notifier->Click(id, "token-log");
+        QTRY_VERIFY_WITH_TIMEOUT(!capture.Lines.isEmpty(), TIMEOUT_MS);
+        QVERIFY2(capture.Lines.first().startsWith(
+                     QStringLiteral("%1: cannot open the session of a "
+                                    "notification: ")
+                         .arg(PLUGIN_CATEGORY)),
+                 qPrintable(capture.Lines.first()));
+
+        // A controller over a host that is closed cannot subscribe.
+        capture.Lines.clear();
+        window->Host->Close();
+        FocusMemory memory;
+        {
+            const WindowNotifications refused(*window->Sdk, *window->Notifier,
+                                              window->Id, memory);
+        }
+        QCOMPARE(capture.Lines,
+                 (QStringList{QStringLiteral("%1: desktop notifications are "
+                                             "off: cannot subscribe")
+                                  .arg(PLUGIN_CATEGORY)}));
     }
 
     void AnAnswerThatComesAfterTheControllerIsGoneDoesNothing() {

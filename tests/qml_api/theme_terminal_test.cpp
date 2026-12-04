@@ -84,7 +84,8 @@ private slots:
         const QSignalSpy spy(&theme, &Theme::terminalColorsChanged);
         QTest::ignoreMessage(
             QtWarningMsg,
-            "roost: unknown theme \"nonesuch\"; the default is used");
+            "roost: settings.theme is ignored: unknown theme \"nonesuch\"; "
+            "the default is used");
         QCOMPARE(theme.follow({{"theme", "nonesuch"}}),
                  QStringLiteral("default"));
         QCOMPARE(spy.count(), 1);
@@ -100,7 +101,9 @@ private slots:
     void TestThemeNeedsItsFile() {
         Theme theme;
         QTest::ignoreMessage(
-            QtWarningMsg, "roost: unknown theme \"test\"; the default is used");
+            QtWarningMsg,
+            "roost: settings.theme is ignored: unknown theme \"test\"; the "
+            "default is used");
         QCOMPARE(theme.follow({{"theme", "test"}}), QStringLiteral("default"));
     }
 

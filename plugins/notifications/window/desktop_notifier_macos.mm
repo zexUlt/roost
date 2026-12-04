@@ -89,6 +89,7 @@ struct MacDesktopNotifier::Impl {
     MacDesktopNotifier* Owner = nullptr;
     bool Bundled = false;
     bool Warned = false;
+    NotifierLog Log;
     Authorization State = Authorization::Unknown;
     std::deque<Pending> Queue;
     // Random per process: tells our requests from those of another run or
@@ -100,7 +101,7 @@ struct MacDesktopNotifier::Impl {
 
     void Warn(const QString& message) {
         if (!std::exchange(Warned, true)) {
-            qWarning("roost: %s", qUtf8Printable(message));
+            Log(message);
         }
     }
 
@@ -182,8 +183,9 @@ struct MacDesktopNotifier::Impl {
     }
 };
 
-MacDesktopNotifier::MacDesktopNotifier() : Impl_(std::make_unique<Impl>()) {
+MacDesktopNotifier::MacDesktopNotifier(NotifierLog log) : Impl_(std::make_unique<Impl>()) {
     Impl_->Owner = this;
+    Impl_->Log = std::move(log);
     // A process with no bundle (build/<preset>/bin/roost) has no identifier,
     // and UNUserNotificationCenter throws for it: it is never asked.
     Impl_->Bundled = [NSBundle mainBundle].bundleIdentifier != nil;

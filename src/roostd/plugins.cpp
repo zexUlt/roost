@@ -169,17 +169,19 @@ PluginHost::~PluginHost() = default;
 DisabledPlugins ReadDisabledPlugins(const Store& store) {
     const auto settings = store.Load(QStringLiteral("settings"));
     if (!settings) {
-        return {.Ids = {},
-                .Problem = QStringLiteral("settings: %1; no plugin is disabled")
-                               .arg(settings.error())};
+        return {
+            .Ids = {},
+            .Problem = QStringLiteral("settings are ignored: %1; no plugin is "
+                                      "disabled")
+                           .arg(settings.error())};
     }
     const QJsonValue plugins = settings->value(QStringLiteral("plugins"));
     if (plugins.isUndefined() || plugins.isNull()) {
         return {};
     }
     const QString malformed = QStringLiteral(
-        "settings: plugins.disabled is not an array of plugin ids; no plugin "
-        "is disabled");
+        "settings.plugins.disabled is ignored: it is not an array of plugin "
+        "ids; no plugin is disabled");
     if (!plugins.isObject()) {
         return {.Ids = {}, .Problem = malformed};
     }

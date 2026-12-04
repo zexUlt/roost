@@ -226,22 +226,26 @@ private slots:
 
     void AMalformedValueIsAProblemAndDisablesNothing_data() {
         QTest::addColumn<QByteArray>("settings");
+        QTest::addColumn<QString>("problem");
+        const QString value = "settings.plugins.disabled is ignored: ";
         QTest::newRow("a string")
-            << QByteArray(R"({"plugins": {"disabled": "a"}})");
+            << QByteArray(R"({"plugins": {"disabled": "a"}})") << value;
         QTest::newRow("an object")
-            << QByteArray(R"({"plugins": {"disabled": {"a": true}}})");
+            << QByteArray(R"({"plugins": {"disabled": {"a": true}}})") << value;
         QTest::newRow("a number in the array")
-            << QByteArray(R"({"plugins": {"disabled": ["a", 1]}})");
+            << QByteArray(R"({"plugins": {"disabled": ["a", 1]}})") << value;
         QTest::newRow("a null in the array")
-            << QByteArray(R"({"plugins": {"disabled": ["a", null]}})");
+            << QByteArray(R"({"plugins": {"disabled": ["a", null]}})") << value;
         QTest::newRow("plugins is not an object")
-            << QByteArray(R"({"plugins": ["a"]})");
+            << QByteArray(R"({"plugins": ["a"]})") << value;
         QTest::newRow("settings.json does not parse")
-            << QByteArray(R"({"plugins": {"disabled": ["a")");
+            << QByteArray(R"({"plugins": {"disabled": ["a")")
+            << QString("settings are ignored: ");
     }
 
     void AMalformedValueIsAProblemAndDisablesNothing() {
         QFETCH(QByteArray, settings);
+        QFETCH(QString, problem);
         WriteSettings(settings);
         QVERIFY(Start());
         const QJsonObject answer = List();
@@ -249,8 +253,9 @@ private slots:
         QVERIFY(DisabledOf(answer).isEmpty());
         const QStringList problems = ProblemsOf(answer);
         QCOMPARE(problems.size(), 1);
-        QVERIFY2(problems.first().startsWith("settings: "),
+        QVERIFY2(problems.first().startsWith(problem),
                  qPrintable(problems.first()));
+        QVERIFY(problems.first().endsWith("; no plugin is disabled"));
     }
 };
 

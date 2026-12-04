@@ -172,6 +172,8 @@ private:
     QFileSystemWatcher Watcher_;
     QTimer Quiet_;
     QHash<QString, Signature> Seen_;
+    // The paths Watcher_ refused and the log said so.
+    QSet<QString> Unwatchable_;
 };
 
 }  // namespace roost

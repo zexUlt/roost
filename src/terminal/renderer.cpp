@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <memory>
+#include <utility>
 
 namespace roost {
 
@@ -251,11 +252,17 @@ QSGNode* Renderer::Update(QQuickWindow& window, TerminalSession& session,
     {
         const auto lock = session.Lock();
         if (const auto begun = session.BeginRenderUpdate(lock); !begun) {
-            qWarning("terminal render update failed: %s",
-                     qPrintable(begun.error()));
+            // A terminal that cannot be begun fails on every frame: once. A
+            // later failure with another reason is not logged either, until
+            // an update succeeds.
+            if (!std::exchange(Failed_, true)) {
+                qWarning("terminal render update failed: %s",
+                         qPrintable(begun.error()));
+            }
             return oldNode;
         }
     }
+    Failed_ = false;
     session.EndRenderUpdate();
 
     const auto& state = session.RenderState();

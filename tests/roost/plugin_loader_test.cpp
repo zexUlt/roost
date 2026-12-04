@@ -479,12 +479,12 @@ private slots:
                             const QString& panelId, const QString& message) {
             QTest::newRow(name) << entry << panelId << message;
         };
-        row("entry-not-an-object", "text", "", "must be an object");
-        row("id-missing", QJsonObject{{"qml", "good.qml"}}, "",
+        row("entry-not-an-object", "text", "(panel)", "must be an object");
+        row("id-missing", QJsonObject{{"qml", "good.qml"}}, "(panel)",
             "\"id\" must be a non-empty string");
-        row("id-not-a-string", QJsonObject{{"id", 5}, {"qml", "good.qml"}}, "",
-            "\"id\" must be a non-empty string");
-        row("id-empty", QJsonObject{{"id", ""}, {"qml", "good.qml"}}, "",
+        row("id-not-a-string", QJsonObject{{"id", 5}, {"qml", "good.qml"}},
+            "(panel)", "\"id\" must be a non-empty string");
+        row("id-empty", QJsonObject{{"id", ""}, {"qml", "good.qml"}}, "(panel)",
             "\"id\" must be a non-empty string");
         // Not a name relative to the plugin: the problem names the entry as
         // written.
@@ -578,6 +578,63 @@ private slots:
         QCOMPARE(Loader_->Problems().at(1).Panel, QString("foo.c"));
         QVERIFY2(Loader_->Problems().at(0).Message.contains("without '.'"),
                  qPrintable(Loader_->Problems().at(0).Message));
+    }
+
+    // The strip text comes from the kind of the problem, not from the name: a
+    // manifest panel id that looks like the name of another kind of problem is
+    // still a panel.
+    void APanelIdLikeAnInternalNameIsStillAPanelInTheText() {
+        const QStringList ids{"(native)",   "(panels)", "(panel)",
+                              "(settings)", "(status)", "(bottom) x"};
+        QJsonArray panels;
+        for (const QString& id : ids) {
+            panels.append(Panel(id, "p.qml"));
+        }
+        QVERIFY(AddPlugin("foo", panels, {{"p.qml", ItemPanel("p")}}));
+        ExpectWarnings(static_cast<int>(ids.size()));
+        QVERIFY(Boot());
+        QCOMPARE(Loader_->Problems().size(), ids.size());
+        for (qsizetype i = 0; i < ids.size(); ++i) {
+            const auto problem = Loader_->Problems().at(i);
+            QCOMPARE(problem.Panel, ids.at(i));
+            QVERIFY2(problem.Text().startsWith(
+                         QStringLiteral("panel %1 of plugin foo is ignored: ")
+                             .arg(ids.at(i))),
+                     qPrintable(problem.Text()));
+        }
+    }
+
+    // Each kind of problem says in its own words what is ignored.
+    void EachKindOfProblemSaysWhatIsIgnored() {
+        using EKind = PluginLoader::EKind;
+        struct Case {
+            EKind Kind;
+            QString Panel;
+            QString Text;
+        };
+        const std::vector<Case> cases{
+            {EKind::Native, "(native)", "plugin foo is ignored: m"},
+            {EKind::PanelList, "(panels)",
+             "panel list of plugin foo is ignored: m"},
+            {EKind::PanelEntry, "(panel)",
+             "a panel of plugin foo is ignored: m"},
+            {EKind::Settings, "(settings)",
+             "settings page of plugin foo is ignored: m"},
+            {EKind::Status, "(status)",
+             "status items of plugin foo is ignored: m"},
+            {EKind::Status, "(status) clock",
+             "status item clock of plugin foo is ignored: m"},
+            {EKind::Bottom, "(bottom)",
+             "bottom panels of plugin foo is ignored: m"},
+            {EKind::Bottom, "(bottom) log",
+             "bottom panel log of plugin foo is ignored: m"},
+            {EKind::Panel, "view", "panel view of plugin foo is ignored: m"},
+        };
+        for (const Case& c : cases) {
+            const PluginLoader::PanelProblem problem{"foo", c.Panel, "m",
+                                                     c.Kind};
+            QCOMPARE(problem.Text(), c.Text);
+        }
     }
 
     void TwoPluginsWithTheSamePanelNameBothLoad() {
