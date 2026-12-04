@@ -647,14 +647,17 @@ private slots:
             }));
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told the state of "
-                             "agent \"codex\", which it does not serve");
+                             "agent \"codex\", which it does not serve; the "
+                             "state is dropped");
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told the state of "
-                             "agent \"\", which it does not serve");
+                             "agent \"\", which it does not serve; the state "
+                             "is dropped");
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told a bad session "
                              "state: session s1 has no state of working, "
-                             "blocked, idle, done or failed");
+                             "blocked, idle, done or failed; the state is "
+                             "dropped");
         Notify(
             "one",
             {
@@ -680,7 +683,7 @@ private slots:
             });
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told a session "
-                             "state too big for a frame");
+                             "state too big for a frame; the state is dropped");
         // The line from the backend fits; the event, a little longer, does
         // not.
         const QJsonObject huge{
@@ -717,15 +720,17 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one told the removal of a session of "
-            "agent \"codex\", which it does not serve");
+            "agent \"codex\", which it does not serve; the removal is "
+            "dropped");
         QTest::ignoreMessage(
             QtWarningMsg,
             "roostd: the backend of one told the removal of a session of "
-            "agent \"\", which it does not serve");
+            "agent \"\", which it does not serve; the removal is dropped");
         for (int i = 0; i < 3; ++i) {
             QTest::ignoreMessage(QtWarningMsg,
                                  "roostd: the backend of one told a removal "
-                                 "without a session id");
+                                 "without a session id; the removal is "
+                                 "dropped");
         }
         Notify(
             "one",
@@ -748,7 +753,8 @@ private slots:
             });
         QTest::ignoreMessage(
             QtWarningMsg,
-            "roostd: the backend of one told a removal too big for a frame");
+            "roostd: the backend of one told a removal too big for a frame; "
+            "the removal is dropped");
         // The event is {agent, id} in a frame with the longest request id; the
         // backend's line is {jsonrpc, method, params: {agent, session}}, a
         // little shorter. Bisection on the server's own check finds the
@@ -798,11 +804,11 @@ private slots:
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told the end of a "
                              "listing of agent \"codex\", which it does not "
-                             "serve");
+                             "serve; the end is dropped");
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: the backend of one told the end of a "
                              "listing of agent \"\", which it does not "
-                             "serve");
+                             "serve; the end is dropped");
         Notify(
             "one",
             {

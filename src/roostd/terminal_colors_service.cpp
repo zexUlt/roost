@@ -48,8 +48,11 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     ResolvedTheme theme = ResolveTheme(settings);
     const ResolvedTerminalColors resolved = ResolveTerminalColors(theme.Tokens);
     if (resolved.Fallback) {
-        theme.Problem = QStringLiteral("theme \"%1\": %2; the default is used")
-                            .arg(theme.Id, resolved.Problem);
+        theme.Problem =
+            QStringLiteral(
+                "terminal colours of theme \"%1\" are ignored: %2; the "
+                "default terminal colours are used")
+                .arg(theme.Id, resolved.Problem);
     }
     if (theme.Problem != Logged_) {
         Logged_ = theme.Problem;
@@ -59,8 +62,10 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     }
     if (!resolved.Colors) {
         // Not even the default theme: the terminals keep what they have.
-        qWarning("roostd: the default theme has no terminal colors: %s",
-                 qUtf8Printable(resolved.Problem));
+        qWarning(
+            "roostd: the default theme has no terminal colours: %s; the "
+            "terminals keep their colours",
+            qUtf8Printable(resolved.Problem));
         return;
     }
     if (Applied_ == *resolved.Colors) {

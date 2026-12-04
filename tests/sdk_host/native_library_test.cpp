@@ -346,7 +346,8 @@ private slots:
         const int inits = InitCountOf("roost.plugin.ok", "ok");
 
         QTest::ignoreMessage(QtWarningMsg,
-                             "roost: plugin ok is loaded already");
+                             "roost: plugin ok is loaded already; the second "
+                             "load is refused");
         const auto again =
             plugins.Load("ok", PluginDirectory("ok"), SpecOf("ok"));
         QVERIFY(!again.has_value());

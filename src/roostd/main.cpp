@@ -88,8 +88,10 @@ void LogInTheWindowsFormat() {
     }
     auto sink = roost::LogSink::Duplicate(STDERR_FILENO);
     if (!sink) {
-        qWarning("roostd: log lines keep Qt's default handler: %s",
-                 qUtf8Printable(sink.error()));
+        qWarning(
+            "roostd: cannot take the log sink: %s; log lines keep Qt's "
+            "default handler",
+            qUtf8Printable(sink.error()));
         return;
     }
     roost::InstallLogHandler(std::move(*sink), roost::LogPassOn::No);

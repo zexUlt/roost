@@ -484,7 +484,8 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
     if (!listing) {
         // A failure is logged when it changes, not on every run.
         if (!Last_ || *Last_ || Last_->error() != listing.error()) {
-            qWarning("claude-adapter: %s", qUtf8Printable(listing.error()));
+            qWarning("claude-adapter: %s; the sessions stay as they were",
+                     qUtf8Printable(listing.error()));
         }
         Last_ = std::unexpected(listing.error());
     } else {

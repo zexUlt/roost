@@ -300,7 +300,7 @@ int main(int argc, char* argv[]) {
             windowMethods.emplace(*api, *window);
         } else {
             qWarning(
-                "roost: the root object is not a QQuickWindow, so there is no "
+                "roost: the root object is not a QQuickWindow; there is no "
                 "window.* API");
         }
         nativePlugins.emplace(*api);

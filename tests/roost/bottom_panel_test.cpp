@@ -338,10 +338,10 @@ private:
     // The warning of an open() that opens nothing.
     static void ExpectRefusal(const QString& id, const QString& call = "open") {
         QTest::ignoreMessage(
-            QtWarningMsg,
-            QRegularExpression("^roost: Roost\\.bottomPanel\\." + call +
-                               ": no bottom panel \"" +
-                               QRegularExpression::escape(id) + "\"$"));
+            QtWarningMsg, QRegularExpression("^roost: Roost\\.bottomPanel\\." +
+                                             call + ": no bottom panel \"" +
+                                             QRegularExpression::escape(id) +
+                                             "\"; nothing is opened$"));
     }
 
     // The problems as "<plugin> <panel>: <message>", for a failure to read.

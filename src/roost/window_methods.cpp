@@ -90,7 +90,7 @@ WindowMethods::WindowMethods(api::Api& api, QQuickWindow& main,
             Registered_.append(method);
         } else {
             qWarning(
-                "roost: %s is already registered, the window does not "
+                "roost: %s is already registered; the window does not "
                 "answer it",
                 qUtf8Printable(method));
         }

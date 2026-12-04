@@ -325,7 +325,8 @@ private slots:
         QCOMPARE(listing->Warnings.size(), qsizetype{warned ? 1 : 0});
         if (warned) {
             QCOMPARE(listing->Warnings[0],
-                     QString("session s1 is in state \"%1\", taken as idle")
+                     QString("session s1 is in state \"%1\"; it is taken as "
+                             "idle")
                          .arg(state));
         }
     }
@@ -350,9 +351,9 @@ private slots:
         QCOMPARE(listing->Sessions[1].Id, QString("d"));
         QCOMPARE(listing->Warnings,
                  (QStringList{
-                     "a background session without an id is left out",
-                     "a background session without an id is left out",
-                     "a background session without an id is left out",
+                     "a background session has no id; it is left out",
+                     "a background session has no id; it is left out",
+                     "a background session has no id; it is left out",
                      "session a is listed twice; the first one is kept",
                  }));
     }

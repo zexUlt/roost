@@ -252,7 +252,7 @@ private slots:
         options.MaxRestarts = 0;
         QTest::ignoreMessage(QtWarningMsg,
                              "roostd: gave up on the backend of fixture: "
-                             "exited with code 3");
+                             "exited with code 3; it is not restarted");
         QList<QJsonValue> events;
         Server server;
         PluginHost host(server, options);

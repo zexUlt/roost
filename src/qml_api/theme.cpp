@@ -142,7 +142,9 @@ Theme::Theme(QObject* parent)
         qWarning("roost: %s", qUtf8Printable(theme.Problem));
     }
     if (!load(theme.Tokens)) {
-        qWarning("roost: the default theme is not valid");
+        qWarning(
+            "roost: the default theme is not valid; the tokens that are not "
+            "valid have no colour");
     }
     FocusBase_ = Focus_;
 }
@@ -233,11 +235,11 @@ void Theme::followFonts(const QJsonObject& settings) {
         } else {
             problems.append(
                 {.Setting = QStringLiteral("terminalFont"),
-                 .Text = QStringLiteral(
-                             "settings.terminalFont.family \"%1\" is not "
-                             "an installed monospace font; the system "
-                             "monospace font is used")
-                             .arg(wanted.TerminalFamily)});
+                 .Text =
+                     QStringLiteral("settings.terminalFont.family \"%1\" is "
+                                    "ignored: it is not an installed monospace "
+                                    "font; the system monospace font is used")
+                         .arg(wanted.TerminalFamily)});
         }
     }
     QFont ui = DefaultUiFont_;
@@ -256,10 +258,10 @@ void Theme::followFonts(const QJsonObject& settings) {
         } else {
             problems.append(
                 {.Setting = QStringLiteral("uiFont"),
-                 .Text =
-                     QStringLiteral("settings.uiFont.family \"%1\" is not an "
-                                    "installed font; the system font is used")
-                         .arg(wanted.UiFamily)});
+                 .Text = QStringLiteral("settings.uiFont.family \"%1\" is "
+                                        "ignored: it is not an installed font; "
+                                        "the system font is used")
+                             .arg(wanted.UiFamily)});
         }
     }
 
@@ -397,14 +399,19 @@ bool Theme::load(const QJsonObject& tokens) {
         const ResolvedTerminalColors resolved =
             ResolveTerminalColors(terminalTokens);
         if (resolved.Fallback) {
-            qWarning("roost: theme: %s; the default terminal colours are used",
-                     qUtf8Printable(resolved.Problem));
+            qWarning(
+                "roost: theme: terminal colours are ignored: %s; the default "
+                "terminal colours are used",
+                qUtf8Printable(resolved.Problem));
             taken = false;
             terminalTokens = ResolveTheme({}).Tokens;
         }
         if (!resolved.Colors) {
-            qWarning("roost: theme: the default has no terminal colours: %s",
-                     qUtf8Printable(resolved.Problem));
+            qWarning(
+                "roost: theme: the default theme has no terminal colours: %s; "
+                "the "
+                "terminal colours stay as they were",
+                qUtf8Printable(resolved.Problem));
             taken = false;
         } else {
             TerminalTokens_ = terminalTokens;

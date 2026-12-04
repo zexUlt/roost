@@ -227,7 +227,7 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
     Commands_.Run(command, binding->Args)
         .then(this, [command](rpc::Result answer) {
             if (!answer) {
-                qWarning("keymap: command %s failed: %s",
+                qWarning("keymap: command %s failed: %s; the key does nothing",
                          qUtf8Printable(command),
                          qUtf8Printable(answer.error().Message));
             }

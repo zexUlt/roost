@@ -31,7 +31,7 @@ QString StateOf(const QJsonObject& entry, const QString& id,
         return busy ? QStringLiteral("working") : state;
     }
     warnings.append(
-        QStringLiteral("session %1 is in state \"%2\", taken as idle")
+        QStringLiteral("session %1 is in state \"%2\"; it is taken as idle")
             .arg(id, state));
     return QStringLiteral("idle");
 }
@@ -69,7 +69,7 @@ std::expected<Listing, QString> ParseAgents(QByteArrayView output) {
         const QJsonValue id = entry.value(QStringLiteral("id"));
         if (!id.isString() || id.toString().isEmpty()) {
             listing.Warnings.append(
-                QStringLiteral("a background session without an id is left "
+                QStringLiteral("a background session has no id; it is left "
                                "out"));
             continue;
         }

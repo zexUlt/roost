@@ -632,9 +632,14 @@ private slots:
         };
         for (const Case& c : cases) {
             const PluginLoader::PanelProblem problem{"foo", c.Panel, "m",
-                                                     c.Kind};
+                                                     c.Kind, QString()};
             QCOMPARE(problem.Text(), c.Text);
         }
+        const PluginLoader::PanelProblem declaration{
+            "foo", "view", "m", EKind::Declaration, "input \"x\""};
+        QCOMPARE(declaration.Text(),
+                 "declared input \"x\" of panel view of plugin foo is "
+                 "ignored: m");
     }
 
     void TwoPluginsWithTheSamePanelNameBothLoad() {
@@ -1173,14 +1178,18 @@ private slots:
         for (const auto& problem : Loader_->Problems()) {
             QCOMPARE(problem.Plugin, QString("a-one"));
             QCOMPARE(problem.Panel, QString("a-one.short"));
-            messages.append(problem.Message);
+            // The panel is created: the strip says the declaration is
+            // ignored, not the panel.
+            messages.append(problem.Text());
         }
         messages.sort();
         QCOMPARE(messages,
-                 (QStringList{"declared input \"missingIn\" is not a property "
-                              "of the root",
-                              "declared output \"missingOut\" is not a "
-                              "property of the root"}));
+                 (QStringList{"declared input \"missingIn\" of panel "
+                              "a-one.short of plugin a-one is ignored: it is "
+                              "not a property of the root",
+                              "declared output \"missingOut\" of panel "
+                              "a-one.short of plugin a-one is ignored: it is "
+                              "not a property of the root"}));
         QCOMPARE(problems.count(), 1);
         // The panel is usable and the type stays on offer.
         QVERIFY(Loader_->PanelTypes().contains("a-one.short"));
