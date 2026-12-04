@@ -30,8 +30,6 @@ rpc::Result InvalidParams(const QString& message) {
 // its panel from (roost/shell.cpp, OpeningOf): its `session` is the SessionRef
 // the panel is linked to; an item that is not visible shows nothing, and
 // neither do its children.
-// TODO #435: this is a copy of ShowsSession of window_notifications.cpp; the
-// notifications move to the window methods there.
 void CollectSessions(const QQuickItem& item, QJsonArray& sessions,
                      QSet<QString>& seen) {
     if (!item.isVisible()) {
