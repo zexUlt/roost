@@ -2361,6 +2361,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
         QCOMPARE(KeymapFile(), before);
         QVERIFY(!IsShown(*window, "keysUndoLine"));
+        // The keyboard is not left on the Undo button that went away: it is on
+        // "Add key" of the restored row, as after Reset.
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  ButtonOf(*window, HELLO, "addKeyButton"),
+                                  TIMEOUT_MS);
     }
 
     // The line does not fade and the next change of the keys ends it.

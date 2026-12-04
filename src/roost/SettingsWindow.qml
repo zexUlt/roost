@@ -1025,9 +1025,9 @@ ApplicationWindow {
             return;
         }
         const now = activeFocusItem;
-        // Lost: on no control (the root item of the scene has no parent), or
-        // on one of the keys.
-        const lost = now === null || now.parent === null || now === contentItem || now === scroll || ["removeKeyButton", "addKeyButton", "resetKeysButton"].includes(now.objectName);
+        // Lost: on no control (the root item of the scene has no parent), on
+        // one of the keys, or on the Undo button that the write took away.
+        const lost = now === null || now.parent === null || now === contentItem || now === scroll || ["removeKeyButton", "addKeyButton", "resetKeysButton", "keysUndoButton"].includes(now.objectName);
         if (!lost) {
             return;
         }
