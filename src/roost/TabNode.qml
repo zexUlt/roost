@@ -5,7 +5,8 @@ import Roost.Api
 // A stack of tabs of the layout: every child is built, one is shown. A stack
 // comes from "Move into tabs" or from a saved layout. A tab the user clicks is
 // reported to the shell (`tabChosen`) and takes the keyboard. The bar itself
-// never holds the keyboard, so the tab changes only by a click or by the layout.
+// never holds the keyboard, so the tab changes only by a click, by the commands
+// "next tab" and "previous tab", or by the layout.
 PanelCard {
     id: stack
 
@@ -119,6 +120,19 @@ PanelCard {
         // A stack with no page shown has no bar to keep either.
         stack.minimumWidth = width;
         stack.minimumHeight = shown ? bar.height + height : height;
+    }
+
+    // The commands "next tab" and "previous tab" picked a tab of this stack:
+    // the bar shows it, and the rest is as for a click.
+    Connections {
+        target: stack.view
+
+        function onTabStepped(path, index) {
+            if (path.length === stack.path.length && path.every((step, i) => step === stack.path[i])) {
+                bar.setCurrentIndex(index);
+                stack.choose(index);
+            }
+        }
     }
 
     // The user chose a tab: the shell stores it, and the keyboard goes to the
