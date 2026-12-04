@@ -151,6 +151,10 @@ public:
     // VtTerminal::SelectedText. Linear in the size of the selection, under
     // the lock.
     std::expected<QString, QString> SelectedText(const Locked& lock) const;
+    // The link at a cell of the viewport; see VtTerminal::LinkAt. Reads up to
+    // a few thousand cells, under the lock.
+    std::expected<std::optional<VtTerminal::Link>, QString> LinkAt(
+        const Locked& lock, quint16 column, quint16 row) const;
     // Whether the terminal had a selection at the last BeginRenderUpdate.
     // The terminal drops it by itself when its text is erased, which the GUI
     // thread learns of from this. Readable from any thread.

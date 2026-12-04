@@ -4,10 +4,13 @@
 
 #include <ghostty/vt.h>
 
+#include <QRegularExpression>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace roost {
 
@@ -57,6 +60,139 @@ std::expected<void, QString> SetOption(
         return std::unexpected(Failed("cannot set a gesture option", result));
     }
     return {};
+}
+
+// The cell at a point; empty when the point is outside the grid.
+std::optional<GhosttyGridRef> RefAt(GhosttyTerminal terminal,
+                                    GhosttyPointTag tag, std::uint16_t x,
+                                    std::uint32_t y) {
+    GhosttyPoint point{};
+    point.tag = tag;
+    point.value.coordinate = {.x = x, .y = y};
+    GhosttyGridRef ref{};
+    if (ghostty_terminal_grid_ref(terminal, point, &ref) != GHOSTTY_SUCCESS) {
+        return std::nullopt;
+    }
+    return ref;
+}
+
+// The row of the cell counted from the top of the scrollback.
+std::optional<std::uint32_t> ScreenRow(GhosttyTerminal terminal,
+                                       const GhosttyGridRef& ref) {
+    GhosttyPointCoordinate coordinate{};
+    if (ghostty_terminal_point_from_grid_ref(terminal, &ref,
+                                             GHOSTTY_POINT_TAG_SCREEN,
+                                             &coordinate) != GHOSTTY_SUCCESS) {
+        return std::nullopt;
+    }
+    return coordinate.y;
+}
+
+// A flag of the row the cell is in; false when it cannot be read.
+bool RowFlag(const GhosttyGridRef& ref, GhosttyRowData data) {
+    GhosttyRow row = 0;
+    bool value = false;
+    return ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS &&
+           ghostty_row_get(row, data, &value) == GHOSTTY_SUCCESS && value;
+}
+
+GhosttyCellWide CellWidth(const GhosttyGridRef& ref) {
+    GhosttyCell cell = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    if (ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS) {
+        ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+    }
+    return wide;
+}
+
+bool HasHyperlink(const GhosttyGridRef& ref) {
+    GhosttyCell cell = 0;
+    bool has = false;
+    return ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS &&
+           ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &has) ==
+               GHOSTTY_SUCCESS &&
+           has;
+}
+
+// The URI of the cell's hyperlink; empty without one.
+QByteArray HyperlinkUri(const GhosttyGridRef& ref) {
+    std::size_t size = 0;
+    if (ghostty_grid_ref_hyperlink_uri(&ref, nullptr, 0, &size) !=
+        GHOSTTY_OUT_OF_SPACE) {
+        return {};
+    }
+    QByteArray uri(static_cast<qsizetype>(size), Qt::Uninitialized);
+    if (ghostty_grid_ref_hyperlink_uri(&ref,
+                                       reinterpret_cast<uint8_t*>(uri.data()),
+                                       size, &size) != GHOSTTY_SUCCESS) {
+        return {};
+    }
+    uri.truncate(static_cast<qsizetype>(size));
+    return uri;
+}
+
+// The text of the cell; empty for a cell nothing was written to.
+QString CellText(const GhosttyGridRef& ref) {
+    std::vector<char32_t> codepoints(4);
+    std::size_t count = 0;
+    auto result = ghostty_grid_ref_graphemes(
+        &ref, reinterpret_cast<uint32_t*>(codepoints.data()), codepoints.size(),
+        &count);
+    if (result == GHOSTTY_OUT_OF_SPACE) {
+        codepoints.resize(count);
+        result = ghostty_grid_ref_graphemes(
+            &ref, reinterpret_cast<uint32_t*>(codepoints.data()),
+            codepoints.size(), &count);
+    }
+    if (result != GHOSTTY_SUCCESS) {
+        return {};
+    }
+    return QString::fromUcs4(codepoints.data(), static_cast<qsizetype>(count));
+}
+
+// Drops what ends a URL in prose but is not part of it: a `.` or `,`, and a
+// `)` with no `(` before it in the URL (a URL in parentheses).
+qsizetype TrimUrlEnd(QStringView text, qsizetype start, qsizetype end) {
+    while (end > start) {
+        const QChar last = text[end - 1];
+        const QStringView url = text.sliced(start, end - start);
+        if (last == u'.' || last == u',' ||
+            (last == u')' && url.count(u'(') < url.count(u')'))) {
+            --end;
+            continue;
+        }
+        break;
+    }
+    return end;
+}
+
+// The http or https URL of `text` that covers the character at `at`, as its
+// start and end; empty when there is none.
+std::optional<std::pair<qsizetype, qsizetype>> UrlAround(const QString& text,
+                                                         qsizetype at) {
+    // Up to whitespace, quotes, angle brackets and the frames TUIs draw
+    // (box drawing and block elements).
+    static const QRegularExpression URL_PATTERN(
+        QStringLiteral(R"(https?://[^\s<>"'`\x{2500}-\x{259F}]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    for (auto matches = URL_PATTERN.globalMatch(text); matches.hasNext();) {
+        const auto match = matches.next();
+        const qsizetype start = match.capturedStart();
+        if (at < start) {
+            break;
+        }
+        if (at >= match.capturedEnd()) {
+            continue;
+        }
+        const qsizetype end = TrimUrlEnd(text, start, match.capturedEnd());
+        // Something must be left after "://".
+        const qsizetype host = text.indexOf(QStringLiteral("://"), start) + 3;
+        if (at < end && end > host) {
+            return std::pair{start, end};
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -696,6 +832,159 @@ std::expected<QString, QString> VtTerminal::SelectedText() const {
         return std::unexpected(Failed("cannot copy the selection", result));
     }
     return QString::fromUtf8(text);
+}
+
+std::expected<std::optional<VtTerminal::Link>, QString> VtTerminal::LinkAt(
+    quint16 column, quint16 row) const {
+    const auto size = State_->Size();
+    if (!size) {
+        return std::unexpected(size.error());
+    }
+    const auto [columns, rows] = *size;
+    if (column >= columns || row >= rows) {
+        return std::nullopt;
+    }
+    const GhosttyTerminal terminal = State_->Terminal;
+    const auto under = RefAt(terminal, GHOSTTY_POINT_TAG_VIEWPORT, column, row);
+    if (!under) {
+        return std::unexpected(
+            QStringLiteral("cannot find the cell %1,%2").arg(column).arg(row));
+    }
+
+    if (const QByteArray uri = HyperlinkUri(*under); !uri.isEmpty()) {
+        Link link{.Uri = QString::fromUtf8(uri), .Spans = {}};
+        for (quint16 y = 0; y < rows; ++y) {
+            // The flag may be set on a row without links, never the other
+            // way round.
+            if (const auto start =
+                    RefAt(terminal, GHOSTTY_POINT_TAG_VIEWPORT, 0, y);
+                !start || !RowFlag(*start, GHOSTTY_ROW_DATA_HYPERLINK)) {
+                continue;
+            }
+            std::optional<LinkSpan> span;
+            for (quint16 x = 0; x < columns; ++x) {
+                const auto ref =
+                    RefAt(terminal, GHOSTTY_POINT_TAG_VIEWPORT, x, y);
+                const bool same =
+                    ref && HasHyperlink(*ref) && HyperlinkUri(*ref) == uri;
+                if (same && span) {
+                    span->Last = x;
+                } else if (same) {
+                    span = LinkSpan{.Row = y, .First = x, .Last = x};
+                } else if (span) {
+                    link.Spans.append(*span);
+                    span.reset();
+                }
+            }
+            if (span) {
+                link.Spans.append(*span);
+            }
+        }
+        return link;
+    }
+
+    // The logical line of the cell, in rows counted from the top of the
+    // scrollback: up while the row above wraps into this one, down while this
+    // one wraps.
+    const auto top = RefAt(terminal, GHOSTTY_POINT_TAG_VIEWPORT, 0, 0);
+    const auto viewportTop = top ? ScreenRow(terminal, *top) : std::nullopt;
+    const auto pointerRow = ScreenRow(terminal, *under);
+    if (!viewportTop || !pointerRow) {
+        return std::unexpected(QStringLiteral("cannot place the viewport"));
+    }
+    const auto reach =
+        static_cast<std::uint32_t>(std::max(1, MAX_LINK_CELLS / columns));
+    std::uint32_t first = *pointerRow;
+    while (first > 0 && *pointerRow - first < reach) {
+        const auto above =
+            RefAt(terminal, GHOSTTY_POINT_TAG_SCREEN, 0, first - 1);
+        if (!above || !RowFlag(*above, GHOSTTY_ROW_DATA_WRAP)) {
+            break;
+        }
+        --first;
+    }
+    std::uint32_t last = *pointerRow;
+    while (last - *pointerRow < reach) {
+        const auto here = RefAt(terminal, GHOSTTY_POINT_TAG_SCREEN, 0, last);
+        if (!here || !RowFlag(*here, GHOSTTY_ROW_DATA_WRAP) ||
+            !RefAt(terminal, GHOSTTY_POINT_TAG_SCREEN, 0, last + 1)) {
+            break;
+        }
+        ++last;
+    }
+
+    // The text of the line, and for each of its characters the cell it came
+    // from. The second half of a wide character and the blank that ends a
+    // row a wide character did not fit in add no text.
+    struct LineCell {
+        std::uint32_t Row = 0;
+        quint16 Column = 0;
+        quint16 Width = 1;
+    };
+    QString text;
+    std::vector<LineCell> cells;
+    std::vector<std::size_t> owners;
+    qsizetype pointer = -1;
+    qsizetype cellStart = -1;
+    for (std::uint32_t y = first; y <= last; ++y) {
+        for (quint16 x = 0; x < columns; ++x) {
+            const auto ref = RefAt(terminal, GHOSTTY_POINT_TAG_SCREEN, x, y);
+            if (!ref) {
+                break;
+            }
+            const bool atPointer = y == *pointerRow && x == column;
+            const auto wide = CellWidth(*ref);
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL ||
+                wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) {
+                if (atPointer && wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+                    pointer = cellStart;
+                }
+                continue;
+            }
+            QString cellText = CellText(*ref);
+            if (cellText.isEmpty()) {
+                cellText = QStringLiteral(" ");
+            }
+            cellStart = text.size();
+            if (atPointer) {
+                pointer = cellStart;
+            }
+            cells.push_back({.Row = y,
+                             .Column = x,
+                             .Width = static_cast<quint16>(
+                                 wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : 1)});
+            owners.insert(owners.end(),
+                          static_cast<std::size_t>(cellText.size()),
+                          cells.size() - 1);
+            text += cellText;
+        }
+    }
+    if (pointer < 0) {
+        return std::nullopt;
+    }
+    const auto url = UrlAround(text, pointer);
+    if (!url) {
+        return std::nullopt;
+    }
+
+    Link link{.Uri = text.sliced(url->first, url->second - url->first),
+              .Spans = {}};
+    for (qsizetype i = url->first; i < url->second; ++i) {
+        const auto& cell = cells[owners[static_cast<std::size_t>(i)]];
+        if (cell.Row < *viewportTop || cell.Row - *viewportTop >= rows) {
+            continue;
+        }
+        const auto viewportRow = static_cast<quint16>(cell.Row - *viewportTop);
+        const auto lastColumn =
+            static_cast<quint16>(cell.Column + cell.Width - 1);
+        if (!link.Spans.isEmpty() && link.Spans.last().Row == viewportRow) {
+            link.Spans.last().Last = lastColumn;
+        } else {
+            link.Spans.append(LinkSpan{
+                .Row = viewportRow, .First = cell.Column, .Last = lastColumn});
+        }
+    }
+    return link;
 }
 
 bool VtTerminal::BracketedPaste() const {

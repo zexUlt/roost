@@ -10,16 +10,19 @@
 #include <QtQml/qqmlregistration.h>
 #include <QFont>
 #include <QList>
+#include <QPoint>
 #include <QPointer>
 #include <QQuickItem>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class QMimeData;
 
@@ -55,6 +58,17 @@ namespace roost {
 // the mouse grab ends where it is. On Linux, as in
 // Ghostty, a finished selection also goes to the selection clipboard
 // (copy-on-select = primary); on macOS it does not. A click takes the focus.
+//
+// Links (design.md §3, "Ссылки"): while the link modifier is held (Command on
+// macOS, Control on Linux; Qt calls both Qt::ControlModifier), the link under
+// the pointer, an OSC 8 hyperlink or an http(s) URL in the text, is
+// underlined, the pointer is a pointing hand, and `hoveredLink` holds its URI
+// for a tooltip. A left click with the modifier on a link opens it when
+// released over the same link: through QDesktopServices, and only for http,
+// https and mailto; another scheme is logged and ignored. Such a press is
+// the item's, even while the program tracks the mouse: neither it, nor its
+// motions, nor its release are reported, and it selects nothing. A click
+// with the modifier where there is no link does what it did without links.
 //
 // The `session` property shows a session of roostd in the item: a SessionRef,
 // {agent, id}, or null. The item shows the session through the window's warm
@@ -99,6 +113,9 @@ class TerminalItem : public QQuickItem {
     // until takeBack(). Two terminals can be linked to one session, the later
     // one shows it.
     Q_PROPERTY(bool superseded READ superseded NOTIFY supersededChanged)
+    // The URI of the link under the pointer while the link modifier is held;
+    // empty otherwise. For OSC 8 it may differ from the text shown.
+    Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
 
 public:
     explicit TerminalItem(QQuickItem* parent = nullptr);
@@ -129,6 +146,12 @@ public:
     void setSelectionClipboardForTest(const QMimeData* data) {
         SelectionForTest_ = data;
     }
+    // For tests, which must not start a browser: gets the URL of a link that
+    // would open, and says whether it opened. Empty: QDesktopServices.
+    void setUrlOpenerForTest(std::function<bool(const QUrl&)> opener) {
+        UrlOpenerForTest_ = std::move(opener);
+    }
+    QString hoveredLink() const;
 
     QVariant sessionRef() const;
     void setSessionRef(const QVariant& ref);
@@ -164,6 +187,7 @@ signals:
     // status or statusMessage changed.
     void statusChanged();
     void supersededChanged();
+    void hoveredLinkChanged();
     // Bytes to write to the program.
     void input(const QByteArray& bytes);
 
@@ -177,7 +201,9 @@ protected:
     // The grab is gone (window, popup or scene took it) with no release: the
     // drag is over, and what it selected stays.
     void mouseUngrabEvent() override;
+    void hoverEnterEvent(QHoverEvent* event) override;
     void hoverMoveEvent(QHoverEvent* event) override;
+    void hoverLeaveEvent(QHoverEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void geometryChange(const QRectF& newGeometry,
                         const QRectF& oldGeometry) override;
@@ -219,6 +245,20 @@ private:
     // Scrolls the viewport to the bottom if it is not there, and asks for a
     // frame.
     void scrollToBottom();
+    // The cell of the grid at a position of the item; empty outside the grid.
+    std::optional<QPoint> cellAt(const QPointF& position) const;
+    // The link at a position of the item; empty outside the grid or without
+    // a session.
+    std::optional<VtTerminal::Link> linkAt(const QPointF& position) const;
+    // Finds the link under the pointer again, if the pointer is over the item
+    // and the link modifier is `held`; else there is none. `force` reads the
+    // terminal even when neither the cell nor the modifier changed (new
+    // output).
+    void refreshLink(bool held, bool force = false);
+    // Underlines the link, sets the pointer and `hoveredLink`.
+    void showLink(std::optional<VtTerminal::Link> link);
+    // Opens the link if its scheme is one that opens; logs it otherwise.
+    void openLink(const QString& uri);
     // What the program is about to see as typed: the selection is cleared,
     // the view goes to the cursor, and the bytes leave through `input`.
     void emitTyped(const QByteArray& bytes);
@@ -270,6 +310,18 @@ private:
     // program's (it never got the press).
     bool MiddlePasted_ = false;
     const QMimeData* SelectionForTest_ = nullptr;
+    std::function<bool(const QUrl&)> UrlOpenerForTest_;
+    // GUI thread only. The pointer is over the item, at HoverPosition_.
+    bool Hovering_ = false;
+    QPointF HoverPosition_;
+    // The modifier and the cell the link was last looked for with.
+    bool LinkModifierHeld_ = false;
+    std::optional<QPoint> LinkCell_;
+    // The link under the pointer, underlined.
+    std::optional<VtTerminal::Link> Link_;
+    // The URI of a link a left press with the modifier took; the press,
+    // its motions and its release are the item's.
+    std::optional<QString> PressedLink_;
     bool HasSelection_ = false;
     // Where the pointer was last, for the autoscroll ticks.
     QPointF LastPointer_;

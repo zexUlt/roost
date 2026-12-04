@@ -370,6 +370,18 @@ FocusScope {
         Keys.onReturnPressed: event => handleEnter(event)
         Keys.onEnterPressed: event => handleEnter(event)
 
+        // The address of the link the pointer is over while the link
+        // modifier is held: for OSC 8 the text shown may not be it. In the
+        // bottom-left corner, as Ghostty's link preview.
+        ToolTip {
+            objectName: "linkTip"
+            x: 0
+            y: terminal.height - height
+            visible: terminal.hoveredLink !== ""
+            text: terminal.hoveredLink
+            delay: 600
+        }
+
         onStatusChanged: {
             if (root.reopenWanted && status === "ended") {
                 root.reopenWanted = false;

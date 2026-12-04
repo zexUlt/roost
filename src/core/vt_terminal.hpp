@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QByteArrayView>
+#include <QList>
 #include <QString>
 #include <QStringView>
 
@@ -12,6 +13,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace roost {
 
@@ -163,6 +165,44 @@ public:
     // joined and the spaces at the ends of lines trimmed: what Ghostty
     // copies. Empty without a selection.
     std::expected<QString, QString> SelectedText() const;
+
+    // A link the window opens on a click with the link modifier
+    // (design.md §3, "Ссылки").
+    struct LinkSpan {
+        // A row of the viewport and the columns of it the link covers, both
+        // ends included.
+        quint16 Row = 0;
+        quint16 First = 0;
+        quint16 Last = 0;
+
+        friend bool operator==(const LinkSpan&, const LinkSpan&) = default;
+    };
+    struct Link {
+        // As the program wrote it (OSC 8) or as the text shows it; not
+        // checked or normalized.
+        QString Uri;
+        // The cells of it in the viewport, top to bottom; a part of the link
+        // scrolled out of the viewport has none.
+        QList<LinkSpan> Spans;
+
+        friend bool operator==(const Link&, const Link&) = default;
+    };
+    // The link at a cell of the viewport; empty when there is none, or the
+    // cell is outside the viewport.
+    //
+    // OSC 8: the cell has a URI, and the link is every cell of the viewport
+    // with the same URI. The library does not tell the hyperlink id, so two
+    // links the program made separately to one URI are one link here.
+    //
+    // Text: an http:// or https:// URL in the logical line of the cell (rows
+    // the terminal wrapped are one line), up to whitespace, a quote, an angle
+    // bracket or a box-drawing character; a `.` or `,` at its end, and a `)`
+    // without a `(` before it, are not part of it. The line is read at most
+    // MAX_LINK_CELLS cells each way from the cell's row, so a longer URL is
+    // cut.
+    static constexpr int MAX_LINK_CELLS = 4096;
+    std::expected<std::optional<Link>, QString> LinkAt(quint16 column,
+                                                       quint16 row) const;
 
 private:
     friend class VtKeyEncoder;
