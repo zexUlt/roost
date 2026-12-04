@@ -150,11 +150,18 @@ Item {
                 // wider (+1) list, within bounds. `respawned(session)`: the agent
                 // respawned a session of the list; a panel it feeds that shows it
                 // and has the optional function `reopenWhenEnded(session)` opens
-                // it again once the old attach has ended. A panel without them is
+                // it again once the old attach has ended. A fed panel's optional
+                // signal `removeRequested(session)`: the list that feeds it, if it
+                // has the optional function `askRemove(session)`, asks in its
+                // dialog whether to remove that session. A panel without them is
                 // fine.
                 Connections {
                     target: slot.panel
                     ignoreUnknownSignals: true
+
+                    function onRemoveRequested(session) {
+                        root.view.askRemoveFrom(slot.instanceId, session);
+                    }
 
                     function onActivated() {
                         root.view.focusFed(slot.instanceId);

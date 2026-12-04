@@ -34,6 +34,7 @@ FocusScope {
     property int reopenWaitMs: 10000
     onSessionChanged: {
         reopenWanted = false;
+        registerSessionCommands();
         refreshAll();
     }
 
@@ -168,8 +169,66 @@ FocusScope {
             Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
             Roost.commands.registerCommand("terminal.paste", () => terminal.pasteClipboard());
         }
+        registerSessionCommands();
         refreshAll();
     }
+
+    // The agent's commands of one session (`<agent>.stop`, `.remove` and
+    // `.respawn`), which the list runs with `{session}`: without args they act
+    // on the session shown here, when the keyboard is in this panel (the key
+    // of respawn and of remove, the palette). A run with args is not this
+    // panel's: it declines, and the command goes on to roostd. Nothing to
+    // unregister: a handler of the agent of an earlier session declines, and
+    // the ids of an agent are registered once per panel.
+    property var sessionCommandAgents: ({})
+
+    // Registers the commands of the agent of the shown session, once per agent.
+    function registerSessionCommands() {
+        if (Roost.commands === null || !session || sessionCommandAgents[session.agent]) {
+            return;
+        }
+        const agent = session.agent;
+        sessionCommandAgents[agent] = true;
+        for (const verb of ["stop", "remove", "respawn"]) {
+            Roost.commands.registerCommand(agent + "." + verb, args => sessionCommand(agent, verb, args));
+        }
+    }
+
+    // The handler of `<agent>.<verb>`; what it returns is the answer of the
+    // command (null), or `decline`.
+    function sessionCommand(agent, verb, args) {
+        const noArgs = args === undefined || args === null;
+        if (!noArgs || !session || session.agent !== agent) {
+            return Roost.commands.decline;
+        }
+        // A key pressed in the list does not act on a terminal, whatever
+        // panel the window noted last, and a start that is no session yet has
+        // nothing to act on.
+        if (!activeFocus || isPending) {
+            return null;
+        }
+        const ref = {
+            "agent": session.agent,
+            "id": session.id
+        };
+        if (verb === "remove") {
+            removeRequested(ref);
+            return null;
+        }
+        Roost.commands.runByPerson(agent + "." + verb, {
+            "session": ref.id
+        });
+        if (verb === "respawn") {
+            // As the list does after a respawn it started.
+            reopenWhenEnded(ref);
+        }
+        return null;
+    }
+
+    // The shown session is to be removed: the list that feeds this panel asks
+    // for it in its dialog (the shell connects the two; a panel that is fed by
+    // no list does nothing). `ref` is the {agent, id} shown.
+    signal removeRequested(var ref)
 
     // The head, on the card: title and meta on the left, the quiet buttons on
     // the right. It has no fill: the card paints `surface` under it, and a

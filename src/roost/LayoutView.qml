@@ -304,6 +304,23 @@ Item {
         }
     }
 
+    // The list that feeds the panel of `instance` asks whether to remove
+    // `session` (the panel's removeRequested). The first list with the
+    // function; none, nothing happens.
+    function askRemoveFrom(instance, session) {
+        const slot = view.slotOf(instance);
+        if (slot === null) {
+            return;
+        }
+        for (const link of slot.links) {
+            const source = view.slotOf(link.from);
+            if (source !== null && source.panel !== null && typeof source.panel.askRemove === "function") {
+                source.panel.askRemove(session);
+                return;
+            }
+        }
+    }
+
     function reopenFed(instance, session) {
         for (const slot of fedBy(instance)) {
             const panel = slot.panel;

@@ -980,7 +980,7 @@ FocusScope {
                 return false;
             }
             if (act) {
-                askForSession("delete", "remove", "Delete", "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk.");
+                askForSession("delete", "remove", "Delete", deleteText);
             }
             return true;
         case Qt.Key_X:
@@ -1098,11 +1098,29 @@ FocusScope {
         };
     }
 
+    // The text of the question of the removal of a session.
+    readonly property string deleteText: "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk."
+
+    // The terminal that shows `ref` asks to remove it (the shell calls this on
+    // the panel's `removeRequested`): the same question as d, for that session
+    // and not the one under the cursor. The keyboard goes back to the terminal
+    // when the dialog closes (it returns to where it was).
+    function askRemove(ref) {
+        if (!ref) {
+            return;
+        }
+        askForSession("delete", "remove", "Delete", deleteText, {
+            "agent": ref.agent,
+            "id": ref.id
+        });
+    }
+
     // d and r ask only when the agent under the cursor offers the command.
     // `label` is the verb of the main button and of the title, `text` says what
-    // goes.
-    function askForSession(action, verb, label, text) {
-        const ref = cursorRef();
+    // goes. `target`, when given, is the session to ask about instead of the
+    // one under the cursor.
+    function askForSession(action, verb, label, text, target) {
+        const ref = target ?? cursorRef();
         if (ref === null) {
             return;
         }
