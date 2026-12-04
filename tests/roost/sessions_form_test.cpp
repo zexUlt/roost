@@ -1232,6 +1232,28 @@ private slots:
         QVERIFY(BgRan().isEmpty());
     }
 
+    // The answer of the plugin list comes after the key: the form opened in
+    // between is not covered by the dialog, and the keys go into its task.
+    void AQuestionDoesNotOpenOverTheForm() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The question is asked while the form is open, as a key pressed
+        // before it would be answered after it.
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openNewForm"));
+        QVERIFY(FormOpen());
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
+        WAIT_FOR_EFFECTS();
+
+        QVERIFY(!QuestionOpen());
+        QVERIFY(FormOpen());
+        QVERIFY(TaskField()->hasActiveFocus());
+        Type("abc");
+        QCOMPARE(TextOf("sessionsNewTask"), QString("abc"));
+    }
+
     void NewWhileAQuestionWaitsDropsItAndTypesIntoTheTask() {
         FailOnWarnings();
         Start();

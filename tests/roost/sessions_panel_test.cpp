@@ -137,8 +137,8 @@ private slots:
             QCOMPARE(label->property("textFormat").toInt(),
                      static_cast<int>(Qt::PlainText));
         }
-        for (const char* name : {"sessionsUnavailable", "sessionsQuestionText",
-                                 "sessionsNotice"}) {
+        for (const char* name : {"sessionsUnavailable", "sessionsQuestionTitle",
+                                 "sessionsQuestionText", "sessionsNotice"}) {
             const QObject* label = PanelOf(LIST)->findChild<QObject*>(name);
             QVERIFY(label != nullptr);
             QCOMPARE(label->property("textFormat").toInt(),

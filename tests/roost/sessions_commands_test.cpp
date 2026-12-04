@@ -562,7 +562,7 @@ private slots:
                                   QJsonArray{KeyOf(ALPHA)}, TIMEOUT_MS);
     }
 
-    void DThenYDeletesAndForgetsAfterRemoval() {
+    void ADeletedSessionStaysKnownWhileListedAndIsForgottenOnceGone() {
         FailOnWarnings();
         Start(QJsonObject{{"names", QJsonObject{{KeyOf(GAMMA), "Cleanup"}}},
                           {"categories", QJsonObject{{KeyOf(GAMMA), "Ops"}}}});
@@ -607,6 +607,105 @@ private slots:
         // Gone from Roost.sessions: the document is cleaned.
         QTRY_VERIFY_WITH_TIMEOUT(!StoredHas(GAMMA), TIMEOUT_MS);
         QCOMPARE(Unread(), 0);
+    }
+
+    // The command that takes the window elsewhere closes the question without
+    // an answer and opens nothing; nothing is sent (the command that follows,
+    // answered after anything the dropped one could have sent, is the only one
+    // that ran).
+    void SessionsOpenWhileTheQuestionWaitsDropsItAndSendsNothing() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Ask(Qt::Key_D);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        const QFuture<rpc::Result> ran = Api_->Commands().Run(
+            "sessions.open", QJsonObject{{"agent", "claude"}, {"id", BETA}});
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QVERIFY(ran.result().has_value());
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(SelectedId().isEmpty());
+
+        AskAndConfirm(Qt::Key_R);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
+                                  TIMEOUT_MS);
+    }
+
+    // The answer of the plugin list comes after the key: the help opened in
+    // between is not covered by the dialog.
+    void AQuestionDoesNotOpenOverTheHelp() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The question is asked while the help is open, as a key pressed
+        // before it would be answered after it; the key itself cannot: the
+        // help takes every key.
+        QVERIFY(PanelOf(LIST)->setProperty("helpOpen", true));
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
+        WAIT_FOR_EFFECTS();
+
+        QVERIFY(!Asking());
+        QVERIFY(PanelOf(LIST)->property("helpOpen").toBool());
+        Press(Qt::Key_Question, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!PanelOf(LIST)->property("helpOpen").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(Commands().isEmpty());
+    }
+
+    // The keyboard goes back to where it was, not to the list: a question
+    // asked while the search field has it (the key and the answer of the
+    // plugin list are apart) leaves it there.
+    void TheKeyboardReturnsToTheSearchFieldAQuestionCameFrom() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Slash);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+
+        Press(Qt::Key_Escape);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!ListHasTheKeyboard());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(Commands().isEmpty());
+    }
+
+    // The row the question was about is gone when it is answered: the keyboard
+    // is still in the panel's list.
+    void TheKeyboardStaysInTheListWhenTheRowAskedAboutIsGone() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("rm.agents", AgentsWithout({ALPHA})));
+
+        AskAndConfirm(Qt::Key_D);
+
+        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{BETA, GAMMA, DELTA}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
+        QVERIFY(PanelOf(LIST)->hasActiveFocus());
     }
 
     void RussianDThenTabAndSpaceDeletes() {
@@ -756,24 +855,28 @@ private slots:
         MoveTo(id);
 
         Press(Qt::Key_X);
+        // No dialog at the press, and none once the answers of everything the
+        // key started have come (the plugin list that decides it is one).
+        QVERIFY(!Asking());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
 
         QTRY_VERIFY_WITH_TIMEOUT(
             Notice().endsWith("\" archived · x in Archive restores"),
             TIMEOUT_MS);
-        QVERIFY(!Asking());
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredDocument().value("archived").toArray().size(), 1, TIMEOUT_MS);
-        QVERIFY(Commands().isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(!Ids().contains(id), TIMEOUT_MS);
 
         // The notice is true: x in the Archive restores it, with no question.
         Press(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), QStringList{id}, TIMEOUT_MS);
         Press(Qt::Key_X);
+        QVERIFY(!Asking());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredDocument().value("archived").toArray().size(), 0, TIMEOUT_MS);
-        QVERIFY(!Asking());
-        QVERIFY(Commands().isEmpty());
     }
 
     void RAsksThenRespawns() {
@@ -808,6 +911,8 @@ private slots:
 
         Ask(Qt::Key_R, Qt::ShiftModifier);
         QVERIFY2(Confirm().contains("2 running"), qPrintable(Confirm()));
+        // The command of the adapter takes the sessions the list hides too.
+        QVERIFY2(Confirm().contains("archived"), qPrintable(Confirm()));
         Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn --all"},

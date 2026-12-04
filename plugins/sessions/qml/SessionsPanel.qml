@@ -1007,6 +1007,13 @@ FocusScope {
         return false;
     }
 
+    // The answer of the plugin list comes later than the key: by then the
+    // window may have moved to another question, the prompt, the form or the
+    // help, and the dialog must not open over them.
+    function canAsk() {
+        return question === null && promptKind === "" && !newOpen && !helpOpen;
+    }
+
     // The question comes to the dialog; the keyboard starts on Cancel.
     function askQuestion(asked) {
         question = asked;
@@ -1062,7 +1069,7 @@ FocusScope {
         }
         const title = titleOf(ref);
         agentsWithCommand(verb, agents => {
-            if (question !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
             if (!agents.has(ref.agent)) {
@@ -1130,7 +1137,7 @@ FocusScope {
         }
         const title = titleOf(ref);
         agentsWithCommand("stop", agents => {
-            if (question !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
             if (!agents.has(ref.agent)) {
@@ -1176,7 +1183,7 @@ FocusScope {
 
     function askRespawnAll() {
         agentsWithCommand("respawnAll", supported => {
-            if (question !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
             const agents = listedAgents().filter(agent => supported.has(agent));
@@ -1187,7 +1194,7 @@ FocusScope {
                 "action": "respawnAll",
                 "agents": agents,
                 "heading": "Respawn all sessions?",
-                "text": "Every listed session starts its agent again (" + runningCount(supported) + " running now); turns that are running are cut off.",
+                "text": "The respawn-all command of the agent acts on all its sessions, the archived ones and those the search or the tab hides included, not only the listed ones (" + runningCount(supported) + " running now); turns that are running are cut off.",
                 "button": "Respawn all"
             });
         });
@@ -1620,7 +1627,7 @@ FocusScope {
     // with the panel's controls, like `trustDialog`. The main button is the
     // verb of the command, Esc and Cancel decline, and the keyboard starts on
     // Cancel, so that a key pressed by mistake does not run the command. On
-    // close the keyboard returns to the list.
+    // close the keyboard returns to where it was.
     Dialog {
         id: questionDialog
 
@@ -1643,17 +1650,33 @@ FocusScope {
             objectName: "sessionsQuestionTitle"
             text: questionDialog.title
             font: Roost.theme.headingFont
+            textFormat: Text.PlainText
             elide: Text.ElideRight
             padding: Roost.theme.panelPadding
             bottomPadding: 0
         }
 
-        onAboutToShow: questionCancel.forceActiveFocus()
+        // The item that had the keyboard before the dialog took it.
+        property Item keyboardBefore: null
+
+        onAboutToShow: {
+            keyboardBefore = root.Window.window ? root.Window.window.activeFocusItem : null;
+            questionCancel.forceActiveFocus();
+        }
         // Esc, Cancel and the main button end here; the main button has taken
-        // the question before it closes the dialog.
+        // the question before it closes the dialog. The keyboard goes back to
+        // where it was, unless that item is gone, hidden or disabled: then to
+        // the list.
         onClosed: {
             root.question = null;
-            if (!root.newOpen && root.promptKind === "") {
+            const before = keyboardBefore;
+            keyboardBefore = null;
+            if (root.newOpen || root.promptKind !== "") {
+                return;
+            }
+            if (before !== null && before.visible && before.enabled) {
+                before.forceActiveFocus();
+            } else {
                 list.forceActiveFocus();
             }
         }
