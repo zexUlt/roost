@@ -1,0 +1,2 @@
+	libstdc++.so.6 => /usr/lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007f0000001000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f0000002000)
