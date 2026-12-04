@@ -19,6 +19,7 @@
 #include <optional>
 #include <tuple>
 
+#include "core/key_chord.hpp"
 #include "qml_api/update_download.hpp"
 #include "qml_api/update_install.hpp"
 
@@ -61,14 +62,20 @@ struct ReleaseVersion {
 std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
                                                   bool tagged = false);
 
-// The asset of a release that is the package for this platform and arch: the
-// .dmg of macOS, the AppImage of Linux (tools/package_macos.sh and
-// package_linux.sh name them); empty on any other system. `version` is
-// "X.Y.Z".
+// The asset of a release that is the package for a platform and arch: the .dmg
+// of macOS, the AppImage of Linux (tools/package_macos.sh and package_linux.sh
+// name them); empty for a Linux arch that has no AppImage. `version` is
+// "X.Y.Z". The platform and the arch are arguments, so that one test binary
+// checks the names of both; the overload without them takes those of this
+// build.
+QString packageAssetName(const QString& version, EPlatform platform,
+                         const QString& arch);
 QString packageAssetName(const QString& version);
 
-// Whether CI publishes a beta package for this build: the rolling `beta`
-// release holds the macOS arm64 .dmg only (ci.yml, job `beta`).
+// Whether CI publishes a beta package for a platform and arch: the rolling
+// `beta` release holds the macOS arm64 .dmg only (ci.yml, job `beta`). The
+// overload without arguments asks about this build.
+bool betaPackageExists(EPlatform platform, const QString& arch);
 bool betaPackageExists();
 
 // Where the assets of the release `tag` ("vX.Y.Z", or "beta" for the rolling
