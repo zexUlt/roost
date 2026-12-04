@@ -24,7 +24,7 @@ std::map<QString, QString>& ModuleOwners() {
 }
 
 // The URI of the `module` line of the qmldir next to the library, which is
-// where the Qt tier puts it (05-plugins.md); empty if the file is not there or
+// where the Qt tier puts it (design.md §5); empty if the file is not there or
 // has no such line. Lines are read as qmldir does: comments start with #.
 QString ModuleOfLibrary(const QString& directory, const QString& library) {
     const QString file = QDir::cleanPath(

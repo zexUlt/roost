@@ -1,8 +1,5 @@
 #include "roost/plugin_loader.hpp"
 
-#include "core/store.hpp"
-#include "roostd/manifest.hpp"
-
 #include <QDir>
 #include <QFileInfo>
 #include <QJSEngine>
@@ -16,6 +13,9 @@
 #include <cmath>
 #include <map>
 #include <tuple>
+
+#include "core/store.hpp"
+#include "roostd/manifest.hpp"
 
 namespace roost {
 

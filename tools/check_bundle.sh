@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The macOS bundle stands on its own (docs/design/11-build.md): every Mach-O in
+# The macOS bundle stands on its own (design.md §11): every Mach-O in
 # it names only libraries of the bundle (@rpath, @executable_path,
 # @loader_path) or of the system, the notifications library links
 # UserNotifications and the window does not, the QML
@@ -314,7 +314,7 @@ else
 fi
 
 # The hardened runtime and the entitlements (packaging/macos/roost.entitlements,
-# docs/design/12-trust.md). Every Mach-O of the bundle (frameworks, dylibs, QML
+# design.md §12). Every Mach-O of the bundle (frameworks, dylibs, QML
 # plugins, executables) is signed and carries the runtime flag. The app and
 # each executable of Contents/MacOS (the window, roostd, the adapters: each its
 # own process) carry exactly the one entitlement, set to true, which lets them

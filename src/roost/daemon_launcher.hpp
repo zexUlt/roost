@@ -9,6 +9,7 @@
 #include <QtTypes>
 
 #include <chrono>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -62,10 +63,10 @@ public:
         std::optional<QProcessEnvironment> Environment = std::nullopt;
     };
 
-    // Starts the process; false, with `error` set, if it did not start. The
-    // default detaches it (StartDetached). A test replaces it to count the
-    // starts.
-    using StartFunction = std::function<bool(const Command&, QString& error)>;
+    // Starts the process; the reason if it did not start. The default detaches
+    // it (StartDetached). A test replaces it to count the starts.
+    using StartFunction =
+        std::function<std::expected<void, QString>(const Command&)>;
 
     static constexpr std::chrono::milliseconds DEFAULT_START_TIMEOUT{
         std::chrono::seconds(15)};
@@ -88,8 +89,8 @@ public:
     // Starts the process alone in its own session, with no terminal and no
     // inherited descriptors, in $HOME, so that it outlives the window. Its
     // standard output and error go to `command.StartLog`, else /dev/null. On
-    // failure false and the reason in `error`.
-    static bool StartDetached(const Command& command, QString& error);
+    // failure the reason from QProcess.
+    static std::expected<void, QString> StartDetached(const Command& command);
 
     // `api` is listened to, not owned. `environment`: how to get the
     // environment of roostd (the window passes LoginEnvironment::Settings::

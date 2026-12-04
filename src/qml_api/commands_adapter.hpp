@@ -32,7 +32,7 @@ public:
     // window when the command is run (by a key, the palette or `run`), without
     // a request to roostd; its return value is the answer (undefined is null),
     // a throw is an error. The handler lives as long as the caller does, as a
-    // call of `run` does (the calling panel's owner, 05-plugins.md): it is
+    // call of `run` does (the calling panel's owner, design.md §5): it is
     // removed when the panel is torn down; in the shell it lives as long as
     // the window. A command may have handlers of several panels: the one
     // whose panel has the keyboard focus runs; if none of them has it, the

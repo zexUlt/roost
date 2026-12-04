@@ -1,6 +1,11 @@
 #pragma once
 
+#include <QString>
+
 #include <sys/types.h>
+#include <unistd.h>
+
+#include <expected>
 
 namespace roost::plugin {
 
@@ -22,9 +27,13 @@ public:
     ChildLifeline(const ChildLifeline&) = delete;
     ChildLifeline& operator=(const ChildLifeline&) = delete;
 
+    // The pipe(2) that Open calls; a test replaces it to make the pipe fail.
+    using PipeFunction = int (*)(int fds[2]);
+
     // A new pipe, both ends close-on-exec: the command and what it starts do
-    // not hold them. False if there is no pipe.
-    bool Open();
+    // not hold them. Fails if there is no pipe; the reason is the text of the
+    // errno of pipe.
+    std::expected<void, QString> Open(PipeFunction pipe = &::pipe);
     void Close();
 
     int ReadEnd() const { return Read_; }

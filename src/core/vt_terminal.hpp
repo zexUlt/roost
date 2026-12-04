@@ -1,8 +1,5 @@
 #pragma once
 
-#include "core/terminal_theme.hpp"
-#include "core/vt_mouse_encoder.hpp"
-
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QList>
@@ -14,6 +11,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+
+#include "core/terminal_theme.hpp"
+#include "core/vt_mouse_encoder.hpp"
 
 namespace roost {
 
@@ -42,6 +42,8 @@ public:
     // Columns and rows each; a cell costs memory whether it is shown or not.
     static constexpr quint16 MAX_SIZE = 2000;
 
+    // Fails for a size outside 1..MAX_SIZE, or when the library cannot create
+    // the terminal or set it up; the error names the call that failed.
     static std::expected<VtTerminal, QString> Create(quint16 columns,
                                                      quint16 rows);
     // A terminal in the state the snapshot was taken in, without a response
@@ -69,6 +71,8 @@ public:
     void Write(QByteArrayView bytes);
     // Both sizes must be from 1 to MAX_SIZE, as for Create.
     std::expected<void, QString> Resize(quint16 columns, quint16 rows);
+    // The terminal state in the form FromSnapshot reads. Fails when the library
+    // cannot encode it ("cannot take a snapshot: <reason>").
     std::expected<QByteArray, QString> Snapshot() const;
     // VT sequences that recreate the active screen with its scrollback, as
     // far as libghostty-vt can say it: text, styles, hyperlinks, modes, the
@@ -104,6 +108,8 @@ public:
         // DECCKM: the arrows are sent as SS3 (ESC O A), not CSI (ESC [ A).
         bool CursorKeysApplication = false;
     };
+    // Fails when the library cannot read one of the modes; the error names
+    // which ("cannot read the mouse mode: <reason>").
     std::expected<WheelModes, QString> ReadWheelModes() const;
     // Moves the viewport through the scrollback by whole rows: negative
     // toward older output, positive toward newer. Stops at the top and at
@@ -157,6 +163,8 @@ public:
     std::expected<ESelectionAutoscroll, QString> SelectionAutoscroll() const;
     // Forgets a press in progress (clicks and drag), keeping the selection.
     std::expected<void, QString> ResetSelectionGesture();
+    // Drops the selection. Does not fail: the result has the shape of the
+    // other selection calls.
     std::expected<void, QString> ClearSelection();
     // The terminal clears the selection itself when the text under it is
     // erased, so this is asked again after output.

@@ -6,7 +6,7 @@ import QtQuick
 // SettingsWindow.qml) ask it, each with its own instance: the settings window
 // is a window of its own and a dialog opens in the window of its parent.
 // The button calls `ask(button)`. On close the keyboard goes back to where it
-// was before the question (19-ux.md), or, when that item is gone, hidden or
+// was before the question (design.md §19), or, when that item is gone, hidden or
 // disabled (the button itself, once the restart has been answered yes: the
 // banner and the callout go away), to the window.
 ConfirmDialog {

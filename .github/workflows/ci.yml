@@ -263,6 +263,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Qt gate self-test (a missing module fails with its name)
+        if: env.NEEDED == 'true'
+        run: tools/check_qt_dynamic.sh self-test
+
       - name: Qt is linked dynamically
         if: env.NEEDED == 'true'
         run: tools/check_qt_dynamic.sh build/${{ matrix.preset }}

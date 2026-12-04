@@ -1,0 +1,7 @@
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 1900.180.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)
+	@rpath/QtCore.framework/Versions/A/QtCore (compatibility version 6.0.0, current version 6.12.0)
+	@rpath/QtGui.framework/Versions/A/QtGui (compatibility version 6.0.0, current version 6.12.0)
+	@rpath/QtQuick.framework/Versions/A/QtQuick (compatibility version 6.0.0, current version 6.12.0)
+	@rpath/QtDBus.framework/Versions/A/QtDBus (compatibility version 6.0.0, current version 6.12.0)
+	@rpath/QtTest.framework/Versions/A/QtTest (compatibility version 6.0.0, current version 6.12.0)

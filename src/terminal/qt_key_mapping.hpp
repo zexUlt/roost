@@ -1,13 +1,13 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-#include "core/vt_mouse_encoder.hpp"
-#include "terminal/physical_keys.hpp"
-
 #include <QString>
 #include <Qt>
 
 #include <optional>
+
+#include "core/vt_key_encoder.hpp"
+#include "core/vt_mouse_encoder.hpp"
+#include "terminal/physical_keys.hpp"
 
 namespace roost {
 

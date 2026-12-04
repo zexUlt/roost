@@ -1,7 +1,7 @@
 // A native plugin built outside the tree against the installed SDK
 // (tests/sdk/projects/fixtures) loads in the real roostd and the window's
 // loader, and the ones that do not fit this roost are refused where
-// 05-plugins.md says: roostd refuses a manifest whose native.sdk or native.qt
+// design.md §5 says: roostd refuses a manifest whose native.sdk or native.qt
 // this roost cannot load, the loader of the window refuses a library whose
 // query or symbols do not match the manifest.
 //

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-
 #include <QKeyEvent>
 #include <Qt>
 
 #include <optional>
 #include <span>
+
+#include "core/vt_key_encoder.hpp"
 
 namespace roost {
 

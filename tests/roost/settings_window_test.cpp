@@ -1929,7 +1929,7 @@ private slots:
 
     // The switch is a track and a knob in the tokens: `primary` and the knob
     // at the right when on, `textMuted` and the knob at the left when off.
-    // Derived, no mockup (docs/design/18-style.md).
+    // Derived, no mockup (design.md §18).
     // The switch of the beta builds is the same kind of control: off unless the
     // key is true, one key of one patch beside the others. It is shown on macOS
     // only (Linux has no betas), where the other keys stay as they were.
@@ -4427,7 +4427,7 @@ private slots:
             return item->mapRectToScene(
                 QRectF(0, 0, item->width(), item->height()));
         };
-        // The sizes of the table in docs/design/18-style.md, not read back
+        // The sizes of the table in design.md §18, not read back
         // from the window.
         constexpr qreal border = 1;
         constexpr qreal cardMargin = 8;

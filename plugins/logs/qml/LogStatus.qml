@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The status item of the log plugin (contributes.statusItems, design
-// 06-panels.md, "Журнал: панель и строка состояния"): the warnings and the errors that
-// the user has not seen, a triangle and a circle of Tabler Icons
+// The status item of the log plugin (contributes.statusItems,
+// design.md §6, "Журнал: панель и строка состояния"): the warnings and the errors
+// that the user has not seen, a triangle and a circle of Tabler Icons
 // (THIRD_PARTY_LICENSES) with the number of each, from Roost.logs. A click
 // opens the log panel, or closes it when it is the one on screen. The icon and
 // the number have the colour of their level while there is something to see

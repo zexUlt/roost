@@ -35,7 +35,7 @@ constexpr auto BETA_TAG = "beta";
 // network, and the link is opened by the system.
 constexpr auto RELEASE_PAGE_PREFIX =
     "https://github.com/zexUlt/roost/releases/";
-// For tests only: the URL of the check (design/17-updates.md).
+// For tests only: the URL of the check (design.md §17).
 constexpr auto TEST_URL_VARIABLE = "ROOST_TEST_UPDATES_URL";
 // For tests only: the public key (the text of a minisign.pub) that checks the
 // signature of SHA256SUMS instead of the built-in one. Read only while
@@ -123,14 +123,13 @@ bool isAssetName(const QString& name) {
 
 }  // namespace
 
-QString packageAssetName(const QString& version) {
-    const QString arch = QSysInfo::buildCpuArchitecture();
-#if defined(Q_OS_MACOS)
-    // tools/package_macos.sh: roost-<version>-macos-$(uname -m).dmg.
-    return QStringLiteral("roost-%1-macos-%2.dmg").arg(version, arch);
-#elif defined(Q_OS_LINUX)
+QString packageAssetName(const QString& version, EPlatform platform,
+                         const QString& arch) {
+    if (platform == EPlatform::Mac) {
+        // tools/package_macos.sh: roost-<version>-macos-$(uname -m).dmg.
+        return QStringLiteral("roost-%1-macos-%2.dmg").arg(version, arch);
+    }
     // tools/package_linux.sh: the AppImage names carry no version.
-    Q_UNUSED(version);
     if (arch == u"x86_64") {
         return QStringLiteral("roost-x86_64.AppImage");
     }
@@ -138,19 +137,19 @@ QString packageAssetName(const QString& version) {
         return QStringLiteral("roost-aarch64.AppImage");
     }
     return {};
-#else
-    Q_UNUSED(version);
-    Q_UNUSED(arch);
-    return {};
-#endif
+}
+
+QString packageAssetName(const QString& version) {
+    return packageAssetName(version, HostPlatform(),
+                            QSysInfo::buildCpuArchitecture());
+}
+
+bool betaPackageExists(EPlatform platform, const QString& arch) {
+    return platform == EPlatform::Mac && arch == u"arm64";
 }
 
 bool betaPackageExists() {
-#if defined(Q_OS_MACOS)
-    return QSysInfo::buildCpuArchitecture() == u"arm64";
-#else
-    return false;
-#endif
+    return betaPackageExists(HostPlatform(), QSysInfo::buildCpuArchitecture());
 }
 
 QString assetUrlPrefix(const QString& tag) {
@@ -778,7 +777,7 @@ void Updates::readAnswer(QNetworkReply& reply) {
               assetsOf(release));
 }
 
-// The answer for the tag `beta` (design/17-updates.md): the release is the one
+// The answer for the tag `beta` (design.md §17): the release is the one
 // of CI, a prerelease named "roost v<version>", with the package of this
 // platform and the signed sums. Anything else is "no beta", without a warning,
 // as is the 404 of a time when there is none; only a request that failed is

@@ -1,5 +1,5 @@
 // The colours of a terminal (design.md §5): the colours of the default theme
-// (the light Tomorrow, 18-style.md) are what the cells are drawn in and what
+// (the light Tomorrow, design.md §18) are what the cells are drawn in and what
 // the program is told when it asks, a restored terminal takes them too, and the
 // terminal part of a theme is read strictly.
 

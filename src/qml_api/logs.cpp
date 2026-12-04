@@ -122,7 +122,7 @@ void Logs::attach(api::Api& api) {
         return;
     }
     Api_ = &api;
-    // The event first, then the method (design/04-protocol.md): a record
+    // The event first, then the method (design.md §4): a record
     // between the two is in one of them at least. The listener stays across
     // lost connections; the bus asks roostd again after each hello, before
     // Connected.

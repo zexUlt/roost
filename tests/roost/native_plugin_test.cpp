@@ -1,4 +1,4 @@
-// The native library of a plugin and its QML (05-plugins.md, "Загрузка и
+// The native library of a plugin and its QML (design.md §5, "Загрузка и
 // рукопожатие"): the window opens the library before any panel of the plugin
 // and calls shutdown after the panels are gone. The plugins are the fixtures of
 // tests/sdk_host (real libraries, built by roost_add_plugin) copied into the

@@ -9,7 +9,7 @@
 namespace roost {
 
 // `Roost.bottomPanel`: which panel the bottom area of the window shows
-// (docs/design/06-panels.md). `current` is the full id of the panel
+// (design.md §6). `current` is the full id of the panel
 // ("<plugin id>.<id>", as `contributes.bottomPanels` declares it) or empty
 // while the area is closed. open(id) shows the panel, close() hides the area,
 // toggle(id) opens the panel unless it is the current one, in which case it

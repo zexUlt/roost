@@ -102,10 +102,10 @@ private:
                 Dir_->filePath("run/roostd.start.log")};
             Launcher_ = std::make_unique<DaemonLauncher>(
                 *Api_, command, 15s,
-                [this](const DaemonLauncher::Command& toStart, QString& error) {
+                [this](const DaemonLauncher::Command& toStart) {
                     ++Starts_;
                     Started_ = toStart.Environment;
-                    return DaemonLauncher::StartDetached(toStart, error);
+                    return DaemonLauncher::StartDetached(toStart);
                 },
                 std::move(environment), stopTimeout);
         }

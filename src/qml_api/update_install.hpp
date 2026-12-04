@@ -10,7 +10,7 @@
 namespace roost {
 
 // The installer of a downloaded and verified release package
-// (design/17-updates.md): one function per platform, chosen at compile time
+// (design.md §17): one function per platform, chosen at compile time
 // like packageAssetName. macOS: update_install_macos.cpp; Linux:
 // update_install_appimage.cpp; any other system:
 // update_install_unsupported.cpp. Plain functions, no Qt event loop:

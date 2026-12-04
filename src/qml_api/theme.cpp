@@ -24,7 +24,7 @@ struct Token {
     QColor Theme::* Member;
 };
 
-// What the `focus` token is read against (docs/design/18-style.md): the ring
+// What the `focus` token is read against (design.md §18): the ring
 // is 3:1 on the surface and the canvas, and `focus` is text on `surface` (the
 // hint of the palette) and on `selectedBackground` (the current filter chip),
 // 4.5:1; the cursor of a list is another ring. The same pairs and numbers as

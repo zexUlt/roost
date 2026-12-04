@@ -1,13 +1,13 @@
 #pragma once
 
-#include "core/vt_key_encoder.hpp"
-
 #include <QByteArray>
 #include <QString>
 #include <QtTypes>
 
 #include <expected>
 #include <memory>
+
+#include "core/vt_key_encoder.hpp"
 
 namespace roost {
 
@@ -62,6 +62,8 @@ struct MouseGeometry {
 // needs no lock. One encoder is used from one thread at a time.
 class VtMouseEncoder {
 public:
+    // Fails when the library cannot create the encoder or its event; the error
+    // says which.
     static std::expected<VtMouseEncoder, QString> Create();
 
     // A moved-from encoder may only be destroyed or assigned to.

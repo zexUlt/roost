@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import Roost.Api
 import RoostLogs
 
-// The bottom panel of the log plugin (contributes.bottomPanels, design
-// 06-panels.md, "Журнал: панель и строка состояния"): the lines of roost.log and roostd.log, newest
-// at the bottom, in the font of the terminal, and four filters above them: the
+// The bottom panel of the log plugin (contributes.bottomPanels,
+// design.md §6, "Журнал: панель и строка состояния"): the lines of roost.log and
+// roostd.log, newest at the bottom, in the font of the terminal, and four filters above them: the
 // lowest level, the file, the category and a part of the text. The lines are
 // the rows of a LogModel (module RoostLogs) over Roost.logs.directory, the
 // files the window and roostd write; nothing is read while the panel is not
@@ -23,7 +23,7 @@ import RoostLogs
 // never asks it for older ones.
 //
 // Opening the panel marks what the status bar counts as seen
-// (Roost.logs.markSeen(), design 05-plugins.md); the lines that come while it
+// (Roost.logs.markSeen(), design.md §5); the lines that come while it
 // is open are counted again from zero.
 Item {
     id: root
@@ -120,7 +120,7 @@ Item {
     }
 
     // The most characters of one line's text the delegate lays out
-    // (docs/design/09-budgets.md): a line of megabytes (the raw stderr of a
+    // (design.md §9): a line of megabytes (the raw stderr of a
     // backend) would otherwise cost the GUI thread a layout of all of it, for
     // a row that shows one line of the width of the panel. A cut text ends
     // with an ellipsis.
@@ -318,7 +318,7 @@ Item {
         color: Roost.theme.textMuted
     }
 
-    // The controls of the panel, in the light style (docs/design/18-style.md).
+    // The controls of the panel, in the light style (design.md §18).
     // The plugin does not import them from the shell: they follow the same
     // tokens as FormField and FormComboBox of the shell, lower (28) because a
     // bar of filters is not a form.

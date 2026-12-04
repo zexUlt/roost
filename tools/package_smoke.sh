@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The package on a machine that is not the one that built it (docs/design/11-build.md):
+# The package on a machine that is not the one that built it (design.md §11):
 # a .dmg on macOS, an AppImage on Linux, one script for both. It runs the
 # packaged window and the daemon it starts, and checks what the user relies
 # on once the window is closed:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The native fixtures of the package checks (docs/design/11-build.md), built the
+# The native fixtures of the package checks (design.md §11), built the
 # way a plugin author builds: from the extracted SDK archive of the release
 # (tools/package_sdk.sh), not from the build tree of roost.
 #   native-ok   (tests/sdk/projects/fixtures): C on roost/plugin.h. On init it

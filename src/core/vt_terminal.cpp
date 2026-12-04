@@ -1,16 +1,15 @@
 #include "core/vt_terminal.hpp"
 
-#include "core/ghostty_result.hpp"
-
-#include <ghostty/vt.h>
-
 #include <QRegularExpression>
 
+#include <ghostty/vt.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
+
+#include "core/ghostty_result.hpp"
 
 namespace roost {
 

@@ -13,7 +13,7 @@ namespace roost {
 // The line of a log record, as Qt's message pattern builds it:
 // "2026-11-20T14:05:01.123 pid=12345 W roost.terminal: message". Local time
 // with milliseconds, the level D, I, W, C or F, the category left out when it
-// is "default". The format of roost.log (docs/design/04-protocol.md).
+// is "default". The format of roost.log (design.md §4).
 inline constexpr const char* LOG_MESSAGE_PATTERN =
     "%{time yyyy-MM-ddTHH:mm:ss.zzz} pid=%{pid} "
     "%{if-debug}D%{endif}%{if-info}I%{endif}%{if-warning}W%{endif}"

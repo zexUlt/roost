@@ -12,7 +12,7 @@
 
 namespace roost {
 
-// The environment of the roostd that the window starts (design/04-protocol.md,
+// The environment of the roostd that the window starts (design.md §4,
 // "Запуск демона окном"), read once and cached for the life of the window.
 //
 // A window started from Finder or a desktop launcher has no terminal and the

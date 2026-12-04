@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the application icon files from one source image
-# (docs/design/11-build.md): packaging/macos/roost.icns and
+# (design.md §11): packaging/macos/roost.icns and
 # packaging/linux/icons/hicolor/<N>x<N>/apps/roost.png for N in 16 32 48 64
 # 128 256 512. The files are committed; the build never runs this script.
 # Run it by hand on a Mac (it needs `sips` and `iconutil`) when the icon

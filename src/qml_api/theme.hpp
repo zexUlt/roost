@@ -37,11 +37,11 @@ namespace roost {
 //
 // The `focus` token is the one colour that a setting may change: follow() takes
 // settings.focusColor {preset, custom} over the theme's own `focus`. A custom
-// colour is applied as it is; if it is below the contrast that 18-style.md asks
-// of `focus` on `surface`, `canvas`, `cursorFocused` or `selectedBackground`
-// (the worst pair of the current theme), settingsProblems has a line saying so.
-// Only a key that is not a colour is refused, with a line too: the token is the
-// theme's own.
+// colour is applied as it is; if it is below the contrast that design.md §18
+// asks of `focus` on `surface`, `canvas`, `cursorFocused` or
+// `selectedBackground` (the worst pair of the current theme), settingsProblems
+// has a line saying so. Only a key that is not a colour is refused, with a line
+// too: the token is the theme's own.
 class Theme : public QObject {
     Q_OBJECT
     QML_ANONYMOUS
@@ -73,7 +73,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor stateWorking READ stateWorking NOTIFY changed)
     Q_PROPERTY(QColor stateBlocked READ stateBlocked NOTIFY changed)
     Q_PROPERTY(QColor stateFailed READ stateFailed NOTIFY changed)
-    // The light style (docs/design/18-style.md). The canvas lies behind the
+    // The light style (design.md §18). The canvas lies behind the
     // cards, the surface is a card, the line is the hairline around a card and
     // between the parts of one.
     Q_PROPERTY(QColor canvas READ canvas NOTIFY changed)

@@ -42,7 +42,7 @@ namespace roost {
 //
 // Preload(dir) is the one load that does not come from roostd: before
 // plugins.list answers, the window loads the built-in plugins whose manifest
-// has `"window": {"preload": true}` (05-plugins.md), so that a plugin such as
+// has `"window": {"preload": true}` (design.md §5), so that a plugin such as
 // the log panel works while roostd is down. They are loaded as any plugin of a
 // list is, and the first list is a diff against them: a plugin that the list
 // has with the same directory, version, native and contributes stays, the same
@@ -54,7 +54,7 @@ namespace roost {
 // the panel type is "<plugin id>.<name>".
 //
 // The manifest key `contributes.settings` names the QML file of the settings
-// page of the plugin (05-plugins.md): a path, or an object {qml, title}. It is
+// page of the plugin (design.md §5): a path, or an object {qml, title}. It is
 // loaded like a panel, inside the plugin's directory, but it has no type id,
 // inputs or outputs: a plugin has at most one page, and
 // CreateSettingsPage(pluginId) makes an instance of it. A page that cannot be
@@ -62,7 +62,7 @@ namespace roost {
 // key has no page and no problem.
 //
 // The manifest key `contributes.statusItems` lists the items of the status bar
-// at the bottom of the window (06-panels.md): `[{id, qml, align, order}]`.
+// at the bottom of the window (design.md §6): `[{id, qml, align, order}]`.
 // `id` is a name as a panel's (relative to the plugin, unique among its
 // items), `qml` a path inside the plugin directory, `align` "left" or "right"
 // (right when absent), `order` an integer (0 when absent). Each is loaded like
@@ -73,7 +73,7 @@ namespace roost {
 // `order`, then the plugin id, then the item id.
 //
 // The manifest key `contributes.bottomPanels` lists the panels of the bottom
-// area of the window (06-panels.md): `[{id, qml, title}]`. `id` is a name as a
+// area of the window (design.md §6): `[{id, qml, title}]`. `id` is a name as a
 // panel's (relative to the plugin, unique among its bottom panels); the full id
 // the API uses is "<plugin id>.<id>", as the full id of a panel type. `qml` is
 // a path inside the plugin directory, `title` a non-empty string for the header
@@ -104,7 +104,7 @@ namespace roost {
 // the data it was loaded with, and always clears the component cache: it is
 // for the developer mode, where the files of the plugin changed on disk.
 //
-// A plugin with `native.library` gets its library first (05-plugins.md): the
+// A plugin with `native.library` gets its library first (design.md §5): the
 // loader opens it through sdk_host::NativePlugins and calls init before any
 // panel or settings page is made. A refusal (the library does not answer as the
 // manifest says, or init fails) is a problem of the plugin with no panel name,
@@ -272,7 +272,7 @@ public:
     // its own QQmlContext, registered as the owner of its one-shot calls, the
     // properties `pluginId` and `instanceId` (empty) set before
     // Component.onCompleted when the root has them. The page keeps its values
-    // in the document of its plugin under the key `settings` (08-state.md).
+    // in the document of its plugin under the key `settings` (design.md §8).
     // It is torn down with DestroyPanel, and with the plugin: the signal
     // PanelAboutToBeDestroyed is emitted for it too.
     QQuickItem* CreateSettingsPage(const QString& pluginId);

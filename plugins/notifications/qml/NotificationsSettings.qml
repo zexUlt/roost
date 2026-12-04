@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The settings page of the notifications plugin (contributes.settings, design
-// §5, 05-plugins.md): the events that notify at all, how they notify (three
+// The settings page of the notifications plugin (contributes.settings,
+// design.md §5): the events that notify at all, how they notify (three
 // checkboxes, any combination: the banner of the desktop, the sound, the
 // commands of the user) and the commands that run for them, each with its
 // events, a switch, a Test button and the outcome of its last run. The list of
@@ -22,7 +22,7 @@ import Roost.Api
 // finished.
 //
 // Under the help of the commands: "What can I use?" unfolds the list of the
-// variables a command is given (the contract of docs/design/05-plugins.md,
+// variables a command is given (the contract of design.md §5,
 // ROOST_NOTIFY_VERSION=1: `variables` below lists the names that
 // Notifier::MakeJob sets, and a test compares the two). The field of a command
 // shows the banner of the platform while it is empty.
@@ -109,7 +109,7 @@ Item {
         return typeof command.name === "string" ? command.name : "";
     }
 
-    // The variables of the contract of a command (05-plugins.md): the name,
+    // The variables of the contract of a command (design.md §5): the name,
     // what it holds and a sample. The same names as Notifier::MakeJob sets.
     readonly property var variables: [
         {
@@ -429,7 +429,7 @@ Item {
 
     Component.onCompleted: read()
 
-    // The controls of the page, in the light style (docs/design/18-style.md).
+    // The controls of the page, in the light style (design.md §18).
     // The plugin does not import them from the shell: they follow the same
     // tokens and sizes as the controls of the settings window and of the
     // sessions panel.

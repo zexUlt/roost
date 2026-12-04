@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full version of a macOS bundle (docs/design/11-build.md): the key
+# The full version of a macOS bundle (design.md §11): the key
 # RoostVersion of Contents/Info.plist, which is X.Y.Z of a release and
 # X.Y.Z-beta.YYYYMMDD.HHMM of a beta; a bundle released before that key
 # existed has CFBundleShortVersionString only, and that is its version.

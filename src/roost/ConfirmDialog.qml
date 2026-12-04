@@ -8,7 +8,7 @@ import Roost.Api
 // Escape and Cancel decline; Enter presses the button that has the keyboard
 // (Cancel at first). The dialog changes nothing itself: the main
 // button is `confirmed`. The look is the one of the other dialogs (a card, the
-// accepting button primary), see docs/design/18-style.md.
+// accepting button primary), see design.md §18.
 Dialog {
     id: root
 

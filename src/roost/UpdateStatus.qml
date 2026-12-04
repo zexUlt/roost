@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Roost.Api
 
-// What the update says (docs/design/17-updates.md): the strip of the window and
+// What the update says (design.md §17): the strip of the window and
 // the row of the Updates page show this one text, so that the two never
 // disagree. The cases, in order: the install is installing, the download of an
 // install runs (with its share), the install failed (its error), else the

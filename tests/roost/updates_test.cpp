@@ -1,4 +1,4 @@
-// The check for a newer release (design/17-updates.md): the real window, the
+// The check for a newer release (design.md §17): the real window, the
 // real roostd and the real store; only GitHub is replaced, by a server on the
 // loopback that answers what a case says, and ROOST_TEST_UPDATES_URL points the
 // check at it. The cases: a newer release is offered, what is not newer or not
@@ -934,7 +934,7 @@ private slots:
     }
 
     // The offer waits for the user: its text is in `attention` (derived, no
-    // mockup: docs/design/18-style.md).
+    // mockup: design.md §18).
     void TheTextOfTheOfferIsInAttention() {
         Serve(200, Release("v9.9.9"));
         Boot();
@@ -1876,6 +1876,38 @@ private slots:
                  QString("http://127.0.0.1:8/releases/download/v1.2.3/"));
     }
 
+    // The names of the packages and the beta package of every platform and
+    // arch, on whichever runner: the platform and the arch are arguments.
+    void ThePackageNameIsChosenByThePlatformAndTheArch_data() {
+        QTest::addColumn<int>("platform");
+        QTest::addColumn<QString>("arch");
+        QTest::addColumn<QString>("package");
+        QTest::addColumn<bool>("beta");
+        const int mac = static_cast<int>(EPlatform::Mac);
+        const int linux = static_cast<int>(EPlatform::Linux);
+        QTest::newRow("mac arm64")
+            << mac << "arm64" << "roost-1.2.3-macos-arm64.dmg" << true;
+        QTest::newRow("mac x86_64")
+            << mac << "x86_64" << "roost-1.2.3-macos-x86_64.dmg" << false;
+        QTest::newRow("mac other")
+            << mac << "riscv64" << "roost-1.2.3-macos-riscv64.dmg" << false;
+        QTest::newRow("linux x86_64")
+            << linux << "x86_64" << "roost-x86_64.AppImage" << false;
+        QTest::newRow("linux arm64")
+            << linux << "arm64" << "roost-aarch64.AppImage" << false;
+        QTest::newRow("linux other") << linux << "riscv64" << "" << false;
+    }
+
+    void ThePackageNameIsChosenByThePlatformAndTheArch() {
+        QFETCH(int, platform);
+        QFETCH(QString, arch);
+        QFETCH(QString, package);
+        QFETCH(bool, beta);
+        const auto host = static_cast<EPlatform>(platform);
+        QCOMPARE(packageAssetName("1.2.3", host, arch), package);
+        QCOMPARE(betaPackageExists(host, arch), beta);
+    }
+
     // ---- the beta channel: the check ----------------------------------
 
     // With the switch off only `latest` is asked, and a beta is not offered;
@@ -2716,7 +2748,7 @@ private slots:
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
         QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
         // A package the window downloads itself has no quarantine attribute,
-        // so the installer has no xattr step (design/17-updates.md).
+        // so the installer has no xattr step (design.md §17).
         QVERIFY(!Attributes(Dir_->filePath("cache/updates"))
                      .contains("com.apple.quarantine"));
         QVERIFY(!InstallButton()->isEnabled());

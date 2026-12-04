@@ -36,7 +36,7 @@ struct DefaultColor {
     const char* Value;
 };
 
-// Every colour token and its value in the default (light) theme, 18-style.md.
+// Every colour token and its value in the default (light) theme, design.md §18.
 // A token that is not here fails EveryTokenIsInTheTable.
 constexpr DefaultColor DEFAULT_COLORS[] = {
     // The window and the cards on it.
@@ -130,7 +130,7 @@ QJsonObject TestTheme() {
 }
 
 // The relative luminance and the contrast ratio of WCAG 2.x, for the pairs of
-// the style guide (docs/design/18-style.md).
+// the style guide (design.md §18).
 double Luminance(const QColor& color) {
     const auto channel = [](double value) {
         return value <= 0.04045 ? value / 12.92
@@ -312,7 +312,7 @@ private slots:
     }
 
     // Text is 4.5:1 against what it lies on, a ring is 3:1 against the surface
-    // and the canvas (18-style.md).
+    // and the canvas (design.md §18).
     void TheDefaultThemeHasTheContrastOfTheStyleGuide() {
         FailOnWarnings();
         const Theme theme;
@@ -370,9 +370,25 @@ private slots:
             {"warning", "surface", 4.5},
             {"error", "surface", 4.5},
             {"windowError", "canvas", 4.5},
+            // Pairs the window draws that nothing else covers: the keycaps,
+            // the strip buttons and the sessions search on `controlBackground`;
+            // a waiting row and the unread count of a header row on the
+            // cursor and the hover; the marks of the palette; the log
+            // counters under the open panel; the bug report error on `surface`.
+            {"text", "controlBackground", 4.5},
+            {"attention", "cursorFocused", 4.5},
+            {"attention", "cursorUnfocused", 4.5},
+            {"attention", "hoverBackground", 4.5},
+            {"accent", "cursorFocused", 4.5},
+            {"accent", "cursorUnfocused", 4.5},
+            {"accent", "hoverBackground", 4.5},
+            {"warning", "selectedBackground", 4.5},
+            {"warning", "hoverBackground", 4.5},
+            {"error", "hoverBackground", 4.5},
+            {"windowError", "surface", 4.5},
             {"primaryText", "primary", 4.5},
             {"primaryText", "primaryHover", 4.5},
-            // The palette's hint is text in `focus` (18-style.md).
+            // The palette's hint is text in `focus` (design.md §18).
             {"focus", "surface", 4.5},
             {"focus", "canvas", 3.0},
             {"focus", "cursorFocused", 3.0},
@@ -383,6 +399,13 @@ private slots:
             {"surface", "textMuted", 3.0},
         };
         for (const Pair& pair : pairs) {
+            // A token that is not a colour (a typo in the name) reads as an
+            // invalid QColor, which has a contrast of its own.
+            for (const char* token : {pair.Front, pair.Back}) {
+                QVERIFY2(color(token).isValid(),
+                         qPrintable(QStringLiteral("no colour token: %1")
+                                        .arg(QLatin1String(token))));
+            }
             const double ratio = Contrast(color(pair.Front), color(pair.Back));
             QVERIFY2(ratio >= pair.Least,
                      qPrintable(QStringLiteral("%1 on %2: %3")
@@ -468,9 +491,10 @@ private slots:
     }
 
     // The strips of the window, the toolbar and the placeholder are the tokens
-    // of the style (18-style.md): a failure of the connection is in the colour
-    // of the error, the rest of the banner waits for the user (`attention`).
-    // The toolbar is built on macOS too, though it is not shown there.
+    // of the style (design.md §18): a failure of the connection is in the
+    // colour of the error, the rest of the banner waits for the user
+    // (`attention`). The toolbar is built on macOS too, though it is not shown
+    // there.
     void TheStripsTakeTheTextColoursOfTheStyle() {
         FailOnWarnings();
         Boot();
@@ -484,7 +508,7 @@ private slots:
             QCOMPARE(ColorOf(bannerText), Given(token));
         };
         QVERIFY(Singleton_->theme()->load(TestTheme()));
-        // `bannerText` is the contract with the plugins (05-plugins.md).
+        // `bannerText` is the contract with the plugins (design.md §5).
         textIs("connecting", "bannerText");
         textIs("starting", "bannerText");
         textIs("restarting", "bannerText");

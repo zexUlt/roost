@@ -474,7 +474,7 @@ private slots:
 
     // A running window keeps writing to the file it has open, which is `.1`
     // once another window has started and rotated the log
-    // (docs/design/04-protocol.md): its lines must still reach the panel.
+    // (design.md §4): its lines must still reach the panel.
     void TheFileThatWasRotatedAwayIsFollowedWhileItIsDotOne() {
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         QFile window(Path());

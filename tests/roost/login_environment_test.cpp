@@ -426,10 +426,11 @@ private slots:
         std::optional<QProcessEnvironment> given;
         DaemonLauncher launcher(
             api, {"/unused", {}, QString()}, 1s,
-            [&](const DaemonLauncher::Command& command, QString&) {
+            [&](const DaemonLauncher::Command& command)
+                -> std::expected<void, QString> {
                 ++starts;
                 given = command.Environment;
-                return true;
+                return {};
             },
             ForShell(shell));
         QSignalSpy noListener(&api, &api::Api::NoListener);

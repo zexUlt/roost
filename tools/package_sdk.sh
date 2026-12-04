@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The SDK archive of a release (docs/design/11-build.md): the standalone sdk/
+# The SDK archive of a release (design.md §11): the standalone sdk/
 # project is configured (no Qt, no zig, no compiler), `cmake --install
 # --component sdk` puts the header, the CMake package and the licence texts
 # into a stage, and a deterministic tar makes `roost-sdk-<sdk version>.tar.gz`

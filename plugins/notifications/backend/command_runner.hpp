@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 
+#include "common/child_lifeline.hpp"
+
 namespace roost::notifications {
 
 // One run of a user's command: `bash -c <Run>`.
@@ -50,9 +52,11 @@ struct RunnerOptions {
     int MaxQueued = 64;
     // The part of stderr kept.
     qsizetype StderrBytes = 2000;
+    // The pipe(2) of the lifeline of a command; a test makes it fail.
+    plugin::ChildLifeline::PipeFunction Pipe = &::pipe;
 };
 
-// Runs the commands of the user (docs/design/05-plugins.md, M8): each in a
+// Runs the commands of the user (design.md §5, M8): each in a
 // session and process group of its own, from the home directory, with no stdout
 // and the job's input on stdin. Deleting the runner kills what still runs.
 class CommandRunner : public QObject {

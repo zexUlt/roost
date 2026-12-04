@@ -19,6 +19,7 @@
 #include <optional>
 #include <tuple>
 
+#include "core/key_chord.hpp"
 #include "qml_api/update_download.hpp"
 #include "qml_api/update_install.hpp"
 
@@ -29,7 +30,7 @@ class Api;
 namespace roost {
 
 // A release version, numeric X.Y.Z, or a beta of one, X.Y.Z-beta.<date>.<time>
-// (design/17-updates.md). The order is the one of SemVer: a beta is below the
+// (design.md §17). The order is the one of SemVer: a beta is below the
 // release of the same X.Y.Z and above everything older, betas of one X.Y.Z by
 // date, then time, both as numbers.
 struct ReleaseVersion {
@@ -61,14 +62,20 @@ struct ReleaseVersion {
 std::optional<ReleaseVersion> parseReleaseVersion(const QString& text,
                                                   bool tagged = false);
 
-// The asset of a release that is the package for this platform and arch: the
-// .dmg of macOS, the AppImage of Linux (tools/package_macos.sh and
-// package_linux.sh name them); empty on any other system. `version` is
-// "X.Y.Z".
+// The asset of a release that is the package for a platform and arch: the .dmg
+// of macOS, the AppImage of Linux (tools/package_macos.sh and package_linux.sh
+// name them); empty for a Linux arch that has no AppImage. `version` is
+// "X.Y.Z". The platform and the arch are arguments, so that one test binary
+// checks the names of both; the overload without them takes those of this
+// build.
+QString packageAssetName(const QString& version, EPlatform platform,
+                         const QString& arch);
 QString packageAssetName(const QString& version);
 
-// Whether CI publishes a beta package for this build: the rolling `beta`
-// release holds the macOS arm64 .dmg only (ci.yml, job `beta`).
+// Whether CI publishes a beta package for a platform and arch: the rolling
+// `beta` release holds the macOS arm64 .dmg only (ci.yml, job `beta`). The
+// overload without arguments asks about this build.
+bool betaPackageExists(EPlatform platform, const QString& arch);
 bool betaPackageExists();
 
 // Where the assets of the release `tag` ("vX.Y.Z", or "beta" for the rolling
@@ -83,7 +90,7 @@ struct UpdateAsset {
     QString Url;
 };
 
-// Roost.updates: whether a newer release than this one is out (design/17).
+// Roost.updates: whether a newer release than this one is out (design.md §17).
 // The window asks the GitHub API once it has read the settings, then every 24
 // hours; it installs nothing.
 //
@@ -98,14 +105,14 @@ struct UpdateAsset {
 // `dismiss()` hides the offer in `available` until a newer version comes.
 //
 // The package of the offered release is fetched and checked by download()
-// (design/17-updates.md): `downloadState` is "" (nothing), "downloading",
+// (design.md §17): `downloadState` is "" (nothing), "downloading",
 // "ready" or "failed", `downloadProgress` runs 0 to 1, `downloadError` is the
 // reason of a failure. The verified package is `downloadedPackage()` (C++ only)
 // and `packageReady(path)` says it is there; the installer uses these. The
 // directory of the package is deleted with the window, by a cancel (a newer
 // offer, the check turned off) and by the next download.
 //
-// install() is the click of "Install and restart" (design/17-updates.md):
+// install() is the click of "Install and restart" (design.md §17):
 // download if the package is not there yet, install it by the installer of the
 // platform (update_install.hpp) on a worker thread, start the new version and
 // quit this window. `canInstall` is whether this run can do that (a platform

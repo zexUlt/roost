@@ -13,7 +13,7 @@
 
 namespace roost {
 
-// The edits of the layout (design/06-panels.md, "Правка раскладки"): pure
+// The edits of the layout (design.md §6, "Правка раскладки"): pure
 // functions from a tree to a tree, with no QML, no plugins and no store. The
 // window applies the result to the layout it shows and writes it once.
 //

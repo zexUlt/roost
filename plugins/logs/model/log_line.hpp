@@ -73,7 +73,7 @@ void TrimToRing(std::vector<LogLine>& lines, size_t maxLines, qint64 maxBytes);
 
 // Reads one line of a log file, without its newline, written by the pattern of
 // roost::LOG_MESSAGE_PATTERN (src/core/log_sink.hpp,
-// docs/design/04-protocol.md):
+// design.md §4):
 //
 //   <yyyy-MM-ddTHH:mm:ss.zzz> pid=<pid> <D|I|W|C|F> [<category>: ]<message>
 //

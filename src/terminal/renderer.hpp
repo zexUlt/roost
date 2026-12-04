@@ -1,8 +1,5 @@
 #pragma once
 
-#include "core/vt_render_state.hpp"
-#include "terminal/terminal_session.hpp"
-
 #include <QColor>
 #include <QFont>
 #include <QList>
@@ -11,6 +8,9 @@
 
 #include <array>
 #include <atomic>
+
+#include "core/vt_render_state.hpp"
+#include "terminal/terminal_session.hpp"
 
 class QQuickWindow;
 class QSGNode;

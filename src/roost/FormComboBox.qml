@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Roost.Api
 
-// A drop-down list of a form in the light style (docs/design/18-style.md): 38
+// A drop-down list of a form in the light style (design.md §18): 38
 // high, a hairline of `line`, the ring of the focus outside with a gap of 2 px.
 // The entries of the list are rows like the ones of a session list.
 ComboBox {
