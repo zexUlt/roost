@@ -203,7 +203,7 @@ bool ListState::Restore(const QJsonObject& document) {
             QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
         Problem_ = QStringLiteral(
                        "sessions document has version %1, this roost reads "
-                       "only version %2; the list is read-only")
+                       "only version %2")
                        .arg(QString::fromUtf8(text.mid(1, text.size() - 2)))
                        .arg(DOCUMENT_VERSION);
     }
