@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <optional>
 #include <tuple>
 
 namespace roost {
@@ -37,62 +36,85 @@ QString InsidePlugin(const QString& directory, const QString& path) {
 }
 
 // The names in a problem, where a panel has its id (PanelProblem).
-constexpr const char* SETTINGS_PROBLEM_NAME = "(settings)";
-constexpr const char* NATIVE_PROBLEM_NAME = "(native)";
-constexpr const char* PANELS_PROBLEM_NAME = "(panels)";
-constexpr const char* PANEL_ENTRY_PROBLEM_NAME = "(panel)";
 constexpr QLatin1String STATUS_PROBLEM_PREFIX("(status)");
 constexpr QLatin1String BOTTOM_PROBLEM_PREFIX("(bottom)");
 
+PluginLoader::ProblemName NativeProblemName() {
+    return {PluginLoader::EKind::Native, QStringLiteral("(native)")};
+}
+
+PluginLoader::ProblemName PanelListProblemName() {
+    return {PluginLoader::EKind::PanelList, QStringLiteral("(panels)")};
+}
+
+PluginLoader::ProblemName PanelEntryProblemName() {
+    return {PluginLoader::EKind::PanelEntry, QStringLiteral("(panel)")};
+}
+
+PluginLoader::ProblemName SettingsProblemName() {
+    return {PluginLoader::EKind::Settings, QStringLiteral("(settings)")};
+}
+
 // The name of a status item in a problem: the id after the prefix, or the
 // prefix alone.
-QString StatusProblemName(const QString& id = QString()) {
-    return id.isEmpty() ? QString(STATUS_PROBLEM_PREFIX)
-                        : QString(STATUS_PROBLEM_PREFIX) + u' ' + id;
+PluginLoader::ProblemName StatusProblemName(const QString& id = QString()) {
+    return {PluginLoader::EKind::Status,
+            id.isEmpty() ? QString(STATUS_PROBLEM_PREFIX)
+                         : QString(STATUS_PROBLEM_PREFIX) + u' ' + id};
 }
 
 // The name of a bottom panel in a problem: the id after the prefix, or the
 // prefix alone.
-QString BottomProblemName(const QString& id = QString()) {
-    return id.isEmpty() ? QString(BOTTOM_PROBLEM_PREFIX)
-                        : QString(BOTTOM_PROBLEM_PREFIX) + u' ' + id;
+PluginLoader::ProblemName BottomProblemName(const QString& id = QString()) {
+    return {PluginLoader::EKind::Bottom,
+            id.isEmpty() ? QString(BOTTOM_PROBLEM_PREFIX)
+                         : QString(BOTTOM_PROBLEM_PREFIX) + u' ' + id};
+}
+
+// The id of an item in the name of a Status or Bottom problem, empty for the
+// prefix alone.
+QString ItemOf(const QString& name, QLatin1String prefix) {
+    return name.size() > prefix.size() ? name.mid(prefix.size() + 1)
+                                       : QString();
 }
 
 }  // namespace
 
 QString PluginLoader::PanelProblem::Text() const {
-    // The item of a prefix: the id after "(status) ", empty for the prefix
-    // alone.
-    const auto itemOf = [this](QLatin1String prefix) -> std::optional<QString> {
-        if (Panel == prefix) {
-            return QString();
-        }
-        if (Panel.startsWith(QString(prefix) + u' ')) {
-            return Panel.mid(prefix.size() + 1);
-        }
-        return std::nullopt;
-    };
     QString what;
-    if (Panel == QLatin1String(NATIVE_PROBLEM_NAME)) {
-        what = QStringLiteral("plugin %1").arg(Plugin);
-    } else if (Panel == QLatin1String(PANELS_PROBLEM_NAME)) {
-        what = QStringLiteral("panel list of plugin %1").arg(Plugin);
-    } else if (Panel == QLatin1String(PANEL_ENTRY_PROBLEM_NAME)) {
-        what = QStringLiteral("a panel of plugin %1").arg(Plugin);
-    } else if (Panel == QLatin1String(SETTINGS_PROBLEM_NAME)) {
-        what = QStringLiteral("settings page of plugin %1").arg(Plugin);
-    } else if (const auto status = itemOf(STATUS_PROBLEM_PREFIX)) {
-        what = status->isEmpty()
-                   ? QStringLiteral("status items of plugin %1").arg(Plugin)
-                   : QStringLiteral("status item %1 of plugin %2")
-                         .arg(*status, Plugin);
-    } else if (const auto bottom = itemOf(BOTTOM_PROBLEM_PREFIX)) {
-        what = bottom->isEmpty()
-                   ? QStringLiteral("bottom panels of plugin %1").arg(Plugin)
-                   : QStringLiteral("bottom panel %1 of plugin %2")
-                         .arg(*bottom, Plugin);
-    } else {
-        what = QStringLiteral("panel %1 of plugin %2").arg(Panel, Plugin);
+    switch (Kind) {
+        case EKind::Native:
+            what = QStringLiteral("plugin %1").arg(Plugin);
+            break;
+        case EKind::PanelList:
+            what = QStringLiteral("panel list of plugin %1").arg(Plugin);
+            break;
+        case EKind::PanelEntry:
+            what = QStringLiteral("a panel of plugin %1").arg(Plugin);
+            break;
+        case EKind::Settings:
+            what = QStringLiteral("settings page of plugin %1").arg(Plugin);
+            break;
+        case EKind::Status: {
+            const QString item = ItemOf(Panel, STATUS_PROBLEM_PREFIX);
+            what = item.isEmpty()
+                       ? QStringLiteral("status items of plugin %1").arg(Plugin)
+                       : QStringLiteral("status item %1 of plugin %2")
+                             .arg(item, Plugin);
+            break;
+        }
+        case EKind::Bottom: {
+            const QString item = ItemOf(Panel, BOTTOM_PROBLEM_PREFIX);
+            what =
+                item.isEmpty()
+                    ? QStringLiteral("bottom panels of plugin %1").arg(Plugin)
+                    : QStringLiteral("bottom panel %1 of plugin %2")
+                          .arg(item, Plugin);
+            break;
+        }
+        case EKind::Panel:
+            what = QStringLiteral("panel %1 of plugin %2").arg(Panel, Plugin);
+            break;
     }
     return QStringLiteral("%1 is ignored: %2").arg(what, Message);
 }
@@ -472,7 +494,7 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Open(
     Plugin& ref = *plugin;
     // The library first: a plugin that is refused loads none of its QML.
     if (const QString refusal = LoadNative(ref); !refusal.isEmpty()) {
-        AddProblem(ref.Id, NATIVE_PROBLEM_NAME, refusal);
+        AddProblem(ref.Id, NativeProblemName(), refusal);
         ref.Refused = true;
     }
     return plugin;
@@ -485,7 +507,7 @@ void PluginLoader::LoadQml(Plugin& plugin) {
 
     const QJsonValue panels = plugin.Contributes.value("panels");
     if (!panels.isUndefined() && !panels.isArray()) {
-        AddProblem(plugin.Id, PANELS_PROBLEM_NAME,
+        AddProblem(plugin.Id, PanelListProblemName(),
                    QStringLiteral("\"panels\" must be an array"));
     }
     for (const QJsonValue& entry : panels.toArray()) {
@@ -521,7 +543,7 @@ QString PluginLoader::LoadNative(const Plugin& plugin) {
 }
 
 void PluginLoader::LoadSettings(Plugin& plugin) {
-    const QString name = QLatin1String(SETTINGS_PROBLEM_NAME);
+    const ProblemName name = SettingsProblemName();
     const QJsonValue declared = plugin.Contributes.value("settings");
     if (declared.isUndefined()) {
         return;
@@ -588,7 +610,7 @@ void PluginLoader::LoadStatusItem(Plugin& plugin, const QJsonValue& entry) {
         return;
     }
     const QString id = idValue.toString();
-    const QString name = StatusProblemName(id);
+    const ProblemName name = StatusProblemName(id);
     if (id.contains(u'.') || !Store::IsValidPluginId(id)) {
         AddProblem(plugin.Id, name,
                    QStringLiteral("status item id must be a name of "
@@ -694,7 +716,7 @@ void PluginLoader::LoadBottomPanel(Plugin& plugin, const QJsonValue& entry) {
         return;
     }
     const QString id = idValue.toString();
-    const QString name = BottomProblemName(id);
+    const ProblemName name = BottomProblemName(id);
     if (id.contains(u'.') || !Store::IsValidPluginId(id)) {
         AddProblem(plugin.Id, name,
                    QStringLiteral("bottom panel id must be a name of "
@@ -755,14 +777,14 @@ void PluginLoader::LoadBottomPanel(Plugin& plugin, const QJsonValue& entry) {
 
 void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
     if (!entry.isObject()) {
-        AddProblem(plugin.Id, PANEL_ENTRY_PROBLEM_NAME,
+        AddProblem(plugin.Id, PanelEntryProblemName(),
                    QStringLiteral("a panel entry must be an object"));
         return;
     }
     const QJsonObject panel = entry.toObject();
     const QJsonValue idValue = panel.value("id");
     if (!idValue.isString() || idValue.toString().isEmpty()) {
-        AddProblem(plugin.Id, PANEL_ENTRY_PROBLEM_NAME,
+        AddProblem(plugin.Id, PanelEntryProblemName(),
                    QStringLiteral("\"id\" must be a non-empty string"));
         return;
     }
@@ -912,7 +934,7 @@ QQuickItem* PluginLoader::CreateSettingsPage(const QString& pluginId) {
             return item;
         }
         plugin->SettingsDisabled = true;
-        AddProblem(plugin->Id, QLatin1String(SETTINGS_PROBLEM_NAME), error);
+        AddProblem(plugin->Id, SettingsProblemName(), error);
         ProblemsDirty_ = false;
         emit ProblemsChanged();
         emit SettingsPagesChanged();
@@ -1035,10 +1057,20 @@ void PluginLoader::Unload(Plugin& plugin) {
 
 void PluginLoader::AddProblem(const QString& plugin, const QString& panel,
                               const QString& message) {
+    AddProblem(plugin, ProblemName{EKind::Panel, panel}, message);
+}
+
+void PluginLoader::AddProblem(const QString& plugin, const ProblemName& name,
+                              const QString& message) {
+    // The developer log keeps its old form: "(no id)" where no panel id is
+    // meant. Only the problem strip says more (PanelProblem::Text).
+    const bool hasId = name.Kind != EKind::Native &&
+                       name.Kind != EKind::PanelList &&
+                       name.Kind != EKind::PanelEntry && !name.Panel.isEmpty();
     qWarning("roost: plugin %s, panel %s: %s", qPrintable(plugin),
-             qPrintable(panel.isEmpty() ? QStringLiteral("(no id)") : panel),
+             qPrintable(hasId ? name.Panel : QStringLiteral("(no id)")),
              qPrintable(message));
-    Problems_.append({plugin, panel, message});
+    Problems_.append({plugin, name.Panel, message, name.Kind});
     ProblemsDirty_ = true;
 }
 

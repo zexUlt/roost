@@ -580,6 +580,30 @@ private slots:
                  qPrintable(Loader_->Problems().at(0).Message));
     }
 
+    // The strip text comes from the kind of the problem, not from the name: a
+    // manifest panel id that looks like the name of another kind of problem is
+    // still a panel.
+    void APanelIdLikeAnInternalNameIsStillAPanelInTheText() {
+        const QStringList ids{"(native)",   "(panels)", "(panel)",
+                              "(settings)", "(status)", "(bottom) x"};
+        QJsonArray panels;
+        for (const QString& id : ids) {
+            panels.append(Panel(id, "p.qml"));
+        }
+        QVERIFY(AddPlugin("foo", panels, {{"p.qml", ItemPanel("p")}}));
+        ExpectWarnings(static_cast<int>(ids.size()));
+        QVERIFY(Boot());
+        QCOMPARE(Loader_->Problems().size(), ids.size());
+        for (qsizetype i = 0; i < ids.size(); ++i) {
+            const auto problem = Loader_->Problems().at(i);
+            QCOMPARE(problem.Panel, ids.at(i));
+            QVERIFY2(problem.Text().startsWith(
+                         QStringLiteral("panel %1 of plugin foo is ignored: ")
+                             .arg(ids.at(i))),
+                     qPrintable(problem.Text()));
+        }
+    }
+
     void TwoPluginsWithTheSamePanelNameBothLoad() {
         QVERIFY(AddPlugin("a", {Panel("view", "view.qml")},
                           {{"view.qml", ItemPanel("from-a")}}));
