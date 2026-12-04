@@ -5,6 +5,8 @@
 
 #include <array>
 
+#include "core/symbol_keys.hpp"
+
 namespace roost {
 
 namespace {
@@ -261,6 +263,25 @@ std::expected<std::optional<KeyChord>, QString> ChooseKeyChord(
         return parsedMac;
     }
     return parsedKey;
+}
+
+KeyChord MatchForm(KeyChord chord) {
+    if (!chord.Shift || chord.Key.size() != 1) {
+        return chord;
+    }
+    const int code = chord.Key.front().unicode();
+    for (const SymbolKey& symbol : SymbolKeys()) {
+        if (code == symbol.Unshifted) {
+            chord.Key = QString(QChar(symbol.Shifted));
+            chord.Shift = false;
+            return chord;
+        }
+        if (code == symbol.Shifted) {
+            chord.Shift = false;
+            return chord;
+        }
+    }
+    return chord;
 }
 
 }  // namespace roost

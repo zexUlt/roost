@@ -63,6 +63,13 @@ QStringList SplitKeyChordText(const QString& text);
 // key. ParseKeyChord(WriteKeyChord(chord)) is `chord`.
 QString WriteKeyChord(const KeyChord& chord);
 
+// The form in which a chord is compared with a pressed key (design.md §16,
+// "Клавиша"). Shift with a symbol or digit key is part of the symbol the key
+// types on the US layout: Ctrl+Shift+= and Ctrl++ are one physical key and one
+// form, Ctrl++; so are Cmd+Shift+4 and Cmd+$. Shift with a letter, a name or
+// a function key stays a modifier.
+KeyChord MatchForm(KeyChord chord);
+
 // The chord a keybinding has on `platform`, from its `key` (all platforms)
 // and `mac` (replaces `key` on macOS). Both are checked wherever the code
 // runs, so a file shared by a Mac and a Linux machine reads the same on both.

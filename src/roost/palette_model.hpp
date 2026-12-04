@@ -32,7 +32,10 @@ namespace roost {
 // names the plugins that bind one key, "" if none), overridden (keymap.json
 // took a key of the command or gave it another), capturesInput (a key of the
 // command is one that the terminal needs: Ctrl or, on macOS, Alt with a
-// letter, active in the terminal).
+// letter, active in the terminal), shadowed (a sentence for each key of the
+// command without a panel type that a key of a panel type has too: "Ctrl+Alt+L
+// is shadowed in sessions.list by <title of the command that has it there>",
+// the sentences joined by "; ", "" if none).
 //
 // The filter keeps the rows whose title or id has the typed letters in order,
 // ignoring case; the rows stay in the order above, the filter ranks nothing.
@@ -74,6 +77,7 @@ public:
         ConflictRole,
         OverriddenRole,
         CapturesInputRole,
+        ShadowedRole,
         MenuRole,
         MenuTextRole,
         FixedRole,
@@ -90,6 +94,7 @@ public:
         QString Conflict;
         bool Overridden = false;
         bool CapturesInput = false;
+        QString Shadowed;
         QString Menu;
         QString MenuText;
         bool Fixed = false;

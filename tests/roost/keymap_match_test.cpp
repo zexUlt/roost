@@ -535,6 +535,26 @@ private slots:
         QCOMPARE(Counter_.Presses, 0);
     }
 
+    // The key of a window command (no `when`) that a panel key has too: in
+    // the list the panel's command runs and the window's does not, in the
+    // terminal it is the other way. This is what the palette and the Keys page
+    // mark as "shadowed". The presses are real key clicks.
+    void APanelKeyShadowsAWindowKeyInItsPanelOnly() {
+        QVERIFY(Boot({Entry("Ctrl+Alt+L", "swindow"),
+                      Entry("Ctrl+Alt+L", "spanel", "sessions.list")}));
+        const auto press = [&] {
+            QTest::keyClick(&Window_, Qt::Key_L, CONTROL_KEY | Qt::AltModifier);
+        };
+        QVERIFY(Focus("listItem"));
+        press();
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("spanel"), TIMEOUT_MS);
+        QVERIFY(Flush());
+        QVERIFY(!Ran("swindow"));
+        QVERIFY(Focus("terminal"));
+        press();
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("swindow"), TIMEOUT_MS);
+    }
+
     void NothingIsMatchedWhileAnImeComposes() {
         QVERIFY(Boot({Entry("Ctrl+J", "k1")}));
         QVERIFY(Focus("otherItem"));

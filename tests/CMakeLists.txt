@@ -200,6 +200,11 @@ roost_add_qt_test(warm_pool_test roostd/warm_pool_test.cpp roostd_lib)
 target_compile_definitions(warm_pool_test PRIVATE FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>")
 add_dependencies(warm_pool_test fake_tui)
 roost_add_qt_test(manifest_test roostd/manifest_test.cpp roostd_lib roost_test_helpers)
+# The keys of the built-in manifests of the build tree: no key without `when`
+# that a key with `when` shadows.
+roost_add_qt_test(builtin_keys_test roostd/builtin_keys_test.cpp roostd_lib)
+target_compile_definitions(builtin_keys_test PRIVATE
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 
 # The C ABI of the SDK (sdk/include/roost/plugin.h). layout.c and the sample
 # plugin are C11 and -Werror on their own terms, not under roost::compile_options.
@@ -1103,6 +1108,19 @@ target_compile_definitions(layout_card_focus_test PRIVATE
 add_dependencies(layout_card_focus_test roostd fake_tui claude-adapter
     sessions_qml)
 
+# The keys that move the keyboard between panels (Cmd+Alt+arrows, Cmd+] on
+# macOS; Ctrl+Shift+arrows, Ctrl+Shift+] on Linux): by direction and round.
+roost_add_qt_test(layout_focus_keys_test roost/layout_focus_keys_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_focus_keys_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_focus_keys_test roostd fake_tui claude-adapter
+    sessions_qml logs_qml)
+
 # The label of the keyboard in the head of the list and of the terminal: only
 # the panel that has the keyboard shows it.
 roost_add_qt_test(focus_label_test roost/focus_label_test.cpp
@@ -1202,6 +1220,19 @@ target_compile_definitions(terminal_copy_focus_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(terminal_copy_focus_test roostd fake_tui claude-adapter sessions_qml)
+
+# The commands over a session that a terminal runs for the session it shows
+# (claude.respawn, claude.remove by key, claude.stop from the palette).
+roost_add_qt_test(terminal_session_keys_test roost/terminal_session_keys_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(terminal_session_keys_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(terminal_session_keys_test roostd fake_tui claude-adapter
+    sessions_qml)
 
 # The keys of a program's input line in the terminal panel: Shift+arrows and,
 # on macOS, the text-editing keys of Ghostty (Cmd+Left, Alt+Left, ...), as key

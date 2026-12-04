@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
 #include "core/rpc.hpp"
 #include "terminal/io_thread.hpp"
@@ -25,8 +26,11 @@ class CommandService : public QObject {
 
 public:
     // The handler of a command of the window: runs in the GUI thread, inside
-    // Run, and answers at once. `args` is as given to Run.
-    using LocalHandler = std::function<rpc::Result(const QJsonValue& args)>;
+    // Run, and answers at once. `args` is as given to Run. An empty answer
+    // declines the run: the command goes on to the next registrant, and when
+    // all have declined, to roostd, with the args as they were.
+    using LocalHandler =
+        std::function<std::optional<rpc::Result>(const QJsonValue& args)>;
     // Whether the registrant has the keyboard focus now (a panel with focus in
     // it).
     using FocusProbe = std::function<bool()>;
@@ -43,7 +47,9 @@ public:
     // or whose `focused` says the registrant has the focus; when none, it
     // takes the registrant that NoteFocus named last (the panel that had the
     // focus before it went out of the panels), and when there is none, the
-    // most recent one. With
+    // most recent one. A handler that declines hands the run to the next
+    // registrant: after the one chosen, the rest from the most recent to the
+    // first. With
     // an `owner`, the handler goes when the owner is destroyed; without one,
     // with the service. The id is declared by a plugin manifest
     // (`contributes.commands`): that is what gives it a key and a place in the

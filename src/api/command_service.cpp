@@ -61,10 +61,11 @@ QFuture<rpc::Result> CommandService::Run(const QString& command,
         return rpc::Ready(std::unexpected(WrongThread()));
     }
     if (const auto it = Locals_.constFind(command); it != Locals_.cend()) {
-        // From the most recent: the first that has no focus to tell of (a
-        // registration without a probe is the stack's own) or has the focus;
-        // else the one of the owner that had the focus last, if it is still
-        // here; else the most recent. A copy: the handler may take its own
+        // The order of the tries: the first from the most recent that has no
+        // focus to tell of (a registration without a probe is the stack's
+        // own) or has the focus; else the one of the owner that had the focus
+        // last, if it is still here; else the most recent. The rest follow
+        // from the most recent. Copies: a handler may take its own
         // registration away.
         auto chosen =
             std::find_if(it->rbegin(), it->rend(), [](const Local& local) {
@@ -77,9 +78,21 @@ QFuture<rpc::Result> CommandService::Run(const QString& command,
                     return last != nullptr && local.Owner == last;
                 });
         }
-        const LocalHandler handler =
-            chosen != it->rend() ? chosen->Handler : it->last().Handler;
-        return rpc::Ready(handler(args));
+        if (chosen == it->rend()) {
+            chosen = it->rbegin();
+        }
+        QList<LocalHandler> tries{chosen->Handler};
+        for (auto other = it->rbegin(); other != it->rend(); ++other) {
+            if (other != chosen) {
+                tries.append(other->Handler);
+            }
+        }
+        for (const LocalHandler& handler : tries) {
+            if (std::optional<rpc::Result> answer = handler(args)) {
+                return rpc::Ready(std::move(*answer));
+            }
+        }
+        // All declined: the command is roostd's.
     }
     return Io_.Request(QStringLiteral("commands.run"),
                        QJsonObject{{QStringLiteral("command"), command},

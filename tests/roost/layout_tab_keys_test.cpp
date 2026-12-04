@@ -13,6 +13,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -127,8 +128,18 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(StoredLayout(), LayoutToJson(layout),
                                   TIMEOUT_MS);
         // The store tells of this write after roostd keeps it: a count of
-        // writes started later must not take it in.
-        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, TIMEOUT_MS);
+        // writes started later must not take it in. Wait for the event of
+        // this very document; the events come in order, so the write of the
+        // default layout at the start is in by then too.
+        const QJsonObject document = LayoutToJson(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::any_of(spy.cbegin(), spy.cend(),
+                        [&document](const QList<QVariant>& call) {
+                            return call.at(0).toString() ==
+                                       QLatin1String("layout") &&
+                                   call.at(1).toJsonObject() == document;
+                        }),
+            TIMEOUT_MS);
     }
 
     // The tab of the stack (the second child of the root split) the document

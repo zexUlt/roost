@@ -67,7 +67,7 @@ public:
     KeyMatcher(const KeyMatcher&) = delete;
     KeyMatcher& operator=(const KeyMatcher&) = delete;
 
-    // The chord of a key press in api::MatchForm, as the table has it: the
+    // The chord of a key press in MatchForm, as the table has it: the
     // key by BindingKey (a letter by the layout if it is Latin, else by the
     // position on the US layout), the modifiers named by the physical keys
     // (Ctrl is the Control key; Qt's Control is Command on macOS). Nothing for
