@@ -475,7 +475,7 @@ private slots:
         QTest::addColumn<QString>("reason");
         // Whether the box has no preset to show, so that it shows Base.
         QTest::addColumn<bool>("boxIsBase");
-        const QString CUSTOM_PROBLEM =
+        const QString customProblem =
             "settings.focusColor.custom is ignored: it must be a colour "
             "#rrggbb; the focus colour of the theme is used";
         QTest::newRow("not an object")
@@ -489,20 +489,20 @@ private slots:
                "contrast or custom; the focus colour of the theme is used"
             << true;
         QTest::newRow("custom without a colour")
-            << QJsonValue(QJsonObject{{"preset", "custom"}}) << CUSTOM_PROBLEM
+            << QJsonValue(QJsonObject{{"preset", "custom"}}) << customProblem
             << false;
         QTest::newRow("custom not a colour")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", "red"}})
-            << CUSTOM_PROBLEM << false;
+            << customProblem << false;
         QTest::newRow("custom not a string")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", 7}})
-            << CUSTOM_PROBLEM << false;
+            << customProblem << false;
         QTest::newRow("custom a short colour")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", "#12g"}})
-            << CUSTOM_PROBLEM << false;
+            << customProblem << false;
         QTest::newRow("custom empty")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", ""}})
-            << CUSTOM_PROBLEM << false;
+            << customProblem << false;
     }
 
     void ANonColourIsBaseWithAReason() {
