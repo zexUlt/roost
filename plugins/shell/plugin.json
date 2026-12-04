@@ -32,6 +32,7 @@
     ],
     "keybindings": [
       { "command": "shell.focusList", "key": "Ctrl+\\" },
+      { "command": "layout.undo", "key": "Ctrl+Shift+Z", "mac": "Cmd+Alt+Z" },
       { "command": "shell.reportBug", "mac": "Cmd+Shift+B" },
       { "command": "shell.palette", "key": "Ctrl+Shift+P", "mac": "Cmd+Shift+P" },
       { "command": "shell.settings", "mac": "Cmd+," },

@@ -1,10 +1,12 @@
 // Reset the layout (`layout.reset`) and undo a layout edit (`layout.undo`).
 // The first half is the pure parts on trees (no window): the default layout
 // for the panels there are, and the bounded history of the documents. The
-// second half is the real window against a real roostd: the confirmation
-// dialog, the menu items and the commands, one write of the layout per edit,
-// several undos in a row, and the layout that comes back after a restart.
+// second half is the real window against a real roostd: the reset that asks
+// nothing, the menu items and the commands, the key of the undo, one write of
+// the layout per edit, several undos in a row, and the layout that comes back
+// after a restart.
 
+#include <QAbstractItemModel>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -34,6 +36,20 @@ LayoutKnownPanels Known() {
          {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}}},
     };
 }
+
+// The key of `layout.undo` as the manifest of `shell` has it: Qt's Control is
+// Command on macOS (`Cmd+Alt+Z`), and Ctrl+Shift+Z elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers UNDO_MODIFIERS =
+    Qt::ControlModifier | Qt::AltModifier;
+#else
+constexpr Qt::KeyboardModifiers UNDO_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+
+// `shell.palette`: Cmd+Shift+P and Ctrl+Shift+P are the same two Qt modifiers.
+constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
 
 const QStringList ORDER_OF_TYPES = {"sessions.list", "terminal.view"};
 
@@ -165,28 +181,58 @@ private:
 
     QObject* Dialog() { return Root()->findChild<QObject*>("confirmDialog"); }
 
+    // The reset asks nothing: no confirmation dialog is shown.
     bool DialogOpen() {
         return Dialog() != nullptr && Dialog()->property("visible").toBool();
+    }
+
+    QObject* Palette() { return Root()->findChild<QObject*>("commandPalette"); }
+
+    // The command chosen in the palette as a person does it: the palette key,
+    // the words of the title, Enter on the first row.
+    void RunFromPalette(const QString& words, const QString& command) {
+        Press(Qt::Key_P, PALETTE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Palette() != nullptr && Palette()->property("visible").toBool(),
+            TIMEOUT_MS);
+        QQuickItem* field = Palette()->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        for (const QChar letter : words) {
+            QTest::keyClick(Window(), letter.toLatin1());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(), words,
+                                  TIMEOUT_MS);
+        auto* model = Root()->findChild<QAbstractItemModel*>("paletteModel");
+        QVERIFY(model != nullptr);
+        const auto firstCommand = [&] {
+            if (model->rowCount() == 0) {
+                return QString();
+            }
+            return model
+                ->data(model->index(0, 0),
+                       model->roleNames().key("commandId", -1))
+                .toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(firstCommand(), command, TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!Palette()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    // The key of `layout.undo`, with the keyboard where it is, and the one
+    // write of the layout it makes.
+    void UndoByKey() {
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        Press(Qt::Key_Z, UNDO_MODIFIERS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
     }
 
     static QPoint CenterOf(QQuickItem* item) {
         return item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
             .toPoint();
-    }
-
-    void WaitForDialog() {
-        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Named("confirmButton") != nullptr &&
-                                     Named("cancelButton") != nullptr &&
-                                     Named("confirmButton")->isVisible(),
-                                 TIMEOUT_MS);
-    }
-
-    void ClickIn(const QString& name) {
-        QQuickItem* button = Named(name);
-        QVERIFY(button != nullptr);
-        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
-                          CenterOf(button));
     }
 
     // The menu of the panel, opened with the right button on it.
@@ -228,15 +274,13 @@ private:
                                   TIMEOUT_MS);
     }
 
-    // Asks for the reset with the command and accepts the question.
-    void ResetAccepted(const QString& instance) {
+    // Runs the reset with the command: no question, one write of the layout.
+    void ResetNow(const QString& instance) {
         Focus(instance);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         Api_->Commands().Run("layout.reset");
-        WaitForDialog();
-        ClickIn("confirmButton");
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
     }
@@ -260,14 +304,6 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
-    }
-
-    // Accepts the question of the reset that is open; no write is expected.
-    void AcceptOpenQuestion() {
-        WaitForDialog();
-        ClickIn("confirmButton");
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
-        QTest::qWait(200);
     }
 
 private slots:
@@ -353,59 +389,7 @@ private slots:
 
     // ---- the window -------------------------------------------------------
 
-    void TheCommandAsksFirstAndTheAnswerYesResetsTheLayout() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        WaitForLayout({{"list", "terminal"}});
-        StartWith(Reversed());
-        ResetAccepted("list");
-        QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
-        // The list is on the left of the terminal in the window.
-        QTRY_VERIFY_WITH_TIMEOUT(CenterOf(SlotByInstance("list")).x() <
-                                     CenterOf(SlotByInstance("terminal")).x(),
-                                 TIMEOUT_MS);
-        QVERIFY(Problems().isEmpty());
-    }
-
-    void TheDialogShowsTheQuestionAndBothButtons() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        WaitForLayout({{"list", "terminal"}});
-        StartWith(Reversed());
-        Focus("list");
-        Api_->Commands().Run("layout.reset");
-        WaitForDialog();
-        const QRectF window(0, 0, Window()->width(), Window()->height());
-        for (const char* name :
-             {"confirmTitle", "confirmText", "confirmButton", "cancelButton"}) {
-            QQuickItem* item = Named(name);
-            QVERIFY2(item != nullptr, name);
-            QVERIFY2(item->isVisible(), name);
-            const QRectF at = item->mapRectToScene(
-                QRectF(0, 0, item->width(), item->height()));
-            QVERIFY2(window.contains(at), name);
-        }
-        QCOMPARE(Named("confirmTitle")->property("text").toString(),
-                 QString("Reset the layout to the default?"));
-        QVERIFY(Named("confirmText")
-                    ->property("text")
-                    .toString()
-                    .contains("default"));
-        QCOMPARE(Named("confirmButton")->property("text").toString(),
-                 QString("Reset"));
-        QCOMPARE(Named("cancelButton")->property("text").toString(),
-                 QString("Cancel"));
-        // Nothing is changed while the question is open.
-        QCOMPARE(Shell_->CurrentLayout(), Reversed());
-    }
-
-    void CancelAndEscapeDeclineAndChangeNothing() {
+    void ResetFromThePaletteAsksNothingAndTheUndoKeyBringsTheLayoutBack() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -415,24 +399,105 @@ private slots:
         StartWith(Reversed());
         Focus("list");
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        RunFromPalette("reset the layout", "layout.reset");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout(), DefaultLayout(),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
+        QTRY_COMPARE_WITH_TIMEOUT(StoredLayout(), LayoutToJson(DefaultLayout()),
+                                  TIMEOUT_MS);
+        // The list is on the left of the terminal in the window.
+        QTRY_VERIFY_WITH_TIMEOUT(CenterOf(SlotByInstance("list")).x() <
+                                     CenterOf(SlotByInstance("terminal")).x(),
+                                 TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
 
-        Api_->Commands().Run("layout.reset");
-        WaitForDialog();
-        ClickIn("cancelButton");
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
-
-        Api_->Commands().Run("layout.reset");
-        WaitForDialog();
-        QTest::keyClick(Window(), Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
-
-        QTest::qWait(200);
-        QCOMPARE(Writes(spy), 0);
+        // The key of the undo brings the old layout back.
+        UndoByKey();
         QCOMPARE(Shell_->CurrentLayout(), Reversed());
         QCOMPARE(StoredLayout(), LayoutToJson(Reversed()));
-        // Nothing was edited: there is nothing to undo.
-        Api_->Commands().Run("layout.undo");
-        QTRY_VERIFY_WITH_TIMEOUT(HasProblem("nothing to undo"), TIMEOUT_MS);
+        QVERIFY(Problems().isEmpty());
+    }
+
+    void TheResetCommandOpensNoDialogAndTheUndoCommandTakesItBack() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        StartWith(Reversed());
+        ResetNow("list");
+        QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
+        QVERIFY(!DialogOpen());
+        // The old tree is in the history.
+        RunHere("layout.undo");
+        QCOMPARE(Shell_->CurrentLayout(), Reversed());
+        QCOMPARE(StoredLayout(), LayoutToJson(Reversed()));
+        QVERIFY(!DialogOpen());
+    }
+
+    // The key is the command's, from the terminal: a split, and the key.
+    void TheUndoKeyInTheTerminalTakesBackASplit() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        const Layout start = Shell_->CurrentLayout();
+        RunWritesOnce("terminal", "layout.splitRight");
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(Shell_->CurrentLayout() != start);
+        Focus("terminal");
+        UndoByKey();
+        QCOMPARE(Shell_->CurrentLayout(), start);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(Problems().isEmpty());
+    }
+
+    // The key has no `when`: in the search field of the list it is the
+    // window's, and the field keeps its text. The field's own undo (Cmd+Z,
+    // Ctrl+Z on Linux) still undoes the typing and leaves the layout: had it
+    // undone the split, the undo key would find nothing to undo and refuse in
+    // the problem bar.
+    void TheUndoKeyInATextFieldTakesBackTheLayoutAndLeavesTheText() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        const Layout start = Shell_->CurrentLayout();
+        RunWritesOnce("terminal", "layout.splitRight");
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
+                                 TIMEOUT_MS);
+        Focus("list");
+        QTest::keyClick(Window(), Qt::Key_Slash);
+        QQuickItem* search = PanelByInstance("list")->findChild<QQuickItem*>(
+            "sessionsSearchInput");
+        QVERIFY(search != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(search->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), 'a');
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString("a"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString(), TIMEOUT_MS);
+        QTest::keyClick(Window(), 'a');
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString("a"), TIMEOUT_MS);
+        UndoByKey();
+        QCOMPARE(Shell_->CurrentLayout(), start);
+        QCOMPARE(search->property("text").toString(), QString("a"));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(Problems().isEmpty());
     }
 
     // The menu does not fit a window, if a row of it is out of the window:
@@ -475,7 +540,7 @@ private slots:
         }
     }
 
-    void TheMenuItemAsksAndResets() {
+    void TheMenuItemResetsWithNoQuestion() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -489,17 +554,18 @@ private slots:
         QQuickItem* reset = Named("menuReset");
         QVERIFY(reset != nullptr);
         QVERIFY(reset->isEnabled());
+        // The item does not promise a question.
+        QCOMPARE(reset->property("text").toString(), QString("Reset layout"));
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                           CenterOf(reset));
-        WaitForDialog();
-        QCOMPARE(Writes(spy), 0);
-        ClickIn("confirmButton");
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
                                  TIMEOUT_MS);
         QCOMPARE(StoredLayout(), LayoutToJson(DefaultLayout()));
+        QVERIFY(!DialogOpen());
     }
 
     void TheResetLayoutIsStillThereAfterARestart() {
@@ -510,7 +576,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         StartWith(Reversed());
-        ResetAccepted("list");
+        ResetNow("list");
 
         CloseWindow();
         StopDaemon();
@@ -568,7 +634,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
                                  TIMEOUT_MS);
         before.push_back(Shell_->CurrentLayout());
-        ResetAccepted("terminal");
+        ResetNow("terminal");
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
 
         for (auto at = before.rbegin(); at != before.rend(); ++at) {
@@ -746,19 +812,19 @@ private slots:
         WaitForLayout({{"list", "terminal"}});
         StartWith(WithAnExtraPanel());
         // The panel that has the keyboard stays in the default: it keeps it.
-        ResetAccepted("terminal");
+        ResetNow("terminal");
         VerifyKeyboardIn("terminal");
         StartWith(WithAnExtraPanel());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         // The one that has it is not in the default: the first panel gets it.
-        ResetAccepted("terminal-2");
+        ResetNow("terminal-2");
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
                                  TIMEOUT_MS);
         VerifyKeyboardIn("list");
     }
 
-    void TheDialogOpensWithTheKeyboardOnCancelFromTheCommandAndTheMenu() {
+    void TheKeyboardStaysInThePanelAfterTheResetOfTheMenu() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -766,24 +832,16 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         StartWith(Reversed());
-        Focus("list");
-        Api_->Commands().Run("layout.reset");
-        WaitForDialog();
-        QTRY_VERIFY_WITH_TIMEOUT(Named("cancelButton")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        ClickIn("cancelButton");
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
-
         OpenMenuOn("terminal");
         QQuickItem* reset = Named("menuReset");
         QVERIFY(reset != nullptr);
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                           CenterOf(reset));
-        WaitForDialog();
-        QTRY_VERIFY_WITH_TIMEOUT(Named("cancelButton")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        ClickIn("cancelButton");
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
+        QVERIFY(!DialogOpen());
+        VerifyKeyboardIn("terminal");
     }
 
     void ResetOfTheDefaultLayoutLeavesNothingToUndo() {
@@ -797,10 +855,11 @@ private slots:
         QVERIFY(!Root()->property("canUndo").toBool());
         Focus("terminal");
         Api_->Commands().Run("layout.reset");
-        AcceptOpenQuestion();
-        QVERIFY(!Root()->property("canUndo").toBool());
+        // The undo is the barrier: it is answered after the reset.
         Api_->Commands().Run("layout.undo");
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("nothing to undo"), TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
+        QVERIFY(!Root()->property("canUndo").toBool());
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
     }
 
@@ -818,10 +877,10 @@ private slots:
                                  TIMEOUT_MS);
         Focus("terminal");
         Api_->Commands().Run("layout.reset");
-        AcceptOpenQuestion();
-        QVERIFY(!Root()->property("canUndo").toBool());
         Api_->Commands().Run("layout.undo");
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("nothing to undo"), TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
+        QVERIFY(!Root()->property("canUndo").toBool());
     }
 };
 
