@@ -274,12 +274,6 @@ Item {
         }
     }
 
-    // Asks before the layout is replaced with the default one: the panels that
-    // are not in the default go with their place in the layout.
-    function askReset() {
-        confirmReset.open();
-    }
-
     // The link editor shows the state the shell worked out for a panel.
     function openLinkEditor(state) {
         linkEditor.show(state);
@@ -427,7 +421,9 @@ Item {
         for (const id of Object.keys(actions)) {
             Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));
         }
-        Roost.commands.registerCommand("layout.reset", () => view.askReset());
+        // The reset asks nothing: the old layout is in the history, `layout.undo`
+        // brings it back.
+        Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));
         // sessions.newSession is declared by the manifest of the plugin
         // `sessions`; the window runs it, as it runs the layout commands, because
         // the list it names depends on the links of the panel that has the keyboard.
@@ -460,15 +456,6 @@ Item {
                 from: from,
                 output: output
             })
-    }
-
-    ConfirmDialog {
-        id: confirmReset
-
-        title: "Reset the layout to the default?"
-        text: "Panels that are not in the default layout are closed. The others get their default places, sizes and links."
-        confirmText: "Reset"
-        onConfirmed: view.edit("reset", {})
     }
 
     // Opens the menu of the panel of `slot` at the point (x, y) of the slot.

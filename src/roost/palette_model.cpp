@@ -73,7 +73,9 @@ bool CapturesInput(const TableKey& key, EPlatform platform) {
     if (!IsLetter(key.Chord.Key)) {
         return false;
     }
-    return key.Chord.Ctrl || (platform == EPlatform::Mac && key.Chord.Alt);
+    // With Cmd, Alt types nothing: Cmd+Alt+Z takes no character.
+    return key.Chord.Ctrl ||
+           (platform == EPlatform::Mac && key.Chord.Alt && !key.Chord.Cmd);
 }
 
 // "pb", "pb and pc", "pb, pc and pd".
