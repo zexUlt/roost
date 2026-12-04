@@ -2,11 +2,14 @@
 // `claude.respawn` (Cmd+R, Ctrl+Shift+R), `claude.remove` (Cmd+Shift+Backspace,
 // Ctrl+Shift+Delete) and `claude.stop` (the palette only). Without args they
 // act on the session of the terminal that has the keyboard, not on the row
-// under the cursor of the list; in the list a key does nothing; with args they
-// are the list's and go to roostd. The window, the daemon and the fake `claude`
-// are helpers/sessions_window.hpp, with a fake `claude` that records what it is
-// asked to do; the keys are real presses of the window through the keymap table
-// of roostd. HOME is a temporary directory, and no real `claude` runs.
+// under the cursor of the list: respawn and remove ask in the dialog of the
+// list first; with the keyboard in the list, or in a terminal that shows no
+// session, a key does nothing at all (nothing goes to roostd, nothing is in the
+// strip); with args they are the list's and go to roostd. The window, the
+// daemon and the fake `claude` are helpers/sessions_window.hpp, with a fake
+// `claude` that records what it is asked to do; the keys are real presses of
+// the window through the keymap table of roostd. HOME is a temporary directory,
+// and no real `claude` runs.
 
 #include <QAbstractItemModel>
 #include <QDir>
@@ -50,6 +53,17 @@ stop|rm|respawn)
 *) exit 2 ;;
 esac
 )sh";
+
+// The same, but a respawn that fails.
+QByteArray FailingRespawn() {
+    QString script = QString::fromUtf8(RECORDING_CLAUDE);
+    script.replace(
+        QStringLiteral("stop|rm|respawn)"),
+        QStringLiteral("respawn)\n  echo \"$1 $2\" >> \"$dir/commands\"\n"
+                       "  echo \"cannot respawn\" >&2\n  exit 1\n  ;;\n"
+                       "stop|rm)"));
+    return script.toUtf8();
+}
 
 // Qt's Control is Command on macOS. Respawn is Cmd+R there and Ctrl+Shift+R
 // elsewhere; remove is Cmd+Shift+Backspace and Ctrl+Shift+Delete.
@@ -121,6 +135,14 @@ private:
         GiveTheTerminalTheKeyboard();
     }
 
+    // The key of the terminal opens the question of the list, Cancel focused.
+    void AskByKey(Qt::Key key, Qt::KeyboardModifiers modifiers) {
+        Press(key, modifiers);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+    }
+
     void GiveTheTerminalTheKeyboard() {
         Terminal()->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
@@ -161,8 +183,10 @@ private slots:
     }
 
     // The cursor is on the second session, the terminal shows the first: the
-    // key respawns the one shown.
-    void TheRespawnKeyRespawnsTheSessionOfTheTerminal() {
+    // key asks in the dialog of the list about the one shown, with Cancel
+    // focused; Enter and Esc answer no; Tab and Space respawn that session, not
+    // the one under the cursor.
+    void TheRespawnKeyAsksInTheDialogForTheSessionOfTheTerminal() {
         Boot4();
         if (QTest::currentTestFailed()) {
             return;
@@ -171,10 +195,160 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_R, RESPAWN_MODIFIERS);
-        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
-                                  TIMEOUT_MS);
+        AskByKey(Qt::Key_R, RESPAWN_MODIFIERS);
+        QCOMPARE(TextOf("sessionsQuestionTitle"),
+                 "Respawn \"" + ALPHA_TITLE + "\"?");
+
+        // Enter on Cancel: nothing is sent.
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+
+        // Esc: the same.
+        AskByKey(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), (QStringList{"stop " + GAMMA, "stop " + GAMMA}));
+
+        // Tab to Respawn, Space: the session of the terminal is respawned.
+        AskByKey(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionButton"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Commands(),
+            (QStringList{"stop " + GAMMA, "stop " + GAMMA, "respawn " + ALPHA}),
+            TIMEOUT_MS);
         QCOMPARE(CursorId(), BETA);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The respawn that was answered puts the terminal to wait for its session
+    // to come back; one that failed leaves nothing pending.
+    void TheTerminalWaitsForTheRespawnedSessionToComeBack() {
+        Boot4();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ShowAlphaWithTheCursorOnBeta();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!PanelOf(TERMINAL)->property("reopenWanted").toBool());
+        AskByKey(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionButton"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PanelOf(TERMINAL)->property("reopenWanted").toBool(), TIMEOUT_MS);
+    }
+
+    void ARespawnThatFailsLeavesTheTerminalWaitingForNothing() {
+        // The failure of the respawn is a warning of the list, as it should.
+        Boot(4, FailingRespawn().constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ShowAlphaWithTheCursorOnBeta();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        AskByKey(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionButton"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextOf("sessionsError").startsWith("Not respawned"), TIMEOUT_MS);
+        QCOMPARE(Commands(), QStringList{"respawn " + ALPHA});
+        QVERIFY(!PanelOf(TERMINAL)->property("reopenWanted").toBool());
+    }
+
+    // The list cannot ask now (its help is open): the key of the terminal says
+    // so in the footer of the list, and opens no dialog.
+    void TheKeysSayWhyWhenTheListCannotAsk() {
+        // What the list shows it logs as a warning, as it should.
+        Boot(4, RECORDING_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ShowAlphaWithTheCursorOnBeta();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheListTheKeyboard();
+        Press(Qt::Key_Question, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("helpOpen").toBool(),
+                                 TIMEOUT_MS);
+        GiveTheTerminalTheKeyboard();
+
+        Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextOf("sessionsError").startsWith("Respawn not asked"),
+            TIMEOUT_MS);
+        Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextOf("sessionsError").startsWith("Delete not asked"), TIMEOUT_MS);
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // A window that shows no session yet: the key, from the list or from the
+    // terminal that says "No session", does nothing: no dialog, no request, no
+    // line in the strip (roostd would say that the command takes {session}).
+    void TheKeysDoNothingWithoutASessionInTheTerminal() {
+        Boot4();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(SelectedId().isEmpty());
+        const QStringList problems = Problems();
+        for (const bool inTheTerminal : {false, true}) {
+            if (inTheTerminal) {
+                GiveTheTerminalTheKeyboard();
+            } else {
+                GiveTheListTheKeyboard();
+            }
+            Press(Qt::Key_R, RESPAWN_MODIFIERS);
+            Press(REMOVE_KEY, REMOVE_MODIFIERS);
+            Barrier();
+            QVERIFY(!Asking());
+            QCOMPARE(Problems(), problems);
+        }
+        QCOMPARE(Commands(), (QStringList{"stop " + GAMMA, "stop " + GAMMA}));
+    }
+
+    // The terminal that shows a session of another agent is not this agent's:
+    // the key of claude does nothing there.
+    void ATerminalWithASessionOfAnotherAgentDoesNotActForClaude() {
+        // The terminal may warn that it cannot open the session of codex.
+        Boot(4, RECORDING_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(PanelOf(TERMINAL)->setProperty(
+            "session", QVariantMap{{"agent", "codex"}, {"id", ALPHA}}));
+        QCOMPARE(PanelOf(TERMINAL)->property("session").toMap().value("agent"),
+                 "codex");
+        GiveTheTerminalTheKeyboard();
+        const QStringList problems = Problems();
+        Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Problems(), problems);
+        // The list was not asked either: it would say that the agent has no
+        // such command.
+        QCOMPARE(TextOf("sessionsError"), QString());
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
     // In the list the key acts on no terminal, though a terminal had the
