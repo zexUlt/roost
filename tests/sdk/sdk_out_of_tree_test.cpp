@@ -369,8 +369,9 @@ private slots:
         // refusals of roostd and the problems of the loader, each as text.
         const QStringList expected{
             major, minor, qtProblem,
-            "plugin native-lies: " + LoaderProblemOf("native-lies"),
-            "plugin native-nosym: " + LoaderProblemOf("native-nosym")};
+            "plugin native-lies is ignored: " + LoaderProblemOf("native-lies"),
+            "plugin native-nosym is ignored: " +
+                LoaderProblemOf("native-nosym")};
         for (const QString& line : expected) {
             QTRY_VERIFY2_WITH_TIMEOUT(
                 Window_->property("problems").toStringList().contains(line),

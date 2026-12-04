@@ -122,12 +122,40 @@ class PluginLoader : public QObject {
     Q_OBJECT
 
 public:
-    // A panel that cannot be offered. Panel is empty when the entry has no
-    // usable id.
+    // What a problem is about. Set where the problem is added: a panel id may
+    // look like any of the names in parentheses below.
+    enum class EKind {
+        Panel,       // a panel; Panel is its id
+        Native,      // the library of the plugin
+        PanelList,   // the list of panels
+        PanelEntry,  // a panel entry without a usable id
+        Settings,    // the settings page
+        Status,      // a status item, or the list of them
+        Bottom,      // a bottom panel, or the list of them
+    };
+
+    // A panel that cannot be offered, or another part of a plugin that cannot
+    // be used. Panel is the id of the panel, or a name in parentheses for what
+    // has none: "(native)" for the library of the plugin, "(panels)" for the
+    // list of panels, "(panel)" for a panel entry without a usable id,
+    // "(settings)", "(status)" and "(bottom)", the last two with the item's id
+    // after a space. The text shown comes from Kind, not from Panel.
     struct PanelProblem {
         QString Plugin;
         QString Panel;
         QString Message;
+        EKind Kind = EKind::Panel;
+
+        // The text for the problem strip: "<what> is ignored: <Message>"
+        // (docs/design/20-code.md, "Как сбой доходит до человека").
+        QString Text() const;
+    };
+
+    // The name of a problem that is not a panel's: its kind and the name in
+    // parentheses.
+    struct ProblemName {
+        EKind Kind;
+        QString Panel;
     };
 
     // What a panel type declares: the plugin that has it and its typed inputs
@@ -413,7 +441,10 @@ private:
     // Marks the plugin Unloading first.
     void Unload(Plugin& plugin);
     void DestroyInstance(Instance& instance);
+    // A panel's problem: panel is its id.
     void AddProblem(const QString& plugin, const QString& panel,
+                    const QString& message);
+    void AddProblem(const QString& plugin, const ProblemName& name,
                     const QString& message);
     void DropProblems(const QString& plugin);
     // The declared names that the root has no property for.

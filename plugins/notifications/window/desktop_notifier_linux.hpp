@@ -53,8 +53,12 @@ class LinuxDesktopNotifier : public DesktopNotifier {
 public:
     using Connect = std::function<QDBusConnection()>;
 
-    // `connect` gives the bus; the session bus by default.
-    explicit LinuxDesktopNotifier(Connect connect = &SessionBus);
+    // `connect` gives the bus; the session bus by default. `log` takes the
+    // one warning of the notifier.
+    explicit LinuxDesktopNotifier(Connect connect = &SessionBus,
+                                  NotifierLog log = &WarnToQt);
+
+    static QDBusConnection SessionBus();
 
     void Show(const QString& id, const QString& title,
               const QString& body) override;
@@ -68,13 +72,13 @@ private slots:
     void OnActivationToken(uint dbusId, const QString& token);
 
 private:
-    static QDBusConnection SessionBus();
     // Connects to the bus and the signals once; false when it cannot.
     bool EnsureReady();
     void Warn(const QString& message);
     void Forget();
 
     Connect Connect_;
+    NotifierLog Log_;
     QDBusConnection Bus_;
     bool Tried_ = false;
     bool Ready_ = false;

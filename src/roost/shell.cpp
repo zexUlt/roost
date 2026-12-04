@@ -43,8 +43,8 @@ QString SingleOfType(const QVariantMap& declared, const QString& type,
         return names.first();
     }
     problem = QStringLiteral(
-                  "panel %1 declares %2 %3 of type %4, the link "
-                  "needs exactly one; the link is off")
+                  "link of type %4 is ignored: panel %1 declares %2 %3 of "
+                  "that type, a link needs exactly one")
                   .arg(panel)
                   .arg(names.isEmpty() ? QStringLiteral("no")
                                        : QString::number(names.size()))
@@ -321,12 +321,7 @@ Shell::~Shell() {
 Shell::Readiness Shell::CheckReadiness() const {
     QStringList failures;
     for (const auto& problem : Loader_.Problems()) {
-        failures.append(
-            problem.Panel.isEmpty()
-                ? QStringLiteral("plugin %1: %2")
-                      .arg(problem.Plugin, problem.Message)
-                : QStringLiteral("plugin %1, panel %2: %3")
-                      .arg(problem.Plugin, problem.Panel, problem.Message));
+        failures.append(problem.Text());
     }
     for (const Slot& slot : Slots_) {
         failures.append(slot.LinkProblems);
@@ -628,8 +623,8 @@ void Shell::UpdateLinks() {
                 }
                 if (!info->Inputs.contains(input)) {
                     problems.append(
-                        QStringLiteral("panel %1 declares no input %2; the "
-                                       "link is off")
+                        QStringLiteral("link to input %2 is ignored: panel "
+                                       "%1 declares no input %2")
                             .arg(dest.Type, input));
                     continue;
                 }
@@ -1215,12 +1210,7 @@ void Shell::UpdateProblems() {
         problems.append(problem.toString());
     }
     for (const auto& problem : Loader_.Problems()) {
-        problems.append(
-            problem.Panel.isEmpty()
-                ? QStringLiteral("plugin %1: %2")
-                      .arg(problem.Plugin, problem.Message)
-                : QStringLiteral("plugin %1, panel %2: %3")
-                      .arg(problem.Plugin, problem.Panel, problem.Message));
+        problems.append(problem.Text());
     }
     for (const Slot& slot : Slots_) {
         problems.append(slot.LinkProblems);

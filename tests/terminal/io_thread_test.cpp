@@ -126,7 +126,7 @@ int AnswersSeen(const OpenedSession& opened) {
 
 // A stand-in for roostd that answers every request with a result that has only
 // the version of this build, session.open with channel 7, and sends nothing
-// else.
+// else unless told to (SendOutput).
 class AnswersOnlyServer : public QObject {
 public:
     bool Listen(const QString& path) {
@@ -143,6 +143,12 @@ public:
 
     bool Answered(const QString& method) const {
         return Answered_.contains(method);
+    }
+
+    // An output frame for the channel, to the connected client.
+    void SendOutput(std::uint32_t channel, const QByteArray& bytes) {
+        Socket_->write(
+            EncodeChannelFrame(EFrameKind::Output, channel, bytes).value());
     }
 
 private:
@@ -527,6 +533,27 @@ private slots:
         const OpenResult& result = opening.result();
         QVERIFY(!result);
         QCOMPARE(result.error().Code, CONNECTION_LOST);
+    }
+
+    // The tail of a closed channel is expected and needs no action: it is
+    // not a warning, however many chunks come (each would count in the
+    // window's log counter).
+    void OutputForAChannelWithoutASessionIsNotAWarning() {
+        AnswersOnlyServer server;
+        QVERIFY(server.Listen(Dir_->filePath("fake.sock")));
+        IoThread io;
+        const QFuture<rpc::Result> hello = io.Connect(server.Path());
+        QVERIFY(WaitFor(hello));
+        QVERIFY(hello.result());
+
+        QTest::failOnWarning();
+        server.SendOutput(99, "tail");
+        server.SendOutput(99, "tail");
+        // The answer comes after both frames on the same socket, and the IO
+        // thread takes them in that order.
+        const QFuture<rpc::Result> barrier = io.Request("barrier", {});
+        QVERIFY(WaitFor(barrier));
+        QVERIFY(barrier.result());
     }
 
     void RoostdGoingAwayEmitsDisconnectedAndFailsPendingFutures() {

@@ -83,10 +83,13 @@ ResolvedTheme ResolveTheme(const QJsonObject& settings) {
     if (!tokens) {
         resolved.Problem =
             wanted.isString()
-                ? QStringLiteral("unknown theme \"%1\"; the default is used")
+                ? QStringLiteral(
+                      "settings.theme is ignored: unknown theme \"%1\"; the "
+                      "default is used")
                       .arg(wanted.toString())
                 : QStringLiteral(
-                      "settings.theme is not a string; the default is used");
+                      "settings.theme is ignored: it is not a string; the "
+                      "default is used");
         return resolved;
     }
     for (auto it = tokens->begin(); it != tokens->end(); ++it) {
@@ -122,9 +125,10 @@ FontSettings ResolveFontSettings(const QJsonObject& settings) {
         } else if (!family.isUndefined()) {
             fonts.Problems.append(
                 {.Setting = TERMINAL_FONT_KEY,
-                 .Text = QStringLiteral("settings.terminalFont.family must be "
-                                        "a font family name; the system "
-                                        "monospace font is used")});
+                 .Text = QStringLiteral("settings.terminalFont.family is "
+                                        "ignored: it must be a font family "
+                                        "name; the system monospace font is "
+                                        "used")});
         }
         const QJsonValue size = object.value(QStringLiteral("size"));
         if (!size.isUndefined()) {
@@ -135,9 +139,9 @@ FontSettings ResolveFontSettings(const QJsonObject& settings) {
     } else if (!terminal.isUndefined()) {
         fonts.Problems.append(
             {.Setting = TERMINAL_FONT_KEY,
-             .Text = QStringLiteral("settings.terminalFont must be an object "
-                                    "with family and size; the defaults are "
-                                    "used")});
+             .Text = QStringLiteral("settings.terminalFont is ignored: it must "
+                                    "be an object with family and size; the "
+                                    "defaults are used")});
     }
     const QJsonValue uiFont = settings.value(UI_FONT_KEY);
     if (uiFont.isObject()) {
@@ -147,15 +151,16 @@ FontSettings ResolveFontSettings(const QJsonObject& settings) {
         } else if (!family.isUndefined()) {
             fonts.Problems.append(
                 {.Setting = UI_FONT_KEY,
-                 .Text = QStringLiteral("settings.uiFont.family must be a "
-                                        "font family name; the system font is "
-                                        "used")});
+                 .Text = QStringLiteral("settings.uiFont.family is ignored: it "
+                                        "must be a font family name; the "
+                                        "system font is used")});
         }
     } else if (!uiFont.isUndefined()) {
         fonts.Problems.append(
             {.Setting = UI_FONT_KEY,
-             .Text = QStringLiteral("settings.uiFont must be an object with "
-                                    "family; the system font is used")});
+             .Text = QStringLiteral("settings.uiFont is ignored: it must be an "
+                                    "object with family; the system font is "
+                                    "used")});
     }
     const QJsonValue ui = settings.value(QStringLiteral("uiFontSize"));
     if (!ui.isUndefined()) {

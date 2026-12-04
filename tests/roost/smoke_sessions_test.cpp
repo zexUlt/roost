@@ -380,7 +380,8 @@ private slots:
         QElapsedTimer elapsed;
         RunWindow(TIMEOUT_MS * 3, elapsed);
         QCOMPARE(Window_.exitCode(), 1);
-        QVERIFY2(Errors_.contains("roost --smoke-sessions: plugin sessions") &&
+        QVERIFY2(Errors_.contains("roost --smoke-sessions: panel sessions.list "
+                                  "of plugin sessions is ignored: ") &&
                      Errors_.contains("RoostSessions"),
                  qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
@@ -394,8 +395,8 @@ private slots:
         QElapsedTimer elapsed;
         RunWindow(TIMEOUT_MS * 3, elapsed);
         QCOMPARE(Window_.exitCode(), 1);
-        QVERIFY2(Errors_.contains("roost --smoke-sessions: plugin terminal") &&
-                     Errors_.contains("terminal.view"),
+        QVERIFY2(Errors_.contains("roost --smoke-sessions: panel terminal.view "
+                                  "of plugin terminal is ignored: "),
                  qPrintable(Errors_));
         // Well under SMOKE_SESSIONS_TIMEOUT (20 s), with room for a loaded
         // machine.

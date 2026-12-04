@@ -95,7 +95,8 @@ void WindowNotifications::Start() {
                       state.value(QStringLiteral("connected")).toBool());
     });
     if (!Shown_ || !Focus_ || !Changed_) {
-        qWarning("roost: desktop notifications are off: cannot subscribe");
+        Host_.Log(sdk::ELogLevel::Warning,
+                  "desktop notifications are off: cannot subscribe");
     }
     connect(&Notifier_, &DesktopNotifier::Activated, this,
             &WindowNotifications::OnActivated);
@@ -168,14 +169,15 @@ void WindowNotifications::OnActivated(const QString& id,
     if (!activationToken.isEmpty()) {
         params.insert(QStringLiteral("activationToken"), activationToken);
     }
-    Host_.Call("window.raise", sdk::qt::ToJson(params), [](sdk::Reply answer) {
-        if (!answer.Ok) {
-            qWarning(
-                "roost: cannot raise the window for a "
-                "notification: %s",
-                answer.Failure.Message.c_str());
-        }
-    });
+    Host_.Call("window.raise", sdk::qt::ToJson(params),
+               [self = QPointer<WindowNotifications>(this)](sdk::Reply answer) {
+                   if (self && !answer.Ok) {
+                       self->Host_.Log(
+                           sdk::ELogLevel::Warning,
+                           "cannot raise the window for a notification: " +
+                               answer.Failure.Message);
+                   }
+               });
     const auto target = Targets_.find(id.toULongLong());
     if (target == Targets_.end()) {
         return;
@@ -192,12 +194,15 @@ void WindowNotifications::OpenSession(const Target& target) {
         {QStringLiteral("args"),
          QJsonObject{{QStringLiteral("agent"), target.Agent},
                      {QStringLiteral("id"), target.Session}}}};
-    Host_.Call("commands.run", sdk::qt::ToJson(run), [](sdk::Reply answer) {
-        if (!answer.Ok) {
-            qWarning("roost: cannot open the session of a notification: %s",
-                     answer.Failure.Message.c_str());
-        }
-    });
+    Host_.Call("commands.run", sdk::qt::ToJson(run),
+               [self = QPointer<WindowNotifications>(this)](sdk::Reply answer) {
+                   if (self && !answer.Ok) {
+                       self->Host_.Log(
+                           sdk::ELogLevel::Warning,
+                           "cannot open the session of a notification: " +
+                               answer.Failure.Message);
+                   }
+               });
 }
 
 }  // namespace roost::notifications
