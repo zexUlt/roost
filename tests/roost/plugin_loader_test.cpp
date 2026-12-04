@@ -604,6 +604,39 @@ private slots:
         }
     }
 
+    // Each kind of problem says in its own words what is ignored.
+    void EachKindOfProblemSaysWhatIsIgnored() {
+        using EKind = PluginLoader::EKind;
+        struct Case {
+            EKind Kind;
+            QString Panel;
+            QString Text;
+        };
+        const std::vector<Case> cases{
+            {EKind::Native, "(native)", "plugin foo is ignored: m"},
+            {EKind::PanelList, "(panels)",
+             "panel list of plugin foo is ignored: m"},
+            {EKind::PanelEntry, "(panel)",
+             "a panel of plugin foo is ignored: m"},
+            {EKind::Settings, "(settings)",
+             "settings page of plugin foo is ignored: m"},
+            {EKind::Status, "(status)",
+             "status items of plugin foo is ignored: m"},
+            {EKind::Status, "(status) clock",
+             "status item clock of plugin foo is ignored: m"},
+            {EKind::Bottom, "(bottom)",
+             "bottom panels of plugin foo is ignored: m"},
+            {EKind::Bottom, "(bottom) log",
+             "bottom panel log of plugin foo is ignored: m"},
+            {EKind::Panel, "view", "panel view of plugin foo is ignored: m"},
+        };
+        for (const Case& c : cases) {
+            const PluginLoader::PanelProblem problem{"foo", c.Panel, "m",
+                                                     c.Kind};
+            QCOMPARE(problem.Text(), c.Text);
+        }
+    }
+
     void TwoPluginsWithTheSamePanelNameBothLoad() {
         QVERIFY(AddPlugin("a", {Panel("view", "view.qml")},
                           {{"view.qml", ItemPanel("from-a")}}));
