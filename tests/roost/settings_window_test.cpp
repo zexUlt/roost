@@ -2352,10 +2352,28 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
                                   ButtonOf(*window, HELLO, "addKeyButton"),
                                   TIMEOUT_MS);
+        // The line is where the action was: right under the row that was
+        // reset, not at the head of the page.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QQuickItem* row = KeyRow(*window, HELLO);
+                const QQuickItem* line = window->Find("keysUndoLine");
+                if (row == nullptr || line == nullptr) {
+                    return false;
+                }
+                const qreal gap =
+                    line->mapToScene(QPointF()).y() -
+                    row->mapToScene(QPointF(0, row->height())).y();
+                return gap >= 0 && gap < 24;
+            }(),
+            TIMEOUT_MS);
 
-        PressOn(
-            *window, [&] { return window->Find("keysUndoButton"); },
-            Qt::Key_Space);
+        // The user goes to Undo with Tab from where the keyboard is: the
+        // next control after "Add key" of the row.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("keysUndoButton"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
         QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
                                   QStringList{"Ctrl+Alt+H"}, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);

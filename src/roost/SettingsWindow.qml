@@ -730,6 +730,12 @@ ApplicationWindow {
         return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     }
 
+    // The row is the one that the line with Undo is for.
+    function isUndoRow(row) {
+        const params = keysUndo?.params;
+        return params !== undefined && row.command === params.command && (row.when ?? "") === (params.when ?? "") && sameArgs(row.args, params.args);
+    }
+
     // The key that a plugin's keybinding gives on a platform, "" for none.
     function contributedKey(binding, platform) {
         if (platform === "mac") {
@@ -2740,34 +2746,48 @@ ApplicationWindow {
                     // The outcome of "Reset", which cannot be taken back by a
                     // second look at the file: the line stays (it does not fade,
                     // it is the only way back) until the next change of the keys
-                    // or the closing of the window.
-                    RowLayout {
-                        objectName: "keysUndoLine"
-                        Layout.fillWidth: true
-                        visible: root.keysUndo !== null
-                        spacing: 8
+                    // or the closing of the window. It stands under the row that
+                    // was reset, where the action was (design.md §19,
+                    // "Сообщения"); one made at a time, so that there is one
+                    // line to find.
+                    Component {
+                        id: keysUndoLine
 
-                        Label {
-                            objectName: "keysUndoText"
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            color: Roost.theme.textSecondary
-                            text: root.keysUndo === null ? "" : "Keys of " + root.keysUndo.title + " reset"
-                            // Heard when it appears, as the other outcomes.
-                            onTextChanged: shown => {
-                                if (shown !== "") {
-                                    Accessible.announce(shown + ", Undo is available", Accessible.Polite);
+                        RowLayout {
+                            objectName: "keysUndoLine"
+                            spacing: 8
+
+                            Label {
+                                objectName: "keysUndoText"
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                color: Roost.theme.textSecondary
+                                text: root.keysUndo === null ? "" : "Keys of " + root.keysUndo.title + " reset"
+                                // Heard when it appears, as the other outcomes.
+                                onTextChanged: shown => {
+                                    if (shown !== "") {
+                                        Accessible.announce(shown + ", Undo is available", Accessible.Polite);
+                                    }
                                 }
                             }
-                        }
 
-                        FormButton {
-                            objectName: "keysUndoButton"
-                            text: "Undo"
-                            enabled: !root.keysWriting
-                            Accessible.name: root.keysUndo === null ? "Undo" : "Undo the reset of the keys of " + root.keysUndo.title
-                            onClicked: root.undoResetKeys()
+                            FormButton {
+                                objectName: "keysUndoButton"
+                                text: "Undo"
+                                enabled: !root.keysWriting
+                                Accessible.name: root.keysUndo === null ? "Undo" : "Undo the reset of the keys of " + root.keysUndo.title
+                                onClicked: root.undoResetKeys()
+                            }
                         }
+                    }
+
+                    // The row of the reset is gone (it had only keys of the
+                    // user): the line is at the head of the list.
+                    Loader {
+                        Layout.fillWidth: true
+                        active: root.keysUndo !== null && !root.keyRows.some(row => root.isUndoRow(row))
+                        visible: active
+                        sourceComponent: keysUndoLine
                     }
 
                     Repeater {
@@ -3075,6 +3095,14 @@ ApplicationWindow {
                                     Accessible.name: "Add a key to " + keyRow.modelData.title
                                     onClicked: root.addKey(keyRow.modelData)
                                 }
+                            }
+
+                            // The line with Undo of the reset of this row.
+                            Loader {
+                                Layout.fillWidth: true
+                                active: root.isUndoRow(keyEntry.modelData)
+                                visible: active
+                                sourceComponent: keysUndoLine
                             }
                         }
                     }

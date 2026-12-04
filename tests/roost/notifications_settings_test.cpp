@@ -332,6 +332,25 @@ private:
         return line != nullptr && line->isVisible();
     }
 
+    // The line with Undo is laid out between the cards of the rows `above`
+    // and `below` (-1: no card on that side).
+    static bool UndoLineBetween(const NotificationsWindow& window, int above,
+                                int below) {
+        const QQuickItem* line = window.Find("commandUndoLine");
+        const QList<QQuickItem*> cards = Rows(window);
+        if (line == nullptr || above >= cards.size() || below >= cards.size()) {
+            return false;
+        }
+        const qreal top = line->mapToScene(QPointF()).y();
+        const qreal bottom = line->mapToScene(QPointF(0, line->height())).y();
+        return (above < 0 ||
+                top >= cards.at(above)
+                           ->mapToScene(QPointF(0, cards.at(above)->height()))
+                           .y()) &&
+               (below < 0 ||
+                bottom <= cards.at(below)->mapToScene(QPointF()).y());
+    }
+
     static QString TextIn(const NotificationsWindow& window, int index,
                           const QString& name) {
         const QQuickItem* item = InRow(window, index, name);
@@ -1136,9 +1155,16 @@ private slots:
         QCOMPARE(Focused(*window), InRow(*window, 1, "commandName"));
         QCOMPARE(TextIn(*window, 1, "commandName"), QString("c"));
 
-        PressOn(
-            *window, [&] { return window->Find("commandUndo"); },
-            Qt::Key_Space);
+        // The line is where the command was: between the row above it and
+        // the row that took its place, not under the list.
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineBetween(*window, 0, 1), TIMEOUT_MS);
+
+        // The keyboard is on the row that took the place; Undo is the control
+        // before it: the user reaches it with Shift+Tab.
+        QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window), window->Find("commandUndo"),
+                                  TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray(),
                                   commands, TIMEOUT_MS);
@@ -1161,6 +1187,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
                                   1, TIMEOUT_MS);
+    }
+
+    // The first command's line is above the list, the last one's under it.
+    void TheUndoLineIsWhereTheFirstAndTheLastCommandWere() {
+        auto window = OpenWithCommands(
+            {Command("a", "true"), Command("b", "true"), Command("c", "true")});
+        QVERIFY(window);
+        ClickInRow(*window, 0, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineBetween(*window, -1, 0), TIMEOUT_MS);
+        // The next change ends it; the last command goes now.
+        ClickInRow(*window, 1, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineBetween(*window, 0, -1), TIMEOUT_MS);
     }
 
     // A change of the commands that this page did not write ends the offer:
