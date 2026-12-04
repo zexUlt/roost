@@ -10,6 +10,15 @@ import Roost.Api
 ToolButton {
     id: control
 
+    // The key of the command of the button in the window's keymap table, "" if
+    // it has none on this platform; the tooltip shows it (design.md §19, "Где
+    // искать команду").
+    property string key: ""
+
+    ToolTip.visible: hovered && key !== ""
+    ToolTip.delay: 600
+    ToolTip.text: key
+
     implicitHeight: 34
     leftPadding: 12
     rightPadding: 12

@@ -5832,6 +5832,40 @@ Item {
         QTRY_COMPARE_WITH_TIMEOUT(ran, 1, TIMEOUT_MS);
     }
 
+    // The close key of the window is a Shortcut that Qt tries before the
+    // matcher: with the same key bound to a command in keymap.json the window
+    // closes and the command does not run (the matcher does not take the
+    // shortcut override of a key in this window).
+    void TheCloseKeyClosesTheWindowThoughTheTableHasIt() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        Choose(*window, "keys");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Api->Keymap().IsLoaded(), TIMEOUT_MS);
+        int ran = 0;
+        QObject owner;
+        QVERIFY(window->Api->Commands().Register(
+            HELLO, &owner, [&ran](const QJsonValue&) -> rpc::Result {
+                ++ran;
+                return QJsonValue();
+            }));
+        const QByteArray keymap =
+            QJsonDocument(
+                QJsonArray{QJsonObject{
+                    {"key", "Ctrl+W"}, {"mac", "Cmd+W"}, {"command", HELLO}}})
+                .toJson();
+        QVERIFY(WriteFile(KeymapPath(), keymap));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeysOf(*window, HELLO).contains(ON_MAC ? "Cmd+W" : "Ctrl+W"),
+            TIMEOUT_MS);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        window->Find("settingsScroll")->forceActiveFocus();
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(ran, 0);
+    }
+
     // Main.qml: the command shell.settings, the toolbar button (the menu item
     // on macOS) show the one window, and again the same one.
     void TheCommandAndTheButtonOpenTheOneWindow() {
