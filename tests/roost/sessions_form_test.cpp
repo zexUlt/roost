@@ -297,6 +297,13 @@ private:
         }
     }
 
+    // The dialog that asks before d, r, R and x with a stop.
+    bool QuestionOpen() {
+        const QObject* const dialog =
+            PanelOf(LIST)->findChild<QObject*>("sessionsQuestionDialog");
+        return dialog != nullptr && dialog->property("visible").toBool();
+    }
+
     QQuickItem* Part(const QString& name) {
         return PanelOf(LIST)->findChild<QQuickItem*>(name);
     }
@@ -1225,7 +1232,7 @@ private slots:
         QVERIFY(BgRan().isEmpty());
     }
 
-    void NewWhileAConfirmationWaitsDropsItAndTypesIntoTheTask() {
+    void NewWhileAQuestionWaitsDropsItAndTypesIntoTheTask() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -1236,23 +1243,26 @@ private slots:
         }
         QVERIFY(Cursor() >= 0);
         Press(Qt::Key_D);
-        QVERIFY(Part("sessionsConfirm")->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(QuestionOpen(), TIMEOUT_MS);
 
-        Click(Part("sessionsNewButton"));
+        // The dialog is modal: a click does not reach "+ New", and the command
+        // `sessions.newSession` opens the form as the button does.
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openNewForm"));
 
         QTRY_VERIFY_WITH_TIMEOUT(FormOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TaskField()->hasActiveFocus(), TIMEOUT_MS);
-        // The question is not kept for the list that is hidden: a y in the
+        // The question is not kept for the list that is hidden: a key in the
         // task would otherwise be the answer to it.
-        QVERIFY(!Part("sessionsConfirm")->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!QuestionOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TaskField()->hasActiveFocus(), TIMEOUT_MS);
         Type("yes abc");
         QCOMPARE(TextOf("sessionsNewTask"), QString("yes abc"));
         QCOMPARE(List()->property("tab").toString(), QString("all"));
-        QVERIFY(!Part("sessionsConfirm")->isVisible());
+        QVERIFY(!QuestionOpen());
 
         Press(Qt::Key_Escape);
         VerifyListShown();
-        QVERIFY(!Part("sessionsConfirm")->isVisible());
+        QVERIFY(!QuestionOpen());
         QCOMPARE(Ids(), ORDER);
     }
 
