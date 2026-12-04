@@ -1067,23 +1067,29 @@ void Shell::OnCommandStarted() {
 void Shell::OnCommandFailed(const QString& command, const QString& message) {
     // The title the manifest gives (what the palette shows), the id for a
     // command no plugin declares.
+    // The first declaration, as the palette takes it (palette_model.cpp).
     QString title = command;
     const QJsonArray plugins =
         Api_.Plugins().Plugins().value(QStringLiteral("plugins")).toArray();
-    for (const QJsonValue& plugin : plugins) {
-        const QJsonArray commands = plugin.toObject()
-                                        .value(QStringLiteral("contributes"))
-                                        .toObject()
-                                        .value(QStringLiteral("commands"))
-                                        .toArray();
-        for (const QJsonValue& item : commands) {
-            const QJsonObject declared = item.toObject();
-            if (declared.value(QStringLiteral("id")).toString() == command) {
-                title =
-                    declared.value(QStringLiteral("title")).toString(command);
+    [&] {
+        for (const QJsonValue& plugin : plugins) {
+            const QJsonArray commands =
+                plugin.toObject()
+                    .value(QStringLiteral("contributes"))
+                    .toObject()
+                    .value(QStringLiteral("commands"))
+                    .toArray();
+            for (const QJsonValue& item : commands) {
+                const QJsonObject declared = item.toObject();
+                if (declared.value(QStringLiteral("id")).toString() ==
+                    command) {
+                    title = declared.value(QStringLiteral("title"))
+                                .toString(command);
+                    return;
+                }
             }
         }
-    }
+    }();
     CommandProblem_ = QStringLiteral("%1 failed: %2").arg(title, message);
     UpdateProblems();
 }
