@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSGRectangleNode>
 #include <QStyleHints>
 #include <QUrl>
@@ -117,6 +118,19 @@ bool opensScheme(const QString& scheme) {
     return scheme == u"http" || scheme == u"https" || scheme == u"mailto";
 }
 
+// A URI as the tooltip shows it: fully encoded, so that a space, a bidi
+// control or a look-alike letter of another script is an escape or punycode
+// rather than text that reads as another address. One that is no URL to
+// QUrl has every byte outside printable ASCII escaped.
+QString shownUri(const QString& uri) {
+    const QUrl url(uri);
+    if (url.isValid()) {
+        return url.toString(QUrl::FullyEncoded);
+    }
+    return QString::fromLatin1(
+        QUrl::toPercentEncoding(uri, "!#$&'()*+,/:;=?@[]~"));
+}
+
 // The text of a status, as QML reads it.
 QString statusName(EPaneStatus status) {
     switch (status) {
@@ -172,6 +186,9 @@ TerminalItem::TerminalItem(QQuickItem* parent) : QQuickItem(parent) {
     AutoscrollTimer_.setInterval(AUTOSCROLL_INTERVAL_MS);
     connect(&AutoscrollTimer_, &QTimer::timeout, this,
             &TerminalItem::autoscrollTick);
+    // An item made with a parent is in its window before this, and the
+    // change did not come to itemChange; later ones do.
+    watchWindow(window());
 }
 
 QString TerminalItem::logLabel(bool hasSession) const {
@@ -198,8 +215,12 @@ void TerminalItem::setSession(std::shared_ptr<TerminalSession> session) {
     // The old gesture is not the new session's, nor is its link.
     endDrag();
     PressedLink_.reset();
+    const bool hadCell = !hoveredLinkCell().isNull();
     LinkCell_.reset();
     showLink(std::nullopt);
+    if (hadCell) {
+        emit hoveredLinkCellChanged();
+    }
     Session_ = std::move(session);
     syncHasSelection();
     // The old session's rows are still in the scene; a clean session on the
@@ -335,8 +356,11 @@ bool TerminalItem::ensurePane() {
     });
     connect(pane, &SessionPane::Updated, this, [this] {
         // New output may have moved or changed the link under the pointer.
+        // Output comes in many batches a frame: the link is looked for once,
+        // before the frame, as the rows are drawn once.
         if (LinkModifierHeld_) {
-            refreshLink(true, true);
+            LinkStale_ = true;
+            polish();
         }
         update();
     });
@@ -444,6 +468,24 @@ void TerminalItem::itemChange(ItemChange change, const ItemChangeData& value) {
     if (change == ItemVisibleHasChanged && Pane_) {
         Pane_->SetVisible(value.boolValue);
         syncSuperseded();
+    }
+    if (change == ItemSceneChange) {
+        watchWindow(value.window);
+    }
+}
+
+void TerminalItem::watchWindow(QQuickWindow* window) {
+    // Cmd+Tab away with the modifier held: its release goes to another
+    // application, so the link would stay shown. A terminal without the
+    // focus shows one too, on a hover with the modifier.
+    disconnect(WindowActive_);
+    if (window != nullptr) {
+        WindowActive_ =
+            connect(window, &QWindow::activeChanged, this, [this, window] {
+                if (!window->isActive()) {
+                    refreshLink(false);
+                }
+            });
     }
 }
 
@@ -558,6 +600,11 @@ void TerminalItem::scrollToBottom() {
             qWarning("TerminalItem: %s", qPrintable(scrolled.error()));
             return;
         }
+    }
+    // Other text is under the pointer now: a key typed or a paste made with
+    // the modifier held (Cmd+Return).
+    if (LinkModifierHeld_) {
+        refreshLink(true, true);
     }
     update();
 }
@@ -997,6 +1044,7 @@ std::optional<VtTerminal::Link> TerminalItem::linkAt(
         return std::nullopt;
     }
     std::expected<std::optional<VtTerminal::Link>, QString> link;
+    ++LinkLookups_;
     {
         const auto lock = Session_->Lock();
         link = Session_->LinkAt(lock, static_cast<quint16>(cell->x()),
@@ -1014,9 +1062,23 @@ void TerminalItem::refreshLink(bool held, bool force) {
     if (!force && held == LinkModifierHeld_ && cell == LinkCell_) {
         return;
     }
+    const QRectF before = hoveredLinkCell();
     LinkModifierHeld_ = held;
     LinkCell_ = cell;
     showLink(cell ? linkAt(HoverPosition_) : std::nullopt);
+    if (hoveredLinkCell() != before) {
+        emit hoveredLinkCellChanged();
+    }
+}
+
+QRectF TerminalItem::hoveredLinkCell() const {
+    if (!Link_ || !LinkCell_) {
+        return {};
+    }
+    const auto cell = Renderer_.Metrics();
+    return {static_cast<qreal>(LinkCell_->x()) * cell.Width,
+            static_cast<qreal>(LinkCell_->y()) * cell.Height,
+            static_cast<qreal>(cell.Width), static_cast<qreal>(cell.Height)};
 }
 
 void TerminalItem::showLink(std::optional<VtTerminal::Link> link) {
@@ -1038,18 +1100,39 @@ void TerminalItem::showLink(std::optional<VtTerminal::Link> link) {
 }
 
 QString TerminalItem::hoveredLink() const {
-    return Link_ ? Link_->Uri : QString();
+    return Link_ ? shownUri(Link_->Uri) : QString();
+}
+
+void TerminalItem::updatePolish() {
+    QQuickItem::updatePolish();
+    if (std::exchange(LinkStale_, false) && LinkModifierHeld_) {
+        refreshLink(true, true);
+    }
+}
+
+void TerminalItem::focusOutEvent(QFocusEvent* event) {
+    QQuickItem::focusOutEvent(event);
+    refreshLink(false);
 }
 
 void TerminalItem::openLink(const QString& uri) {
     const QUrl url(uri);
     const QString scheme = url.scheme().toLower();
-    // The log keeps no terminal output, so not the URI: its scheme says why.
     if (!url.isValid() || !opensScheme(scheme)) {
-        qCWarning(TerminalCategory,
-                  "a link with the scheme \"%s\" was clicked; it is ignored, "
-                  "only http, https and mailto links open",
-                  qPrintable(scheme));
+        // The log keeps no terminal output, so not the URI: its scheme says
+        // why, if it is one, and not whatever text came before a colon.
+        static const QRegularExpression SCHEME(
+            QStringLiteral(R"(^[a-z][a-z0-9+.-]*$)"));
+        if (SCHEME.match(scheme).hasMatch()) {
+            qCWarning(TerminalCategory,
+                      "a link with the scheme \"%s\" was clicked; it is "
+                      "ignored, only http, https and mailto links open",
+                      qPrintable(scheme));
+        } else {
+            qCWarning(TerminalCategory,
+                      "a link with an invalid scheme was clicked; it is "
+                      "ignored, only http, https and mailto links open");
+        }
         return;
     }
     const bool opened = UrlOpenerForTest_ ? UrlOpenerForTest_(url)

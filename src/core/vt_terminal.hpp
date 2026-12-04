@@ -195,9 +195,11 @@ public:
     // links the program made separately to one URI are one link here.
     //
     // Text: an http:// or https:// URL in the logical line of the cell (rows
-    // the terminal wrapped are one line), up to whitespace, a quote, an angle
-    // bracket or a box-drawing character; a `.` or `,` at its end, and a `)`
-    // without a `(` before it, are not part of it. The line is read at most
+    // the terminal wrapped are one line), up to whitespace, a `"` or a `` ` ``,
+    // an angle bracket or a box-drawing character. At its end, sentence
+    // punctuation (`.,;:!?`), a `'` that closes no `'` of the URL, and a `)`
+    // or `]` without a `(` or `[` before it are not part of it (a `'` inside,
+    // as in `?a='b'&c`, is). The line is read at most
     // MAX_LINK_CELLS cells each way from the cell's row, so a longer URL is
     // cut.
     static constexpr int MAX_LINK_CELLS = 4096;

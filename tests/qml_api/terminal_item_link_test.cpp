@@ -4,8 +4,10 @@
 // text hands the URL to the opener, which here records it instead of starting
 // a browser. A plain click selects; a modifier click is not reported to a
 // program that tracks the mouse; only http, https and mailto open. Holding
-// the modifier over a link sets `hoveredLink`, the pointing hand and the
-// underline.
+// the modifier over a link sets `hoveredLink` (fully encoded), the pointing
+// hand and the underline; a wheel scroll, a jump to the bottom and a new grid
+// look for the link again, and losing the focus or the active window drops
+// it. New output is in terminal_item_session_test, which has a pane.
 
 #include "qml_api/terminal_item.hpp"
 #include "terminal/renderer.hpp"
@@ -13,11 +15,13 @@
 
 #include <QImage>
 #include <QList>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <memory>
 
@@ -69,6 +73,8 @@ private:
         Window_.resize(COLUMNS * Cell_.Width, ROWS * Cell_.Height);
         QSignalSpy swapped(&Window_, &QQuickWindow::frameSwapped);
         Window_.show();
+        // A case may have left another window active.
+        Window_.requestActivate();
         QVERIFY(QTest::qWaitForWindowExposed(&Window_));
         QVERIFY(QTest::qWaitForWindowActive(&Window_));
         QVERIFY(swapped.count() > 0 || swapped.wait(TIMEOUT_MS));
@@ -171,21 +177,45 @@ private slots:
 
         LinkClick(1, 0);
         LinkClick(10, 0);
-        // A drag that starts on a link is not reported either.
-        QTest::mousePress(&Window_, Qt::LeftButton, LINK_MODIFIER,
-                          CellCenter(1, 0));
-        QTest::mouseMove(&Window_, CellCenter(2, 0));
-        QTest::mouseRelease(&Window_, Qt::LeftButton, LINK_MODIFIER,
-                            CellCenter(2, 0));
         QCOMPARE(Opened_, (QList<QUrl>{QUrl("https://example.com/b"),
-                                       QUrl("https://example.com/a"),
-                                       QUrl("https://example.com/b")}));
+                                       QUrl("https://example.com/a")}));
         // The barrier: a plain click is the first thing the program gets.
         QTest::mouseClick(&Window_, Qt::LeftButton, {}, CellCenter(1, 0));
         QCOMPARE(input.count(), 2);
         QCOMPARE(input.at(0).at(0).toByteArray(), QByteArray("\x1b[<0;2;1M"));
         QCOMPARE(input.at(1).at(0).toByteArray(), QByteArray("\x1b[<0;2;1m"));
         QVERIFY(!Item_->hasSelection());
+    }
+
+    // The modes that report a motion with a button held: button-event
+    // (1002) and any-event (1003).
+    void ADragFromALinkIsNotReportedInTheMotionModes_data() {
+        QTest::addColumn<QByteArray>("mode");
+        QTest::newRow("button-event") << QByteArray("\x1b[?1002h");
+        QTest::newRow("any-event") << QByteArray("\x1b[?1003h");
+    }
+
+    void ADragFromALinkIsNotReportedInTheMotionModes() {
+        QFETCH(QByteArray, mode);
+        Show(mode + "\x1b[?1006h" + Hyperlink("https://example.com/b", "bee"));
+        // Where the press will be: in any-event mode the hover there is a
+        // report of its own, before the drag.
+        Hover(0, 0, LINK_MODIFIER);
+        QSignalSpy input(Item_, &TerminalItem::input);
+
+        QTest::mousePress(&Window_, Qt::LeftButton, LINK_MODIFIER,
+                          CellCenter(0, 0));
+        QTest::mouseMove(&Window_, CellCenter(1, 0));
+        QTest::mouseMove(&Window_, CellCenter(2, 0));
+        QTest::mouseRelease(&Window_, Qt::LeftButton, LINK_MODIFIER,
+                            CellCenter(2, 0));
+        QCOMPARE(Opened_, QList<QUrl>{QUrl("https://example.com/b")});
+        // The barrier: a plain click where the drag ended is the first thing
+        // the program gets.
+        QTest::mouseClick(&Window_, Qt::LeftButton, {}, CellCenter(2, 0));
+        QCOMPARE(input.count(), 2);
+        QCOMPARE(input.at(0).at(0).toByteArray(), QByteArray("\x1b[<0;3;1M"));
+        QCOMPARE(input.at(1).at(0).toByteArray(), QByteArray("\x1b[<0;3;1m"));
     }
 
     void AReleaseAwayFromTheLinkOpensNothing() {
@@ -249,6 +279,37 @@ private slots:
         LinkClick(21, 0);
         LinkClick(23, 1);
         QCOMPARE(Opened_.size(), 4);
+    }
+
+    void MorePunctuationAndQuotesThatEndTheSentenceAreNotPartOfTheUrl() {
+        Show(
+            "a https://a.example/s; b\r\n"
+            "see https://a.example/c: x\r\n"
+            "wow https://a.example/w!\r\n"
+            "why https://a.example/q?\r\n"
+            "'https://a.example/t'\r\n"
+            "\"https://a.example/d\"\r\n"
+            "[http://e.x/b] http://e.x/[1]\r\n"
+            "http://e.x/?a='b' http://e.x/?c='d'&e");
+
+        for (int row = 0; row < 6; ++row) {
+            LinkClick(6, row);
+        }
+        LinkClick(3, 6);
+        LinkClick(17, 6);
+        LinkClick(3, 7);
+        LinkClick(20, 7);
+        QCOMPARE(Opened_,
+                 (QList<QUrl>{
+                     QUrl("https://a.example/s"), QUrl("https://a.example/c"),
+                     QUrl("https://a.example/w"), QUrl("https://a.example/q"),
+                     QUrl("https://a.example/t"), QUrl("https://a.example/d"),
+                     QUrl("http://e.x/b"), QUrl("http://e.x/[1]"),
+                     QUrl("http://e.x/?a='b'"), QUrl("http://e.x/?c='d'&e")}));
+        // The punctuation itself is no link: `;` and `]`.
+        LinkClick(21, 0);
+        LinkClick(13, 6);
+        QCOMPARE(Opened_.size(), 10);
     }
 
     void AUrlTheTerminalWrappedIsOneLink() {
@@ -341,6 +402,132 @@ private slots:
         QTest::keyRelease(&Window_, Qt::Key_Control, Qt::NoModifier);
         QCOMPARE(Item_->hoveredLink(), QString());
         QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
+    }
+
+    void ANewGridLooksForTheLinkAgain() {
+        Show("PR: https://example.com/a/long/path ok");
+        Hover(30, 0, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(),
+                 QStringLiteral("https://example.com/a/long/path"));
+
+        // The grid ends before the pointer's column now.
+        Item_->setWidth(20 * Cell_.Width);
+        QCOMPARE(Item_->columns(), 20);
+        QCOMPARE(Item_->hoveredLink(), QString());
+        QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
+    }
+
+    void AJumpToTheBottomLooksForTheLinkAgain() {
+        // 30 lines, line 20 and line 26 URLs: at the bottom the screen shows
+        // lines 22 to 29, line 26 on row 4.
+        QByteArray output;
+        for (int line = 0; line < 30; ++line) {
+            if (line == 20) {
+                output += "https://example.com/old";
+            } else if (line == 26) {
+                output += "https://example.com/new";
+            } else {
+                output += "L" + QByteArray::number(line);
+            }
+            if (line != 29) {
+                output += "\r\n";
+            }
+        }
+        Show(output);
+        // Two notches up scroll six rows: line 20 is on row 4.
+        for (int notch = 0; notch < 2; ++notch) {
+            QWheelEvent wheel(QPointF(CellCenter(5, 4)),
+                              QPointF(Window_.mapToGlobal(CellCenter(5, 4))),
+                              {}, QPoint(0, 120), Qt::NoButton, {},
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&Window_, &wheel);
+        }
+        Hover(5, 4, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(),
+                 QStringLiteral("https://example.com/old"));
+
+        // A key typed with the modifier still held takes the view to the
+        // bottom: what is under the pointer is the other URL.
+        // Not keyClick: it lets the modifier go at the end.
+        QSignalSpy input(Item_, &TerminalItem::input);
+        QTest::keyPress(&Window_, Qt::Key_Return, LINK_MODIFIER);
+        QCOMPARE(input.count(), 1);
+        QCOMPARE(Item_->hoveredLink(),
+                 QStringLiteral("https://example.com/new"));
+        QTest::keyRelease(&Window_, Qt::Key_Return, LINK_MODIFIER);
+    }
+
+    void LosingTheFocusDropsTheLink() {
+        Show("see https://example.com/a");
+        QQuickItem other(Window_.contentItem());
+        // From another cell: the window drops a hover that does not move.
+        Hover(0, 0, {});
+        Hover(8, 0, {});
+        QTest::keyPress(&Window_, Qt::Key_Control, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(), QStringLiteral("https://example.com/a"));
+        QCOMPARE(Item_->cursor().shape(), Qt::PointingHandCursor);
+
+        // The release of the modifier goes to whatever has the focus now.
+        other.forceActiveFocus();
+        QVERIFY(!Item_->hasActiveFocus());
+        QCOMPARE(Item_->hoveredLink(), QString());
+        QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
+    }
+
+    void AnotherActiveWindowDropsTheLink() {
+        Show("see https://example.com/a");
+        // The terminal has no focus: a hover with the modifier shows the
+        // link all the same.
+        QQuickItem other(Window_.contentItem());
+        other.forceActiveFocus();
+        Hover(0, 0, {});
+        Hover(8, 0, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(), QStringLiteral("https://example.com/a"));
+
+        // Cmd+Tab: the release of the modifier goes to another application.
+        QWindow away;
+        away.resize(100, 100);
+        away.show();
+        away.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&away));
+        QTRY_VERIFY_WITH_TIMEOUT(!Window_.isActive(), TIMEOUT_MS);
+        QCOMPARE(Item_->hoveredLink(), QString());
+        QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
+    }
+
+    void TheLinkIsShownFullyEncoded() {
+        // A right-to-left override and a space in the path, and a host in
+        // Cyrillic: escapes and punycode, not text that reads as another
+        // address.
+        Show(Hyperlink("https://example.com/a\xe2\x80\xae"
+                       "b c",
+                       "one") +
+             " " +
+             Hyperlink("https://\xd0\xbf\xd1\x80\xd0\xb8\xd0\xbc\xd0\xb5\xd1"
+                       "\x80.\xd1\x80\xd1\x84/x",
+                       "two"));
+
+        Hover(1, 0, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(),
+                 QStringLiteral("https://example.com/a%E2%80%AEb%20c"));
+        Hover(5, 0, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(),
+                 QStringLiteral("https://xn--e1afmkfd.xn--p1ai/x"));
+    }
+
+    void AnInvalidSchemeIsNotWrittenToTheLog() {
+        // Text before a colon that is no scheme: it is terminal output.
+        Show(
+            Hyperlink("ab\xe2\x80\xae"
+                      "cd:x",
+                      "bad"));
+
+        QTest::ignoreMessage(QtWarningMsg,
+                             "a link with an invalid scheme was clicked; it "
+                             "is ignored, only http, https and mailto links "
+                             "open");
+        LinkClick(1, 0);
+        QVERIFY(Opened_.isEmpty());
     }
 
 private:

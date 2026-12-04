@@ -13,6 +13,7 @@
 #include <QPoint>
 #include <QPointer>
 #include <QQuickItem>
+#include <QRectF>
 #include <QString>
 #include <QTimer>
 #include <QUrl>
@@ -63,7 +64,10 @@ namespace roost {
 // macOS, Control on Linux; Qt calls both Qt::ControlModifier), the link under
 // the pointer, an OSC 8 hyperlink or an http(s) URL in the text, is
 // underlined, the pointer is a pointing hand, and `hoveredLink` holds its URI
-// for a tooltip. A left click with the modifier on a link opens it when
+// for a tooltip. New output looks for the link again once per frame (the
+// polish of the item), a wheel scroll, a jump to the bottom and a new grid at
+// once. Losing the focus or the active window drops it, as if the modifier
+// were let go. A left click with the modifier on a link opens it when
 // released over the same link: through QDesktopServices, and only for http,
 // https and mailto; another scheme is logged and ignored. Such a press is
 // the item's, even while the program tracks the mouse: neither it, nor its
@@ -114,8 +118,14 @@ class TerminalItem : public QQuickItem {
     // one shows it.
     Q_PROPERTY(bool superseded READ superseded NOTIFY supersededChanged)
     // The URI of the link under the pointer while the link modifier is held;
-    // empty otherwise. For OSC 8 it may differ from the text shown.
+    // empty otherwise. For OSC 8 it may differ from the text shown. Fully
+    // encoded (QUrl::FullyEncoded: punycode host, %-escapes), so that a
+    // space, a bidi control or a look-alike letter shows as what it is.
     Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
+    // The cell under the pointer while `hoveredLink` is set, in the item's
+    // coordinates; empty otherwise. A tooltip keeps off it.
+    Q_PROPERTY(QRectF hoveredLinkCell READ hoveredLinkCell NOTIFY
+                   hoveredLinkCellChanged)
 
 public:
     explicit TerminalItem(QQuickItem* parent = nullptr);
@@ -152,6 +162,7 @@ public:
         UrlOpenerForTest_ = std::move(opener);
     }
     QString hoveredLink() const;
+    QRectF hoveredLinkCell() const;
 
     QVariant sessionRef() const;
     void setSessionRef(const QVariant& ref);
@@ -170,6 +181,9 @@ public:
 
     // How many rows the last frame rebuilt; for tests and the benchmark.
     int rowsRebuilt() const;
+    // How many times the item has looked for a link in the terminal; for
+    // tests.
+    int linkLookups() const { return LinkLookups_; }
 
     // Text the program receives as typed: the terminal's text-editing keys of
     // macOS (the commands terminal.lineStart and the like) send control codes
@@ -188,6 +202,7 @@ signals:
     void statusChanged();
     void supersededChanged();
     void hoveredLinkChanged();
+    void hoveredLinkCellChanged();
     // Bytes to write to the program.
     void input(const QByteArray& bytes);
 
@@ -204,7 +219,11 @@ protected:
     void hoverEnterEvent(QHoverEvent* event) override;
     void hoverMoveEvent(QHoverEvent* event) override;
     void hoverLeaveEvent(QHoverEvent* event) override;
+    // The key of the link modifier goes elsewhere: the link is dropped.
+    void focusOutEvent(QFocusEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    // Looks for the link again after new output, once a frame.
+    void updatePolish() override;
     void geometryChange(const QRectF& newGeometry,
                         const QRectF& oldGeometry) override;
     // A hidden item (a page of tabs that is not shown) does not hold its
@@ -257,6 +276,8 @@ private:
     void refreshLink(bool held, bool force = false);
     // Underlines the link, sets the pointer and `hoveredLink`.
     void showLink(std::optional<VtTerminal::Link> link);
+    // Drops the link whenever `window` stops being the active window.
+    void watchWindow(QQuickWindow* window);
     // Opens the link if its scheme is one that opens; logs it otherwise.
     void openLink(const QString& uri);
     // What the program is about to see as typed: the selection is cleared,
@@ -317,6 +338,12 @@ private:
     // The modifier and the cell the link was last looked for with.
     bool LinkModifierHeld_ = false;
     std::optional<QPoint> LinkCell_;
+    // New output came while the modifier was held: the polish looks for the
+    // link again.
+    bool LinkStale_ = false;
+    mutable int LinkLookups_ = 0;
+    // Drops the link when the window stops being the active one.
+    QMetaObject::Connection WindowActive_;
     // The link under the pointer, underlined.
     std::optional<VtTerminal::Link> Link_;
     // The URI of a link a left press with the modifier took; the press,

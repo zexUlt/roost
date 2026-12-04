@@ -150,14 +150,18 @@ QString CellText(const GhosttyGridRef& ref) {
     return QString::fromUcs4(codepoints.data(), static_cast<qsizetype>(count));
 }
 
-// Drops what ends a URL in prose but is not part of it: a `.` or `,`, and a
-// `)` with no `(` before it in the URL (a URL in parentheses).
+// Drops what ends a URL in prose but is not part of it: the punctuation of a
+// sentence (`.`, `,`, `;`, `:`, `!`, `?`), a `'` that closes no `'` opened in
+// the URL (a URL in single quotes), and a `)` or `]` with no `(` or `[`
+// before it in the URL (a URL in brackets).
 qsizetype TrimUrlEnd(QStringView text, qsizetype start, qsizetype end) {
     while (end > start) {
         const QChar last = text[end - 1];
         const QStringView url = text.sliced(start, end - start);
-        if (last == u'.' || last == u',' ||
-            (last == u')' && url.count(u'(') < url.count(u')'))) {
+        if (QStringView(u".,;:!?").contains(last) ||
+            (last == u'\'' && url.count(u'\'') % 2 != 0) ||
+            (last == u')' && url.count(u'(') < url.count(u')')) ||
+            (last == u']' && url.count(u'[') < url.count(u']'))) {
             --end;
             continue;
         }
@@ -170,10 +174,11 @@ qsizetype TrimUrlEnd(QStringView text, qsizetype start, qsizetype end) {
 // start and end; empty when there is none.
 std::optional<std::pair<qsizetype, qsizetype>> UrlAround(const QString& text,
                                                          qsizetype at) {
-    // Up to whitespace, quotes, angle brackets and the frames TUIs draw
-    // (box drawing and block elements).
+    // Up to whitespace, `"` and `` ` ``, angle brackets and the frames TUIs
+    // draw (box drawing and block elements). A `'` may be inside a URL (RFC
+    // 3986, `?a='b'`); TrimUrlEnd drops the one that closes a quoted URL.
     static const QRegularExpression URL_PATTERN(
-        QStringLiteral(R"(https?://[^\s<>"'`\x{2500}-\x{259F}]+)"),
+        QStringLiteral(R"(https?://[^\s<>"`\x{2500}-\x{259F}]+)"),
         QRegularExpression::CaseInsensitiveOption);
     for (auto matches = URL_PATTERN.globalMatch(text); matches.hasNext();) {
         const auto match = matches.next();
