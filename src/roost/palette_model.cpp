@@ -103,6 +103,63 @@ void AddSentence(QString& all, const QString& sentence) {
     all += sentence;
 }
 
+// The title that the menu bar of macOS shows for the window's own commands
+// instead of the manifest's: "" for any other command. The bar has these as
+// fixed items, so that they work without roostd; Cocoa takes an item whose
+// text starts with "About" or "Settings" for the one of the application menu.
+QString FixedTitle(const QString& command) {
+    if (command == u"shell.about"_s) {
+        return u"About roost"_s;
+    }
+    if (command == u"shell.settings"_s) {
+        return u"Settings…"_s;
+    }
+    if (command == u"shell.palette"_s) {
+        return u"Command Palette…"_s;
+    }
+    if (command == u"shell.reportBug"_s) {
+        return u"Report a Bug…"_s;
+    }
+    return {};
+}
+
+// The menu of the bar that holds a command, by its id; a command of a plugin
+// that no line below names goes to Session, as the plugins that start a kind
+// of session do.
+QString MenuOf(const QString& command) {
+    if (command == u"shell.about"_s || command == u"shell.settings"_s) {
+        return u"roost"_s;
+    }
+    if (command == u"shell.reportBug"_s) {
+        return u"Help"_s;
+    }
+    if (command == u"shell.palette"_s || command == u"layout.toggleLists"_s ||
+        command.startsWith(u"logs."_s) ||
+        command.startsWith(u"terminal.font"_s)) {
+        return u"View"_s;
+    }
+    // The panels and what acts on the focused one.
+    if (command.startsWith(u"layout."_s) ||
+        command.startsWith(u"terminal."_s) || command == u"shell.focusList"_s) {
+        return u"Window"_s;
+    }
+    return u"Session"_s;
+}
+
+// The text of a menu item: the key follows the title after two spaces and is
+// text only (a tab or a shortcut would make a key equivalent of it, which
+// takes the press before KeyMatcher). `&` is the mnemonic mark of Qt.
+QString MenuTextOf(const QString& title, const QString& key) {
+    QString text = title;
+    text.replace(u'&', u"&&"_s);
+    if (key.isEmpty()) {
+        return text;
+    }
+    QString shownKey = key;
+    shownKey.replace(u'&', u"&&"_s);
+    return text + u"  "_s + shownKey;
+}
+
 }  // namespace
 
 PaletteModel::PaletteModel(QObject* parent) : QAbstractListModel(parent) {}
@@ -171,6 +228,11 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
                 entry.CapturesInput || CapturesInput(key, platform);
         }
         entry.Key = keys.join(QStringLiteral(", "));
+        const QString fixedTitle = FixedTitle(entry.CommandId);
+        entry.Fixed = !fixedTitle.isEmpty();
+        entry.Menu = MenuOf(entry.CommandId);
+        entry.MenuText =
+            MenuTextOf(entry.Fixed ? fixedTitle : entry.Title, entry.Key);
     }
 
     // The keys that the manifests ask for, against the table: the loser of a
@@ -338,6 +400,12 @@ QVariant PaletteModel::data(const QModelIndex& index, int role) const {
             return entry.Overridden;
         case CapturesInputRole:
             return entry.CapturesInput;
+        case MenuRole:
+            return entry.Menu;
+        case MenuTextRole:
+            return entry.MenuText;
+        case FixedRole:
+            return entry.Fixed;
         default:
             return {};
     }
@@ -352,7 +420,41 @@ QHash<int, QByteArray> PaletteModel::roleNames() const {
         {ConflictRole, "conflict"},
         {OverriddenRole, "overridden"},
         {CapturesInputRole, "capturesInput"},
+        {MenuRole, "menu"},
+        {MenuTextRole, "menuText"},
+        {FixedRole, "fixed"},
     };
+}
+
+void PaletteModel::setMenu(const QString& menu) {
+    if (menu == Menu_) {
+        return;
+    }
+    beginResetModel();
+    Menu_ = menu;
+    Shown_ = Shown();
+    endResetModel();
+    emit menuChanged();
+}
+
+QString PaletteModel::menuTextOf(const QString& commandId) const {
+    for (const Entry& entry : Entries_) {
+        if (entry.CommandId == commandId) {
+            return entry.MenuText;
+        }
+    }
+    // Not declared (no roostd, no plugin `shell` yet): the fixed item still
+    // has its text, without a key.
+    return MenuTextOf(FixedTitle(commandId), {});
+}
+
+QString PaletteModel::keyOf(const QString& commandId) const {
+    for (const Entry& entry : Entries_) {
+        if (entry.CommandId == commandId) {
+            return entry.Key;
+        }
+    }
+    return {};
 }
 
 void PaletteModel::setFilter(const QString& filter) {
@@ -399,6 +501,7 @@ void PaletteModel::Rebuild() {
     if (total() != before) {
         emit totalChanged();
     }
+    ++Revision_;
     emit rebuilt();
 }
 
@@ -406,6 +509,9 @@ std::vector<int> PaletteModel::Shown() const {
     std::vector<int> shown;
     for (std::size_t index = 0; index < Entries_.size(); ++index) {
         const Entry& entry = Entries_[index];
+        if (!Menu_.isEmpty() && (entry.Menu != Menu_ || entry.Fixed)) {
+            continue;
+        }
         if (Matches(Filter_, entry.Title) ||
             Matches(Filter_, entry.CommandId)) {
             shown.push_back(static_cast<int>(index));
