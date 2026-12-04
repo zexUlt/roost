@@ -832,9 +832,11 @@ Item {
                     }, (error, reply) => {
                         if (error) {
                             testError = error.message;
+                            testErrorLine.announce(testError);
                             testing = false;
                         } else if (!reply.ran.includes(name)) {
                             testError = "The command was not started.";
+                            testErrorLine.announce(testError);
                             testing = false;
                         }
                     });
@@ -918,6 +920,7 @@ Item {
                                 const text = nameField.text.trim();
                                 row.problem = root.nameProblem(row.index, text);
                                 if (row.problem !== "") {
+                                    problemLine.announce(row.problem);
                                     nameField.text = row.name;
                                     return;
                                 }
@@ -1038,7 +1041,12 @@ Item {
                         font: Roost.theme.smallFont
                     }
 
+                    // The refusal and the error of a test are heard at each
+                    // failure (`announce`, called where it is set), also one
+                    // with the words of the one before.
                     Label {
+                        id: problemLine
+
                         objectName: "commandProblem"
                         Layout.fillWidth: true
                         visible: text !== ""
@@ -1048,9 +1056,17 @@ Item {
                         font: Roost.theme.smallFont
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+
+                        function announce(message) {
+                            if (message !== "") {
+                                Accessible.announce(message, Accessible.Assertive);
+                            }
+                        }
                     }
 
                     Label {
+                        id: testErrorLine
+
                         objectName: "commandTestError"
                         Layout.fillWidth: true
                         visible: text !== ""
@@ -1060,6 +1076,12 @@ Item {
                         font: Roost.theme.smallFont
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
+
+                        function announce(message) {
+                            if (message !== "") {
+                                Accessible.announce(message, Accessible.Assertive);
+                            }
+                        }
                     }
 
                     Label {
@@ -1069,6 +1091,16 @@ Item {
                         text: root.resultLine(row.result)
                         color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
                         font: Roost.theme.smallFont
+                        // The result of a test run, heard when it comes; a
+                        // result that the page was made with is not news.
+                        property bool announcing: false
+
+                        Component.onCompleted: announcing = true
+                        onTextChanged: shown => {
+                            if (announcing && shown !== "") {
+                                Accessible.announce(shown, Accessible.Polite);
+                            }
+                        }
                     }
 
                     Label {

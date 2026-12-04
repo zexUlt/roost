@@ -423,6 +423,20 @@ ApplicationWindow {
                             return "Disconnected from roostd, reconnecting. " + root.connectionMessage;
                         }
                     }
+                    // Heard when the banner says something new, as the
+                    // warning of the key dialog is: a failure at once, the
+                    // progress of a start or a reconnect politely. The text
+                    // also changes while the window is connected, and the
+                    // banner is then not shown. What it says when the window is
+                    // made is not news: it is read from the screen.
+                    property bool announcing: false
+
+                    Component.onCompleted: announcing = true
+                    onTextChanged: shown => {
+                        if (announcing && root.connection !== "connected" && shown !== "") {
+                            Accessible.announce(shown, root.connection === "refused" || root.connection === "startFailed" ? Accessible.Assertive : Accessible.Polite);
+                        }
+                    }
                 }
 
                 Button {
@@ -449,6 +463,8 @@ ApplicationWindow {
 
         // A newer release is out: an offer, not a problem (design.md §17).
         Rectangle {
+            id: updateStrip
+
             objectName: "updateStrip"
             Layout.fillWidth: true
             // An install in work keeps the strip, whatever the offer or the
@@ -456,6 +472,36 @@ ApplicationWindow {
             visible: Roost.updates.available !== "" || Roost.updates.installBusy
             implicitHeight: updateRow.implicitHeight + 8
             color: Roost.theme.controlBackground
+
+            // The error of an install is heard once, when it comes: here and
+            // not in UpdateStatus, which the strip and the Updates page both
+            // show (two windows would say it twice, and the strip would say it
+            // after it was dismissed). The offer and the progress are not heard
+            // (a share every percent would talk over the reader). `heard` is
+            // the error that was said; an install that starts clears the error
+            // in Roost.updates, so the same failure again is a new one.
+            property string heard: ""
+
+            function announceInstallError() {
+                const updates = Roost.updates;
+                const failed = updates.installState !== "installing" && !updates.installBusy && updates.installError !== "";
+                const error = failed ? updates.installError : "";
+                if (error !== "" && error !== heard) {
+                    Accessible.announce(error, Accessible.Assertive);
+                }
+                heard = error;
+            }
+
+            // An error that the window was made with is not news.
+            Component.onCompleted: heard = Roost.updates.installError
+
+            Connections {
+                target: Roost.updates
+
+                function onChanged() {
+                    updateStrip.announceInstallError();
+                }
+            }
 
             RowLayout {
                 id: updateRow
@@ -541,11 +587,44 @@ ApplicationWindow {
         }
 
         Rectangle {
+            id: problemsStrip
+
             objectName: "problemsStrip"
             Layout.fillWidth: true
             visible: root.shownProblems.length > 0
             implicitHeight: Math.min(problemsList.contentHeight, 96) + 8
             color: Roost.theme.problemsBackground
+
+            // The problems that the assistive technology has been told of: a
+            // text is announced once in the life of the window. The list is
+            // built again for each change, and goes empty for a moment when
+            // roostd reconnects (its plugin problems come with the new
+            // plugins.list), so a text that was absent once is not news when
+            // it is back; one text twice in the list is said once.
+            property var announced: []
+
+            function announceNew() {
+                const fresh = [];
+                for (const problem of root.shownProblems) {
+                    if (announced.indexOf(problem) < 0 && fresh.indexOf(problem) < 0) {
+                        fresh.push(problem);
+                    }
+                }
+                for (const problem of fresh) {
+                    Accessible.announce(problem, Accessible.Assertive);
+                }
+                announced = announced.concat(fresh);
+            }
+
+            Component.onCompleted: announceNew()
+
+            Connections {
+                target: root
+
+                function onShownProblemsChanged() {
+                    problemsStrip.announceNew();
+                }
+            }
 
             ListView {
                 id: problemsList

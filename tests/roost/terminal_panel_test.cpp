@@ -31,11 +31,13 @@
 
 #include "api/api.hpp"
 #include "core/rpc_client.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/process_lifeline.hpp"
 #include "helpers/warning_filter.hpp"
 #include "helpers/window_teardown.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/terminal_item.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
@@ -569,6 +571,84 @@ private slots:
                                 }),
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("failed"), TIMEOUT_MS);
+    }
+
+    // The failure to open is heard when it appears, at once, and is drawn in
+    // the colour of the error, not in the muted one of the other states.
+    void TheFailureToOpenIsAnnouncedAndDrawnAsAnError() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const roost::testing::Announcements announced;
+
+        Select(Ref(UNKNOWN));
+
+        QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("failed"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StatusText()->isVisible(), TIMEOUT_MS);
+        const QString text = StatusTextNow();
+        QVERIFY(text.startsWith("Could not open the session: "));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(StatusText()->property("color").value<QColor>(),
+                 Singleton_->theme()->error());
+    }
+
+    // The end of a session is heard politely; it is no failure, so it keeps
+    // the muted colour.
+    void TheEndOfASessionIsAnnounced() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const roost::testing::Announcements announced;
+
+        OpenAndEnd();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        const QString text = StatusTextNow();
+        QVERIFY(text.startsWith("Session ended: "));
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Polite);
+        QCOMPARE(StatusText()->property("color").value<QColor>(),
+                 Singleton_->theme()->textMuted());
+    }
+
+    // A panel that is made for a session that has failed (a new split, a move
+    // of the panel) shows the failure and does not announce it again.
+    void APanelMadeForAFailedSessionSaysNothing() {
+        api::Api api;
+        QQmlEngine engine;
+        auto* singleton =
+            engine.singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(singleton != nullptr);
+        singleton->setApi(api);
+        QQmlComponent component(
+            &engine, QUrl::fromLocalFile(QStringLiteral(
+                         TERMINAL_PLUGIN_DIR "/qml/TerminalPanel.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const roost::testing::Announcements announced;
+
+        // A session that is no SessionRef: the item fails when it is made.
+        const std::unique_ptr<QObject> panel(
+            component.createWithInitialProperties(
+                {{"session", QStringLiteral("not a ref")}}));
+        QVERIFY(panel != nullptr);
+
+        auto* terminal = panel->findChild<TerminalItem*>("terminal");
+        auto* text = panel->findChild<QQuickItem*>("terminalStatus");
+        QVERIFY(terminal != nullptr && text != nullptr);
+        QCOMPARE(terminal->status(), QString("failed"));
+        QVERIFY(text->property("text").toString().startsWith(
+            "Could not open the session: "));
+        QVERIFY(text->isVisible());
+        QVERIFY(announced.Texts().isEmpty());
     }
 
     void AChosenSessionNeverReadsNoSessionBeforeTheItemHasASize() {

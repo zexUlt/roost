@@ -22,6 +22,9 @@ Label {
         return "roost v" + updates.newest + " is out";
     }
     color: failed ? Roost.theme.error : Roost.theme.attention
+    // Not announced here: the text is on the strip and on the Updates page at
+    // once, and each would say it. The error of the install is announced once
+    // by `updateStrip` in Main.qml.
     wrapMode: Text.Wrap
     maximumLineCount: 4
     elide: Text.ElideRight
