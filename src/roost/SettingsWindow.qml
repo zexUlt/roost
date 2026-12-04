@@ -1559,6 +1559,14 @@ ApplicationWindow {
         }
     }
 
+    // The question before "Restart roostd" of the Plugins page: this window
+    // has its own, the one of Main.qml would open in the main window.
+    RestartDialog {
+        id: restartDialog
+
+        onConfirmed: root.restartRequested()
+    }
+
     KeyCaptureDialog {
         id: captureDialog
 
@@ -2412,13 +2420,18 @@ ApplicationWindow {
                             }
 
                             FormButton {
+                                id: pluginsRestartButton
+
                                 objectName: "pluginsRestartButton"
                                 Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                                 // Not while the switch is being written: roostd
                                 // would go before the file has the change.
                                 enabled: root.restartable && !root.restarting && root.pendingDisabled === null
                                 text: "Restart roostd"
-                                onClicked: root.restartRequested()
+                                onClicked: {
+                                    restartDialog.opener = pluginsRestartButton;
+                                    restartDialog.open();
+                                }
                             }
                         }
                     }

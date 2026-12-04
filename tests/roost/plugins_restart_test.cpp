@@ -16,6 +16,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVariantMap>
@@ -208,6 +209,91 @@ private:
             button
                 ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
                 .toPoint());
+    }
+
+    // The question of this window (the main window has one of the same name).
+    QObject* Dialog() {
+        for (QObject* found : Root()->findChildren<QObject*>("restartDialog")) {
+            const auto* anchor = found->property("parent").value<QQuickItem*>();
+            if (anchor != nullptr && anchor->window() == SettingsWindow()) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+    bool DialogOpen() {
+        return Dialog() != nullptr && Dialog()->property("visible").toBool();
+    }
+    QQuickItem* InDialog(const char* name) {
+        return Dialog() == nullptr ? nullptr
+                                   : Dialog()->findChild<QQuickItem*>(name);
+    }
+    // The question is open and its buttons are laid out.
+    void WaitDialog() {
+        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("confirmButton") != nullptr &&
+                                     InDialog("cancelButton") != nullptr &&
+                                     InDialog("confirmButton")->isVisible() &&
+                                     InDialog("confirmButton")->width() > 0,
+                                 TIMEOUT_MS);
+    }
+    // The button and the answer yes, with the mouse.
+    void Restart() {
+        ClickRestart();
+        WaitDialog();
+        QQuickItem* yes = InDialog("confirmButton");
+        QTest::mouseClick(
+            SettingsWindow(), Qt::LeftButton, Qt::NoModifier,
+            yes->mapToScene(QPointF(yes->width() / 2, yes->height() / 2))
+                .toPoint());
+    }
+    // Tab (or Shift+Tab) until the keyboard is on `target`; bounded.
+    void TabTo(QQuickItem* target,
+               Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QVERIFY(target != nullptr);
+        const Qt::Key key = modifiers.testFlag(Qt::ShiftModifier)
+                                ? Qt::Key_Backtab
+                                : Qt::Key_Tab;
+        for (int step = 0; step < 300 && !target->hasActiveFocus(); ++step) {
+            QTest::keyClick(SettingsWindow(), key, modifiers);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(target->hasActiveFocus(), TIMEOUT_MS);
+    }
+    // The callout is up and the keyboard opens the question from the button.
+    void OpenTheQuestionByKeyboard() {
+        SetPluginOn("alpha", false);
+        QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
+        WaitRestartable();
+        TabTo(RestartButton());
+        QTest::keyClick(SettingsWindow(), Qt::Key_Space);
+        WaitDialog();
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("cancelButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+    // The key on Cancel closes the question and restarts nothing; the barrier
+    // is the `closed` of the dialog, and the keyboard is back on the button.
+    void DeclineWith(Qt::Key key) {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        QSignalSpy restarts(SettingsWindow(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+        OpenTheQuestionByKeyboard();
+        QCOMPARE(Dialog()->property("title").toString(),
+                 QString("Restart roostd?"));
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+
+        QTest::keyClick(SettingsWindow(), key);
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+
+        QCOMPARE(restarts.count(), 0);
+        QCOMPARE(Starts_, 1);
+        QVERIFY(testing::DetachedDaemons::IsAlive(oldPid));
+        QVERIFY(Api_->IsConnected());
+        QTRY_VERIFY_WITH_TIMEOUT(RestartButton()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(CalloutShown());
     }
 
     // The ids that roostd skipped at its start, as `plugins.list` says them.
@@ -417,7 +503,7 @@ private slots:
         SetPluginOn("alpha", false);
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
         WaitRestartable();
-        ClickRestart();
+        Restart();
 
         QTRY_VERIFY_WITH_TIMEOUT(!testing::DetachedDaemons::IsAlive(oldPid),
                                  TIMEOUT_MS);
@@ -441,7 +527,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
         WaitRestartable();
         HoldStart_ = true;
-        ClickRestart();
+        Restart();
 
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), RESTARTING, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Held_.has_value(), TIMEOUT_MS);
@@ -484,7 +570,7 @@ private slots:
                     seen.push_back(
                         {Launcher_->Restarting(), Connection(), StripText()});
                 });
-        ClickRestart();
+        Restart();
 
         QTRY_VERIFY_WITH_TIMEOUT(!seen.empty(), TIMEOUT_MS);
         QVERIFY(seen.front().Restarting);
@@ -526,7 +612,7 @@ private slots:
         SetPluginOn("alpha", false);
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
         WaitRestartable();
-        ClickRestart();
+        Restart();
 
         QTRY_VERIFY_WITH_TIMEOUT(CalloutLine("pluginsRestartFailure")
                                      .contains("Could not restart roostd"),
@@ -553,7 +639,7 @@ private slots:
         SetPluginOn("alpha", false);
         QTRY_COMPARE_WITH_TIMEOUT(CalloutText(), TURNS_OFF, TIMEOUT_MS);
         WaitRestartable();
-        ClickRestart();
+        Restart();
         QTRY_VERIFY_WITH_TIMEOUT(CalloutLine("pluginsRestartFailure")
                                      .contains("Could not restart roostd"),
                                  TIMEOUT_MS);
@@ -581,6 +667,39 @@ private slots:
             TIMEOUT_MS);
         QVERIFY2(CalloutLine("pluginsRestartFailure").isEmpty(),
                  qPrintable(CalloutLine("pluginsRestartFailure")));
+    }
+
+    // The button asks first, with the keyboard: Space opens the question on
+    // Cancel, Enter there declines.
+    void EnterOnCancelOfTheQuestionRestartsNothing() {
+        DeclineWith(Qt::Key_Return);
+    }
+
+    void EscapeOnTheQuestionRestartsNothing() { DeclineWith(Qt::Key_Escape); }
+
+    // Tab from Cancel to Restart, Space: one restart, once the window has
+    // reconnected to the new roostd nothing more has been asked.
+    void TheMainButtonOfTheQuestionRestartsOnce() {
+        Boot();
+        OpenPluginsPage();
+        const qint64 oldPid = RoostdPid();
+        QVERIFY(oldPid > 1);
+        QSignalSpy restarts(SettingsWindow(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+        OpenTheQuestionByKeyboard();
+        QCOMPARE(restarts.count(), 0);
+
+        TabTo(InDialog("confirmButton"));
+        QTest::keyClick(SettingsWindow(), Qt::Key_Space);
+
+        QTRY_COMPARE_WITH_TIMEOUT(restarts.count(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!testing::DetachedDaemons::IsAlive(oldPid),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            RoostdPid() > 1 && RoostdPid() != oldPid && Api_->IsConnected(),
+            TIMEOUT_MS);
+        QCOMPARE(restarts.count(), 1);
+        QCOMPARE(Starts_, 2);
     }
 
     // --no-spawn: nothing could start the new roostd, so the button is there

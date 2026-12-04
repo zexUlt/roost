@@ -433,10 +433,15 @@ ApplicationWindow {
                 }
 
                 Button {
+                    id: bannerRestartButton
+
                     objectName: "restartButton"
                     visible: root.connection === "refused" && root.restartOffered
                     text: "Restart roostd"
-                    onClicked: root.restartRequested()
+                    onClicked: {
+                        restartDialog.opener = bannerRestartButton;
+                        restartDialog.open();
+                    }
                 }
             }
         }
@@ -621,6 +626,12 @@ ApplicationWindow {
 
     CommandPalette {
         id: commandPalette
+    }
+
+    RestartDialog {
+        id: restartDialog
+
+        onConfirmed: root.restartRequested()
     }
 
     SettingsWindow {
