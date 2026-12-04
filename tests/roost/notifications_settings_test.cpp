@@ -891,6 +891,30 @@ private slots:
                  QAccessible::AnnouncementPoliteness::Polite);
     }
 
+    // The same refusal again, with the same words, is a refusal again: heard
+    // again, though the line did not change.
+    void ASecondRefusalOfTheSameNameIsAnnouncedAgain() {
+        auto window = OpenWithCommands(
+            {QJsonObject{{"name", "first"}, {"run", "true"}},
+             QJsonObject{{"name", "second"}, {"run", "true"}}});
+        QVERIFY(window);
+        const Announcements announced;
+        const QString problem =
+            QString("A command named \"first\" exists already.");
+
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            QQuickItem* name = InRow(*window, 1, "commandName");
+            name->forceActiveFocus(Qt::TabFocusReason);
+            QMetaObject::invokeMethod(name, "selectAll");
+            TypeText(window->Window(), "first");
+            QTest::keyClick(window->Window(), Qt::Key_Return);
+            QTRY_COMPARE_WITH_TIMEOUT(TextIn(*window, 1, "commandProblem"),
+                                      problem, TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(problem), attempt,
+                                      TIMEOUT_MS);
+        }
+    }
+
     // A second writer changes the document while a field is being edited: the
     // page takes the change and the typed text stays.
     void AnotherWriterDoesNotTakeTheTextOfAFieldBeingEdited() {

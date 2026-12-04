@@ -620,6 +620,37 @@ private slots:
                  Singleton_->theme()->textMuted());
     }
 
+    // A panel that is made for a session that has failed (a new split, a move
+    // of the panel) shows the failure and does not announce it again.
+    void APanelMadeForAFailedSessionSaysNothing() {
+        api::Api api;
+        QQmlEngine engine;
+        auto* singleton =
+            engine.singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(singleton != nullptr);
+        singleton->setApi(api);
+        QQmlComponent component(
+            &engine, QUrl::fromLocalFile(QStringLiteral(
+                         TERMINAL_PLUGIN_DIR "/qml/TerminalPanel.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const roost::testing::Announcements announced;
+
+        // A session that is no SessionRef: the item fails when it is made.
+        const std::unique_ptr<QObject> panel(
+            component.createWithInitialProperties(
+                {{"session", QStringLiteral("not a ref")}}));
+        QVERIFY(panel != nullptr);
+
+        auto* terminal = panel->findChild<TerminalItem*>("terminal");
+        auto* text = panel->findChild<QQuickItem*>("terminalStatus");
+        QVERIFY(terminal != nullptr && text != nullptr);
+        QCOMPARE(terminal->status(), QString("failed"));
+        QVERIFY(text->property("text").toString().startsWith(
+            "Could not open the session: "));
+        QVERIFY(text->isVisible());
+        QVERIFY(announced.Texts().isEmpty());
+    }
+
     void AChosenSessionNeverReadsNoSessionBeforeTheItemHasASize() {
         FailOnWarnings();
         // An API that is not connected: the item gets as far as ensuring its

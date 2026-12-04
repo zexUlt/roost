@@ -32,6 +32,11 @@ Dialog {
     // Writes the zip with the form as it is.
     function create() {
         done = bugReport.create(descriptionField.text, settingsBox.checked);
+        // Each failure is heard, also one with the words of the one before: a
+        // second press that fails the same way is not silent.
+        if (!done) {
+            errorText.announce(bugReport.error);
+        }
     }
 
     objectName: "bugReportDialog"
@@ -146,19 +151,23 @@ Dialog {
         }
 
         SelectableText {
+            id: errorText
+
             objectName: "errorText"
             Layout.fillWidth: true
             wrapMode: TextEdit.Wrap
             color: Roost.theme.windowError
             text: bugReport.error
             visible: bugReport.error !== "" && !root.done
-            // An error that the user must hear when it appears: the focus is
-            // not on it.
+            // An error that the user must hear when it comes: the focus is
+            // not on it. `create` calls this at each failure, not at each
+            // change of the text.
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
-            onTextChanged: {
-                if (text !== "") {
-                    Accessible.announce(text, Accessible.Assertive);
+
+            function announce(message) {
+                if (message !== "") {
+                    Accessible.announce(message, Accessible.Assertive);
                 }
             }
         }

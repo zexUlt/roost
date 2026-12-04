@@ -278,6 +278,36 @@ private slots:
                  QAccessible::AnnouncementPoliteness::Polite);
     }
 
+    // A second press that fails with the same words is a failure again: it is
+    // announced, though the text did not change.
+    void ASecondFailureWithTheSameWordsIsAnnouncedAgain() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY_WITH_TIMEOUT(Dialog()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        const testing::Announcements announced;
+        QFile blocker(Dir_.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("blocker/out"));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+        const QString error = Window_->findChild<QQuickItem*>("errorText")
+                                  ->property("text")
+                                  .toString();
+        QVERIFY(!error.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 1, TIMEOUT_MS);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+
+        QCOMPARE(Window_->findChild<QQuickItem*>("errorText")
+                     ->property("text")
+                     .toString(),
+                 error);
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 2, TIMEOUT_MS);
+    }
+
     void AReopenedDialogShowsNoOldError() {
         QMetaObject::invokeMethod(Window_, "reportBug");
         QTRY_VERIFY(Dialog()->property("visible").toBool());

@@ -2079,12 +2079,52 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             !window->Object->property("error").toString().isEmpty(),
             TIMEOUT_MS);
-        const QString text =
-            window->Find("settingsError")->property("text").toString();
+        // The reason of the write itself: the line may join it with the reason
+        // of a read, and each is heard when it comes, not the join.
+        const QString text = window->Object->property("error").toString();
         QVERIFY(!text.isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
         QCOMPARE(announced.PolitenessOf(text),
                  QAccessible::AnnouncementPoliteness::Assertive);
+        QVERIFY(window->Find("settingsError")
+                    ->property("text")
+                    .toString()
+                    .contains(text));
+    }
+
+    // The same failure again, with the same words, is heard again; and the
+    // reason of a read that is on the line is not said again when a write
+    // fails and joins it.
+    void ASecondFailedWriteWithTheSameWordsIsAnnouncedAgain() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* check = window->Find("updatesCheckSwitch");
+        QVERIFY(check != nullptr);
+        QVERIFY(window->Edit("uiSizeField", "14"));
+        QTRY_COMPARE(window->Document().value("uiFontSize"), QJsonValue(14));
+        const Announcements announced;
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("readError").toString().isEmpty(),
+            TIMEOUT_MS);
+        const QString readError =
+            window->Object->property("readError").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(readError), 1, TIMEOUT_MS);
+
+        Click(*window, check);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("error").toString().isEmpty(),
+            TIMEOUT_MS);
+        const QString error = window->Object->property("error").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 1, TIMEOUT_MS);
+        // The reason of the read was not said again for the write.
+        QCOMPARE(announced.CountOf(readError), 1);
+
+        Click(*window, check);
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 2, TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), error);
+        QCOMPARE(announced.CountOf(readError), 1);
     }
 
     // Opened while roostd is down: the window says why it is empty, and shows

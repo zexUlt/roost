@@ -788,6 +788,60 @@ private slots:
                  QAccessible::AnnouncementPoliteness::Polite);
     }
 
+    // What the banner says when the window is made is read from the screen,
+    // not announced; the change after it is.
+    void TheBannerOfTheStartIsNotAnnounced() {
+        const roost::testing::Announcements announced;
+        QVERIFY(Boot(Daemon_->SocketPath()));
+        auto* text = Root()->findChild<QQuickItem*>("connectionText");
+        QVERIFY(text != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("disconnected"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            announced.Texts().contains(text->property("text").toString()),
+            TIMEOUT_MS);
+
+        QVERIFY(!announced.Texts().contains("Connecting to roostd..."));
+    }
+
+    // One text twice in a list of the strip is said once.
+    void AProblemTwiceInOneListIsAnnouncedOnce() {
+        const roost::testing::Announcements announced;
+        QVERIFY(Boot(Daemon_->SocketPath()));
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("disconnected"),
+                                  TIMEOUT_MS);
+        const QString first = "Test problem one";
+
+        QVERIFY(Root()->setProperty("problems", QStringList{first, first}));
+
+        QVERIFY(StripHas(first));
+        QCOMPARE(announced.CountOf(first), 1);
+    }
+
+    // The list of the strip is built again at each change and goes empty for
+    // a moment when roostd reconnects: a text that was announced is not said
+    // again when it is back, for the life of the window; a new text is.
+    void AProblemThatIsBackAfterAGapIsNotAnnouncedAgain() {
+        const roost::testing::Announcements announced;
+        QVERIFY(Boot(Daemon_->SocketPath()));
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("disconnected"),
+                                  TIMEOUT_MS);
+        const QString first = "Test problem one";
+        const QString second = "Test problem two";
+        QVERIFY(Root()->setProperty("problems", QStringList{first}));
+        QCOMPARE(announced.CountOf(first), 1);
+
+        QVERIFY(Root()->setProperty("problems", QStringList{}));
+        QVERIFY(!StripHas(first));
+        QVERIFY(Root()->setProperty("problems", QStringList{first}));
+        QVERIFY(StripHas(first));
+        QCOMPARE(announced.CountOf(first), 1);
+
+        QVERIFY(Root()->setProperty("problems", QStringList{first, second}));
+        QCOMPARE(announced.CountOf(second), 1);
+        QCOMPARE(announced.CountOf(first), 1);
+    }
+
     void ARefusalIsAnnouncedAtOnce() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

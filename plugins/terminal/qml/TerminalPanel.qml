@@ -450,9 +450,14 @@ FocusScope {
             }
         }
         // The end of the session and the failure to open it are heard when
-        // they appear: the keyboard is in the terminal, not on this text.
+        // they appear: the keyboard is in the terminal, not on this text. A
+        // panel that is made for a session that has ended or failed (a new
+        // split, a move) says nothing: it is not news.
+        property bool announcing: false
+
+        Component.onCompleted: announcing = true
         onTextChanged: shown => {
-            if (shown !== "" && !terminal.superseded) {
+            if (announcing && shown !== "" && !terminal.superseded) {
                 if (terminal.status === "failed") {
                     Accessible.announce(shown, Accessible.Assertive);
                 } else if (terminal.status === "ended") {
