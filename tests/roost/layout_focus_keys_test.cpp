@@ -4,22 +4,24 @@
 // and `layout.focusDown`), and round the panels, Cmd+] / Cmd+[ and
 // Ctrl+Shift+] / Ctrl+Shift+[ (`layout.focusNext`, `layout.focusPrevious`).
 // The window is the real one, the keys go through it and the real keymap table
-// of roostd; the panel of the bottom area is an Item of the test, as the
-// helper window has no plugin that contributes one. HOME, ROOST_SOCKET and
-// ROOST_CONFIG are temporary.
+// of roostd; the panel of the bottom area is the real log panel of the plugin
+// `logs`, opened as the window opens it (roost::BottomPanels). HOME,
+// ROOST_SOCKET and ROOST_CONFIG are temporary.
 
 #include <QDir>
-#include <QQmlComponent>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QTest>
 
+#include <memory>
 #include <optional>
 
 #include "api/keymap_service.hpp"
 #include "core/key_chord.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
+#include "qml_api/bottom_panel.hpp"
+#include "roost/bottom_panels.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -51,6 +53,7 @@ constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BraceLeft;
 #endif
 
 const QString BOTTOM = QStringLiteral("@bottom");
+const QString LOG_PANEL = QStringLiteral("logs.log");
 
 LayoutNode ListLeaf(const QString& instance) {
     LayoutNode node;
@@ -134,6 +137,8 @@ private:
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
+    // What the window has to open the panels of the bottom area.
+    std::unique_ptr<BottomPanels> Panels_;
 
     // The instance id of the panel that has the keyboard, BOTTOM for the
     // panel of the bottom area, empty when it is in none.
@@ -143,7 +148,7 @@ private:
             if (item->objectName() == "panelSlot") {
                 return item->property("instanceId").toString();
             }
-            if (item->objectName() == "fakeBottomPanel") {
+            if (item->objectName() == "bottomPanelArea") {
                 return BOTTOM;
             }
         }
@@ -201,27 +206,42 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(Active(), to, TIMEOUT_MS);
     }
 
-    // The bottom area with a panel that is an Item of the test.
+    // The root of the panel the bottom area shows, null while it shows none.
+    QQuickItem* BottomPanel() {
+        return Root()
+            ->property("bottomPanelCurrent")
+            .toMap()
+            .value("item")
+            .value<QQuickItem*>();
+    }
+
+    // The keyboard is in the tree of the log panel itself, not only in its
+    // area.
+    bool InBottomPanel() {
+        const QQuickItem* panel = BottomPanel();
+        for (const QQuickItem* item = Window()->activeFocusItem();
+             panel != nullptr && item != nullptr; item = item->parentItem()) {
+            if (item == panel) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The bottom area with the real log panel, as the window opens it.
     void OpenBottomArea() {
-        QQmlComponent component(Engine_.get());
-        component.setData(
-            "import QtQuick\nItem { objectName: \"fakeBottomPanel\" }", QUrl());
-        auto* item = qobject_cast<QQuickItem*>(component.create());
-        QVERIFY2(item != nullptr, qPrintable(component.errorString()));
-        item->setParent(Root());
-        QVERIFY(Root()->setProperty(
-            "bottomPanelCurrent",
-            QVariantMap{{"pluginId", "test"},
-                        {"id", "bottom"},
-                        {"fullId", "test.bottom"},
-                        {"title", "Bottom"},
-                        {"item", QVariant::fromValue(item)}}));
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Root()->findChild<QQuickItem*>("bottomPanelArea")->isVisible(),
-            TIMEOUT_MS);
+        Panels_ = std::make_unique<BottomPanels>(
+            *Root(), *Loader_, *Singleton_->bottomPanel(), *Api_);
+        Singleton_->bottomPanel()->open(LOG_PANEL);
+        QQuickItem* area = Root()->findChild<QQuickItem*>("bottomPanelArea");
+        QTRY_VERIFY2_WITH_TIMEOUT(area != nullptr && area->isVisible(),
+                                  "the area is open", TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(BottomPanel() != nullptr,
+                                  "the log panel is made", TIMEOUT_MS);
         // The area is laid out under the layout.
-        QTRY_VERIFY_WITH_TIMEOUT(item->height() > 0 && item->width() > 0,
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            BottomPanel()->height() > 0 && BottomPanel()->width() > 0,
+            TIMEOUT_MS);
     }
 
 private slots:
@@ -234,6 +254,8 @@ private slots:
     }
 
     void cleanup() {
+        // The controller before the loader and the engine, as main() has it.
+        Panels_.reset();
         Teardown();
         Config_.reset();
         Socket_.reset();
@@ -248,10 +270,30 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        for (const char* command :
-             {"layout.focusLeft", "layout.focusRight", "layout.focusUp",
-              "layout.focusDown", "layout.focusNext", "layout.focusPrevious"}) {
-            QVERIFY2(Api_->Commands().HasLocal(command), command);
+        struct Entry {
+            const char* Command;
+            const char* Mac;
+            const char* Linux;
+        };
+        const Entry entries[] = {
+            {"layout.focusLeft", "Cmd+Alt+Left", "Ctrl+Shift+Left"},
+            {"layout.focusRight", "Cmd+Alt+Right", "Ctrl+Shift+Right"},
+            {"layout.focusUp", "Cmd+Alt+Up", "Ctrl+Shift+Up"},
+            {"layout.focusDown", "Cmd+Alt+Down", "Ctrl+Shift+Down"},
+            {"layout.focusNext", "Cmd+]", "Ctrl+Shift+]"},
+            {"layout.focusPrevious", "Cmd+[", "Ctrl+Shift+["},
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(Api_->Keymap().IsLoaded(), TIMEOUT_MS);
+        for (const Entry& entry : entries) {
+            QVERIFY2(Api_->Commands().HasLocal(entry.Command), entry.Command);
+            const auto chord = ParseKeyChord(
+                HostPlatform() == EPlatform::Mac ? entry.Mac : entry.Linux,
+                HostPlatform());
+            QVERIFY2(chord.has_value(), entry.Command);
+            const api::KeyBinding* binding =
+                Api_->Keymap().Find(api::MatchForm(*chord), {});
+            QVERIFY2(binding != nullptr, entry.Command);
+            QCOMPARE(binding->Command, QString(entry.Command));
         }
     }
 
@@ -357,7 +399,8 @@ private slots:
 
     // The panel of the bottom area is one of the panels while it is open: it
     // is below the layout, it takes the keyboard and gives it back, and it is
-    // the last in the round.
+    // the last in the round. It is the real log panel: the keyboard is in
+    // its tree.
     void ThePanelOfTheBottomAreaTakesPartWhileItIsOpen() {
         Boot(ListTwoTerminalsAndOneBelow(),
              {"list", "top-left", "top-right", "bottom"});
@@ -372,6 +415,7 @@ private slots:
             return;
         }
         Go(Qt::Key_Down, BOTTOM);
+        QVERIFY(InBottomPanel());
         Go(Qt::Key_Down, BOTTOM);
         Go(Qt::Key_Up, "bottom");
         Focus("list");
