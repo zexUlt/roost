@@ -50,9 +50,6 @@ Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
 
 namespace {
 
-constexpr int J_MAC = 0x26;
-constexpr int J_XKB = 44;
-
 const QString PANEL = QStringLiteral("logs.log");
 
 QQuickItem* FindByName(QQuickItem* root, const QString& name) {
@@ -96,15 +93,25 @@ bool Append(const QString& path, const QByteArray& content) {
            file.write(content) == content.size();
 }
 
-// Counts the key presses that reach an item.
+// Counts the key presses that reach an item, not those of the modifiers that
+// QTest::keyClick sends first.
 class PressCounter : public QObject {
 public:
     int Presses = 0;
 
 protected:
     bool eventFilter(QObject* /*watched*/, QEvent* event) override {
-        if (event->type() == QEvent::KeyPress) {
-            ++Presses;
+        if (event->type() != QEvent::KeyPress) {
+            return false;
+        }
+        switch (static_cast<QKeyEvent*>(event)->key()) {
+            case Qt::Key_Control:
+            case Qt::Key_Meta:
+            case Qt::Key_Shift:
+            case Qt::Key_Alt:
+                break;
+            default:
+                ++Presses;
         }
         return false;
     }
@@ -330,12 +337,7 @@ private:
     // A press of the key J with Control (Command on macOS: Qt names it
     // Control on both).
     static void PressJ(LogWindow& window) {
-        QKeyEvent press(QEvent::KeyPress, Qt::Key_J, Qt::ControlModifier, J_XKB,
-                        J_MAC, 0x100, QStringLiteral("j"));
-        QCoreApplication::sendEvent(window.Window(), &press);
-        QKeyEvent release(QEvent::KeyRelease, Qt::Key_J, Qt::ControlModifier,
-                          J_XKB, J_MAC, 0x100, QStringLiteral("j"));
-        QCoreApplication::sendEvent(window.Window(), &release);
+        QTest::keyClick(window.Window(), Qt::Key_J, Qt::ControlModifier);
     }
 
     // Letters typed on the keyboard, to whatever has it.

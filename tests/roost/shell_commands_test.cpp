@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QQmlContext>
 #include <QQmlExtensionPlugin>
+#include <QQuickWindow>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
@@ -292,6 +293,31 @@ private slots:
 #else
         QTest::qWait(300);
         QVERIFY(!BugReport()->property("visible").toBool());
+#endif
+    }
+
+    // The key of shell.settings is Cmd+, on macOS only (plugins/shell/
+    // plugin.json). The press goes the way a user's does, from a terminal;
+    // elsewhere Ctrl+, is the terminal program's, and Ctrl+\ that follows
+    // (the table runs it in order) is the barrier that the press did nothing.
+    void CmdCommaOpensTheSettingsOnMacOnly() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenRow(1);
+        QVERIFY(Terminal()->hasActiveFocus());
+        auto* settings = Root()->findChild<QQuickWindow*>("settingsWindow");
+        QVERIFY(settings != nullptr);
+        QVERIFY(!settings->isVisible());
+        Press(Qt::Key_Comma, Qt::ControlModifier);
+#ifdef Q_OS_MACOS
+        QTRY_VERIFY_WITH_TIMEOUT(settings->isVisible(), TIMEOUT_MS);
+#else
+        Press(Qt::Key_Backslash, CONTROL_KEY);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!settings->isVisible());
 #endif
     }
 
