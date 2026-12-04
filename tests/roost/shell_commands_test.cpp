@@ -102,15 +102,27 @@ private:
             }));
     }
 
-    // The shortcuts of the window, with a spy on the activations of each.
+    // The shortcuts of the main window. A Shortcut inside another window
+    // (the settings window's Close) is a window shortcut of that window and
+    // never sees a key pressed in this one, so it is not counted.
     QList<QObject*> Shortcuts() {
         QList<QObject*> found;
         for (QObject* child : Root()->findChildren<QObject*>()) {
-            if (child->inherits("QQuickShortcut")) {
+            if (child->inherits("QQuickShortcut") && !InOtherWindow(child)) {
                 found.append(child);
             }
         }
         return found;
+    }
+
+    bool InOtherWindow(const QObject* object) {
+        for (const QObject* parent = object->parent();
+             parent != nullptr && parent != Root(); parent = parent->parent()) {
+            if (parent->isWindowType()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A selection in the first row of the open terminal, made with the mouse.
