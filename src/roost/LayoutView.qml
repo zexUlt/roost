@@ -34,6 +34,9 @@ Item {
     // The user chose a tab of a stack: `path` is the child indices from the
     // root to the stack, `index` the tab.
     signal tabChosen(var path, int index)
+    // The next or previous tab command picks a tab of a stack: the stack at
+    // `path` (TabNode) shows `index` as if the user clicked it.
+    signal tabStepped(var path, int index)
     // An edit of the layout, for the shell to apply: the action (splitRight,
     // splitDown, intoTabs, outOfTabs, moveLeft, moveRight, moveUp, moveDown,
     // rotate, swap, tabLeft, tabRight, close, toggleLists, editLinks, setLink,
@@ -392,6 +395,60 @@ Item {
         }
     }
 
+    // The nearest stack of tabs above the leaf `instance` in `node`, as {path,
+    // node, branch} (`branch` is the tab that holds the leaf); null when the
+    // leaf is not in `node`, {found: true, stack: null} when it is but has no
+    // stack above it. `path` is the child indices from the root to `node`.
+    function stackAbove(node, instance, path) {
+        if (node.kind === "leaf") {
+            return node.instance === instance ? {
+                found: true,
+                stack: null
+            } : null;
+        }
+        for (let i = 0; i < node.children.length; ++i) {
+            const inner = view.stackAbove(node.children[i], instance, path.concat([i]));
+            if (inner === null) {
+                continue;
+            }
+            if (inner.stack === null && node.kind === "tabs") {
+                return {
+                    found: true,
+                    stack: {
+                        path: path,
+                        node: node,
+                        branch: i
+                    }
+                };
+            }
+            return inner;
+        }
+        return null;
+    }
+
+    // Shows the next (step 1) or previous (step -1) tab of the stack that holds
+    // the panel the commands act on, and gives the panel on it the keyboard. At
+    // the last tab the next one is the first (the previous one at the first is
+    // the last), as the keys of a browser do; the tabs of hidden lists have no
+    // button and are stepped over. Outside a stack, or with no other tab to
+    // show, nothing happens.
+    function stepTab(step) {
+        const target = view.targetInstance();
+        const found = target !== "" && view.tree !== null ? view.stackAbove(view.tree, target, []) : null;
+        if (found === null || found.stack === null) {
+            return;
+        }
+        const stack = found.stack;
+        const count = stack.node.children.length;
+        for (let n = 1; n < count; ++n) {
+            const at = ((stack.branch + step * n) % count + count) % count;
+            if (stack.node.children[at].hidden !== true) {
+                view.tabStepped(stack.path, at);
+                return;
+            }
+        }
+    }
+
     // The layout commands (the manifest of the built-in plugin `shell`
     // declares them) act on the panel that has the keyboard, else on the one
     // that had it last; a panel menu does not go through them but names its
@@ -421,6 +478,10 @@ Item {
         for (const id of Object.keys(actions)) {
             Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));
         }
+        // Choosing a tab is no edit of the layout (nothing to undo): the stack
+        // takes the tab as it takes a click.
+        Roost.commands.registerCommand("layout.nextTab", () => view.stepTab(1));
+        Roost.commands.registerCommand("layout.previousTab", () => view.stepTab(-1));
         // The reset asks nothing: the old layout is in the history, `layout.undo`
         // brings it back.
         Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));
