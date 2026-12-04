@@ -436,6 +436,10 @@ ApplicationWindow {
                     id: bannerRestartButton
 
                     objectName: "restartButton"
+                    // A click leaves the keyboard in the panel on every
+                    // platform (on Linux a button takes it on click by
+                    // default); Tab still reaches the button.
+                    focusPolicy: Qt.TabFocus
                     visible: root.connection === "refused" && root.restartOffered
                     text: "Restart roostd"
                     onClicked: restartDialog.ask(bannerRestartButton)
