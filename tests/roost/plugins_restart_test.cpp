@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
@@ -88,6 +89,26 @@ bool AnyTextContains(QQuickItem* parent, const QString& part) {
 }
 
 }  // namespace
+
+// Where the keyboard is the moment the question has closed, before the page
+// moves anything (the restart rebuilds it a moment later): connected after the
+// handler of the dialog, so it runs after it.
+class KeyboardAtClose : public QObject {
+    Q_OBJECT
+public:
+    explicit KeyboardAtClose(QQuickWindow* window) : Window_(window) {}
+    QPointer<QQuickItem> Item;
+    bool Usable = false;
+
+public slots:
+    void OnClosed() {
+        Item = Window_->activeFocusItem();
+        Usable = Item != nullptr && Item->isVisible() && Item->isEnabled();
+    }
+
+private:
+    QQuickWindow* Window_;
+};
 
 class PluginsRestartTest : public QObject {
     Q_OBJECT
@@ -691,7 +712,22 @@ private slots:
         OpenTheQuestionByKeyboard();
         QCOMPARE(restarts.count(), 0);
 
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        KeyboardAtClose atClose(SettingsWindow());
+        QVERIFY(QObject::connect(Dialog(), SIGNAL(closed()), &atClose,
+                                 SLOT(OnClosed())));
         TabTo(InDialog("confirmButton"));
+        QTest::keyClick(SettingsWindow(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+
+        // The button goes with the restart (it is disabled at once), so the
+        // keyboard is on the window, not left where Qt puts it; Space there
+        // does not ask again.
+        QVERIFY(!atClose.Item.isNull());
+        QVERIFY(atClose.Usable);
+        QVERIFY(atClose.Item != RestartButton());
+        QCOMPARE(atClose.Item.data(), SettingsWindow()->contentItem());
         QTest::keyClick(SettingsWindow(), Qt::Key_Space);
 
         QTRY_COMPARE_WITH_TIMEOUT(restarts.count(), 1, TIMEOUT_MS);
@@ -702,6 +738,8 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(restarts.count(), 1);
         QCOMPARE(Starts_, 2);
+        QVERIFY(!DialogOpen());
+        QVERIFY(SettingsWindow()->activeFocusItem() != nullptr);
     }
 
     // --no-spawn: nothing could start the new roostd, so the button is there

@@ -438,10 +438,7 @@ ApplicationWindow {
                     objectName: "restartButton"
                     visible: root.connection === "refused" && root.restartOffered
                     text: "Restart roostd"
-                    onClicked: {
-                        restartDialog.opener = bannerRestartButton;
-                        restartDialog.open();
-                    }
+                    onClicked: restartDialog.ask(bannerRestartButton)
                 }
             }
         }
@@ -631,7 +628,9 @@ ApplicationWindow {
     RestartDialog {
         id: restartDialog
 
-        onConfirmed: root.restartRequested()
+        needed: root.connection === "refused" && root.restartOffered
+        onRestartConfirmed: root.restartRequested()
+        onKeyboardLost: Qt.callLater(layoutView.returnKeyboard)
     }
 
     SettingsWindow {

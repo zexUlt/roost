@@ -1573,7 +1573,9 @@ ApplicationWindow {
     RestartDialog {
         id: restartDialog
 
-        onConfirmed: root.restartRequested()
+        // The condition that shows and enables the button of the callout.
+        needed: root.turningOff.length + root.turningOn.length > 0 && root.restartable && !root.restarting && root.pendingDisabled === null
+        onRestartConfirmed: root.restartRequested()
     }
 
     // Every close (Escape, Cmd+W, the close button) ends the edit first, so a
@@ -2428,7 +2430,7 @@ ApplicationWindow {
                                     visible: !root.restarting
                                     wrapMode: Text.Wrap
                                     color: Roost.theme.bannerText
-                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex, Gemini). Claude sessions keep running and the window reconnects to them."
+                                    text: "Restarting closes the terminals and agents that run in roostd (shells, Codex). Claude sessions keep running and the window reconnects to them."
                                 }
 
                                 Label {
@@ -2459,10 +2461,7 @@ ApplicationWindow {
                                 // would go before the file has the change.
                                 enabled: root.restartable && !root.restarting && root.pendingDisabled === null
                                 text: "Restart roostd"
-                                onClicked: {
-                                    restartDialog.opener = pluginsRestartButton;
-                                    restartDialog.open();
-                                }
+                                onClicked: restartDialog.ask(pluginsRestartButton)
                             }
                         }
                     }
