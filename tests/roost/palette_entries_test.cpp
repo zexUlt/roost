@@ -218,6 +218,16 @@ private slots:
                  "Ctrl+Shift+= is shadowed in sessions.list by pa.two");
     }
 
+    // The key of the same command for a panel type shadows nothing.
+    void TheSameCommandInAPanelShadowsNothing() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.any"})}),
+            Table({Row("Ctrl+Alt+L", "pa.any", "pa"),
+                   Row("Ctrl+Alt+L", "pa.any", "pa", "sessions.list")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.any")->Shadowed, "");
+    }
+
     // Each key of a command is shown with its panel: the same key in the list
     // and in any panel are two items, not "Ctrl+Alt+L, Ctrl+Alt+L".
     void EveryKeyIsShownWithItsPanel() {

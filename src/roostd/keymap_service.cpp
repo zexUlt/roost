@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
 #include <QtLogging>
 
 #include <algorithm>
@@ -244,11 +245,17 @@ void AddShadowProblems(const std::vector<std::optional<Binding>>& bindings,
             continue;
         }
         const KeyChord form = MatchForm(entry->Chord);
+        // One problem for the entry and a panel type, whatever the spelling
+        // of the key the plugins hold there.
+        QSet<QString> reported;
         for (const auto& held : bindings) {
             if (!held || held->Source == USER || held->When.isEmpty() ||
-                MatchForm(held->Chord) != form) {
+                held->Command == entry->Command ||
+                MatchForm(held->Chord) != form ||
+                reported.contains(held->When)) {
                 continue;
             }
+            reported.insert(held->When);
             problems.append(
                 QStringLiteral("keymap.json entry %1: %2 does not work in "
                                "%3: %4 has it there")

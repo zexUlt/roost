@@ -3327,6 +3327,50 @@ private slots:
         QVERIFY(note->isVisible());
     }
 
+    // The keys are compared by what they mean, not as written: Ctrl+Shift+=
+    // of a row is shadowed by Ctrl++ of a panel type.
+    void AKeyShadowedInAnotherSpellingIsMarked() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QByteArray(
+                R"([{"key": "Ctrl+Shift+=", "command": "settings-fixture.hello"},
+                    {"key": "Ctrl++", "when": "terminal.view", "command": "settings-fixture.other"}])"
+                "\n")));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShadowNotes(*window, HELLO),
+            QStringList{"Ctrl+Shift+= is shadowed in terminal.view by Other"},
+            TIMEOUT_MS);
+    }
+
+    // A key of a row that a key of the same command has for a panel type is
+    // not shadowed: the command runs either way. Another row's shadow is the
+    // barrier that the page has been computed.
+    void AKeyOfTheSameCommandInAPanelShadowsNothing() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QByteArray(
+                R"([{"key": "Ctrl+Alt+J", "when": "sessions.list", "command": "settings-fixture.hello"},
+                    {"key": "Ctrl+Alt+O", "when": "terminal.view", "command": "settings-fixture.hello"}])"
+                "\n")));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShadowNotes(*window, OTHER),
+            QStringList{"Ctrl+Alt+O is shadowed in terminal.view by Hello"},
+            TIMEOUT_MS);
+        QVERIFY(ShadowNotes(*window, HELLO).isEmpty());
+    }
+
     // The window on the Keys page with the keymap.json of the test. HELLO has
     // its key of the plugin (Ctrl+Alt+J) and those of the file, which takes
     // Reset with it; OTHER has the one of its plugin and no Reset. `keys` are

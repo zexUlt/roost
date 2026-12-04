@@ -193,6 +193,9 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
         }
         for (const int panel : *panels) {
             const TableKey& holder = table[static_cast<std::size_t>(panel)];
+            if (holder.Command == key.Command) {
+                continue;
+            }
             const auto holderEntry = byId.constFind(holder.Command);
             AddSentence(
                 entries[static_cast<std::size_t>(*own)].Shadowed,

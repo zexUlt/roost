@@ -1346,7 +1346,62 @@ private slots:
                          .size(),
                      1);
             // The shadowed entry is still in the table: it works elsewhere.
-            QVERIFY(CommandsOf(platform).contains("alpha.save"));
+            const QJsonArray bindings = table.value("bindings").toArray();
+            QVERIFY(
+                bindings.contains(Binding("Ctrl+Alt+L", "alpha.save", "user")));
+            QVERIFY(bindings.contains(
+                Binding("Ctrl+Shift+=", "alpha.new", "user")));
+        }
+    }
+
+    // The plugins hold the key of the entry for one panel type in two spellings
+    // (Ctrl++ and Ctrl+Shift+=): one problem for the entry and the panel type.
+    void TwoSpellingsOfAPanelKeyAreOneProblem() {
+        QVERIFY(WritePlugin(Plugin("spell", {"spell.one", "spell.two"},
+                                   {QJsonObject{{"command", "spell.one"},
+                                                {"key", "Ctrl++"},
+                                                {"when", "terminal.view"}},
+                                    QJsonObject{{"command", "spell.two"},
+                                                {"key", "Ctrl+Shift+="},
+                                                {"when", "terminal.view"}}})));
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+Shift+="}, {"command", "alpha.new"}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        for (const QString& platform : {"linux", "mac"}) {
+            const QJsonObject table = Get(platform);
+            QCOMPARE(ProblemsWith(table, "does not work").size(), 1);
+            QCOMPARE(ProblemsWith(table, "in terminal.view").size(), 1);
+        }
+    }
+
+    // A command whose own key for a panel type is the key of its entry without
+    // `when` is not shadowed by itself.
+    void TheSameCommandInAPanelIsNoShadow() {
+        QVERIFY(WritePlugin(Plugin("same", {"same.run", "same.other"},
+                                   {QJsonObject{{"command", "same.run"},
+                                                {"key", "Ctrl+Alt+L"},
+                                                {"when", "sessions.list"}},
+                                    QJsonObject{{"command", "same.other"},
+                                                {"key", "Ctrl+Alt+M"},
+                                                {"when", "sessions.list"}}})));
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+Alt+L"}, {"command", "same.run"}},
+            // Barrier: another command's key for the panel does shadow.
+            QJsonObject{{"key", "Ctrl+Alt+M"}, {"command", "same.run"}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        for (const QString& platform : {"linux", "mac"}) {
+            const QJsonObject table = Get(platform);
+            QCOMPARE(ProblemsWith(table, "does not work").size(), 1);
+            QCOMPARE(ProblemsWith(table,
+                                  "keymap.json entry 1: Ctrl+Alt+M does "
+                                  "not work in sessions.list: "
+                                  "same.other has it there")
+                         .size(),
+                     1);
         }
     }
 

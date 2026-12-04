@@ -893,7 +893,7 @@ ApplicationWindow {
                 if (group.when === "") {
                     for (const key of group.keys) {
                         for (const panelKey of bindings) {
-                            if ((panelKey.when ?? "") !== "" && keyChords.sameKey(panelKey.key) === keyChords.sameKey(key.text)) {
+                            if ((panelKey.when ?? "") !== "" && panelKey.command !== id && keyChords.sameKey(panelKey.key) === keyChords.sameKey(key.text)) {
                                 shadowed.push({
                                     "key": key.text,
                                     "when": panelKey.when,
