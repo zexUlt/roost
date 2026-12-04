@@ -233,6 +233,19 @@ void Renderer::SetFont(const QFont& font) {
     Stale_ = true;
 }
 
+void Renderer::SetLink(const QList<VtTerminal::LinkSpan>& spans) {
+    if (spans == Link_) {
+        return;
+    }
+    for (const auto& span : Link_) {
+        LinkRows_.append(span.Row);
+    }
+    for (const auto& span : spans) {
+        LinkRows_.append(span.Row);
+    }
+    Link_ = spans;
+}
+
 QSGNode* Renderer::Update(QQuickWindow& window, TerminalSession& session,
                           QSGNode* oldNode) {
     RowsRebuilt_ = 0;
@@ -271,7 +284,8 @@ QSGNode* Renderer::Update(QQuickWindow& window, TerminalSession& session,
     QSGNode* root = oldNode != nullptr ? oldNode : new QSGNode;
     const bool sameGrid =
         root->childCount() == rowCount + 1 && state.Columns() == Columns_;
-    if (dirty == VtRenderState::EDirty::None && sameGrid && !Stale_) {
+    if (dirty == VtRenderState::EDirty::None && sameGrid && !Stale_ &&
+        LinkRows_.isEmpty()) {
         // Nothing to redraw. The cursor is checked anyway: whether a move
         // alone marks any row dirty is the library's business.
         UpdateCursor(*root->lastChild(), state);
@@ -295,7 +309,8 @@ QSGNode* Renderer::Update(QQuickWindow& window, TerminalSession& session,
     const auto rows = state.Rows();
     QSGNode* row = root->firstChild();
     for (int i = 0; i < rowCount; ++i, row = row->nextSibling()) {
-        if (!rebuildAll && !rows[i].Dirty) {
+        if (!rebuildAll && !rows[i].Dirty &&
+            !LinkRows_.contains(static_cast<quint16>(i))) {
             continue;
         }
         BuildRow(window, *row, i, state, rows[i]);
@@ -305,6 +320,7 @@ QSGNode* Renderer::Update(QQuickWindow& window, TerminalSession& session,
 
     Columns_ = state.Columns();
     Stale_ = false;
+    LinkRows_.clear();
     session.CleanRenderState();
     return root;
 }
@@ -317,7 +333,24 @@ void Renderer::BuildRow(QQuickWindow& window, QSGNode& row, int index,
         delete child;
     }
 
-    const auto runs = SplitRow(source, state.DefaultForeground(),
+    // The cells of the link under the pointer are underlined, as Ghostty
+    // draws a link the link modifier is held over.
+    const VtRenderState::Row* drawn = &source;
+    VtRenderState::Row linked;
+    for (const auto& span : Link_) {
+        if (span.Row != index) {
+            continue;
+        }
+        if (drawn == &source) {
+            linked = source;
+            drawn = &linked;
+        }
+        for (int column = span.First;
+             column <= span.Last && column < linked.Cells.size(); ++column) {
+            linked.Cells[column].Underline = true;
+        }
+    }
+    const auto runs = SplitRow(*drawn, state.DefaultForeground(),
                                state.DefaultBackground(), Selection_);
     const qreal top = static_cast<qreal>(index) * Metrics_.Height;
 

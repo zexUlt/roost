@@ -370,6 +370,37 @@ FocusScope {
         Keys.onReturnPressed: event => handleEnter(event)
         Keys.onEnterPressed: event => handleEnter(event)
 
+        // The address of the link the pointer is over while the link
+        // modifier is held: for OSC 8 the text shown may not be it. In the
+        // bottom-left corner, as Ghostty's link preview, or in the top-left
+        // one when it would cover the cell under the pointer.
+        ToolTip {
+            id: linkTip
+
+            objectName: "linkTip"
+            x: 0
+            y: terminal.hoveredLinkCell.bottom > terminal.height - height ? 0 : terminal.height - height
+            width: Math.min(implicitWidth, terminal.width)
+            visible: terminal.hoveredLink !== ""
+            text: terminal.hoveredLink
+            delay: 600
+            font: Roost.theme.metaFont
+
+            contentItem: Text {
+                text: linkTip.text
+                font: linkTip.font
+                color: Roost.theme.text
+                wrapMode: Text.WrapAnywhere
+            }
+
+            background: Rectangle {
+                color: Roost.theme.surface
+                border.color: Roost.theme.line
+                border.width: 1
+                radius: Roost.theme.radiusSmall
+            }
+        }
+
         onStatusChanged: {
             if (root.reopenWanted && status === "ended") {
                 root.reopenWanted = false;

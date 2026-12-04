@@ -154,8 +154,9 @@
 | панель журнала (`plugins/logs/qml/LogPanel.qml`, 06-panels.md) | фон нижней области; строки шрифтом `terminalFont`; цвет по уровню: `D` и `I` — `textMuted`, без уровня — `text`, `W` — `warning`, `C` и `F` — `error`; строка фильтров — поля и списки как `FormField` и `FormComboBox`, высота 28; пустой список — подпись `textMuted` |
 | счётчики журнала (`LogStatus.qml`, элемент строки состояния) | значок Tabler Icons 14×14 (обводка 2: `circle-x` — ошибки, `alert-triangle` — предупреждения) и число (шрифт окна); цвет значка и числа: при нуле `textMuted`, при числе `error` и `warning`; SVG собирается в QML с цветом токена, как у `IconButton` (с `stroke-opacity` по альфе токена); фон `hoverBackground` под мышью и пока открыта панель журнала |
 | заглушка панели, пустое состояние | `textMuted`, `metaFont` |
+| подсказка ссылки терминала (`linkTip` в `TerminalPanel.qml`, 03-terminal.md, «Ссылки») | фон `surface`, рамка `line` 1, радиус `radiusSmall`, текст `text` шрифтом `metaFont`, длинный адрес переносится по символам; не шире терминала; в левом нижнем углу терминала, в левом верхнем, если закрыла бы ячейку под указателем |
 
-Подсказок (`ToolTip`) в окне нет, стилизовать нечего.
+Подсказки кнопок (`HeadButton` в `TerminalPanel.qml`, `IconButton` в `SettingsWindow.qml`) — `ToolTip` стиля Controls без своих цветов.
 
 ## Кольцо фокуса
 
