@@ -19,6 +19,7 @@
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTest>
 
@@ -330,6 +331,13 @@ private:
     QString Notice() {
         return Part("sessionsNotice")->isVisible() ? TextOf("sessionsNotice")
                                                    : QString();
+    }
+
+    // The failure of a start that was cancelled: its own line of the footer,
+    // which stays.
+    QString Failure() {
+        return Part("sessionsError")->isVisible() ? TextOf("sessionsError")
+                                                  : QString();
     }
 
     // Why the start failed, as the form shows it next to Create.
@@ -1607,6 +1615,9 @@ private slots:
         QVERIFY(Put("bg.exit", "1"));
         QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not started: .*claude is broken"));
         FillTheDraft();
         // Create with the keyboard: the button that has it goes off, and Esc
         // must still reach the form.
@@ -1621,9 +1632,9 @@ private slots:
         VerifyListShown();
         Release();
 
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("claude is broken"));
+        QVERIFY(Failure().contains("claude is broken"));
         // The form did not come back for it.
         QVERIFY(!FormOpen());
     }
@@ -1776,6 +1787,9 @@ private slots:
         QVERIFY(Put("bg.exit", "1"));
         QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not started: .*claude is broken"));
         FillTheDraft();
         Click(CreateButton());
         QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
@@ -1789,7 +1803,7 @@ private slots:
         Release();
 
         // The old start failed: its reason is for the footer, not the form.
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
                                  TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
         QVERIFY(FormOpen());

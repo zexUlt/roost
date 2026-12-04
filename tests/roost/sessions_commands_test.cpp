@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
@@ -242,6 +243,21 @@ private:
     }
     QString Notice() {
         return Shown("sessionsNotice") ? TextOf("sessionsNotice") : QString();
+    }
+    // The failure of a command, which has its own line under the notice.
+    QString Failure() {
+        const QQuickItem* const line = Part("sessionsError");
+        return line != nullptr && line->isVisible()
+                   ? line->property("text").toString()
+                   : QString();
+    }
+    // Calls a function of the panel, as the panel does itself.
+    QVariant CallPanel(const char* function, const QVariant& argument) {
+        QVariant returned;
+        const bool called = QMetaObject::invokeMethod(
+            PanelOf(LIST), function, Q_RETURN_ARG(QVariant, returned),
+            Q_ARG(QVariant, argument));
+        return called ? returned : QVariant(QStringLiteral("not called"));
     }
     bool Prompting() { return Shown("sessionsPrompt"); }
     QString PromptLabel() { return TextOf("sessionsPromptLabel"); }
@@ -736,12 +752,16 @@ private slots:
             return;
         }
         QVERIFY(Put("rm.exit", "1"));
+        // The failure is a line of the log too.
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not deleted: .*No job matching"));
 
         AskAndConfirm(Qt::Key_D);
 
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not deleted: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not deleted: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("No job matching"));
+        QVERIFY(Failure().contains("No job matching"));
         QCOMPARE(Commands(), QStringList{"rm " + ALPHA});
         QCOMPARE(Count(), 4);
         QVERIFY(StoredHas(ALPHA));
@@ -804,12 +824,15 @@ private slots:
             return;
         }
         QVERIFY(Put("stop.exit", "1"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not stopped: .*No job matching"));
 
         AskAndConfirm(Qt::Key_X);
 
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not stopped: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not stopped: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("No job matching"));
+        QVERIFY(Failure().contains("No job matching"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("archived").toArray(),
                                   QJsonArray{KeyOf(ALPHA)}, TIMEOUT_MS);
         QCOMPARE(Ids(), (QStringList{BETA, GAMMA, DELTA}));
@@ -1801,6 +1824,9 @@ private slots:
         QVERIFY(Put("bg.exit", "1"));
         QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not started: .*claude is broken"));
 
         TypeNewSession("do it");
         QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
@@ -1810,9 +1836,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
         QVERIFY(QFile::remove(BinPath("bg.hold")));
 
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("claude is broken"));
+        QVERIFY(Failure().contains("claude is broken"));
         QVERIFY(!Prompting());
     }
 
@@ -2078,11 +2104,95 @@ private slots:
             return;
         }
         QVERIFY(PanelOf(LIST)->setProperty("noticeMs", 300));
+        // The outcome is a line of the log, where it can be found after it
+        // faded.
+        QTest::ignoreMessage(
+            QtInfoMsg, QRegularExpression("^sessions: \".*\" respawned$"));
 
         AskAndConfirm(Qt::Key_R);
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("respawned"), TIMEOUT_MS);
 
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("sessionsNotice"), TIMEOUT_MS);
+    }
+
+    // The failure of a command is not an outcome: the later outcome fades
+    // after `noticeMs` and the failure stays, until Esc.
+    void AFailureOfACommandStaysWhileAnOutcomeFades() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(PanelOf(LIST)->setProperty("noticeMs", 300));
+        QVERIFY(Put("rm.exit", "1"));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("^sessions: Not deleted: "));
+        AskAndConfirm(Qt::Key_D);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not deleted: "),
+                                 TIMEOUT_MS);
+
+        // Another outcome comes, and goes by its own timer.
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "showNotice",
+                                          Q_ARG(QVariant, QString("Another"))));
+        QTRY_COMPARE_WITH_TIMEOUT(Notice(), QString("Another"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Notice().isEmpty(), TIMEOUT_MS);
+
+        QVERIFY(Failure().startsWith("Not deleted: "));
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().isEmpty(), TIMEOUT_MS);
+    }
+
+    // The next command of the list takes the failure of the one before away.
+    void TheNextCommandTakesTheFailureAway() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("rm.exit", "1"));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("^sessions: Not deleted: "));
+        AskAndConfirm(Qt::Key_D);
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not deleted: "),
+                                 TIMEOUT_MS);
+
+        Ask(Qt::Key_R);
+
+        QVERIFY(Failure().isEmpty());
+        Decline(Qt::Key_Escape);
+    }
+
+    // What the failure line says when roostd gave no reason, and what the line
+    // of a list that is not saved says: what is lost and what holds.
+    void TheTextsOfFailuresSayWhatHappenedAndWhatToDo() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString none = CallPanel("failure", QVariant()).toString();
+        QVERIFY2(!none.isEmpty() && !none.contains("the command failed"),
+                 qPrintable(none));
+        QVERIFY2(none.contains("no reason"), qPrintable(none));
+
+        QVariant readOnly;
+        QVariant failedWrite;
+        QVERIFY(QMetaObject::invokeMethod(
+            PanelOf(LIST), "storeProblemText", Q_RETURN_ARG(QVariant, readOnly),
+            Q_ARG(QVariant, QString("the store read failed")),
+            Q_ARG(QVariant, true)));
+        QVERIFY(QMetaObject::invokeMethod(
+            PanelOf(LIST), "storeProblemText",
+            Q_RETURN_ARG(QVariant, failedWrite),
+            Q_ARG(QVariant, QString("the store write failed")),
+            Q_ARG(QVariant, false)));
+        QCOMPARE(readOnly.toString(),
+                 QString("Changes to the list are not saved: the store read "
+                         "failed. They are kept until the window closes."));
+        QCOMPARE(failedWrite.toString(),
+                 QString("The last change to the list was not saved: the "
+                         "store write failed. It is saved with the next "
+                         "change."));
     }
 };
 

@@ -881,8 +881,13 @@ private slots:
         QVERIFY(List()->property("readOnly").toBool());
         QVERIFY(
             !Part("sessionsProblem")->property("text").toString().isEmpty());
+        // The line says what is lost and what holds, not only the reason; it
+        // says that the list is read-only in words, not by its colour.
+        const QString reason = List()->property("problem").toString();
+        QVERIFY(reason.contains("version 2"));
         QCOMPARE(Part("sessionsProblem")->property("text").toString(),
-                 List()->property("problem").toString());
+                 "Changes to the list are not saved: " + reason +
+                     ". They are kept until the window closes.");
     }
 
     // The cursor row stays in the viewport of a list that holds fewer rows

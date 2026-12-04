@@ -68,8 +68,11 @@ FocusScope {
     property var questionShown: null
 
     // The footer. `notice` is the outcome of a command, cleared after
-    // `noticeMs`.
+    // `noticeMs`. `noticeError` is the failure of a command: a line of its
+    // own, which no outcome takes away and which stays until the next command
+    // of the list or Esc on it.
     property string notice: ""
+    property string noticeError: ""
     property int noticeMs: 8000
 
     // The prompt of the footer: "category", "rename", "task", "newDirectory"
@@ -689,7 +692,7 @@ FocusScope {
             if (start !== newStart) {
                 // Cancelled meanwhile: the form is not waiting for this.
                 if (problem !== "") {
-                    showNotice(problem);
+                    showError(problem);
                 }
                 return;
             }
@@ -818,7 +821,7 @@ FocusScope {
             if (start !== promptStart) {
                 // Cancelled meanwhile: the prompt is not waiting for this.
                 if (problem !== "") {
-                    showNotice(problem);
+                    showError(problem);
                 }
                 return;
             }
@@ -975,6 +978,7 @@ FocusScope {
                 return false;
             }
             if (act) {
+                dismissError();
                 askForSession("delete", "remove", "Delete", "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk.");
             }
             return true;
@@ -983,11 +987,13 @@ FocusScope {
                 return false;
             }
             if (act) {
+                dismissError();
                 askArchive();
             }
             return true;
         case Qt.Key_R:
             if (act) {
+                dismissError();
                 if (shift) {
                     askRespawnAll();
                 } else {
@@ -1000,6 +1006,7 @@ FocusScope {
                 return false;
             }
             if (act) {
+                dismissError();
                 openNewSessionPrompt();
             }
             return true;
@@ -1030,9 +1037,36 @@ FocusScope {
         }
     }
 
+    // The outcome of a command: fades after `noticeMs`. Both kinds go to the
+    // log, one line each, so that a faded one can be found there.
     function showNotice(text) {
+        console.info("sessions: " + text);
         notice = text;
         noticeTimer.restart();
+    }
+
+    // The failure of a command: stays until the next command or Esc. It ends
+    // the outcome that was waiting for the command ("Deleting…").
+    function showError(text) {
+        console.warn("sessions: " + text);
+        notice = "";
+        noticeTimer.stop();
+        noticeError = text;
+    }
+
+    // The next command of the list and Esc take a failure away.
+    function dismissError() {
+        noticeError = "";
+    }
+
+    // The line under the list for a list that is not saved. A list that is
+    // read-only keeps its changes in the window only; after a failed write the
+    // next change writes again.
+    function storeProblemText(problem, readOnly) {
+        if (problem === "") {
+            return "";
+        }
+        return readOnly ? "Changes to the list are not saved: " + problem + ". They are kept until the window closes." : "The last change to the list was not saved: " + problem + ". It is saved with the next change.";
     }
 
     // callback(error, result) of a command `<agent>.<verb>`.
@@ -1045,7 +1079,7 @@ FocusScope {
     readonly property int connectionLost: -32002
 
     function failure(error) {
-        return error && error.message ? error.message : "the command failed";
+        return error && error.message ? error.message : "roostd gave no reason; the log may have it";
     }
 
     // The session under the cursor as a plain {agent, id} of its own: what the
@@ -1096,7 +1130,7 @@ FocusScope {
                 if (onError) {
                     onError(failure(error));
                 } else {
-                    showNotice(failure(error));
+                    showError("Cannot list the agents: " + failure(error));
                 }
                 return;
             }
@@ -1230,7 +1264,7 @@ FocusScope {
             "session": ref.id
         }, error => {
             if (error) {
-                showNotice("Not deleted: " + failure(error));
+                showError("Not deleted: " + failure(error));
                 return;
             }
             showNotice("\"" + title + "\" deleted");
@@ -1270,7 +1304,11 @@ FocusScope {
         runCommand(ref.agent, "stop", {
             "session": ref.id
         }, error => {
-            showNotice(error ? "Not stopped: " + failure(error) : "\"" + title + "\" archived and stopped");
+            if (error) {
+                showError("Not stopped: " + failure(error));
+                return;
+            }
+            showNotice("\"" + title + "\" archived and stopped");
         });
     }
 
@@ -1280,7 +1318,7 @@ FocusScope {
             "session": ref.id
         }, error => {
             if (error) {
-                showNotice("Not respawned: " + failure(error));
+                showError("Not respawned: " + failure(error));
                 return;
             }
             showNotice("\"" + title + "\" respawned");
@@ -1308,7 +1346,11 @@ FocusScope {
                     respawned(open);
                 }
                 if (--left === 0) {
-                    showNotice(failed === "" ? "Respawned all" : "Not respawned: " + failed);
+                    if (failed === "") {
+                        showNotice("Respawned all");
+                    } else {
+                        showError("Not respawned: " + failed);
+                    }
                 }
             });
         }
@@ -2166,6 +2208,10 @@ FocusScope {
                 // Esc drops the search the Enter of the prompt kept.
                 sessionsList.query = "";
                 event.accepted = true;
+            } else if (event.key === Qt.Key_Escape && plain && root.noticeError !== "") {
+                // Esc takes a failure of a command away.
+                root.dismissError();
+                event.accepted = true;
             } else if (root.viewKey(event, key) || root.commandKey(event, key)) {
                 event.accepted = true;
             }
@@ -2801,7 +2847,8 @@ FocusScope {
 
     // The footer: one area under the list, lines one over the other, each only
     // as high as its text and none when it has no text. Its lines keep their
-    // places: the problem of the store; the prompt; the notice of a command.
+    // places: the problem of the store; the prompt; the notice of a command;
+    // the failure of a command.
     Column {
         id: footer
 
@@ -2811,7 +2858,8 @@ FocusScope {
         anchors.bottom: parent.bottom
         spacing: 2
 
-        // A list that cannot be written says why; the list itself works.
+        // A list that cannot be written says why, what is lost and what
+        // holds; the list itself works.
         Label {
             objectName: "sessionsProblem"
             width: parent.width
@@ -2822,7 +2870,7 @@ FocusScope {
             color: sessionsList.readOnly ? Roost.theme.error : Roost.theme.warning
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
-            text: sessionsList.problem
+            text: root.storeProblemText(sessionsList.problem, sessionsList.readOnly)
         }
 
         // The prompt, one for the whole footer: the category and the name of a
@@ -2948,6 +2996,21 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.notice
+        }
+
+        // The failure of a command: stays until the next command or Esc.
+        Label {
+            objectName: "sessionsError"
+            textFormat: Text.PlainText
+            width: parent.width
+            leftPadding: Roost.theme.panelPadding
+            rightPadding: Roost.theme.panelPadding
+            bottomPadding: 4
+            visible: root.noticeError !== ""
+            color: Roost.theme.error
+            font: Roost.theme.metaFont
+            wrapMode: Text.Wrap
+            text: root.noticeError
         }
     }
 
