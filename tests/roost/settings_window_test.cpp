@@ -39,6 +39,7 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/combo_popup.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
@@ -224,43 +225,7 @@ QList<QQuickItem*> FindAll(QQuickItem* root, const QString& name) {
 
 }  // namespace
 
-// The announcements that the window makes to assistive technology while this
-// lives: the texts, in order.
-class Announcements {
-public:
-    Announcements() {
-        Sink() = &Texts_;
-        Previous_ =
-            QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
-                if (event->type() == QAccessible::Announcement &&
-                    Sink() != nullptr) {
-                    Sink()->append(
-                        static_cast<QAccessibleAnnouncementEvent*>(event)
-                            ->message());
-                }
-            });
-    }
-
-    ~Announcements() {
-        QAccessible::installUpdateHandler(Previous_);
-        Sink() = nullptr;
-    }
-
-    Announcements(const Announcements&) = delete;
-    Announcements& operator=(const Announcements&) = delete;
-
-    const QStringList& Texts() const { return Texts_; }
-
-private:
-    // Where the handler, which is a plain function, puts what it hears.
-    static QStringList*& Sink() {
-        static QStringList* sink = nullptr;
-        return sink;
-    }
-
-    QStringList Texts_;
-    QAccessible::UpdateHandler Previous_ = nullptr;
-};
+using roost::testing::Announcements;
 
 // Does something at once, in the thread of the emitter, when a signal that it
 // is connected to is emitted: a test changes the world at an exact point of
@@ -2106,6 +2071,73 @@ private slots:
         QTRY_VERIFY(!window->Object->property("error").toString().isEmpty());
         QTRY_VERIFY(check->property("checked").toBool());
         QVERIFY(window->Find("settingsError")->isVisible());
+    }
+
+    // The reason of a write that failed is heard when it appears: the keyboard
+    // is on the switch, not on the text.
+    void TheErrorOfAFailedWriteIsAnnounced() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* check = window->Find("updatesCheckSwitch");
+        QVERIFY(check != nullptr);
+        QVERIFY(window->Edit("uiSizeField", "14"));
+        QTRY_COMPARE(window->Document().value("uiFontSize"), QJsonValue(14));
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY(!window->Singleton->connected());
+        const Announcements announced;
+
+        Click(*window, check);
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("error").toString().isEmpty(),
+            TIMEOUT_MS);
+        // The reason of the write itself: the line may join it with the reason
+        // of a read, and each is heard when it comes, not the join.
+        const QString text = window->Object->property("error").toString();
+        QVERIFY(!text.isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QVERIFY(window->Find("settingsError")
+                    ->property("text")
+                    .toString()
+                    .contains(text));
+    }
+
+    // The same failure again, with the same words, is heard again; and the
+    // reason of a read that is on the line is not said again when a write
+    // fails and joins it.
+    void ASecondFailedWriteWithTheSameWordsIsAnnouncedAgain() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* check = window->Find("updatesCheckSwitch");
+        QVERIFY(check != nullptr);
+        QVERIFY(window->Edit("uiSizeField", "14"));
+        QTRY_COMPARE(window->Document().value("uiFontSize"), QJsonValue(14));
+        const Announcements announced;
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("readError").toString().isEmpty(),
+            TIMEOUT_MS);
+        const QString readError =
+            window->Object->property("readError").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(readError), 1, TIMEOUT_MS);
+
+        Click(*window, check);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("error").toString().isEmpty(),
+            TIMEOUT_MS);
+        const QString error = window->Object->property("error").toString();
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 1, TIMEOUT_MS);
+        // The reason of the read was not said again for the write.
+        QCOMPARE(announced.CountOf(readError), 1);
+
+        Click(*window, check);
+        QTRY_COMPARE_WITH_TIMEOUT(announced.CountOf(error), 2, TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), error);
+        QCOMPARE(announced.CountOf(readError), 1);
     }
 
     // Opened while roostd is down: the window says why it is empty, and shows

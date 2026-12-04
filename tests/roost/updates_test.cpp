@@ -38,6 +38,7 @@
 #include <optional>
 
 #include "core/version.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 #include "helpers/snapshot.hpp"
@@ -2908,6 +2909,70 @@ private slots:
         QCOMPARE(Quits_, 0);
         QVERIFY(InstallButton()->isEnabled());
     }
+
+    // The error of an install is heard once, though the strip and the open
+    // Updates page both show it.
+    void AFailedInstallIsAnnouncedOnceWithTheUpdatesPageOpen() {
+        ServeRelease();
+        Server_->Serve(AssetPath("v9.9.9", PackageName()),
+                       ReleaseServer::Route::Failing(404, "gone"));
+        BootToInstall();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        const Announcements announced;
+        ExpectFailure("cannot download " + PackageName() + ": HTTP 404");
+
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+
+        const QString error = StripText();
+        QVERIFY(error.contains("cannot download " + PackageName()));
+        QCOMPARE(page->findChild<QQuickItem*>("updatesOfferText")
+                     ->property("text")
+                     .toString(),
+                 error);
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(error), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(error),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        // Both texts changed in the same step of the same signal.
+        QCOMPARE(announced.CountOf(error), 1);
+    }
+
+    // A page that is made when the install has failed says nothing: the error
+    // is not news.
+    void AnUpdatesPageMadeAfterAFailedInstallSaysNothing() {
+        ServeRelease();
+        Server_->Serve(AssetPath("v9.9.9", PackageName()),
+                       ReleaseServer::Route::Failing(404, "gone"));
+        BootToInstall();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        const Announcements announced;
+        ExpectFailure("cannot download " + PackageName() + ": HTTP 404");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        const QString error = StripText();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(error), TIMEOUT_MS);
+
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+
+        // The page has its text from the moment it exists, in the same step.
+        QCOMPARE(page->findChild<QQuickItem*>("updatesOfferText")
+                     ->property("text")
+                     .toString(),
+                 error);
+        QCOMPARE(announced.CountOf(error), 1);
+    }
+
     // A download that fails at once (the release has no .dmg) says the same
     // thing every time, and UpdateDownload does not say the same thing twice:
     // the second click must still end in a visible state.

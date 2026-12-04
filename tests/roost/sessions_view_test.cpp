@@ -14,8 +14,11 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItemGrabResult>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <unistd.h>
 
 #include <functional>
 
@@ -881,8 +884,49 @@ private slots:
         QVERIFY(List()->property("readOnly").toBool());
         QVERIFY(
             !Part("sessionsProblem")->property("text").toString().isEmpty());
+        // The line says what is lost and what holds, not only the reason; it
+        // says that the list is read-only in words, not by its colour.
+        const QString reason = List()->property("problem").toString();
+        QVERIFY(reason.contains("version 2"));
         QCOMPARE(Part("sessionsProblem")->property("text").toString(),
-                 List()->property("problem").toString());
+                 "Changes to the list are not saved: " + reason +
+                     ". They are kept until the window closes or the stored "
+                     "list is read again.");
+    }
+
+    // A write that failed: the line under the list says that the change waits
+    // for the next one and is lost if the window closes before. The rendered
+    // label is read, not the function that makes its text.
+    void AFailedWriteSaysWhatIsLostAndWhatHolds() {
+        FailOnWarnings();
+        if (geteuid() == 0) {
+            QSKIP("root writes into any directory");
+        }
+        QVERIFY(Seed(Document({})));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString config = Dir_->filePath("config");
+        const QFile::Permissions open = QFile::permissions(config);
+        // The directory is given back at the end of the case, whatever fails:
+        // the temporary directory cannot be removed otherwise.
+        const auto guard =
+            qScopeGuard([&] { QFile::setPermissions(config, open); });
+        QVERIFY(
+            QFile::setPermissions(config, QFile::ReadOwner | QFile::ExeOwner));
+
+        Press(Qt::Key_M);
+
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(!List()->property("readOnly").toBool());
+        const QString reason = List()->property("problem").toString();
+        QVERIFY(!reason.isEmpty());
+        QCOMPARE(Part("sessionsProblem")->property("text").toString(),
+                 "The last change to the list was not saved: " + reason +
+                     ". It is saved with the next change, or lost if the "
+                     "window closes before.");
     }
 
     // The cursor row stays in the viewport of a list that holds fewer rows

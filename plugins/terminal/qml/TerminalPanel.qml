@@ -424,7 +424,9 @@ FocusScope {
         anchors.bottom: parent.bottom
         anchors.margins: 12
         visible: text !== ""
-        color: Roost.theme.textMuted
+        // A failure is in the colour of the error, the rest waits for the
+        // user. The words carry the meaning too.
+        color: terminal.status === "failed" && !terminal.superseded ? Roost.theme.error : Roost.theme.textMuted
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
@@ -445,6 +447,22 @@ FocusScope {
                 return "Could not open the session: " + terminal.statusMessage + ". Press Enter to try again.";
             default:
                 return "";
+            }
+        }
+        // The end of the session and the failure to open it are heard when
+        // they appear: the keyboard is in the terminal, not on this text. A
+        // panel that is made for a session that has ended or failed (a new
+        // split, a move) says nothing: it is not news.
+        property bool announcing: false
+
+        Component.onCompleted: announcing = true
+        onTextChanged: shown => {
+            if (announcing && shown !== "" && !terminal.superseded) {
+                if (terminal.status === "failed") {
+                    Accessible.announce(shown, Accessible.Assertive);
+                } else if (terminal.status === "ended") {
+                    Accessible.announce(shown, Accessible.Polite);
+                }
             }
         }
     }
