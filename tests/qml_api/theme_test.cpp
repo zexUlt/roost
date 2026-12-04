@@ -399,6 +399,13 @@ private slots:
             {"surface", "textMuted", 3.0},
         };
         for (const Pair& pair : pairs) {
+            // A token that is not a colour (a typo in the name) reads as an
+            // invalid QColor, which has a contrast of its own.
+            for (const char* token : {pair.Front, pair.Back}) {
+                QVERIFY2(color(token).isValid(),
+                         qPrintable(QStringLiteral("no colour token: %1")
+                                        .arg(QLatin1String(token))));
+            }
             const double ratio = Contrast(color(pair.Front), color(pair.Back));
             QVERIFY2(ratio >= pair.Least,
                      qPrintable(QStringLiteral("%1 on %2: %3")
