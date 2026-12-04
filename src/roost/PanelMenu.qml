@@ -214,7 +214,7 @@ RoostMenu {
 
     MenuRow {
         objectName: "menuReset"
-        text: "Reset layout…"
-        onTriggered: root.view.askReset()
+        text: "Reset layout"
+        onTriggered: root.run("reset", {})
     }
 }

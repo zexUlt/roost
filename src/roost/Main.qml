@@ -433,10 +433,16 @@ ApplicationWindow {
                 }
 
                 Button {
+                    id: bannerRestartButton
+
                     objectName: "restartButton"
+                    // A click leaves the keyboard in the panel on every
+                    // platform (on Linux a button takes it on click by
+                    // default); Tab still reaches the button.
+                    focusPolicy: Qt.TabFocus
                     visible: root.connection === "refused" && root.restartOffered
                     text: "Restart roostd"
-                    onClicked: root.restartRequested()
+                    onClicked: restartDialog.ask(bannerRestartButton)
                 }
             }
         }
@@ -621,6 +627,14 @@ ApplicationWindow {
 
     CommandPalette {
         id: commandPalette
+    }
+
+    RestartDialog {
+        id: restartDialog
+
+        needed: root.connection === "refused" && root.restartOffered
+        onRestartConfirmed: root.restartRequested()
+        onKeyboardLost: Qt.callLater(layoutView.returnKeyboard)
     }
 
     SettingsWindow {
