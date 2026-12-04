@@ -1,22 +1,31 @@
+// What a window tells the assistive technology while this object lives: the
+// texts of `Accessible.announce`, in order, with the priority of each. The
+// update handler of QAccessible gets the event whether or not a screen reader
+// runs, so a test hears what a reader would. One at a time: the handler is a
+// plain function and writes where the newest object points.
+
 #pragma once
 
 #include <QAccessible>
 #include <QString>
 #include <QStringList>
 
-// The announcements that a window makes to assistive technology while this
-// lives: the texts, in order.
+#include <vector>
+
+namespace roost::testing {
+
 class Announcements {
 public:
     Announcements() {
-        Sink() = &Texts_;
+        Sink() = this;
         Previous_ =
             QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
                 if (event->type() == QAccessible::Announcement &&
                     Sink() != nullptr) {
-                    Sink()->append(
-                        static_cast<QAccessibleAnnouncementEvent*>(event)
-                            ->message());
+                    const auto* announcement =
+                        static_cast<QAccessibleAnnouncementEvent*>(event);
+                    Sink()->Texts_.append(announcement->message());
+                    Sink()->Politeness_.push_back(announcement->politeness());
                 }
             });
     }
@@ -29,15 +38,30 @@ public:
     Announcements(const Announcements&) = delete;
     Announcements& operator=(const Announcements&) = delete;
 
+    // What was announced, in order.
     const QStringList& Texts() const { return Texts_; }
 
+    // How it was announced: the priority of the first announcement of `text`,
+    // or Polite if there is none (check Texts() first).
+    QAccessible::AnnouncementPoliteness PolitenessOf(
+        const QString& text) const {
+        const qsizetype at = Texts_.indexOf(text);
+        return at < 0 ? QAccessible::AnnouncementPoliteness::Polite
+                      : Politeness_[static_cast<size_t>(at)];
+    }
+
+    // How many times `text` was announced.
+    qsizetype CountOf(const QString& text) const { return Texts_.count(text); }
+
 private:
-    // Where the handler, which is a plain function, puts what it hears.
-    static QStringList*& Sink() {
-        static QStringList* sink = nullptr;
+    static Announcements*& Sink() {
+        static Announcements* sink = nullptr;
         return sink;
     }
 
     QStringList Texts_;
+    std::vector<QAccessible::AnnouncementPoliteness> Politeness_;
     QAccessible::UpdateHandler Previous_ = nullptr;
 };
+
+}  // namespace roost::testing

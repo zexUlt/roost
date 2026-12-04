@@ -19,6 +19,7 @@
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTest>
 
@@ -330,6 +331,13 @@ private:
     QString Notice() {
         return Part("sessionsNotice")->isVisible() ? TextOf("sessionsNotice")
                                                    : QString();
+    }
+
+    // The failure of a start that was cancelled: its own line of the footer,
+    // which stays.
+    QString Failure() {
+        return Part("sessionsError")->isVisible() ? TextOf("sessionsError")
+                                                  : QString();
     }
 
     // Why the start failed, as the form shows it next to Create.
@@ -1607,6 +1615,9 @@ private slots:
         QVERIFY(Put("bg.exit", "1"));
         QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not started: .*claude is broken"));
         FillTheDraft();
         // Create with the keyboard: the button that has it goes off, and Esc
         // must still reach the form.
@@ -1621,9 +1632,9 @@ private slots:
         VerifyListShown();
         Release();
 
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
                                  TIMEOUT_MS);
-        QVERIFY(Notice().contains("claude is broken"));
+        QVERIFY(Failure().contains("claude is broken"));
         // The form did not come back for it.
         QVERIFY(!FormOpen());
     }
@@ -1776,6 +1787,9 @@ private slots:
         QVERIFY(Put("bg.exit", "1"));
         QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
         QVERIFY(Put("bg.hold", ""));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Not started: .*claude is broken"));
         FillTheDraft();
         Click(CreateButton());
         QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
@@ -1789,7 +1803,7 @@ private slots:
         Release();
 
         // The old start failed: its reason is for the footer, not the form.
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().startsWith("Not started: "),
+        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
                                  TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
         QVERIFY(FormOpen());
@@ -2297,6 +2311,43 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(canCreate(), TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(panel.get(), "createFromForm"));
         QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
+    }
+
+    // A command key that cannot ask the plugin list says so on the failure
+    // line, which stays; not on the outcome line.
+    void ACommandThatCannotListTheAgentsSaysSoOnTheFailureLine() {
+        FailOnWarnings();
+        // A panel whose API is not connected: plugins.list fails.
+        SelectStyleOnce();
+        api::Api api;
+        QQmlEngine engine;
+        auto* singleton =
+            engine.singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(singleton != nullptr);
+        singleton->setApi(api);
+        engine.addImportPath(QStringLiteral(ROOST_PLUGINS_DIR "/sessions/qml"));
+        QQmlComponent component(
+            &engine, QUrl::fromLocalFile(QStringLiteral(
+                         ROOST_PLUGINS_DIR "/sessions/qml/SessionsPanel.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const std::unique_ptr<QObject> panel(component.create());
+        QVERIFY(panel != nullptr);
+        const auto* const failure =
+            panel->findChild<QQuickItem*>("sessionsError");
+        QVERIFY(failure != nullptr);
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("^sessions: Cannot list the agents: "));
+
+        // Shift+r asks for the agents with respawnAll.
+        QVERIFY(QMetaObject::invokeMethod(panel.get(), "askRespawnAll"));
+
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            failure->isVisible() &&
+                failure->property("text").toString().startsWith(
+                    "Cannot list the agents: "),
+            qPrintable(failure->property("text").toString()), TIMEOUT_MS);
+        QVERIFY(!panel->findChild<QQuickItem*>("sessionsNotice")->isVisible());
     }
 
     void AnUnavailableDefaultAgentIsRefusedAndAnotherOneStarts() {

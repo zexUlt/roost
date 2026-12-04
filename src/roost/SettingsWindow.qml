@@ -473,6 +473,9 @@ ApplicationWindow {
             }
             error = err ? err.message : "";
             if (err) {
+                // Heard at each failure, also one with the words of the one
+                // before.
+                settingsErrorLine.announce(err.message);
                 // The write did not happen: the fields show what is stored.
                 pendingFamily = undefined;
                 pendingUiFamily = undefined;
@@ -1402,6 +1405,13 @@ ApplicationWindow {
     // A read sent before the connection went is of the old one.
     property int readGeneration: 0
 
+    // A read that failed: the line says it and the reader hears it, the new
+    // part only (the line joins this and the error of a write).
+    function failRead(message) {
+        readError = message;
+        settingsErrorLine.announce(message);
+    }
+
     function read() {
         const generation = ++readGeneration;
         // The document held is of the connection that went (or of none yet)
@@ -1410,12 +1420,12 @@ ApplicationWindow {
         pendingDisabled = null;
         disabledWriteOpen = false;
         if (!Roost.connected) {
-            readError = "Not connected to roostd; the settings are read when it is.";
+            failRead("Not connected to roostd; the settings are read when it is.");
             return;
         }
         readError = "";
         const failed = err => {
-            readError = "Could not read the settings: " + (err.message ?? err);
+            failRead("Could not read the settings: " + (err.message ?? err));
         };
         if (Roost.store !== null) {
             Roost.store.get("settings", (err, result) => {
@@ -1473,7 +1483,7 @@ ApplicationWindow {
         if (shownOnce) {
             if (Roost.connected) {
                 readPlugins(readGeneration, err => {
-                    readError = "Could not read the settings: " + (err.message ?? err);
+                    failRead("Could not read the settings: " + (err.message ?? err));
                 });
             }
             return;
@@ -1505,7 +1515,7 @@ ApplicationWindow {
         function onPluginsChanged() {
             if (root.shownOnce && Roost.connected) {
                 root.readPlugins(root.readGeneration, err => {
-                    root.readError = "Could not read the settings: " + (err.message ?? err);
+                    root.failRead("Could not read the settings: " + (err.message ?? err));
                 });
             }
         }
@@ -1863,12 +1873,25 @@ ApplicationWindow {
                 spacing: 8
 
                 Label {
+                    id: settingsErrorLine
+
                     objectName: "settingsError"
                     Layout.fillWidth: true
                     visible: text !== ""
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
                     text: [root.readError, root.error].filter(s => s !== "").join("\n")
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+
+                    // The line joins the reason of a read and of a write: each
+                    // is announced when it is set (`failRead`, `patchSettings`),
+                    // not the whole text at each change of it.
+                    function announce(message) {
+                        if (message !== "") {
+                            Accessible.announce(message, Accessible.Assertive);
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -2395,6 +2418,17 @@ ApplicationWindow {
 
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
+                            // The result of a round is heard when it comes;
+                            // "Checking..." is not a result, and one that the
+                            // page was made with is not news.
+                            property bool announcing: false
+
+                            Component.onCompleted: announcing = true
+                            onTextChanged: shown => {
+                                if (announcing && shown !== "" && !Roost.updates.checking) {
+                                    Accessible.announce(shown, Accessible.Polite);
+                                }
+                            }
                         }
 
                         FormButton {
@@ -2528,10 +2562,26 @@ ApplicationWindow {
                                 Label {
                                     objectName: "pluginsRestartFailure"
                                     Layout.fillWidth: true
-                                    visible: root.restartFailure !== "" && !root.restarting
+                                    // Shown when a restart has ended in a failure.
+                                    // Each such end is heard, also one with the
+                                    // words of the one before (a restart that
+                                    // runs hides the line between them); a page
+                                    // made with a failure on it is not news.
+                                    readonly property bool failedNow: root.restartFailure !== "" && !root.restarting
+                                    property bool announcing: false
+
+                                    visible: failedNow
                                     wrapMode: Text.Wrap
                                     color: Roost.theme.error
                                     text: root.restartFailure
+                                    Accessible.role: Accessible.AlertMessage
+                                    Accessible.name: text
+                                    Component.onCompleted: announcing = true
+                                    onFailedNowChanged: {
+                                        if (announcing && failedNow) {
+                                            Accessible.announce(text, Accessible.Assertive);
+                                        }
+                                    }
                                 }
 
                                 Label {
@@ -2755,6 +2805,12 @@ ApplicationWindow {
                         visible: root.keysWriting
                         color: Roost.theme.textMuted
                         text: "Saving the keys\u2026"
+                        // A status, heard when it shows.
+                        onVisibleChanged: {
+                            if (visible) {
+                                Accessible.announce(text, Accessible.Polite);
+                            }
+                        }
                     }
 
                     Label {
