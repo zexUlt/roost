@@ -6,9 +6,10 @@ import Roost.Api
 // The command palette (design.md §16, "Палитра"): every command that the
 // plugin manifests declare, with its key and the marks of the keymap. Typing
 // filters, Up and Down move, Enter runs the command, Escape closes. The
-// command runs through Roost.commands.run after the palette has closed, so
-// that a command that opens a dialog or moves the focus (shell.reportBug,
-// shell.focusList) does not start while the modal popup is still there.
+// command runs through Roost.commands.runByPerson (a failure is shown in the
+// strip) after the palette has closed, so that a command that opens a dialog
+// or moves the focus (shell.reportBug, shell.focusList) does not start while
+// the modal popup is still there.
 Popup {
     id: root
 
@@ -106,7 +107,7 @@ Popup {
         const command = pendingCommand;
         pendingCommand = "";
         if (command !== "" && Roost.commands !== null) {
-            Roost.commands.run(command);
+            Roost.commands.runByPerson(command);
         }
     }
 

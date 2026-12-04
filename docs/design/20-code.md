@@ -60,14 +60,14 @@
 - Объект без родителя-`QObject` или с важным порядком разрушения — член `std::unique_ptr`. Порядок объявления задаёт обратный порядок разрушения и пишется в комментарии: `Subscribed_` и `Bridges_` уходят раньше `Backends_` (`src/roostd/plugins.hpp:160-166`).
 - Тип чужой библиотеки не виден в заголовке: состояние лежит за `std::unique_ptr<State>` (`src/core/vt_terminal.hpp:171-179`: хэндл libghostty-vt).
 - `std::shared_ptr` — только там, где у объекта нет одного владельца: сессия терминала, которую держат поток ввода-вывода и окно (`OpenedSession`, `src/terminal/io_thread.hpp:26-30`), слушатель, который может отписаться, пока выполняется (`src/core/bus.hpp:61-64`), или флаг, который делят поток и его обратный вызов (`Acks_`, `src/terminal/io_thread.hpp:152`).
-- Асинхронный ответ привязан к объекту-контексту и пропадает вместе с ним: `.then(this, …)` (`src/roost/key_matcher.cpp:227-228`), `context` у `answerLater` и `callMethod` (`src/qml_api/js_callback.hpp:35-54`).
+- Асинхронный ответ привязан к объекту-контексту и пропадает вместе с ним: `.then(this, …)` (`src/api/command_service.cpp:98`), `context` у `answerLater` и `callMethod` (`src/qml_api/js_callback.hpp:35-54`).
 
 ## Граница C++ и QML
 
 - Что видит QML плагинов и окна — модуль `Roost.Api`, `src/qml_api/`. Методы, свойства и сигналы там в camelCase, как требует QML (`src/qml_api/.clang-tidy:1-14`).
 - Тип только для QML окна — модуль `Roost.Shell`, `src/roost/`. Его методы тоже в camelCase, а проверку имён в объявлении снимает `NOLINTBEGIN(readability-identifier-naming)` (`src/roost/key_chords.hpp:23`).
 - Тип плагина для его QML — в `plugins/<id>/qml_types/` без зависимости от QtQml, а регистрация — отдельно, в `plugins/<id>/module/`, через `QML_FOREIGN` (`plugins/logs/module/log_model_foreign.hpp:10-16`).
-- Вызов из QML отвечает колбэком `callback(error, result)`, всегда из цикла событий и никогда внутри вызывающего. Колбэк не вызывается, если его контекст уже удалён (`src/qml_api/js_callback.hpp:25-54`). Сбой без колбэка и исключение в колбэке уходят в журнал предупреждением.
+- Вызов из QML отвечает колбэком `callback(error, result)`, всегда из цикла событий и никогда внутри вызывающего. Колбэк не вызывается, если его контекст уже удалён (`src/qml_api/js_callback.hpp:25-54`). Сбой без колбэка и исключение в колбэке уходят в журнал предупреждением. Команду, которую запускает человек, QML зовёт как `Roost.commands.runByPerson(command)`: её сбой идёт в полосу проблем окна (19-ux.md, «Сообщения»), в журнал только отладочной строкой.
 - Элемент QML, который читает тест, получает `objectName`, и тест ищет его по имени, а не по устройству дерева: `confirmDialog` (`src/roost/ConfirmDialog.qml:23`, тест — `tests/roost/layout_reset_undo_test.cpp:182`), `sessionsNotice` (`plugins/sessions/qml/SessionsPanel.qml:2940`, тест — `tests/roost/sessions_commands_test.cpp:244`).
 - Комментарий в начале файла QML говорит, что это за компонент и что он делает сам, а что оставляет вызывающему (`src/roost/ConfirmDialog.qml:6-11`).
 

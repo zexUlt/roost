@@ -121,6 +121,16 @@ ApplicationWindow {
     // The table that follows a write makes the rows anew, and the control that
     // had the keyboard goes with them (it is off during the write besides).
     property var keysFocus: null
+    // What the last "Reset" took out, for the line with Undo (design.md §19,
+    // "Опасные действия"): {title, params}, the params being the
+    // keymap.setCommand that gives the row the keys it had. Null when there
+    // is nothing to undo: the next write of the keys, a table that another
+    // writer made, or the closing of the window ends it.
+    property var keysUndo: null
+    // The line with Undo that is shown, to bring it into view.
+    property Item keysUndoItem: null
+    // The line is new, and is to be brought into view when it is laid out.
+    property bool keysUndoReveal: false
 
     readonly property var terminalFont: settingsDocument.terminalFont ?? ({})
     // The families of the terminal font box. The list of the installed ones is
@@ -180,7 +190,7 @@ ApplicationWindow {
     // its keys are for, from the commands of the plugins and the table.
     readonly property var keyRows: buildKeyRows(plugins, keymap)
     // The row the capture dialog is for, null when it is closed; and what a
-    // key that another command holds waits with until Confirm.
+    // key that another command holds waits with until "Move key".
     property var capturing: null
     property var held: null
     // The category that the user chose last, kept while the window lives:
@@ -679,7 +689,12 @@ ApplicationWindow {
     // page that has the heading of its category (the first row of it) brings
     // the heading into view too.
     function revealFocused(scrollView) {
-        const item = root.activeFocusItem;
+        revealItem(scrollView, root.activeFocusItem);
+    }
+
+    // The same for any item of the form, the line with Undo for one: it is
+    // not the keyboard's, and the keyboard does not follow it.
+    function revealItem(scrollView, item) {
         const flick = scrollView.contentItem;
         let inForm = false;
         let heading = null;
@@ -712,6 +727,11 @@ ApplicationWindow {
 
     function applyKeymap(bindings) {
         keymap = bindings ?? [];
+        // A table that the window's own write did not make: the keys may have
+        // changed under the line, and Undo would write over the change.
+        if (!keysWriting) {
+            keysUndo = null;
+        }
         // The table that follows the write: the first after its answer.
         if (keysWriting && keysAnswered) {
             endWrite(null);
@@ -720,6 +740,12 @@ ApplicationWindow {
 
     function sameArgs(a, b) {
         return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    }
+
+    // The row is the one that the line with Undo is for.
+    function isUndoRow(row) {
+        const params = keysUndo?.params;
+        return params !== undefined && row.command === params.command && (row.when ?? "") === (params.when ?? "") && sameArgs(row.args, params.args);
     }
 
     // The key that a plugin's keybinding gives on a platform, "" for none.
@@ -1019,7 +1045,7 @@ ApplicationWindow {
         if (next) {
             next(err);
         }
-        // Not while another write has begun (the second of a Confirm), nor
+        // Not while another write has begun (the second of a "Move key"), nor
         // while the dialog is open: it gives the keyboard back when it closes.
         if (!keysWriting && !captureDialog.visible) {
             restoreKeysFocus();
@@ -1036,9 +1062,9 @@ ApplicationWindow {
             return;
         }
         const now = activeFocusItem;
-        // Lost: on no control (the root item of the scene has no parent), or
-        // on one of the keys.
-        const lost = now === null || now.parent === null || now === contentItem || now === scroll || ["removeKeyButton", "addKeyButton", "resetKeysButton"].includes(now.objectName);
+        // Lost: on no control (the root item of the scene has no parent), on
+        // one of the keys, or on the Undo button that the write took away.
+        const lost = now === null || now.parent === null || now === contentItem || now === scroll || ["removeKeyButton", "addKeyButton", "resetKeysButton", "keysUndoButton"].includes(now.objectName);
         if (!lost) {
             return;
         }
@@ -1086,6 +1112,7 @@ ApplicationWindow {
             });
             return;
         }
+        keysUndo = null;
         const id = ++keysWriteId;
         keysWriting = true;
         keysAnswered = false;
@@ -1170,7 +1197,62 @@ ApplicationWindow {
             return;
         }
         keepFocus(row, []);
-        writeKeys(answered => Roost.call("keymap.resetCommand", targetOf(row.command, row.args, row.when), answered), showWrite);
+        const target = targetOf(row.command, row.args, row.when);
+        // What the row has now, on both platforms, as keymap.setCommand takes
+        // it: read with the write, from the table as it is then.
+        let undo = null;
+        writeKeys(answered => {
+            Roost.call("keymap.get", {
+                "platform": otherPlatformName
+            }, (err, result) => {
+                if (err) {
+                    answered(err);
+                    return;
+                }
+                undo = {
+                    "title": row.title,
+                    "params": Object.assign({}, target, {
+                        "entries": entriesOf(keysIn(keymap, row.command, row.args, row.when), keysIn(result.bindings ?? [], row.command, row.args, row.when))
+                    })
+                };
+                Roost.call("keymap.resetCommand", target, answered);
+            });
+        }, err => {
+            showWrite(err);
+            // A reset that takes nothing out has nothing to give back.
+            if (!err && row.changed === true) {
+                keysUndo = undo;
+                // Once per reset, here and not from the line: the line is made
+                // anew with its row, and would say it again.
+                scroll.Accessible.announce("Keys of " + undo.title + " reset, Undo is available", Accessible.Polite);
+                keysUndoReveal = true;
+            }
+        });
+    }
+
+    // The line with Undo in view: the keyboard stays on a neighbour of the
+    // row, and the line, the only way back, may be below the visible part.
+    // At the first frame after the line was made, when the layout has put it.
+    function revealUndoLine() {
+        if (keysUndoReveal && keysUndoItem && keysUndoItem.height > 0) {
+            keysUndoReveal = false;
+            revealItem(scroll, keysUndoItem);
+        }
+    }
+
+    // Gives the row the keys that "Reset" took out, in one keymap.setCommand.
+    function undoResetKeys() {
+        const undo = keysUndo;
+        const refusal = pluginRefusal();
+        if (undo === null || keysWriting || refusal !== null) {
+            return;
+        }
+        keepFocus({
+            "command": undo.params.command,
+            "args": undo.params.args,
+            "when": undo.params.when ?? ""
+        }, []);
+        writeKeys(answered => Roost.call("keymap.setCommand", undo.params, answered), showWrite);
     }
 
     function addKey(row) {
@@ -1209,7 +1291,7 @@ ApplicationWindow {
 
     // A chord was pressed in the dialog. A key that the command has is no
     // news; one that another command holds in the same panel type waits for
-    // Confirm; any other is written. While a write is under way the chord is
+    // "Move key"; any other is written. While a write is under way the chord is
     // dropped: the dialog says so.
     function captureChord(chord) {
         const row = capturing;
@@ -1411,6 +1493,8 @@ ApplicationWindow {
             // The list of the installed families is read again at the next
             // opening of the window.
             installedFamilies = [];
+            // The window closed: the line with Undo goes.
+            keysUndo = null;
         }
         if (!visible) {
             return;
@@ -1785,6 +1869,14 @@ ApplicationWindow {
             Connections {
                 function onActiveFocusItemChanged() {
                     root.revealFocused(scroll);
+                }
+
+                target: root
+            }
+
+            Connections {
+                function onFrameSwapped() {
+                    root.revealUndoLine();
                 }
 
                 target: root
@@ -2757,6 +2849,49 @@ ApplicationWindow {
                         }
                     }
 
+                    // The outcome of "Reset", which cannot be taken back by a
+                    // second look at the file: the line stays (it does not fade,
+                    // it is the only way back) until the next change of the keys
+                    // or the closing of the window. It stands under the row that
+                    // was reset, where the action was (design.md §19,
+                    // "Сообщения"); one made at a time, so that there is one
+                    // line to find.
+                    Component {
+                        id: keysUndoLine
+
+                        RowLayout {
+                            objectName: "keysUndoLine"
+                            spacing: 8
+
+                            Component.onCompleted: root.keysUndoItem = this
+
+                            Label {
+                                objectName: "keysUndoText"
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                color: Roost.theme.textSecondary
+                                text: root.keysUndo === null ? "" : "Keys of " + root.keysUndo.title + " reset"
+                            }
+
+                            FormButton {
+                                objectName: "keysUndoButton"
+                                text: "Undo"
+                                enabled: !root.keysWriting
+                                Accessible.name: root.keysUndo === null ? "Undo" : "Undo the reset of the keys of " + root.keysUndo.title
+                                onClicked: root.undoResetKeys()
+                            }
+                        }
+                    }
+
+                    // The row of the reset is gone (it had only keys of the
+                    // user): the line is at the head of the list.
+                    Loader {
+                        Layout.fillWidth: true
+                        active: root.keysUndo !== null && !root.keyRows.some(row => root.isUndoRow(row))
+                        visible: active
+                        sourceComponent: keysUndoLine
+                    }
+
                     Repeater {
                         id: keyRepeater
 
@@ -3079,6 +3214,14 @@ ApplicationWindow {
                                     Accessible.name: "Add a key to " + keyRow.modelData.title
                                     onClicked: root.addKey(keyRow.modelData)
                                 }
+                            }
+
+                            // The line with Undo of the reset of this row.
+                            Loader {
+                                Layout.fillWidth: true
+                                active: root.isUndoRow(keyEntry.modelData)
+                                visible: active
+                                sourceComponent: keysUndoLine
                             }
                         }
                     }

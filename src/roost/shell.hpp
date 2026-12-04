@@ -132,6 +132,10 @@ private slots:
     // command or the panel menu (layout_commands.hpp), or the request to show
     // the link editor.
     void OnLayoutEdit(const QString& action, const QVariant& args);
+    // A command that a person ran starts, and its failure (the service's
+    // `Started` and `Failed`): the strip names the command by its title.
+    void OnCommandStarted();
+    void OnCommandFailed(const QString& command, const QString& message);
 
 private:
     struct Slot {
@@ -229,6 +233,10 @@ private:
     // or the next write that does.
     QString EditProblem_;
     QString WriteProblem_;
+    // "<title> failed: <reason>" of the last command that a person ran (a key,
+    // the palette, a button) and that failed; the strip shows it until the
+    // next command that a person runs.
+    QString CommandProblem_;
 };
 
 }  // namespace roost

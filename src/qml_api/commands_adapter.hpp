@@ -23,10 +23,19 @@ public:
                     QObject* parent);
 
     // callback(error, result): the answer of the backend of the command's
-    // plugin. args is any JSON value, or absent.
+    // plugin. args is any JSON value, or absent. Without a callback a failure
+    // is only logged: the call is not a person's, and the strip of the window
+    // neither shows it nor loses the error it has.
     Q_INVOKABLE void run(const QString& command,
                          const QJSValue& args = QJSValue(),
                          const QJSValue& callback = QJSValue());
+
+    // The command that a person starts (a palette row, a button of a head):
+    // it goes through CommandService::RunByPerson, so that its failure is
+    // shown by the window in the strip (`Failed`) and not only logged, and the
+    // next one takes the line away. Nobody reads its answer.
+    Q_INVOKABLE void runByPerson(const QString& command,
+                                 const QJSValue& args = QJSValue());
 
     // Gives the command a handler written in QML: `handler(args)` runs in the
     // window when the command is run (by a key, the palette or `run`), without
