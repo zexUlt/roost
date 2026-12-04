@@ -201,6 +201,38 @@ private slots:
                  "Ctrl+Alt+L (sessions.list), Ctrl+Alt+L, "
                  "Ctrl+Alt+J (terminal.view)");
     }
+
+    // The text of a menu item: the title, two plain spaces and the keys
+    // without the panel types, each key once.
+    void TheMenuTextHasTheKeysWithoutThePanels() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.one", "pa.two"})}),
+            Table({Row("Ctrl+Alt+L", "pa.one", "pa", "sessions.list"),
+                   Row("Ctrl+Alt+L", "pa.one", "pa"),
+                   Row("Ctrl+Alt+J", "pa.one", "pa", "terminal.view")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.one")->MenuText,
+                 "pa.one  Ctrl+Alt+L, Ctrl+Alt+J");
+        QCOMPARE(Find(entries, "pa.two")->MenuText, "pa.two");
+    }
+
+    // The marks of the palette are in the text: the key that keymap.json
+    // gave, and a conflict (the winner and the loser both).
+    void TheMenuTextCarriesTheMarksOfThePalette() {
+        const QString key = "Ctrl+Alt+K";
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.one"}, {Contribution("pa.one", key)}),
+                     Plugin("pb", {"pb.two"}, {Contribution("pb.two", key)}),
+                     Plugin("pc", {"pc.three"})}),
+            Table({Row(key, "pa.one", "pa"),
+                   Row("Ctrl+Alt+M", "pc.three", "user")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.one")->MenuText,
+                 "pa.one  Ctrl+Alt+K  (conflict)");
+        QCOMPARE(Find(entries, "pb.two")->MenuText, "pb.two  (conflict)");
+        QCOMPARE(Find(entries, "pc.three")->MenuText,
+                 "pc.three  Ctrl+Alt+M  (keymap.json)");
+    }
 };
 
 QTEST_MAIN(PaletteEntriesTest)

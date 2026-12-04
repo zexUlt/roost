@@ -249,6 +249,24 @@ private:
         QCoreApplication::sendEvent(&Window_, &event);
     }
 
+    // A shortcut override sent to the focus object, as Qt and Cocoa do;
+    // whether it was accepted. `native` gives it the codes of the press, as
+    // Qt's own does; Cocoa's has none.
+    bool Override(int key, Qt::KeyboardModifiers modifiers, bool native,
+                  quint32 xkb, quint32 mac, const QString& text) {
+        QObject* const focus = Window_.focusObject();
+        if (focus == nullptr) {
+            return false;
+        }
+        QKeyEvent event =
+            native ? QKeyEvent(QEvent::ShortcutOverride, key, modifiers, xkb,
+                               mac, 0x100, text)
+                   : QKeyEvent(QEvent::ShortcutOverride, key, modifiers, text);
+        event.setAccepted(false);
+        QCoreApplication::sendEvent(focus, &event);
+        return event.isAccepted();
+    }
+
     // Waits until everything that was sent to roostd before has been done and
     // its events have come: a sentinel row is the last of them.
     bool Flush() {
@@ -288,6 +306,50 @@ private slots:
         Root_.reset();
         Api_.reset();
         Daemon_.reset();
+    }
+
+    // A shortcut override (Qt sends it to the focus object before the press;
+    // Cocoa sends it before it runs a menu item with a key equivalent) of a
+    // chord that the matcher would take is accepted, and runs nothing; the
+    // press that follows runs the command once.
+    void ABoundChordIsAcceptedAsShortcutOverride_data() {
+        QTest::addColumn<bool>("withNativeCodes");
+        QTest::newRow("with native codes") << true;
+        QTest::newRow("without native codes") << false;
+    }
+
+    void ABoundChordIsAcceptedAsShortcutOverride() {
+        QFETCH(bool, withNativeCodes);
+        QVERIFY(Boot({Entry("Ctrl+J", "k1")}));
+        QVERIFY(Focus("otherItem"));
+        QVERIFY(Override(Qt::Key_J, CONTROL_KEY, withNativeCodes, XKB_J, MAC_J,
+                         QString(QChar(0x0A))));
+        QVERIFY(Flush());
+        QVERIFY(!Ran("k1"));
+        QCOMPARE(Counter_.Presses, 0);
+        Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("k1"), TIMEOUT_MS);
+    }
+
+    // The same decision as the press: a chord that is not in the table, one in
+    // the table for another panel, and a window that reads its Shortcuts first
+    // are not accepted.
+    void AChordTheMatcherWouldNotTakeIsNotAccepted() {
+        QVERIFY(
+            Boot({Entry("Ctrl+J", "k1"), Entry("Ctrl+L", "k2", "no.such")}));
+        QVERIFY(Focus("otherItem"));
+        QVERIFY(!Override(Qt::Key_K, CONTROL_KEY, true, XKB_K, MAC_K,
+                          QString(QChar(0x0B))));
+        QVERIFY(!Override(Qt::Key_K, CONTROL_KEY, false, XKB_K, MAC_K,
+                          QString(QChar(0x0B))));
+        QVERIFY(!Override(Qt::Key_L, CONTROL_KEY, false, 0, 0, QString()));
+        // The control: a chord of the table is accepted at the same focus.
+        QVERIFY(Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+        // A window that reads its own Shortcuts first.
+        Window_.setProperty("shortcutsFirst", true);
+        QVERIFY(!Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+        Window_.setProperty("shortcutsFirst", false);
+        QVERIFY(Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
     }
 
     // A key of the table pressed in the window runs the command, and the item

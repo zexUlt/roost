@@ -4,6 +4,7 @@
 #include <QKeyEvent>
 #include <QObject>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QSet>
 #include <QString>
 
@@ -41,6 +42,15 @@ namespace roost {
 //     command again unless the binding has `repeat` (a held cursor key), and
 //     the release of a caught key, which is eaten so that
 //     the terminal does not see a release without a press.
+//
+// The shortcut override of a key that would be taken (QEvent::ShortcutOverride,
+// which Qt sends before the key press to the object with the focus) is
+// accepted: a Shortcut of the window and the key equivalent of a native menu
+// item (Cocoa runs it itself, and the item "Settings…" has ⌘, from the system)
+// stand aside, and the press that follows reaches the matcher; accepting runs
+// nothing. Cocoa's override has no native codes: the chord is made from the
+// Qt key and modifiers. A window with the property `shortcutsFirst` true (the
+// settings window, whose Cmd+W is a Shortcut) is left out: its Shortcuts win.
 //
 // The command goes through CommandService::RunByPerson, as a click in the
 // palette does; a refusal reaches the window's strip through the service's
@@ -89,7 +99,13 @@ private:
     // `binding` unless it is an entry of the plugin `shell` whose command has
     // no handler in the window; null for null.
     const api::KeyBinding* Usable(const api::KeyBinding* binding) const;
+    // The entry of the table that a press takes, null if the press is not
+    // taken (the conditions of the list above); the one decision of OnPress
+    // and of the shortcut override.
+    const api::KeyBinding* BindingOf(const QQuickWindow* window,
+                                     const QKeyEvent& event) const;
     bool OnPress(QObject* watched, const QKeyEvent& event);
+    bool OnShortcutOverride(QObject* watched, QKeyEvent& event);
 
     api::KeymapService& Keymap_;
     api::CommandService& Commands_;

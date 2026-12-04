@@ -3,16 +3,18 @@
 // roostd with the built-in plugins: every command of plugins.list has an item
 // with the key that the window's keymap table gives it (a change of
 // keymap.json changes the text), an item runs the command the way a person
-// does, the keys are text only (no item has a key equivalent, so Cmd+, reaches
-// the matcher alone and opens the settings once), and a toolbar button carries
-// the key in its tooltip. The expected text is written here from the manifests
-// and the table, not read from the model. HOME, ROOST_SOCKET and ROOST_CONFIG
-// are temporary.
+// does, the keys are text only, the matcher takes the press of a key of the
+// table before a key equivalent of the system or a Shortcut (the shortcut
+// override: Cmd+, runs the command that the table gives it, whatever it is),
+// and a toolbar button carries the key in its tooltip. The expected text is
+// written here from the manifests and the table, not read from the model. HOME,
+// ROOST_SOCKET and ROOST_CONFIG are temporary.
 
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExtensionPlugin>
 #include <QQmlProperty>
@@ -115,14 +117,49 @@ private:
         return keys.join(", ");
     }
 
-    // The text of the item of a command: the title, and after two spaces the
-    // keys, if it has any.
+    // The keys that the table gives a command, as the menu shows them: the
+    // texts of the keys, without a panel type, each once.
+    QString PlainKeysOf(const QString& command) {
+        QStringList keys;
+        for (const QJsonValue& value :
+             Api_->Keymap().Table().value("bindings").toArray()) {
+            const QJsonObject binding = value.toObject();
+            const QString key = binding.value("key").toString();
+            if (binding.value("command").toString() == command &&
+                !keys.contains(key)) {
+                keys.append(key);
+            }
+        }
+        return keys.join(", ");
+    }
+
+    // Whether keymap.json gave the command a key (the palette marks the row).
+    bool IsOverridden(const QString& command) {
+        for (const QJsonValue& value :
+             Api_->Keymap().Table().value("bindings").toArray()) {
+            const QJsonObject binding = value.toObject();
+            if (binding.value("command").toString() == command &&
+                binding.value("source").toString() == "user") {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The text of the item of a command: the title, after two spaces the keys
+    // if it has any, and the mark of a key of keymap.json.
     QString TextOf(const Declared& command) {
-        const QString title = FixedTitle(command.Id).isEmpty()
-                                  ? command.Title
-                                  : FixedTitle(command.Id);
-        const QString keys = KeysOf(command.Id);
-        return keys.isEmpty() ? title : title + "  " + keys;
+        QString text = FixedTitle(command.Id).isEmpty()
+                           ? command.Title
+                           : FixedTitle(command.Id);
+        const QString keys = PlainKeysOf(command.Id);
+        if (!keys.isEmpty()) {
+            text += "  " + keys;
+        }
+        if (IsOverridden(command.Id)) {
+            text += "  (keymap.json)";
+        }
+        return text;
     }
 
     // The rows of the model of the window (unfiltered), by command.
@@ -238,6 +275,35 @@ private slots:
         }
     }
 
+    // In a menu the window's fixed items come first and the items of
+    // plugins.list after them (View: the palette, then the rest).
+    void TheFixedItemsComeBeforeTheItemsOfPlugins() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* view = nullptr;
+        for (QObject* menu : Root()->findChildren<QObject*>()) {
+            if (menu->inherits("QQuickMenu") &&
+                menu->property("title").toString() == "View") {
+                view = menu;
+            }
+        }
+        QVERIFY(view != nullptr);
+        QStringList order;
+        for (int i = 0; i < view->property("count").toInt(); ++i) {
+            QQuickItem* item = nullptr;
+            QMetaObject::invokeMethod(
+                view, "itemAt", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, i));
+            QVERIFY(item != nullptr);
+            order.append(item->property("commandId").toString());
+        }
+        QVERIFY(order.size() > 1);
+        QCOMPARE(order.first(), "shell.palette");
+        QVERIFY(order.contains("layout.toggleLists"));
+    }
+
     // A change of keymap.json changes the text of the item, at once.
     void AChangeOfKeymapJsonChangesTheText() {
         FailOnWarnings();
@@ -257,7 +323,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Items().value(command) != nullptr &&
                 Items().value(command)->property("text").toString() ==
-                    title + "  Ctrl+Alt+F9",
+                    title + "  Ctrl+Alt+F9  (keymap.json)",
             TIMEOUT_MS);
         // A fixed item follows too.
         QVERIFY(WriteKeymap(
@@ -265,7 +331,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             KeysOf("shell.settings").contains("Ctrl+Alt+F8") &&
                 Items().value("shell.settings")->property("text").toString() ==
-                    "Settings…  " + KeysOf("shell.settings"),
+                    "Settings…  " + PlainKeysOf("shell.settings") +
+                        "  (keymap.json)",
             TIMEOUT_MS);
     }
 
@@ -294,9 +361,28 @@ private slots:
         QCOMPARE(started.first().first().toString(), "layout.rotate");
     }
 
-    // The key of the settings is Cmd+, in the table and "Cmd+," in the item's
-    // text; the press reaches the matcher alone and the command runs once: an
-    // item with a key equivalent would run it a second time.
+    // A Shortcut of Ctrl+, (Qt's Ctrl is Command on macOS): what the offscreen
+    // platform has in place of the key equivalent that the native menu gives
+    // the item "Settings…", and the reviewer's mutation of Main.qml. Qt asks
+    // the focus object with a shortcut override before it tries one.
+    QObject* StandInForTheKeyEquivalent() {
+        QQmlComponent component(Engine_.get());
+        component.setData(
+            "import QtQuick\n"
+            "Shortcut { property int fired: 0; sequence: \"Ctrl+,\";"
+            " context: Qt.ApplicationShortcut; onActivated: ++fired }",
+            QUrl());
+        QObject* const shortcut = component.create();
+        if (shortcut == nullptr) {
+            qWarning("%s", qPrintable(component.errorString()));
+            return nullptr;
+        }
+        shortcut->setParent(Window());
+        return shortcut;
+    }
+
+    // Cmd+, is a key of the table: the matcher runs the command once, the
+    // Shortcut that stands for the key equivalent does not fire.
     void CmdCommaWithTheMenuRunsTheSettingsOnce() {
         FailOnWarnings();
         Boot();
@@ -311,12 +397,55 @@ private slots:
                 return rpc::Result(QJsonValue::Null);
             }));
         QVERIFY(Items().value("shell.settings") != nullptr);
+        QObject* const standIn = StandInForTheKeyEquivalent();
+        QVERIFY(standIn != nullptr);
         OpenRow(1);
         QVERIFY(Terminal()->hasActiveFocus());
         Press(Qt::Key_Comma, Qt::ControlModifier);
         QTRY_COMPARE_WITH_TIMEOUT(runs, 1, TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
         QCOMPARE(runs, 1);
+        QCOMPARE(standIn->property("fired").toInt(), 0);
+    }
+
+    // The key moved to another command in keymap.json: Cmd+, runs that
+    // command and not the settings, though the item "Settings…" and a Shortcut
+    // would take it.
+    void CmdCommaRebuiltInKeymapJsonRunsTheOtherCommand() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject owner;
+        int settings = 0;
+        int rotates = 0;
+        QVERIFY(Api_->Commands().Register(
+            "shell.settings", &owner, [&settings](const QJsonValue&) {
+                ++settings;
+                return rpc::Result(QJsonValue::Null);
+            }));
+        QVERIFY(Api_->Commands().Register(
+            "layout.rotate", &owner, [&rotates](const QJsonValue&) {
+                ++rotates;
+                return rpc::Result(QJsonValue::Null);
+            }));
+        QObject* const standIn = StandInForTheKeyEquivalent();
+        QVERIFY(standIn != nullptr);
+        QVERIFY(
+            WriteKeymap(R"([{"mac": "Cmd+,", "command": "layout.rotate"}])"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeysOf("layout.rotate") == "Cmd+," &&
+                !KeysOf("shell.settings").contains("Cmd+,"),
+            TIMEOUT_MS);
+        OpenRow(1);
+        QVERIFY(Terminal()->hasActiveFocus());
+        Press(Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(rotates, 1, TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(rotates, 1);
+        QCOMPARE(settings, 0);
+        QCOMPARE(standIn->property("fired").toInt(), 0);
     }
 #endif
 

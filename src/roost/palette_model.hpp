@@ -42,11 +42,12 @@ namespace roost {
 // The same model feeds the macOS menu bar (Main.qml, design.md §19 "Где искать
 // команду"): every command has a menu (`menu`: roost, Session, View, Window,
 // Help; by the id of the command, see MenuOf in palette_model.cpp) and the
-// text of its item (`menuText`: the title, two em spaces and the key, which
-// is only text: an item with a key equivalent would take the press before
-// KeyMatcher). The property `menu` keeps the rows of one menu, without the
-// commands that the bar has as fixed items (`fixed`: the window's own, which
-// work without roostd).
+// text of its item (`menuText`: the title, two spaces and the keys without
+// the panel types, which are only text: a native key equivalent would take the
+// press from KeyMatcher; then "(conflict)" and "(keymap.json)" where the
+// palette marks the row). The property `menu` keeps the rows of one menu,
+// without the commands that the bar has as fixed items (`fixed`: the window's
+// own, which work without roostd).
 //
 // The names of the methods are QML's (camelCase), as in src/qml_api.
 // NOLINTBEGIN(readability-identifier-naming)
@@ -84,6 +85,8 @@ public:
         QString Title;
         QString Plugin;
         QString Key;
+        // The keys as text, without the panel types: the menu's.
+        QString MenuKey;
         QString Conflict;
         bool Overridden = false;
         bool CapturesInput = false;

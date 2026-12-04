@@ -328,7 +328,7 @@ ApplicationWindow {
                 // they work without roostd (no plugins.list); the rest of the
                 // menus is built from plugins.list. Each fixed item shows the
                 // key of its command in the table, as the others do. They
-                // follow the items of plugins.list in their menu.
+                // come before the items of plugins.list in their menu.
                 CommandMenu {
                     title: "roost"
 

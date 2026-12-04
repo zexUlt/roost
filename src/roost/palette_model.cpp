@@ -147,17 +147,25 @@ QString MenuOf(const QString& command) {
 }
 
 // The text of a menu item: the key follows the title after two spaces and is
-// text only (a tab or a shortcut would make a key equivalent of it, which
-// takes the press before KeyMatcher). `&` is the mnemonic mark of Qt.
-QString MenuTextOf(const QString& title, const QString& key) {
+// text only (a tab or a shortcut would make a key equivalent of it), then the
+// marks that the palette gives the row: the key that loses a conflict, the key
+// that keymap.json changed. `&` is the mnemonic mark of Qt.
+QString MenuTextOf(const QString& title, const QString& key, bool conflict,
+                   bool overridden) {
     QString text = title;
     text.replace(u'&', u"&&"_s);
-    if (key.isEmpty()) {
-        return text;
+    if (!key.isEmpty()) {
+        QString shownKey = key;
+        shownKey.replace(u'&', u"&&"_s);
+        text += u"  "_s + shownKey;
     }
-    QString shownKey = key;
-    shownKey.replace(u'&', u"&&"_s);
-    return text + u"  "_s + shownKey;
+    if (conflict) {
+        text += u"  (conflict)"_s;
+    }
+    if (overridden) {
+        text += u"  (keymap.json)"_s;
+    }
+    return text;
 }
 
 }  // namespace
@@ -218,8 +226,12 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
     // What the table says of each command's keys.
     for (Entry& entry : entries) {
         QStringList keys;
+        QStringList plainKeys;
         for (const int index : byCommand.value(entry.CommandId)) {
             const TableKey& key = table[static_cast<std::size_t>(index)];
+            if (!plainKeys.contains(key.Text)) {
+                plainKeys.append(key.Text);
+            }
             keys.append(key.When.isEmpty() ? key.Text
                                            : QStringLiteral("%1 (%2)").arg(
                                                  key.Text, key.When));
@@ -228,11 +240,10 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
                 entry.CapturesInput || CapturesInput(key, platform);
         }
         entry.Key = keys.join(QStringLiteral(", "));
-        const QString fixedTitle = FixedTitle(entry.CommandId);
-        entry.Fixed = !fixedTitle.isEmpty();
+        // The menu names no panel type: an internal id says nothing there.
+        entry.MenuKey = plainKeys.join(QStringLiteral(", "));
+        entry.Fixed = !FixedTitle(entry.CommandId).isEmpty();
         entry.Menu = MenuOf(entry.CommandId);
-        entry.MenuText =
-            MenuTextOf(entry.Fixed ? fixedTitle : entry.Title, entry.Key);
     }
 
     // The keys that the manifests ask for, against the table: the loser of a
@@ -324,6 +335,13 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
             AddSentence(entries[static_cast<std::size_t>(*winner)].Conflict,
                         sentence);
         }
+    }
+    // The marks are known now.
+    for (Entry& entry : entries) {
+        const QString fixedTitle = FixedTitle(entry.CommandId);
+        entry.MenuText =
+            MenuTextOf(entry.Fixed ? fixedTitle : entry.Title, entry.MenuKey,
+                       !entry.Conflict.isEmpty(), entry.Overridden);
     }
     return entries;
 }
@@ -445,7 +463,7 @@ QString PaletteModel::menuTextOf(const QString& commandId) const {
     }
     // Not declared (no roostd, no plugin `shell` yet): the fixed item still
     // has its text, without a key.
-    return MenuTextOf(FixedTitle(commandId), {});
+    return MenuTextOf(FixedTitle(commandId), {}, false, false);
 }
 
 QString PaletteModel::keyOf(const QString& commandId) const {
