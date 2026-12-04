@@ -20,6 +20,9 @@ const QString PANEL_SLOT = QStringLiteral("panelSlot");
 // The class of the item that Popup and Dialog live in (Qt Quick Templates);
 // the class is private, so it is found by name.
 const char* const OVERLAY_CLASS = "QQuickOverlay";
+// The property of a window whose own Shortcuts are read before the table (the
+// window of the settings: Cmd+W closes it).
+const char* const SHORTCUTS_FIRST = "shortcutsFirst";
 
 struct NamedKey {
     int Qt;
@@ -171,6 +174,8 @@ bool KeyMatcher::eventFilter(QObject* watched, QEvent* event) {
         case QEvent::KeyPress:
             ObserveLayoutOf(static_cast<const QKeyEvent&>(*event));
             return OnPress(watched, static_cast<const QKeyEvent&>(*event));
+        case QEvent::ShortcutOverride:
+            return OnShortcutOverride(watched, static_cast<QKeyEvent&>(*event));
         case QEvent::KeyRelease:
             // The release of a key that was caught goes nowhere. Only the
             // window's copy of the event is looked at: the filter sees one
@@ -194,21 +199,21 @@ const api::KeyBinding* KeyMatcher::Usable(
     return binding;
 }
 
-bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
-    auto* const window = qobject_cast<QQuickWindow*>(watched);
+const api::KeyBinding* KeyMatcher::BindingOf(const QQuickWindow* window,
+                                             const QKeyEvent& event) const {
     if (window == nullptr || Composing_ || !Keymap_.IsLoaded()) {
-        return false;
+        return nullptr;
     }
     const std::optional<KeyChord> chord = ChordOf(event);
     if (!chord) {
-        return false;
+        return nullptr;
     }
     const QQuickItem* const focus = window->activeFocusItem();
     if (InOverlay(focus)) {
-        return false;
+        return nullptr;
     }
     if (IsBareKey(*chord) && TakesText(focus)) {
-        return false;
+        return nullptr;
     }
     const QString panel = PanelTypeOf(focus);
     const api::KeyBinding* binding =
@@ -216,6 +221,12 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
     if (binding == nullptr) {
         binding = Usable(Keymap_.Find(*chord, QString()));
     }
+    return binding;
+}
+
+bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
+    const api::KeyBinding* const binding =
+        BindingOf(qobject_cast<QQuickWindow*>(watched), event);
     if (binding == nullptr) {
         return false;
     }
@@ -225,6 +236,24 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
     }
     // A failure is told to the window (the strip), not only to the log.
     Commands_.RunByPerson(binding->Command, binding->Args);
+    return true;
+}
+
+bool KeyMatcher::OnShortcutOverride(QObject* watched, QKeyEvent& event) {
+    // The event goes to the focus object: the item with the active focus, or
+    // the window.
+    const QQuickWindow* window = qobject_cast<QQuickWindow*>(watched);
+    if (window == nullptr) {
+        const auto* const item = qobject_cast<QQuickItem*>(watched);
+        window = item != nullptr ? item->window() : nullptr;
+    }
+    if (window == nullptr || window->property(SHORTCUTS_FIRST).toBool() ||
+        BindingOf(window, event) == nullptr) {
+        return false;
+    }
+    // Accepted: no Shortcut and no menu item takes the key; it comes as a
+    // KeyPress, which runs the command.
+    event.accept();
     return true;
 }
 

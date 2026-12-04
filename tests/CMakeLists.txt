@@ -886,6 +886,18 @@ target_compile_definitions(shell_commands_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(shell_commands_test roostd fake_tui claude-adapter sessions_qml)
 
+# The menus of the macOS bar and the tooltips of the toolbar: an item for every
+# command of plugins.list with the key of the table, the key as text only.
+roost_add_qt_test(menu_bar_test roost/menu_bar_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(menu_bar_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(menu_bar_test roostd fake_tui claude-adapter sessions_qml)
+
 # The paste key of the terminal panel in the shell's window: terminal.paste from
 # the table of the plugin `shell`, the clipboard of the system, and the bytes
 # that reach the program.
@@ -1366,6 +1378,7 @@ set_tests_properties(
     plugin_reload_test
     command_local_test
     shell_commands_test
+    menu_bar_test
     terminal_paste_test
     sessions_new_key_test
     terminal_font_keys_test

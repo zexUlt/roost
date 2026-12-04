@@ -18,9 +18,11 @@
 
 #include <memory>
 
+#include "api/api.hpp"
 #include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/roost_singleton.hpp"
 #include "roost/controls_style.hpp"
 
 using namespace roost;
@@ -68,6 +70,8 @@ private:
     QTemporaryDir Dir_;
     std::unique_ptr<testing::ScopedEnv> Socket_;
     std::unique_ptr<testing::ScopedEnv> Config_;
+    // The engine goes before the api it uses.
+    std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlApplicationEngine> Engine_;
     QQuickWindow* Window_ = nullptr;
 
@@ -87,7 +91,14 @@ private slots:
         QVERIFY(log.open(QIODevice::WriteOnly));
         log.write("roostd says hello\n");
         log.close();
+        // An API without roostd: the menu item runs the command
+        // shell.reportBug, whose handler the window registers with it.
+        Api_ = std::make_unique<api::Api>();
         Engine_ = std::make_unique<QQmlApplicationEngine>();
+        auto* singleton =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(singleton != nullptr);
+        singleton->setApi(*Api_);
         Engine_->loadFromModule("Roost.Shell", "Main");
         QVERIFY(!Engine_->rootObjects().isEmpty());
         Window_ = qobject_cast<QQuickWindow*>(Engine_->rootObjects().first());
@@ -99,6 +110,7 @@ private slots:
 
     void cleanup() {
         Engine_.reset();
+        Api_.reset();
         Window_ = nullptr;
         Config_.reset();
         Socket_.reset();

@@ -123,6 +123,46 @@ ApplicationWindow {
         accent: Roost.theme.accent
     }
 
+    // The keys of the commands as the window's keymap table has them (the
+    // source of the palette too): the text of the fixed items of the macOS
+    // menu bar and the tooltips of the toolbar buttons of other platforms.
+    PaletteModel {
+        id: menuModel
+
+        objectName: "menuModel"
+    }
+
+    // A menu of the macOS bar: an item for each command of plugins.list that
+    // the model puts in the menu `title`, running it as a person does (like
+    // the palette). The key is in the text of the item and nowhere else: an
+    // item with a key equivalent would take the press before KeyMatcher
+    // (design.md §16, "Команды окна").
+    component CommandMenu: Menu {
+        id: commandMenu
+
+        Repeater {
+            objectName: "menuItems"
+            model: PaletteModel {
+                menu: commandMenu.title
+            }
+            delegate: MenuItem {
+                required property string commandId
+                required property string menuText
+
+                objectName: "menuItem:" + commandId
+                text: menuText
+                onTriggered: root.runMenuCommand(commandId)
+            }
+        }
+    }
+
+    // Runs a command of the menu bar as a person does.
+    function runMenuCommand(command) {
+        if (Roost.commands !== null) {
+            Roost.commands.runByPerson(command);
+        }
+    }
+
     // Opens the bug report dialog; macOS calls it from the Help menu and
     // Cmd+Shift+B (the command shell.reportBug), other platforms from the
     // toolbar button.
@@ -284,39 +324,68 @@ ApplicationWindow {
             }
             onLoaded: detectNative()
             sourceComponent: MenuBar {
-                Menu {
+                // The window's own four commands are fixed items, so that
+                // they work without roostd (no plugins.list); the rest of the
+                // menus is built from plugins.list. Each fixed item shows the
+                // key of its command in the table, as the others do. They
+                // come before the items of plugins.list in their menu.
+                CommandMenu {
                     title: "roost"
 
                     MenuItem {
                         objectName: "aboutMenuItem"
-                        text: "About roost"
-                        onTriggered: root.openAbout()
+                        readonly property string commandId: "shell.about"
+                        text: {
+                            menuModel.revision;
+                            return menuModel.menuTextOf(commandId);
+                        }
+                        onTriggered: root.runMenuCommand(commandId)
                     }
 
                     MenuItem {
                         objectName: "settingsMenuItem"
-                        text: "Settings…"
-                        onTriggered: root.openSettings()
+                        readonly property string commandId: "shell.settings"
+                        text: {
+                            menuModel.revision;
+                            return menuModel.menuTextOf(commandId);
+                        }
+                        onTriggered: root.runMenuCommand(commandId)
                     }
                 }
 
-                Menu {
+                CommandMenu {
+                    title: "Session"
+                }
+
+                CommandMenu {
                     title: "View"
 
                     MenuItem {
                         objectName: "paletteMenuItem"
-                        text: "Command Palette…"
-                        onTriggered: root.openPalette()
+                        readonly property string commandId: "shell.palette"
+                        text: {
+                            menuModel.revision;
+                            return menuModel.menuTextOf(commandId);
+                        }
+                        onTriggered: root.runMenuCommand(commandId)
                     }
                 }
 
-                Menu {
+                CommandMenu {
+                    title: "Window"
+                }
+
+                CommandMenu {
                     title: "Help"
 
                     MenuItem {
                         objectName: "reportBugMenuItem"
-                        text: "Report a Bug…"
-                        onTriggered: root.reportBug()
+                        readonly property string commandId: "shell.reportBug"
+                        text: {
+                            menuModel.revision;
+                            return menuModel.menuTextOf(commandId);
+                        }
+                        onTriggered: root.runMenuCommand(commandId)
                     }
                 }
             }
@@ -358,27 +427,45 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
 
+                // The tooltip of each button is the key of its command in the
+                // table, if it has one on this platform.
                 ToolbarButton {
                     objectName: "paletteButton"
                     text: "Command Palette…"
+                    key: {
+                        menuModel.revision;
+                        return menuModel.keyOf("shell.palette");
+                    }
                     onClicked: root.openPalette()
                 }
 
                 ToolbarButton {
                     objectName: "settingsButton"
                     text: "Settings…"
+                    key: {
+                        menuModel.revision;
+                        return menuModel.keyOf("shell.settings");
+                    }
                     onClicked: root.openSettings()
                 }
 
                 ToolbarButton {
                     objectName: "reportBugButton"
                     text: "Report a Bug…"
+                    key: {
+                        menuModel.revision;
+                        return menuModel.keyOf("shell.reportBug");
+                    }
                     onClicked: root.reportBug()
                 }
 
                 ToolbarButton {
                     objectName: "aboutButton"
                     text: "About…"
+                    key: {
+                        menuModel.revision;
+                        return menuModel.keyOf("shell.about");
+                    }
                     onClicked: root.openAbout()
                 }
             }

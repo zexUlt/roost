@@ -24,6 +24,11 @@ import Roost.Api
 ApplicationWindow {
     id: root
 
+    // Read by KeyMatcher: the Shortcut of this window (Cmd+W) is tried before
+    // the table, so the matcher does not take the shortcut override of a key
+    // here.
+    readonly property bool shortcutsFirst: true
+
     // The themes the window knows.
     readonly property var themeIds: ["default"]
     // Written by C++: [{pluginId, page}], the page being the live Item.
