@@ -33,6 +33,7 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -1187,6 +1188,63 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
                                   1, TIMEOUT_MS);
+    }
+
+    // The line is announced once for a removal: not again when the rows are
+    // made anew (the line is made with its row), and Undo says nothing of it.
+    void TheUndoLineIsAnnouncedOncePerRemoval() {
+        auto window = OpenWithCommands(
+            {Command("a", "true"), Command("b", "true"), Command("c", "true")});
+        QVERIFY(window);
+        const Announcements announced;
+        ClickInRow(*window, 1, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
+        const QStringList once{"Command \"b\" removed, Undo is available"};
+        QCOMPARE(announced.Texts(), once);
+
+        ClickNamed(*window, "commandUndo");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
+        QCOMPARE(announced.Texts(), once);
+    }
+
+    // The keyboard goes to the row above the removed one, and the line under
+    // that row is the only way back: it is brought into view, also when the
+    // row is taller than the view (the whole stderr of a run is shown) and
+    // its bottom is below the visible part.
+    void TheUndoLineIsBroughtIntoView() {
+        auto window = OpenWithCommands(
+            {QJsonObject{{"name", "loud"},
+                         {"run",
+                          "i=0; while [ $i -lt 40 ]; do echo line$i "
+                          ">&2; i=$((i+1)); done"}},
+             Command("b", "true")});
+        QVERIFY(window);
+        ClickInRow(*window, 0, "commandTest");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InRow(*window, 0, "commandStderrToggle") != nullptr &&
+                InRow(*window, 0, "commandStderrToggle")->isVisible(),
+            TIMEOUT_MS);
+        ClickInRow(*window, 0, "commandStderrToggle");
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(scroll != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Rows(*window).at(0)->height() > scroll->height(), TIMEOUT_MS);
+        ClickInRow(*window, 1, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("commandUndo") != nullptr &&
+                scroll
+                    ->mapRectToScene(
+                        QRectF(0, 0, scroll->width(), scroll->height()))
+                    .contains(
+                        window->Find("commandUndo")
+                            ->mapRectToScene(QRectF(
+                                0, 0, window->Find("commandUndo")->width(),
+                                window->Find("commandUndo")->height()))),
+            TIMEOUT_MS);
     }
 
     // The first command's line is above the list, the last one's under it.

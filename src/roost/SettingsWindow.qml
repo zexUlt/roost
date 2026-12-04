@@ -127,6 +127,10 @@ ApplicationWindow {
     // is nothing to undo: the next write of the keys, a table that another
     // writer made, or the closing of the window ends it.
     property var keysUndo: null
+    // The line with Undo that is shown, to bring it into view.
+    property Item keysUndoItem: null
+    // The line is new, and is to be brought into view when it is laid out.
+    property bool keysUndoReveal: false
 
     readonly property var terminalFont: settingsDocument.terminalFont ?? ({})
     // The families of the terminal font box. The list of the installed ones is
@@ -682,7 +686,12 @@ ApplicationWindow {
     // page that has the heading of its category (the first row of it) brings
     // the heading into view too.
     function revealFocused(scrollView) {
-        const item = root.activeFocusItem;
+        revealItem(scrollView, root.activeFocusItem);
+    }
+
+    // The same for any item of the form, the line with Undo for one: it is
+    // not the keyboard's, and the keyboard does not follow it.
+    function revealItem(scrollView, item) {
         const flick = scrollView.contentItem;
         let inForm = false;
         let heading = null;
@@ -1191,8 +1200,22 @@ ApplicationWindow {
             // A reset that takes nothing out has nothing to give back.
             if (!err && row.changed === true) {
                 keysUndo = undo;
+                // Once per reset, here and not from the line: the line is made
+                // anew with its row, and would say it again.
+                scroll.Accessible.announce("Keys of " + undo.title + " reset, Undo is available", Accessible.Polite);
+                keysUndoReveal = true;
             }
         });
+    }
+
+    // The line with Undo in view: the keyboard stays on a neighbour of the
+    // row, and the line, the only way back, may be below the visible part.
+    // At the first frame after the line was made, when the layout has put it.
+    function revealUndoLine() {
+        if (keysUndoReveal && keysUndoItem && keysUndoItem.height > 0) {
+            keysUndoReveal = false;
+            revealItem(scroll, keysUndoItem);
+        }
     }
 
     // Gives the row the keys that "Reset" took out, in one keymap.setCommand.
@@ -1817,6 +1840,14 @@ ApplicationWindow {
             Connections {
                 function onActiveFocusItemChanged() {
                     root.revealFocused(scroll);
+                }
+
+                target: root
+            }
+
+            Connections {
+                function onFrameSwapped() {
+                    root.revealUndoLine();
                 }
 
                 target: root
@@ -2757,18 +2788,14 @@ ApplicationWindow {
                             objectName: "keysUndoLine"
                             spacing: 8
 
+                            Component.onCompleted: root.keysUndoItem = this
+
                             Label {
                                 objectName: "keysUndoText"
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
                                 color: Roost.theme.textSecondary
                                 text: root.keysUndo === null ? "" : "Keys of " + root.keysUndo.title + " reset"
-                                // Heard when it appears, as the other outcomes.
-                                onTextChanged: shown => {
-                                    if (shown !== "") {
-                                        Accessible.announce(shown + ", Undo is available", Accessible.Polite);
-                                    }
-                                }
                             }
 
                             FormButton {

@@ -39,6 +39,7 @@
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/combo_popup.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
@@ -223,44 +224,6 @@ QList<QQuickItem*> FindAll(QQuickItem* root, const QString& name) {
 }
 
 }  // namespace
-
-// The announcements that the window makes to assistive technology while this
-// lives: the texts, in order.
-class Announcements {
-public:
-    Announcements() {
-        Sink() = &Texts_;
-        Previous_ =
-            QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
-                if (event->type() == QAccessible::Announcement &&
-                    Sink() != nullptr) {
-                    Sink()->append(
-                        static_cast<QAccessibleAnnouncementEvent*>(event)
-                            ->message());
-                }
-            });
-    }
-
-    ~Announcements() {
-        QAccessible::installUpdateHandler(Previous_);
-        Sink() = nullptr;
-    }
-
-    Announcements(const Announcements&) = delete;
-    Announcements& operator=(const Announcements&) = delete;
-
-    const QStringList& Texts() const { return Texts_; }
-
-private:
-    // Where the handler, which is a plain function, puts what it hears.
-    static QStringList*& Sink() {
-        static QStringList* sink = nullptr;
-        return sink;
-    }
-
-    QStringList Texts_;
-    QAccessible::UpdateHandler Previous_ = nullptr;
-};
 
 // Does something at once, in the thread of the emitter, when a signal that it
 // is connected to is emitted: a test changes the world at an exact point of
@@ -2401,6 +2364,107 @@ private slots:
         QVERIFY(IsShown(*window, "keysUndoLine"));
         ClickInRow(*window, HELLO, "removeKeyButton");
         QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+    }
+
+    // The line is announced once for a reset: not again when the rows of the
+    // page are made anew (the line is made with its row), and Undo says
+    // nothing of it.
+    void TheUndoLineIsAnnouncedOncePerReset() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        const QString title = KeyRow(*window, HELLO)
+                                  ->property("modelData")
+                                  .toMap()["title"]
+                                  .toString();
+        const Announcements announced;
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        const QStringList once{"Keys of " + title +
+                               " reset, Undo is available"};
+        QCOMPARE(announced.Texts(), once);
+
+        // A new list of the plugins makes the rows of the page anew, the line
+        // with them: it is not a second reset.
+        QVERIFY(IsShown(*window, "keysUndoLine"));
+        QVariantList plugins = window->Object->property("plugins").toList();
+        QVERIFY(!plugins.isEmpty());
+        QVariantMap first = plugins.first().toMap();
+        first.insert("refreshed", true);
+        plugins.first() = first;
+        QSignalSpy rowsChanged(window->Object.get(), SIGNAL(keyRowsChanged()));
+        QVERIFY(window->Object->setProperty("plugins", plugins));
+        QCOMPARE(rowsChanged.count(), 1);
+        // The rows are made at the next frame.
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QCOMPARE(announced.Texts(), once);
+
+        // Undo is no reset: the rows are made anew, and nothing is said.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("keysUndoButton"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(announced.Texts(), once);
+    }
+
+    // The keyboard stays near the row that was reset, and the line under the
+    // row is the only way back: it is brought into view, also when the row is
+    // at the bottom of the visible part.
+    void TheUndoLineOfResetIsBroughtIntoView() {
+        QStringList entries;
+        for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+            entries.append(QString(R"({"command": "layout.splitRight", )"
+                                   R"("key": "Ctrl+Alt+%1"})")
+                               .arg(key));
+        }
+        const QByteArray keymap = ("[" + entries.join(", ") + "]\n").toUtf8();
+        auto window = OpenKeysByCategory(keymap);
+        QVERIFY(window);
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QVERIFY(scroll != nullptr);
+        window->Window()->setHeight(300);
+        QTRY_VERIFY_WITH_TIMEOUT(scroll->height() < 260, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Headings(PageOrder(*window)).size(), 6,
+                                  TIMEOUT_MS);
+        auto* flickable = scroll->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flickable != nullptr);
+        const auto view = [&] {
+            return scroll->mapRectToScene(
+                QRectF(0, 0, scroll->width(), scroll->height()));
+        };
+        const auto sceneRect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeyRow(*window, "layout.splitRight") != nullptr, TIMEOUT_MS);
+        // The row ends at the bottom edge of the view.
+        const auto rowBottom = [&] {
+            return KeyRow(*window, "layout.splitRight")
+                ->mapToItem(
+                    flickable->property("contentItem").value<QQuickItem*>(),
+                    QPointF(0, KeyRow(*window, "layout.splitRight")->height()))
+                .y();
+        };
+        QVERIFY(flickable->setProperty(
+            "contentY", qMax(0.0, rowBottom() - flickable->height())));
+        ClickInRow(*window, "layout.splitRight", "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keysUndoButton") != nullptr &&
+                view().contains(sceneRect(window->Find("keysUndoButton"))),
+            TIMEOUT_MS);
     }
 
     // A later plugin that declares a command id of an earlier one, or binds a

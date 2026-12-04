@@ -62,6 +62,10 @@ Item {
     // the document}. Null when there is nothing to give back: the next change
     // of the page or the closing of the window ends it.
     property var removed: null
+    // The line with Undo that is shown, to bring it into view.
+    property Item undoItem: null
+    // The line is new, and is to be brought into view when it is laid out.
+    property bool undoReveal: false
     // The `commands` that the page wrote last, as canonical(): a document with
     // other commands is a change that another writer made, and it ends the
     // offer to give a command back (Undo would write over it).
@@ -449,12 +453,42 @@ Item {
         if (wasWritten) {
             writeCommands();
             removed = gone;
+            // Once per removal, here and not from the line: the line is made
+            // anew with its row, and would say it again.
+            Accessible.announce("Command \"" + gone.row.name + "\" removed, Undo is available", Accessible.Polite);
+            undoReveal = true;
         }
         const next = commands.itemAt(Math.min(index, rows.count - 1));
         if (next) {
             next.focusName();
         } else {
             addButton.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
+    // The line with Undo in view of the window's scrolled form: the keyboard
+    // goes to a neighbour of the removed row, and the line, the only way back,
+    // may be below the visible part. The window follows the keyboard only.
+    // At the first frame after the line was made, when the layout has put it.
+    function revealUndo() {
+        const line = undoItem;
+        if (!undoReveal || !line || line.height <= 0) {
+            return;
+        }
+        undoReveal = false;
+        let flick = line;
+        while (flick && flick.contentY === undefined) {
+            flick = flick.parent;
+        }
+        if (!flick) {
+            return;
+        }
+        const top = line.mapToItem(flick.contentItem, 0, 0).y;
+        const bottom = top + line.height;
+        if (top < flick.contentY) {
+            flick.contentY = Math.max(0, top);
+        } else if (bottom > flick.contentY + flick.height) {
+            flick.contentY = Math.min(bottom - flick.height, flick.contentHeight - flick.height);
         }
     }
 
@@ -875,18 +909,14 @@ Item {
                 objectName: "commandUndoLine"
                 spacing: 8
 
+                Component.onCompleted: root.undoItem = this
+
                 Label {
                     objectName: "commandUndoText"
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: Roost.theme.textSecondary
                     text: root.removed === null ? "" : "Command \"" + root.removed.row.name + "\" removed"
-                    // Heard when it appears, as the other outcomes.
-                    onTextChanged: shown => {
-                        if (shown !== "") {
-                            Accessible.announce(shown + ", Undo is available", Accessible.Polite);
-                        }
-                    }
                 }
 
                 PageButton {
@@ -1244,6 +1274,10 @@ Item {
 
         Connections {
             target: root.Window.window
+
+            function onFrameSwapped() {
+                root.revealUndo();
+            }
 
             function onVisibleChanged() {
                 if (root.Window.window && !root.Window.window.visible) {
