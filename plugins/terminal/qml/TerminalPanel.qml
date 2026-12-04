@@ -291,7 +291,7 @@ FocusScope {
 
     function runCommand(command) {
         if (Roost.commands !== null) {
-            Roost.commands.run(command);
+            Roost.commands.runByPerson(command);
         }
     }
 

@@ -13,6 +13,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItemGrabResult>
 #include <QRegularExpression>
@@ -39,6 +41,15 @@ namespace {
 // the palette on both platforms: Cmd+Shift+P and Ctrl+Shift+P.
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
+
+// "Ctrl+Alt+<letter>" of the table: Ctrl is the physical Control key, which Qt
+// calls Meta on macOS.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers CTRL_ALT = Qt::MetaModifier | Qt::AltModifier;
+#else
+constexpr Qt::KeyboardModifiers CTRL_ALT =
+    Qt::ControlModifier | Qt::AltModifier;
+#endif
 
 #ifdef Q_OS_MACOS
 const QString PALETTE_KEY = QStringLiteral("Cmd+Shift+P");
@@ -76,39 +87,6 @@ bool Subsequence(const QString& pattern, const QString& text) {
         .match(text)
         .hasMatch();
 }
-
-// While it lives, counts the warnings that match the pattern and keeps them
-// out of the test log; every other message goes on to the test's handler, so
-// FailOnWarnings still holds for them. Unlike QTest::ignoreMessage, the test
-// can wait for the warning: one that comes after an event the test waits for
-// would otherwise come after the test.
-class ExpectedWarning {
-public:
-    explicit ExpectedWarning(const QRegularExpression& pattern) {
-        PATTERN = pattern;
-        SEEN = 0;
-        PREVIOUS = qInstallMessageHandler([](QtMsgType type,
-                                             const QMessageLogContext& context,
-                                             const QString& text) {
-            if (type == QtWarningMsg && PATTERN.match(text).hasMatch()) {
-                ++SEEN;
-                return;
-            }
-            PREVIOUS(type, context, text);
-        });
-    }
-    ~ExpectedWarning() { qInstallMessageHandler(PREVIOUS); }
-
-    ExpectedWarning(const ExpectedWarning&) = delete;
-    ExpectedWarning& operator=(const ExpectedWarning&) = delete;
-
-    int Seen() const { return SEEN; }
-
-private:
-    static inline QRegularExpression PATTERN;
-    static inline int SEEN = 0;
-    static inline QtMessageHandler PREVIOUS = nullptr;
-};
 
 }  // namespace
 
@@ -849,6 +827,116 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // What the strip of the window lists.
+    bool StripHas(const QString& part) {
+        const QStringList shown =
+            Root()->property("shownProblems").toStringList();
+        return std::ranges::any_of(
+            shown, [&](const QString& line) { return line.contains(part); });
+    }
+
+    // A command that a person ran and that failed is in the strip with its
+    // title (19-ux.md, "Сообщения"; 20-code.md): by its key, and from the
+    // palette; the next command that runs takes the line away. `pa.beta` is
+    // declared by a plugin that has no backend, so roostd refuses it.
+    void AFailedCommandIsInTheStripUntilTheNextOneRuns() {
+        FailOnWarnings();
+        QVERIFY(WriteKeymap(
+            R"([{"key": "Ctrl+Alt+B", "command": "pa.beta"},
+                {"key": "Ctrl+Alt+G", "command": "shell.focusList"}])"));
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!StripHas("failed"));
+        // By its key.
+        Press(Qt::Key_B, CTRL_ALT);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Beta command failed: plugin pa has no backend"),
+            TIMEOUT_MS);
+        // A command that works runs next: the line goes.
+        Press(Qt::Key_G, CTRL_ALT);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!StripHas("failed"), TIMEOUT_MS);
+        // From the palette: the same text, and the next command takes it away.
+        OpenByKey();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("beta");
+        QCOMPARE(Shown(), QStringList{"pa.beta"});
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Beta command failed: plugin pa has no backend"),
+            TIMEOUT_MS);
+        Press(Qt::Key_G, CTRL_ALT);
+        QTRY_VERIFY_WITH_TIMEOUT(!StripHas("failed"), TIMEOUT_MS);
+    }
+
+    // `Roost.commands.run` without a callback is a call of code, not a
+    // person's command: its refusal is logged, it does not show in the strip
+    // and does not take away the error that is there. Only `runByPerson`
+    // (a key, the palette, a head button) does. The `answered` barrier is a
+    // run with a callback of a later request: roostd answers in order, so the
+    // refusal of the first has been handled when it comes.
+    void ARunWithoutACallbackNeitherShowsNorClearsTheStrip() {
+        FailOnWarnings();
+        QVERIFY(WriteKeymap(
+            R"([{"key": "Ctrl+Alt+B", "command": "pa.beta"},
+                {"key": "Ctrl+Alt+G", "command": "shell.focusList"}])"));
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQmlComponent component(qmlEngine(Root()));
+        component.setData(R"(
+            import QtQuick
+            import Roost.Api
+            QtObject {
+                property bool answered: false
+                function runWithoutCallback(command) {
+                    Roost.commands.run(command)
+                }
+                function runAndWait(command) {
+                    answered = false
+                    Roost.commands.run(command, undefined,
+                                       function (e, r) { answered = true })
+                }
+            })",
+                          QUrl());
+        std::unique_ptr<QObject> probe(component.create());
+        QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
+        const auto run = [&](const char* method, const QString& command) {
+            return QMetaObject::invokeMethod(probe.get(), method,
+                                             Q_ARG(QVariant, command));
+        };
+        const QRegularExpression refusal(
+            "roost: commands.run failed: plugin pa has no backend");
+
+        // Nothing is shown for a refusal of code.
+        QTest::ignoreMessage(QtWarningMsg, refusal);
+        QVERIFY(run("runWithoutCallback", "pa.alpha"));
+        QVERIFY(run("runAndWait", "pa.delta"));
+        QTRY_VERIFY_WITH_TIMEOUT(probe->property("answered").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!StripHas("failed"));
+
+        // The error of a person's command stays when code runs another one.
+        Press(Qt::Key_B, CTRL_ALT);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Beta command failed: plugin pa has no backend"),
+            TIMEOUT_MS);
+        QTest::ignoreMessage(QtWarningMsg, refusal);
+        QVERIFY(run("runWithoutCallback", "pa.alpha"));
+        QVERIFY(StripHas("Beta command failed"));
+        QVERIFY(run("runAndWait", "pa.delta"));
+        QTRY_VERIFY_WITH_TIMEOUT(probe->property("answered").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(StripHas("Beta command failed: plugin pa has no backend"));
+        QVERIFY(!StripHas("Alpha"));
+    }
+
     // Enter on a command of a backend: roostd gets commands.run, and the
     // fixture backend, which exits at fixture.crash, is seen to die.
     void EnterRunsACommandOfABackendThroughRoostd() {
@@ -994,15 +1082,15 @@ private slots:
         QCOMPARE(Palette()->property("currentRow").toInt(), target);
         QVERIFY2(CurrentRowProblem().isEmpty(),
                  qPrintable(CurrentRowProblem()));
-        // The fixture backend exits at the command, and the shell says so.
+        // The fixture backend exits at the command, and the strip says so.
         // roostd publishes the crash before it fails the request, so the
-        // warning may come after the event.
-        const ExpectedWarning failed(QRegularExpression(
-            QStringLiteral("commands\\.run failed: the backend of fixture")));
+        // line may come after the event.
         Press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(crashed, QStringList{"fixture"}, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(failed.Seen(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Crash the fixture failed: the backend of fixture"),
+            TIMEOUT_MS);
     }
 
     // A filter that shrinks the list after Down went to the last row: the list
