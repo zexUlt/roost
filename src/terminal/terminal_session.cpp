@@ -240,6 +240,14 @@ std::expected<QString, QString> TerminalSession::SelectedText(
     return Terminal_.SelectedText();
 }
 
+std::expected<std::optional<VtTerminal::Link>, QString> TerminalSession::LinkAt(
+    const Locked& lock, quint16 column, quint16 row) const {
+    if (!Check(lock, "LinkAt")) {
+        return std::unexpected(QStringLiteral("wrong lock token"));
+    }
+    return Terminal_.LinkAt(column, row);
+}
+
 std::expected<void, QString> TerminalSession::BeginRenderUpdate(
     const Locked& lock) {
     if (!Check(lock, "BeginRenderUpdate")) {

@@ -106,6 +106,10 @@ public:
     // nothing new: for a different session on the same grid. Same thread
     // rule as SetFont.
     void Invalidate() { Stale_ = true; }
+    // The cells of the link under the pointer, drawn underlined from the next
+    // frame on; empty for none. Only the rows the old and the new link cover
+    // are rebuilt. Same thread rule as SetFont.
+    void SetLink(const QList<VtTerminal::LinkSpan>& spans);
     const QFont& Font() const { return Font_; }
     CellMetrics Metrics() const { return Metrics_; }
 
@@ -133,6 +137,10 @@ private:
     quint16 Columns_ = 0;
     // The selection colour of the last frame; a new one rebuilds every row.
     VtRenderState::Rgb Selection_{.R = 255, .G = 255, .B = 255};
+    QList<VtTerminal::LinkSpan> Link_;
+    // Rows of the viewport the next frame rebuilds for the link, whatever the
+    // terminal says is dirty.
+    QList<quint16> LinkRows_;
     bool Stale_ = true;
     std::atomic<int> RowsRebuilt_ = 0;
 };

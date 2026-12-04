@@ -2,7 +2,8 @@
 // roostd with a fixture plugin whose agent attaches to fake_tui: the item
 // opens the session it is given, draws it, sends its input and its size, and
 // opens it again when the window reconnects. The slow agent answers
-// agent.attachCommand late.
+// agent.attachCommand late. With the link modifier held, new output looks for
+// the link under the pointer again, once a frame.
 
 #include <QDir>
 #include <QFile>
@@ -197,6 +198,7 @@ private:
         connect(
             Window_.get(), &QQuickWindow::afterSynchronizing, Window_.get(),
             [this, item = Item_] {
+                ++Syncs_;
                 if (item->rowsRebuilt() > 0) {
                     ++DrawnFrames_;
                 }
@@ -250,6 +252,25 @@ private:
                                  TIMEOUT_MS);
     }
 
+    // The TUI shows a URL as its last input, on row 5, and the pointer is
+    // over it with the link modifier held.
+    void ShowLinkOfInput() {
+        Item_->sendText(QStringLiteral("https://example.com/a"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Screen(SessionOf()).contains("input https://example.com/a total="),
+            TIMEOUT_MS);
+        const CellMetrics cell = MeasureCell(Item_->font());
+        // From another cell first: the window drops a hover that does not
+        // move.
+        for (const int column : {0, 10}) {
+            QTest::mouseEvent(QTest::MouseMove, Window_.get(), Qt::NoButton,
+                              Qt::ControlModifier,
+                              QPoint(column * cell.Width + cell.Width / 2,
+                                     4 * cell.Height + cell.Height / 2));
+        }
+        QCOMPARE(Item_->hoveredLink(), QStringLiteral("https://example.com/a"));
+    }
+
     std::unique_ptr<RoostdProcess> Daemon_;
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlEngine> Engine_;
@@ -257,11 +278,14 @@ private:
     std::unique_ptr<QQuickItem> Page_;
     TerminalItem* Item_ = nullptr;
     std::atomic<int> DrawnFrames_ = 0;
+    // Every frame's sync, counted in the render thread.
+    std::atomic<int> Syncs_ = 0;
 
 private slots:
     void init() {
         Daemon_ = std::make_unique<RoostdProcess>();
         DrawnFrames_ = 0;
+        Syncs_ = 0;
     }
 
     void cleanup() {
@@ -334,6 +358,60 @@ private slots:
         QCOMPARE(Item_->status(), QStringLiteral("failed"));
         QVERIFY(Item_->sessionRef().isNull());
         QVERIFY(Page_->property("sessionIsNull").toBool());
+    }
+
+    // New output that takes the place of the link under the pointer, with
+    // the link modifier held, drops the link: the pane's Updated looks for
+    // it again.
+    void NewOutputLooksForTheLinkUnderThePointerAgain() {
+        QVERIFY(Prepare());
+        QVERIFY(ShowPage(QML));
+        Page_->setProperty("ref", Ref("fast-agent", "s1"));
+        SettleOpen();
+        ShowLinkOfInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        // Longer input takes row 5: no link under the pointer now. No 'e',
+        // 'k', 'q' or 'x', which fake_tui could take for commands.
+        Item_->sendText(QStringLiteral("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->hoveredLink(), QString(), TIMEOUT_MS);
+        QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
+    }
+
+    // Output comes in many batches a frame; the link is looked for at most
+    // once a frame, not once a batch.
+    void OutputBatchesLookForTheLinkAtMostOnceAFrame() {
+        QVERIFY(Prepare());
+        QVERIFY(ShowPage(QML));
+        Page_->setProperty("ref", Ref("fast-agent", "s1"));
+        SettleOpen();
+        ShowLinkOfInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        auto* const pane = Item_->findChild<SessionPane*>();
+        QVERIFY(pane != nullptr);
+        // A lookup is made in the polish, before the sync of its frame, while
+        // the render thread waits: when the GUI thread reads both counters,
+        // the frame of every lookup has been counted.
+        const int lookups = Item_->linkLookups();
+        const int syncs = Syncs_;
+
+        // The batches of one turn of the event loop, as the IO thread's
+        // signals come in.
+        constexpr int batches = 10;
+        for (int batch = 0; batch < batches; ++batch) {
+            emit pane->Updated();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Syncs_ > syncs, TIMEOUT_MS);
+        const int looked = Item_->linkLookups() - lookups;
+        const int frames = Syncs_ - syncs;
+        QVERIFY2(looked >= 1 && looked <= frames,
+                 qPrintable(QStringLiteral("%1 lookups in %2 frames")
+                                .arg(looked)
+                                .arg(frames)));
     }
 
     void TheSameRefAgainDoesNotReopenAnEndedSession() {
