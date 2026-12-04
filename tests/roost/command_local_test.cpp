@@ -22,6 +22,7 @@
 #include <QTest>
 
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -65,6 +66,20 @@ Item {
 }
 )";
 
+// A panel whose handler of `fixture.echo` (a command of the backend of the
+// fixture, which echoes its args) answers only a run without args, and
+// declines any other.
+const QByteArray DECLINING_PANEL = R"(
+import QtQuick
+import Roost.Api
+Item {
+    Component.onCompleted: {
+        Roost.commands.registerCommand("fixture.echo",
+            args => args === undefined ? "panel" : Roost.commands.decline)
+    }
+}
+)";
+
 // The shell's own QML: not a panel, so what it registers is the window's.
 const QByteArray SHELL = R"(
 import QtQml
@@ -85,9 +100,11 @@ private:
     bool Boot() {
         if (!Daemon_->IsValid() ||
             !Daemon_->AddFixturePlugin("fixture", FIXTURE_BACKEND_PATH) ||
-            !Daemon_->AddQmlPlugin("local-one",
-                                   {QJsonObject{{"id", "p"}, {"qml", "p.qml"}}},
-                                   {{"p.qml", PANEL}}) ||
+            !Daemon_->AddQmlPlugin(
+                "local-one",
+                {QJsonObject{{"id", "p"}, {"qml", "p.qml"}},
+                 QJsonObject{{"id", "q"}, {"qml", "q.qml"}}},
+                {{"p.qml", PANEL}, {"q.qml", DECLINING_PANEL}}) ||
             !Daemon_->Start(ROOSTD_PATH)) {
             return false;
         }
@@ -198,6 +215,56 @@ private slots:
         QVERIFY(!Api_->Commands().HasLocal("fixture.echo"));
         QCOMPARE(*Run("fixture.echo", "x"), QJsonValue("x"));
         QCOMPARE(Proxy_->CommandRequests(), 1);
+    }
+
+    // A handler that declines leaves the run to the next registrant, and when
+    // all have declined, to roostd with the args as they were.
+    void ADeclinedRunGoesToTheNextHandlerAndThenToRoostd() {
+        QVERIFY(Boot());
+        QObject older;
+        QObject newer;
+        QStringList asked;
+        QVERIFY(Api_->Commands().Register(
+            "fixture.echo", &older,
+            [&asked](const QJsonValue& args) -> std::optional<rpc::Result> {
+                asked.append("older");
+                if (args.isUndefined()) {
+                    return rpc::Result("older");
+                }
+                return std::nullopt;
+            }));
+        QVERIFY(Api_->Commands().Register(
+            "fixture.echo", &newer,
+            [&asked](const QJsonValue&) -> std::optional<rpc::Result> {
+                asked.append("newer");
+                return std::nullopt;
+            }));
+        // The newer declines, the older answers: roostd gets nothing.
+        QCOMPARE(*Run("fixture.echo"), QJsonValue("older"));
+        QCOMPARE(asked, (QStringList{"newer", "older"}));
+        QCOMPARE(RequestsSeenByRoostd(), 0);
+
+        // Both decline: roostd gets the request, with the args unchanged.
+        asked.clear();
+        const QJsonValue args = QJsonObject{{"session", "s1"}, {"n", 2}};
+        const rpc::Result answer = Run("fixture.echo", args);
+        QVERIFY2(answer, qPrintable(Why(answer)));
+        QCOMPARE(*answer, args);
+        QCOMPARE(asked, (QStringList{"newer", "older"}));
+        QCOMPARE(Proxy_->CommandRequests(), 2);
+    }
+
+    // The same for a handler of QML: `Roost.commands.decline` is the refusal;
+    // an answer, even null, is not.
+    void AHandlerOfAPanelDeclinesWithTheSentinel() {
+        QVERIFY(Boot());
+        QQuickItem* panel = Loader_->CreatePanel("local-one.q");
+        QVERIFY(panel != nullptr);
+        QCOMPARE(*Run("fixture.echo"), QJsonValue("panel"));
+        QCOMPARE(RequestsSeenByRoostd(), 0);
+        QCOMPARE(*Run("fixture.echo", QJsonObject{{"a", 1}}),
+                 QJsonValue(QJsonObject{{"a", 1}}));
+        QCOMPARE(Proxy_->CommandRequests(), 2);
     }
 
     void AnUnknownIdGoesToRoostd() {

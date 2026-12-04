@@ -168,8 +168,101 @@ FocusScope {
             Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
             Roost.commands.registerCommand("terminal.paste", () => terminal.pasteClipboard());
         }
+        registerSessionCommands();
         refreshAll();
     }
+
+    // The agent's commands over one session (`<agent>.stop`, `.remove` and
+    // `.respawn`), which the list runs with `{session}`. Without args they act
+    // on the session shown here, when the keyboard is in this panel (the keys
+    // of respawn and remove, the palette); otherwise they do nothing: a key
+    // pressed in the list, in a terminal that shows no session or another
+    // agent's, is no order for any session, and must not reach roostd, which
+    // would answer that the command takes {session}. A run with args is not
+    // this panel's: it declines, and the command goes on to roostd. They are
+    // registered for every agent that offers them, whatever the session shown,
+    // and again when the plugins change. Nothing to unregister: the handler of
+    // an agent that is gone is never asked.
+    property var sessionCommandIds: ({})
+
+    readonly property var sessionVerbs: ["stop", "remove", "respawn"]
+
+    function registerSessionCommands() {
+        if (Roost.commands === null) {
+            return;
+        }
+        Roost.call("plugins.list", {}, (error, result) => {
+            if (error) {
+                console.info("terminal: cannot list the agents: " + (error.message ?? error));
+                return;
+            }
+            const agents = new Set();
+            const commands = new Set();
+            for (const plugin of result.plugins) {
+                const contributes = plugin.contributes ?? {};
+                for (const agent of contributes.agents ?? []) {
+                    agents.add(agent.id);
+                }
+                for (const command of contributes.commands ?? []) {
+                    commands.add(command.id);
+                }
+            }
+            for (const agent of agents) {
+                for (const verb of sessionVerbs) {
+                    const id = agent + "." + verb;
+                    if (commands.has(id) && !sessionCommandIds[id]) {
+                        sessionCommandIds[id] = true;
+                        Roost.commands.registerCommand(id, args => sessionCommand(agent, verb, args));
+                    }
+                }
+            }
+        });
+    }
+
+    Connections {
+        target: Roost
+
+        function onPluginsChanged() {
+            root.registerSessionCommands();
+        }
+    }
+
+    // The handler of `<agent>.<verb>`; what it returns is the answer of the
+    // command (null), or `decline`.
+    function sessionCommand(agent, verb, args) {
+        if (args !== undefined && args !== null) {
+            return Roost.commands.decline;
+        }
+        // A key pressed in the list does not act on a terminal, whatever
+        // panel the window noted last; a start that is no session yet, no
+        // session, and a session of another agent have nothing to act on.
+        if (!session || session.agent !== agent || !activeFocus || isPending) {
+            return null;
+        }
+        const ref = {
+            "agent": session.agent,
+            "id": session.id
+        };
+        if (verb === "remove") {
+            removeRequested(ref);
+        } else if (verb === "respawn") {
+            respawnRequested(ref);
+        } else {
+            Roost.commands.runByPerson(agent + "." + verb, {
+                "session": ref.id
+            });
+        }
+        return null;
+    }
+
+    // The shown session is to be removed, or respawned: the list that feeds
+    // this panel asks for it in its dialog (the shell connects the two; a
+    // panel that is fed by no list does nothing). A respawn that the list ran
+    // and that succeeded tells the panel to wait for the session to come back
+    // (`reopenWhenEnded`), as for a respawn of the list's own key. `ref` is
+    // the {agent, id} shown.
+    signal removeRequested(var ref)
+    signal respawnRequested(var ref)
 
     // The head, on the card: title and meta on the left, the quiet buttons on
     // the right. It has no fill: the card paints `surface` under it, and a
