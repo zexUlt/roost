@@ -528,8 +528,8 @@ private slots:
                             BARE_PANEL));
         QTRY_VERIFY_WITH_TIMEOUT(BothPanelsShown(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
-            HasProblem("panel terminal.view of plugin terminal is ignored: "
-                       "declared input \"session\""),
+            HasProblem("declared input \"session\" of panel terminal.view of "
+                       "plugin terminal is ignored: "),
             TIMEOUT_MS);
         QVERIFY(Slot(TERMINAL)->property("linkInput").toString().isEmpty());
         QVERIFY(!Placeholder(TERMINAL)->isVisible());

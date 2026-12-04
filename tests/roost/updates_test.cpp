@@ -1076,18 +1076,27 @@ private slots:
         Updates updates;
         updates.setInterval(std::chrono::milliseconds(20));
         QSignalSpy checked(&updates, &Updates::checked);
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(": HTTP 500$"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(": HTTP 500; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         updates.follow({});
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 4, TIMEOUT_MS);
 
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(": HTTP 503$"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(": HTTP 503; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         Server_->Answer(503, "later");
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 8, TIMEOUT_MS);
 
         Server_->Answer(200, Release("v0.0.1"));
         const qsizetype good = checked.size();
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= good + 2, TIMEOUT_MS);
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(": HTTP 503$"));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(": HTTP 503; the offer stays as it was and the "
+                               "check runs again on its timer$"));
         Server_->Answer(503, "later");
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= good + 6, TIMEOUT_MS);
         QVERIFY(Server_->Requests() >= 10);
@@ -1601,14 +1610,16 @@ private slots:
         QTest::addColumn<QString>("problem");
         QTest::newRow("a string")
             << QJsonValue("no") << false
-            << "settings.updates.check must be true or false; the check is on";
+            << "settings.updates.check is ignored: it must be true or false; "
+               "the check is on";
         QTest::newRow("a number")
             << QJsonValue(0) << false
-            << "settings.updates.check must be true or false; the check is on";
+            << "settings.updates.check is ignored: it must be true or false; "
+               "the check is on";
         QTest::newRow("the section is no object")
             << QJsonValue("off") << true
-            << "settings.updates must be an object with check; the check is "
-               "on";
+            << "settings.updates is ignored: it must be an object with "
+               "check; the check is on";
     }
 
     void ACheckThatIsNoBoolIsOnAndAProblem() {
@@ -2078,7 +2089,9 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             QRegularExpression(
-                "roost: the check for a beta build failed: HTTP 500$"));
+                "roost: the check for a beta build failed: HTTP 500; the "
+                "offer stays as it was and the check runs again on its "
+                "timer$"));
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::Failing(500, "oops"));
         const qsizetype before = checked.size();
@@ -2094,13 +2107,13 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             QRegularExpression(QRegularExpression::escape(
-                "roost: settings.updates.beta must be true or false; beta "
-                "builds are off")));
+                "roost: settings.updates.beta is ignored: it must be true or "
+                "false; beta builds are off")));
         CheckAs(updates, "0.8.0", {{"updates", QJsonObject{{"beta", "yes"}}}});
         QVERIFY(!updates.beta());
         QCOMPARE(updates.problems(),
-                 QStringList{"settings.updates.beta must be true or false; "
-                             "beta builds are off"});
+                 QStringList{"settings.updates.beta is ignored: it must be "
+                             "true or false; beta builds are off"});
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
     }
 

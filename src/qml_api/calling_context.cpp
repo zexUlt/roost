@@ -75,7 +75,7 @@ QString CallOwners::pluginOf(const QObject* owner) const {
 
 QObject* CallOwners::add(QQmlContext* context, const QString& plugin) {
     if (context == nullptr) {
-        qWarning("roost: registerCallOwner needs a context");
+        qWarning("roost: registerCallOwner needs a context; no owner is added");
         return nullptr;
     }
     if (!Owners_.contains(context)) {

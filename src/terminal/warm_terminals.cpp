@@ -361,8 +361,10 @@ void WarmTerminals::SendView(std::uint32_t channel) {
             // session by what it last did, not by what was viewed.
             if (!result && !IsMethodNotFound(result.error()) &&
                 !IsConnectionLost(result.error())) {
-                qWarning("roost: session.view failed: %s",
-                         qPrintable(result.error().Message));
+                qWarning(
+                    "roost: session.view failed: %s; the pool ranks the "
+                    "session by what it last did",
+                    qPrintable(result.error().Message));
             }
         });
 }
@@ -388,8 +390,10 @@ void WarmTerminals::PumpResize(Entry& entry) {
                   if (!result) {
                       // Not fatal: if the session is gone, Closed or
                       // Disconnected follows and sets the real status.
-                      qWarning("roost: resize failed: %s",
-                               qPrintable(result.error().Message));
+                      qWarning(
+                          "roost: resize failed: %s; the terminal keeps its "
+                          "old size until the next resize",
+                          qPrintable(result.error().Message));
                   }
                   PumpResize(*now);
               });

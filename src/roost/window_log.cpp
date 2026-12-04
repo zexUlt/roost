@@ -63,7 +63,8 @@ bool InstallWindowLog(const QString& path, qint64 rotateAbove) {
         // No file, but the records are still counted (Roost.logs) and filed
         // under the category of a plugin's QML files; this warning too.
         InstallLogCounting();
-        qWarning("roost: no window log: %s", qPrintable(opened.error()));
+        qWarning("roost: no window log: %s; records are not written to a file",
+                 qPrintable(opened.error()));
         return false;
     }
     InstallLogHandler(std::move(*opened), LogPassOn::ToPreviousHandler);

@@ -164,7 +164,8 @@ private slots:
             << QByteArray(R"json({ "root": {
             "instance": "t", "panel": "terminal.view",
             "links": { "session": { "from": "gone", "output": "selected" } } } })json")
-            << "there is no instance gone" << 1 << "link:t:off";
+            << "link to input session is ignored: there is no instance gone"
+            << 1 << "link:t:off";
         QTest::newRow("link to a missing output")
             << QByteArray(R"json({ "root": { "split": "h",
             "sizes": ["fill", "fill"], "children": [

@@ -116,7 +116,7 @@ InstallDone trashOld(const InstallRequest& request, const QString& old) {
         return InstallDone{.Old = inTrash};
     }
     qWarning(
-        "roost: cannot move the old roost.app to the Trash: it stays at %s",
+        "roost: cannot move the old roost.app to the Trash; it stays at %s",
         qUtf8Printable(old));
     return InstallDone{.Old = old};
 }
@@ -166,9 +166,10 @@ public:
                            QUICK_MS);
         }
         if (!detached) {
-            qWarning("roost: cannot detach the image mounted at %s: %s",
-                     qUtf8Printable(Directory_),
-                     qUtf8Printable(detached.error()));
+            qWarning(
+                "roost: cannot detach the image mounted at %s: %s; it stays "
+                "mounted",
+                qUtf8Printable(Directory_), qUtf8Printable(detached.error()));
             return;
         }
         // rmdir, never a recursive delete: if the volume were still there,

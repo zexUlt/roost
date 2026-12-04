@@ -120,8 +120,10 @@ void SingleSession::PumpResize() {
             if (!result) {
                 // Not fatal: if the session is gone, Closed or Disconnected
                 // follows and ends the controller with the real reason.
-                qCritical("roost: resize failed: %s",
-                          qPrintable(result.error().Message));
+                qWarning(
+                    "roost: resize failed: %s; the terminal keeps its "
+                    "old size until the next resize",
+                    qPrintable(result.error().Message));
             }
             PumpResize();
         });

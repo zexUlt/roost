@@ -317,7 +317,7 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     if (!given.isString() || !EventBus::IsValidName(given.toString())) {
         qWarning(
             "roostd: the backend of %s published an event without a valid "
-            "name",
+            "name; the event is dropped",
             qUtf8Printable(pluginId));
         return;
     }
@@ -325,7 +325,7 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     if (!name.startsWith(pluginId + u'.')) {
         qWarning(
             "roostd: the backend of %s published event %s, which is not "
-            "under %s.",
+            "under %s; the event is dropped",
             qUtf8Printable(pluginId), qUtf8Printable(name),
             qUtf8Printable(pluginId));
         return;
@@ -335,7 +335,7 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     if (!Server::EventFitsAFrame(name, published)) {
         qWarning(
             "roostd: the backend of %s published event %s, too big for a "
-            "frame",
+            "frame; the event is dropped",
             qUtf8Printable(pluginId), qUtf8Printable(name));
         return;
     }
@@ -354,15 +354,17 @@ void PluginHost::OnStateChanged(const QString& pluginId,
     if (!ServesAgent(pluginId, agent)) {
         qWarning(
             "roostd: the backend of %s told the state of agent \"%s\", "
-            "which it does not serve",
+            "which it does not serve; the state is dropped",
             qUtf8Printable(pluginId), qUtf8Printable(agent));
         return;
     }
     const auto session =
         SessionFromJson(agent, params.value(QStringLiteral("session")));
     if (!session) {
-        qWarning("roostd: the backend of %s told a bad session state: %s",
-                 qUtf8Printable(pluginId), qUtf8Printable(session.error()));
+        qWarning(
+            "roostd: the backend of %s told a bad session state: %s; the "
+            "state is dropped",
+            qUtf8Printable(pluginId), qUtf8Printable(session.error()));
         return;
     }
     const QString event = QStringLiteral("session.stateChanged");
@@ -370,7 +372,7 @@ void PluginHost::OnStateChanged(const QString& pluginId,
     if (!Server::EventFitsAFrame(event, payload)) {
         qWarning(
             "roostd: the backend of %s told a session state too big for "
-            "a frame",
+            "a frame; the state is dropped",
             qUtf8Printable(pluginId));
         return;
     }
@@ -382,14 +384,15 @@ void PluginHost::OnRemoved(const QString& pluginId, const QJsonObject& params) {
     if (!ServesAgent(pluginId, agent)) {
         qWarning(
             "roostd: the backend of %s told the removal of a session of "
-            "agent \"%s\", which it does not serve",
+            "agent \"%s\", which it does not serve; the removal is dropped",
             qUtf8Printable(pluginId), qUtf8Printable(agent));
         return;
     }
     const QString id = params.value(QStringLiteral("session")).toString();
     if (id.isEmpty()) {
         qWarning(
-            "roostd: the backend of %s told a removal without a session id",
+            "roostd: the backend of %s told a removal without a session id; "
+            "the removal is dropped",
             qUtf8Printable(pluginId));
         return;
     }
@@ -399,8 +402,10 @@ void PluginHost::OnRemoved(const QString& pluginId, const QJsonObject& params) {
         {QStringLiteral("id"), id},
     };
     if (!Server::EventFitsAFrame(event, payload)) {
-        qWarning("roostd: the backend of %s told a removal too big for a frame",
-                 qUtf8Printable(pluginId));
+        qWarning(
+            "roostd: the backend of %s told a removal too big for a frame; "
+            "the removal is dropped",
+            qUtf8Printable(pluginId));
         return;
     }
     Server_.Bus().Publish(event, payload);
@@ -411,7 +416,7 @@ void PluginHost::OnListed(const QString& pluginId, const QJsonObject& params) {
     if (!ServesAgent(pluginId, agent)) {
         qWarning(
             "roostd: the backend of %s told the end of a listing of agent "
-            "\"%s\", which it does not serve",
+            "\"%s\", which it does not serve; the end is dropped",
             qUtf8Printable(pluginId), qUtf8Printable(agent));
         return;
     }
@@ -455,8 +460,10 @@ void PluginHost::StartBackend(const PluginManifest& plugin) {
         });
     connect(backend.get(), &Backend::GaveUp, this,
             [this, id](const QString& reason) {
-                qWarning("roostd: gave up on the backend of %s: %s",
-                         qUtf8Printable(id), qUtf8Printable(reason));
+                qWarning(
+                    "roostd: gave up on the backend of %s: %s; it is not "
+                    "restarted",
+                    qUtf8Printable(id), qUtf8Printable(reason));
                 Server_.Bus().Publish(QStringLiteral("plugin.backendGaveUp"),
                                       QJsonObject{
                                           {QStringLiteral("plugin"), id},
