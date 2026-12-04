@@ -33,15 +33,15 @@ void CommandsAdapter::run(const QString& command, const QJSValue& args,
                callback);
 }
 
-void CommandsAdapter::runByPerson(const QString& command,
-                                  const QJSValue& args) {
+void CommandsAdapter::runByPerson(const QString& command, const QJSValue& args,
+                                  const QString& origin) {
     if (Owners_.contextFor(Engine_, this,
                            QStringLiteral("commands.runByPerson")) == nullptr) {
         return;
     }
     // A failure is told to the window, which shows it in the strip (design.md
     // §19, "Сообщения"), and the next command of a person takes it away.
-    Api_.Commands().RunByPerson(command, toJson(Engine_, args));
+    Api_.Commands().RunByPerson(command, toJson(Engine_, args), origin);
 }
 
 bool CommandsAdapter::registerCommand(const QString& command,
@@ -108,10 +108,17 @@ bool CommandsAdapter::registerCommand(const QString& command,
             const QJSValue returned =
                 handler.call({engine->toScriptValue(args)});
             if (returned.isError()) {
+                // The reason a handler gives with `throw new Error(reason)` is
+                // the failure's own text: the strip shows it as `<title>
+                // failed: <reason>`. A thrown value that has no message keeps
+                // the name of the handler.
+                const QString reason = returned.property("message").toString();
                 return std::unexpected(rpc::Error::FromCode(
                     rpc::EErrorCode::InternalError,
-                    QStringLiteral("the handler of %1 threw: %2")
-                        .arg(command, returned.toString())));
+                    reason.isEmpty()
+                        ? QStringLiteral("the handler of %1 threw: %2")
+                              .arg(command, returned.toString())
+                        : reason));
             }
             if (returned.strictlyEquals(decline)) {
                 return std::nullopt;

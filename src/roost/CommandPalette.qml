@@ -107,7 +107,7 @@ Popup {
         const command = pendingCommand;
         pendingCommand = "";
         if (command !== "" && Roost.commands !== null) {
-            Roost.commands.runByPerson(command);
+            Roost.commands.runByPerson(command, undefined, "palette");
         }
     }
 

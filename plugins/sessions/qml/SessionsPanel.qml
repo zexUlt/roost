@@ -6,26 +6,34 @@ import RoostSessions
 
 // The panel sessions.list: the sessions of all agents, grouped by category by
 // SessionsList (module RoostSessions), which owns the rows, the cursor and the
-// state kept in the store document `sessions`. Up, Down, j and k move the
-// cursor over the stops: sessions and folded headers. Enter, or a tap on a
-// row, writes the session under the cursor to `selected`, the output of the
-// panel; Enter on a folded header unfolds it. Moving does not change
-// `selected`: opening a session is not free. A tap on a header folds or
-// unfolds it. The head shows the title (Sessions, or Archive), the button
-// "+ New", the search field and the tabs with their counts; the keys a, v, m,
-// z, Z, p, ?, < and > act on the view (the help overlay lists them). The key /
-// moves the keyboard to the search field (Esc clears the query, Enter or Down
-// keeps it and returns to the list). The keys c and e open the prompt in the
-// footer: the category and the name of the session under the cursor; n opens
-// it for the task and the category of a new session. "+ New" opens the form of
-// a new session in place of the list: a task, a name and a category; its draft lives
-// in the panel. The keys d, x, r and R run the commands of the agent of the
-// session (`<agent>.<verb>`, Roost.commands); a command that cannot be taken
-// back (d, r, R and x with a stop) asks in a modal dialog, and the footer shows
-// the outcome as a notice. A start that the agent
-// refuses because the directory is not trusted opens a dialog: "Trust in
-// terminal" runs the same start in the terminal view, where the agent asks, and
-// the new session is opened once it is listed.
+// state kept in the store document `sessions`. Up and Down move the cursor
+// over the stops: sessions and folded headers. Enter, or a tap on a row,
+// writes the session under the cursor to `selected`, the output of the panel;
+// Enter on a folded header unfolds it. Moving does not change `selected`:
+// opening a session is not free. A tap on a header folds or unfolds it. The
+// head shows the title (Sessions, or Archive), the button "+ New", the search
+// field and the tabs with their counts.
+//
+// The letters of the list are commands (plugin.json of `sessions` and of
+// `claude`, `when: "sessions.list"`), so that the keymap table owns the keys,
+// the palette and the Keys page show them, and keymap.json moves them. The
+// window runs the `sessions.*` ones (LayoutView.qml, listCommand, which calls
+// the function of the same name here); this panel runs the commands of the
+// agent (`<agent>.remove`, `.respawn`, `.respawnAll`: agentCommand) for a key
+// of the list or the palette. The help overlay (?) reads the keys from the
+// table. Only Up, Down, Enter, Esc and n are the panel's own keys: n opens the
+// prompt in the footer for the task and the category of a new session; c and
+// e open it for the category and the name of the session under the cursor. The
+// key / moves the keyboard to the search field (Esc clears the query, Enter or
+// Down keeps it and returns to the list). "+ New" opens the form of a new
+// session in place of the list: a task, a name and a category; its draft lives
+// in the panel. The commands of the agent of the session (`<agent>.<verb>`,
+// Roost.commands) that cannot be taken back (remove, respawn, respawn all and
+// archive with a stop) ask in a modal dialog, and the footer shows the outcome
+// as a notice. A start that the agent refuses because the directory is not
+// trusted opens a dialog: "Trust in terminal" runs the same start in the
+// terminal view, where the agent asks, and the new session is opened once it is
+// listed.
 FocusScope {
     id: root
 
@@ -431,18 +439,28 @@ FocusScope {
         }
     }
 
+    // The category of the session `ref`, "" for none, null when the session is
+    // not in the list. The category is the tenth role of sessionsList from
+    // Qt.UserRole (kind, key, agent, id, title, agentTitle, state, cwd,
+    // startedAt, category).
+    function categoryOf(ref) {
+        const row = sessionsList.rowOf(ref);
+        return row < 0 ? null : sessionsList.data(sessionsList.index(row, 0), Qt.UserRole + 9);
+    }
+
     // z and p act on the category of the cursor: of the session under it, or of
-    // the folded header it is on. "" is the uncategorized, so the absence of a
-    // category is null, not falsy.
-    function foldCursorCategory() {
-        const category = sessionsList.cursorCategory;
+    // the folded header it is on; with `ref`, a session of another panel (the
+    // terminal that shows it), on its category. "" is the uncategorized, so the
+    // absence of a category is null, not falsy.
+    function foldCursorCategory(ref) {
+        const category = ref ? categoryOf(ref) : sessionsList.cursorCategory;
         if (category !== null) {
             sessionsList.toggleFold(category);
         }
     }
 
-    function pinCursorCategory() {
-        const category = sessionsList.cursorCategory;
+    function pinCursorCategory(ref) {
+        const category = ref ? categoryOf(ref) : sessionsList.cursorCategory;
         if (category !== null) {
             sessionsList.togglePin(category);
         }
@@ -859,148 +877,108 @@ FocusScope {
         closePrompt();
     }
 
-    // c and e: the prompt for the session under the cursor; on a header there
-    // is no session and nothing happens.
-    function openSessionPrompt(kind) {
-        const ref = sessionsList.cursorSession;
+    // c and e: the prompt for the session under the cursor, or for `target`
+    // (the session of the terminal that asked); on a header there is no
+    // session and nothing happens.
+    function openSessionPrompt(kind, target) {
+        const ref = target ?? sessionsList.cursorSession;
         if (ref === null) {
             return;
         }
         dismissError();
         if (kind === "category") {
-            openPrompt(kind, ref, sessionsList.cursorCategory ?? "");
+            openPrompt(kind, ref, (target ? categoryOf(ref) : sessionsList.cursorCategory) ?? "");
         } else {
-            openPrompt(kind, ref, cursorTitle());
+            openPrompt(kind, ref, target ? titleOf(ref) : cursorTitle());
         }
     }
 
-    // The keys of the view. `key` is Roost.bindingKey(event). Letters match the
-    // key and Shift (z, Z); symbols match the key and ignore Shift, which a
-    // layout may need for them (on the Russian one ? is Shift on the key that
-    // is the US slash). Ctrl, Alt or Meta: not a list key. Whether the key was
-    // taken.
-    function viewKey(event, key) {
-        if ((event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) !== 0) {
-            return false;
+    // The commands of the list, which the plugin `sessions` declares with the
+    // keys of the list (design.md §16): `name` is the id without `sessions.`.
+    // The window finds the list the command is for and calls this. `session`
+    // is undefined for the cursor row (the keyboard is in the list), the
+    // {agent, id} the terminal shows when the keyboard is in the terminal that
+    // the list feeds, and null when that panel shows no session. Returns the
+    // reason the command was refused, "" when it ran or had nothing to do (a
+    // header under the cursor, a form or the help over the list: the key is
+    // taken and does nothing, as it was before the keys were commands).
+    function listCommand(name, session) {
+        if (name === "help" && helpOpen) {
+            // The help takes every key, `?` closes it.
+            helpOpen = false;
+            return "";
         }
-        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-        const act = !event.isAutoRepeat;
-        switch (key) {
-        case Qt.Key_A:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                sessionsList.nextTab();
-            }
-            return true;
-        case Qt.Key_V:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                sessionsList.viewArchive = !sessionsList.viewArchive;
-            }
-            return true;
-        case Qt.Key_M:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                sessionsList.compact = !sessionsList.compact;
-            }
-            return true;
-        case Qt.Key_P:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                pinCursorCategory();
-            }
-            return true;
-        case Qt.Key_Z:
-            if (act) {
-                if (shift) {
-                    sessionsList.unfoldAll();
-                } else {
-                    foldCursorCategory();
-                }
-            }
-            return true;
-        case Qt.Key_C:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                openSessionPrompt("category");
-            }
-            return true;
-        case Qt.Key_E:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                openSessionPrompt("rename");
-            }
-            return true;
-        case Qt.Key_Slash:
-            if (act) {
-                focusSearch();
-            }
-            return true;
-        case Qt.Key_Question:
-            if (act) {
-                helpOpen = true;
-            }
-            return true;
-        case Qt.Key_Less:
-        case Qt.Key_Comma:
+        if (newOpen || helpOpen) {
+            return "";
+        }
+        const needsSession = ["pinCategory", "foldCategory", "setCategory", "rename", "archive"].includes(name);
+        if (needsSession && session === null) {
+            return "the panel that has the keyboard shows no session";
+        }
+        switch (name) {
+        case "next":
+            sessionsList.move(1);
+            break;
+        case "previous":
+            sessionsList.move(-1);
+            break;
+        case "nextTab":
+            sessionsList.nextTab();
+            break;
+        case "toggleArchive":
+            sessionsList.viewArchive = !sessionsList.viewArchive;
+            break;
+        case "toggleCompact":
+            sessionsList.compact = !sessionsList.compact;
+            break;
+        case "search":
+            focusSearch();
+            break;
+        case "help":
+            helpOpen = true;
+            break;
+        case "narrower":
             widthStepRequested(-1);
-            return true;
-        case Qt.Key_Greater:
-        case Qt.Key_Period:
+            break;
+        case "wider":
             widthStepRequested(1);
-            return true;
+            break;
+        case "pinCategory":
+            pinCursorCategory(session);
+            break;
+        case "foldCategory":
+            foldCursorCategory(session);
+            break;
+        case "unfoldAll":
+            sessionsList.unfoldAll();
+            break;
+        case "setCategory":
+            openSessionPrompt("category", session);
+            break;
+        case "rename":
+            openSessionPrompt("rename", session);
+            break;
+        case "archive":
+            askArchive(session);
+            break;
+        default:
+            return "the list has no command " + name;
         }
-        return false;
+        return "";
     }
 
-    // The keys of the commands, matched as the keys of the view. A key held
-    // down does not ask again. On a header d, x and r do nothing. Whether the
-    // key was taken.
+    // The key of a new session, n, matched as the keys of the commands were
+    // before they became commands of the plugin (the keys of the list are in
+    // its manifest, design.md §16): the letter by Roost.bindingKey(event) and
+    // Shift, no Ctrl, Alt or Meta. A key held down does not ask again. Whether
+    // the key was taken.
     function commandKey(event, key) {
         if ((event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) !== 0) {
             return false;
         }
         const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
         const act = !event.isAutoRepeat;
-        switch (key) {
-        case Qt.Key_D:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                askForSession("delete", "remove", "Delete", deleteText);
-            }
-            return true;
-        case Qt.Key_X:
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                askArchive();
-            }
-            return true;
-        case Qt.Key_R:
-            if (act) {
-                if (shift) {
-                    askRespawnAll();
-                } else {
-                    askForSession("respawn", "respawn", "Respawn", respawnText);
-                }
-            }
-            return true;
-        case Qt.Key_N:
+        if (key === Qt.Key_N) {
             if (shift) {
                 return false;
             }
@@ -1077,6 +1055,235 @@ FocusScope {
     // callback(error, result) of a command `<agent>.<verb>`.
     function runCommand(agent, verb, args, callback) {
         Roost.commands.run(agent + "." + verb, args, callback);
+    }
+
+    // The agent's commands the keys of the list are bound to (d, r, R: the
+    // manifest of the agent has `<agent>.remove`, `.respawn`, `.respawnAll`
+    // with `when: "sessions.list"`). The list takes them when it has the
+    // keyboard and the run comes from the person at the list: a key bound for
+    // `sessions.list` or the palette (`Roost.commands.origin`). Then it acts on
+    // the row under the cursor and asks in the dialog of the list. Otherwise
+    // it declines, and the command goes to the next registrant, then to
+    // roostd: without the keyboard in the list (a terminal that has it answers
+    // for its own session, TerminalPanel.qml), with `args`, for a key of the
+    // window (Cmd+R over a list does nothing) and for the run of the list
+    // itself after the answer of the dialog. A form or the help over the list:
+    // the key is taken and nothing is asked. Registered for every agent that
+    // offers the command, and again when the plugins change; nothing to
+    // unregister.
+    property var agentCommandIds: ({})
+
+    readonly property var agentVerbs: ["remove", "respawn", "respawnAll"]
+
+    function registerAgentCommands() {
+        if (Roost.commands === null || !Roost.connected) {
+            return;
+        }
+        Roost.call("plugins.list", {}, (error, result) => {
+            if (error) {
+                console.info("sessions: cannot list the agents: " + (error.message ?? error));
+                return;
+            }
+            const commands = new Set();
+            for (const plugin of result.plugins) {
+                for (const command of (plugin.contributes ?? {}).commands ?? []) {
+                    commands.add(command.id);
+                }
+            }
+            for (const plugin of result.plugins) {
+                for (const agent of (plugin.contributes ?? {}).agents ?? []) {
+                    for (const verb of agentVerbs) {
+                        const id = agent.id + "." + verb;
+                        if (commands.has(id) && !agentCommandIds[id]) {
+                            agentCommandIds[id] = true;
+                            Roost.commands.registerCommand(id, args => agentCommand(verb, args));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    function agentCommand(verb, args) {
+        const origin = Roost.commands.origin;
+        if ((args !== undefined && args !== null) || !activeFocus || (origin !== "palette" && origin !== "key:sessions.list")) {
+            return Roost.commands.decline;
+        }
+        if (newOpen || helpOpen) {
+            return null;
+        }
+        if (verb === "remove") {
+            askForSession("delete", "remove", "Delete", deleteText);
+        } else if (verb === "respawn") {
+            askForSession("respawn", "respawn", "Respawn", respawnText);
+        } else {
+            askRespawnAll();
+        }
+        return null;
+    }
+
+    // The keys of the help, from the keymap table of roostd: for a command id
+    // the keys of the table that are in the list's own `when` (and, for the
+    // commands of the window, the ones without), in the order of the table. The
+    // table is asked when the panel starts and every time the help opens.
+    property var helpKeys: ({})
+
+    function loadHelpKeys() {
+        if (!Roost.connected) {
+            return;
+        }
+        Roost.call("keymap.get", {}, (error, result) => {
+            if (error) {
+                console.info("sessions: cannot read the keys: " + (error.message ?? error));
+                return;
+            }
+            const keys = {};
+            for (const binding of result.bindings) {
+                if (binding.args !== undefined && binding.args !== null) {
+                    continue;
+                }
+                (keys[binding.command] = keys[binding.command] ?? []).push({
+                    "key": binding.key,
+                    "when": binding.when ?? ""
+                });
+            }
+            helpKeys = keys;
+        });
+    }
+
+    onHelpOpenChanged: {
+        if (helpOpen) {
+            loadHelpKeys();
+        }
+    }
+
+    // The lines of the help by group: `commands` are the ids whose keys are
+    // shown (`anyWhen`: the keys without a panel too, those of the window),
+    // `extra` are keys that are no commands, `text` says what they do.
+    readonly property var helpGroups: [
+        {
+            "title": "Move",
+            "lines": [
+                {
+                    "extra": ["↑", "↓"],
+                    "commands": ["sessions.next", "sessions.previous"],
+                    "text": "move the cursor"
+                },
+                {
+                    "extra": ["Enter"],
+                    "commands": [],
+                    "text": "open the session, unfold a folded category"
+                }
+            ]
+        },
+        {
+            "title": "View",
+            "lines": [
+                {
+                    "commands": ["sessions.nextTab"],
+                    "text": "next tab (All, Active, Unread)"
+                },
+                {
+                    "commands": ["sessions.toggleArchive"],
+                    "text": "sessions or archive"
+                },
+                {
+                    "commands": ["sessions.toggleCompact"],
+                    "text": "compact: the second line only under the cursor"
+                },
+                {
+                    "commands": ["sessions.foldCategory"],
+                    "text": "fold the category under the cursor"
+                },
+                {
+                    "commands": ["sessions.unfoldAll"],
+                    "text": "unfold all"
+                },
+                {
+                    "commands": ["sessions.pinCategory"],
+                    "text": "pin the category under the cursor"
+                },
+                {
+                    "commands": ["sessions.search"],
+                    "text": "search field, live (Enter or Down keeps the query, Esc clears it)"
+                },
+                {
+                    "commands": ["sessions.setCategory"],
+                    "text": "category of the session under the cursor (1-9 picks a known one, empty clears)"
+                },
+                {
+                    "commands": ["sessions.rename"],
+                    "text": "rename the session under the cursor (empty restores the agent's title)"
+                }
+            ]
+        },
+        {
+            "title": "Sessions",
+            "lines": [
+                {
+                    "commands": ["claude.remove"],
+                    "text": "delete the session under the cursor (asks in a dialog)"
+                },
+                {
+                    "commands": ["sessions.archive"],
+                    "text": "archive it, and stop it if the agent can (asks only for the stop); in the archive: restore it"
+                },
+                {
+                    "commands": ["claude.respawn"],
+                    "text": "respawn it (asks in a dialog)"
+                },
+                {
+                    "commands": ["claude.respawnAll"],
+                    "text": "respawn all sessions (asks in a dialog)"
+                },
+                {
+                    "extra": ["N"],
+                    "commands": [],
+                    "text": "new session: Task, then Category"
+                }
+            ]
+        },
+        {
+            "title": "Window",
+            "lines": [
+                {
+                    "commands": ["sessions.narrower"],
+                    "text": "narrower list"
+                },
+                {
+                    "commands": ["sessions.wider"],
+                    "text": "wider list"
+                },
+                {
+                    "commands": ["sessions.help"],
+                    "text": "this help (Esc closes it)"
+                },
+                {
+                    "commands": ["shell.focusList"],
+                    "anyWhen": true,
+                    "text": "from the terminal back to the list"
+                }
+            ]
+        }
+    ]
+
+    // The text of one group of the help: a line is `keys   what they do`.
+    function helpText(group) {
+        const lines = [];
+        for (const line of group.lines) {
+            const keys = (line.extra ?? []).slice();
+            for (const command of line.commands) {
+                for (const entry of helpKeys[command] ?? []) {
+                    if ((entry.when === "sessions.list" || (line.anyWhen === true && entry.when === "")) && !keys.includes(entry.key)) {
+                        keys.push(entry.key);
+                    }
+                }
+            }
+            if (keys.length > 0) {
+                lines.push(keys.join(" ") + "   " + line.text);
+            }
+        }
+        return group.title + "\n" + lines.join("\n");
     }
 
     // The code of the error of a command whose connection to roostd went away
@@ -1201,9 +1408,13 @@ FocusScope {
     // x archives a row in Roost and stops it if the adapter can do that. An
     // archive that stops nothing can be undone (x in the archive view), so it
     // asks nothing; one that stops the agent cuts its turn and asks. In the
-    // archive view it restores the row at once.
-    function askArchive() {
-        const ref = cursorRef();
+    // archive view it restores the row at once. `target`, when given, is the
+    // session to archive instead of the one under the cursor.
+    function askArchive(target) {
+        const ref = target ? {
+            "agent": target.agent,
+            "id": target.id
+        } : cursorRef();
         if (ref === null) {
             return;
         }
@@ -1530,6 +1741,8 @@ FocusScope {
         if (Roost.commands !== null) {
             Roost.commands.registerCommand("sessions.open", args => openSession(args));
         }
+        registerAgentCommands();
+        loadHelpKeys();
         if (Roost.connected) {
             readStore();
         }
@@ -1563,12 +1776,17 @@ FocusScope {
     Connections {
         target: Roost
 
+        function onPluginsChanged() {
+            root.registerAgentCommands();
+        }
+
         function onConnectedChanged() {
             if (Roost.connected) {
                 if (root.newOpen && !root.newAgentsLoaded) {
                     root.askNewAgents();
                 }
                 root.readStore();
+                root.loadHelpKeys();
             } else {
                 root.storeGeneration++;
                 sessionsList.storeLost();
@@ -2231,22 +2449,25 @@ FocusScope {
         onCurrentIndexChanged: Qt.callLater(root.syncCursor)
         onCountChanged: Qt.callLater(root.syncCursor)
 
-        // Up and Down, and j and k with no modifier on any layout: bindingKey
-        // is the key the US layout has at the physical position. With the help
-        // open every key is taken, and `?` or Esc closes it.
+        // Up and Down. The letter keys of the list are commands of the plugin
+        // (`sessions.next` on j and the rest, design.md §16): the window runs
+        // them before the key gets here, and `listCommand` is their handler.
+        // What is left here: n, and Esc. With the help open every key is
+        // taken, and Esc closes it (`?` is the command `sessions.help`, which
+        // closes it too).
         Keys.onPressed: event => {
             const key = Roost.bindingKey(event);
             const plain = event.modifiers === Qt.NoModifier;
             if (root.helpOpen) {
-                // A held `?` or Esc closes it once, not through the keys behind.
-                if (!event.isAutoRepeat && (key === Qt.Key_Question || event.key === Qt.Key_Escape)) {
+                // A held Esc closes it once, not through the keys behind.
+                if (!event.isAutoRepeat && event.key === Qt.Key_Escape) {
                     root.helpOpen = false;
                 }
                 event.accepted = true;
-            } else if (event.key === Qt.Key_Down || (key === Qt.Key_J && plain)) {
+            } else if (event.key === Qt.Key_Down) {
                 sessionsList.move(1);
                 event.accepted = true;
-            } else if (event.key === Qt.Key_Up || (key === Qt.Key_K && plain)) {
+            } else if (event.key === Qt.Key_Up) {
                 sessionsList.move(-1);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Escape && plain && sessionsList.query !== "") {
@@ -2257,7 +2478,7 @@ FocusScope {
                 // Esc takes a failure of a command away.
                 root.dismissError();
                 event.accepted = true;
-            } else if (root.viewKey(event, key) || root.commandKey(event, key)) {
+            } else if (root.commandKey(event, key)) {
                 event.accepted = true;
             }
         }
@@ -3059,6 +3280,16 @@ FocusScope {
         }
     }
 
+    // A group of the help: its title and the lines with the keys of the table.
+    component HelpGroup: Label {
+        property var group
+
+        width: parent.width
+        color: root.textColor
+        wrapMode: Text.Wrap
+        text: root.helpText(group)
+    }
+
     // The keys that work, over the list: `?` or Esc closes it.
     Rectangle {
         objectName: "sessionsHelp"
@@ -3083,32 +3314,23 @@ FocusScope {
                 text: "Keyboard shortcuts"
             }
 
-            Label {
-                width: parent.width
-                color: root.textColor
-                wrapMode: Text.Wrap
-                text: "Move\n↑ ↓ j k   move the cursor\nEnter   open the session, unfold a folded category"
+            // One label per group; the keys in it are the table's (helpText).
+            // Not a Repeater: the labels of a Repeater are not children of the
+            // help in the tree of objects, where the tests read its texts.
+            HelpGroup {
+                group: root.helpGroups[0]
             }
 
-            Label {
-                width: parent.width
-                color: root.textColor
-                wrapMode: Text.Wrap
-                text: "View\na   next tab (All, Active, Unread)\nv   sessions or archive\nm   compact: the second line only under the cursor\nz   fold the category under the cursor\nShift+z   unfold all\np   pin the category under the cursor\n/   search field, live (Enter or Down keeps the query, Esc clears it)\nc   category of the session under the cursor (1-9 picks a known one, empty clears)\ne   rename the session under the cursor (empty restores the agent's title)"
+            HelpGroup {
+                group: root.helpGroups[1]
             }
 
-            Label {
-                width: parent.width
-                color: root.textColor
-                wrapMode: Text.Wrap
-                text: "Sessions\nd   delete the session under the cursor (asks in a dialog)\nx   archive it, and stop it if the agent can (asks only for the stop); in the archive: restore it\nr   respawn it (asks in a dialog)\nShift+r   respawn all sessions (asks in a dialog)\nn   new session: Task, then Category"
+            HelpGroup {
+                group: root.helpGroups[2]
             }
 
-            Label {
-                width: parent.width
-                color: root.textColor
-                wrapMode: Text.Wrap
-                text: "Window\n< >   narrower or wider list\n?   this help (Esc closes it)\nCtrl+\\   from the terminal back to the list"
+            HelpGroup {
+                group: root.helpGroups[3]
             }
         }
     }

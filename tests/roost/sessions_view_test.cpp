@@ -1000,12 +1000,16 @@ private slots:
         QVERIFY(HelpOpen());
 
         // Every key is taken, not only passed over: the event is accepted, so
-        // it does not go on to the focus chain or the shell.
-        for (const Qt::Key key :
-             {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Tab, Qt::Key_Backtab,
-              Qt::Key_J, Qt::Key_Z, Qt::Key_Left}) {
+        // it does not go on to the focus chain or the shell. J and Z are keys
+        // of commands: the window takes them before the panel sees them, and
+        // the handler does nothing while the help is open (the cursor and the
+        // rows below).
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Tab,
+                                  Qt::Key_Backtab, Qt::Key_Left}) {
             QVERIFY2(PressAccepted(key), qPrintable(QString::number(key)));
         }
+        Press(Qt::Key_J);
+        Press(Qt::Key_Z);
         Press(Qt::Key_Return);
         Press(Qt::Key_Enter, Qt::KeypadModifier);
         Press(Qt::Key_Tab);
@@ -1019,6 +1023,7 @@ private slots:
         QVERIFY(ListView()->hasActiveFocus());
         QVERIFY(!Terminal()->hasActiveFocus());
         QCOMPARE(Cursor(), 0);
+        QCOMPARE(Count(), 4);
 
         // Closed, the same Enter opens the row.
         Press(Qt::Key_Escape);

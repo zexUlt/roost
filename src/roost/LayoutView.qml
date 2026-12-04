@@ -546,6 +546,49 @@ Item {
         }
     }
 
+    // The slot that has the keyboard, null when none has it (a dialog, the
+    // bottom area, a window that is not active).
+    function slotWithKeyboard() {
+        for (const id of Object.keys(view.slots)) {
+            if (view.slots[id].activeFocus) {
+                return view.slots[id];
+            }
+        }
+        return null;
+    }
+
+    // The commands of the list (the plugin `sessions`, design.md §16) run in the
+    // list of the keyboard, the one `newSession` takes: the list that has the
+    // keyboard, the list that feeds the panel that has it, or the first list.
+    // The list does the command (`listCommand` of its panel). With the keyboard
+    // in a list the command is for the row under its cursor; in another panel
+    // that the list feeds (a terminal) it is for the session that panel shows,
+    // and the keyboard stays there, but for the commands that open a field of
+    // the list (search, category, rename), which take it. No list (hidden, or
+    // none in the layout) or no session where one is needed: the command is
+    // refused with the reason, which the window shows in the strip when a
+    // person ran it.
+    function listCommand(name) {
+        const list = view.listsHidden ? null : view.listOfKeyboard();
+        if (list === null || list.panel === null || typeof list.panel.listCommand !== "function") {
+            throw new Error("no list of sessions is shown: show the lists first");
+        }
+        const holder = view.slotWithKeyboard();
+        let session;
+        if (holder !== null && holder !== list) {
+            const shown = holder.panel === null ? null : holder.panel.session;
+            session = shown ? {
+                "agent": shown.agent,
+                "id": shown.id
+            } : null;
+        }
+        const refusal = list.panel.listCommand(name, session);
+        if (refusal !== "") {
+            throw new Error(refusal);
+        }
+        return null;
+    }
+
     // The nearest stack of tabs above the leaf `instance` in `node`, as {path,
     // node, branch} (`branch` is the tab that holds the leaf); null when the
     // leaf is not in `node`, {found: true, stack: null} when it is but has no
@@ -647,6 +690,10 @@ Item {
         // `sessions`; the window runs it, as it runs the layout commands, because
         // the list it names depends on the links of the panel that has the keyboard.
         Roost.commands.registerCommand("sessions.newSession", () => view.newSession());
+        // The rest of the commands of the list, the same way.
+        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "search", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
+            Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
+        }
     }
 
     LayoutNode {

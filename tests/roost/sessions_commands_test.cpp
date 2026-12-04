@@ -2109,8 +2109,8 @@ private slots:
         for (auto* text : Part("sessionsHelp")->findChildren<QQuickItem*>()) {
             help += text->property("text").toString() + "\n";
         }
-        for (const char* line : {"d   delete", "x   archive", "r   respawn",
-                                 "Shift+r   respawn all", "n   new session"}) {
+        for (const char* line : {"D   delete", "X   archive", "R   respawn",
+                                 "Shift+R   respawn all", "N   new session"}) {
             QVERIFY2(help.contains(line), line);
         }
         // The help takes the command keys too.

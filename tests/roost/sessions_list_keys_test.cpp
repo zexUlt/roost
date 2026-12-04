@@ -1,0 +1,714 @@
+// The keys of the sessions list as commands of the plugins `sessions` and
+// `claude` (`when: sessions.list`): what each letter does, what the palette
+// and the keymap table show for them, a key moved by keymap.json, the same
+// commands run from the palette with the keyboard in the list or in a terminal,
+// and the letters typed into the fields of the list. The window, the daemon and
+// the fake `claude` are helpers/sessions_window.hpp, with a fake `claude` that
+// records what it is asked to do; the keys are real presses of the window
+// through the keymap table of roostd. HOME is a temporary directory, and no
+// real `claude` runs.
+
+#include <QAbstractItemModel>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlExtensionPlugin>
+#include <QSaveFile>
+#include <QTest>
+
+#include <optional>
+
+#include "helpers/layout_window.hpp"
+#include "helpers/scoped_env.hpp"
+
+using namespace roost;
+using namespace roost::testing;
+
+// The static plugins of the modules Roost.Api and Roost.Shell, linked into this
+// executable.
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+// A fake `claude` that lists the sessions of the fixture, attaches the fake TUI
+// and records `stop`, `rm` and `respawn` as "<verb> <id>" in `commands`.
+constexpr const char* RECORDING_CLAUDE = R"sh(#!/bin/sh
+dir=$(dirname "$0")
+case "$1" in
+agents)
+  mkdir -p "$dir/work/alpha" "$dir/work/beta" "$dir/work/gamma" "$dir/work/delta" "$dir/work/other"
+  sed 's|"/work/|"'"$dir"'/work/|g' "$dir/agents.json"
+  ;;
+attach)
+  echo "$2" >> "$dir/calls"
+  echo $$ > "$dir/attach-$2.pid"
+  cd / && FAKE_TUI_GREETING=$2 exec "$dir/fake_tui"
+  ;;
+stop|rm|respawn)
+  echo "$1 $2" >> "$dir/commands"
+  ;;
+*) exit 2 ;;
+esac
+)sh";
+
+QString KeyOf(const QString& id) { return "claude/" + id; }
+
+const QString ALPHA_TITLE = QStringLiteral("Fix the flaky test");
+const QString BETA_TITLE = QStringLiteral("Review the PR");
+
+// Qt's Control is Command on macOS: Respawn is Cmd+R there and Ctrl+Shift+R
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+
+constexpr int LIST_WIDTH = 320;
+constexpr int WIDTH_STEP = 20;
+
+}  // namespace
+
+class SessionsListKeysTest : public LayoutWindow {
+    Q_OBJECT
+
+private:
+    std::optional<ScopedEnv> Home_;
+
+    QString BinPath(const QString& name) const {
+        return Dir_->filePath("bin/" + name);
+    }
+
+    QStringList Commands() const {
+        return QString::fromUtf8(ReadFile(BinPath("commands")))
+            .split('\n', Qt::SkipEmptyParts);
+    }
+
+    bool WriteConfig(const QString& name, const QByteArray& content) const {
+        if (!QDir().mkpath(Dir_->filePath("config"))) {
+            return false;
+        }
+        QSaveFile file(Dir_->filePath("config/" + name));
+        return file.open(QIODevice::WriteOnly) && file.write(content) >= 0 &&
+               file.commit();
+    }
+
+    // The categories of the document `sessions` as the daemon finds it.
+    bool SeedCategories() const {
+        return WriteConfig(
+            "sessions.json",
+            QJsonDocument(
+                QJsonObject{{"version", 1},
+                            {"categories", QJsonObject{{KeyOf(BETA), "Ops"},
+                                                       {KeyOf(DELTA), "Ops"}}}})
+                .toJson());
+    }
+
+    // Whether the table of the window has `key` for `command` in the list.
+    bool TableHas(const QString& key, const QString& command) {
+        for (const QJsonValue& entry :
+             Api_->Keymap().Table().value("bindings").toArray()) {
+            const QJsonObject binding = entry.toObject();
+            if (binding.value("key").toString() == key &&
+                binding.value("command").toString() == command &&
+                binding.value("when").toString() == "sessions.list") {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    QQuickItem* Part(const QString& name) {
+        return PanelOf(LIST)->findChild<QQuickItem*>(name);
+    }
+
+    QString TextOf(const QString& name) {
+        return Part(name)->property("text").toString();
+    }
+
+    bool Asking() {
+        const QObject* const dialog =
+            PanelOf(LIST)->findChild<QObject*>("sessionsQuestionDialog");
+        return dialog != nullptr && dialog->property("visible").toBool();
+    }
+
+    bool HasTheKeyboard(const QString& part) {
+        const QQuickItem* const item = Part(part);
+        return item != nullptr && Window()->activeFocusItem() == item;
+    }
+
+    bool HelpOpen() { return PanelOf(LIST)->property("helpOpen").toBool(); }
+
+    QString PromptKind() {
+        return PanelOf(LIST)->property("promptKind").toString();
+    }
+
+    QString TabNow() { return List()->property("tab").toString(); }
+
+    int ListWidth() { return static_cast<int>(Slot(LIST)->width()); }
+
+    QJsonObject StoredView() {
+        return StoredDocument()
+            .value("view")
+            .toObject()
+            .value("list")
+            .toObject();
+    }
+
+    // Moves the cursor down to the session.
+    void MoveTo(const QString& id) {
+        for (int step = 0; step < 8 && CursorId() != id; ++step) {
+            Press(Qt::Key_Down);
+        }
+        QCOMPARE(CursorId(), id);
+    }
+
+    void GiveTheTerminalTheKeyboard() {
+        Terminal()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void GiveTheListTheKeyboard() {
+        ListView()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The list shows the first session in the terminal and has the cursor on
+    // the second; the keyboard is in the terminal.
+    void ShowAlphaWithTheCursorOnBeta() {
+        OpenRow(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        BackToList();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+        GiveTheTerminalTheKeyboard();
+    }
+
+    // A command of the list's way (with args), which reaches the fake claude
+    // after everything that was sent before it: the daemon takes the requests
+    // in order. What the commands file holds then is all that was sent.
+    void Barrier() {
+        const QFuture<rpc::Result> ran = Api_->Commands().Run(
+            "claude.stop", QJsonObject{{"session", GAMMA}});
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QVERIFY(ran.result().has_value());
+        QTRY_COMPARE_WITH_TIMEOUT(Commands().last(), QString("stop " + GAMMA),
+                                  TIMEOUT_MS);
+    }
+
+    // `categories`: BETA and DELTA are in the category Ops (the list shows it
+    // first, and the cursor starts in it).
+    void Start(bool categories = false) {
+        FailOnWarnings();
+        if (categories) {
+            QVERIFY(SeedCategories());
+        }
+        Boot(4, RECORDING_CLAUDE);
+    }
+
+    QObject* PaletteOf() {
+        return Root()->findChild<QObject*>("commandPalette");
+    }
+
+    QAbstractItemModel* PaletteModel() {
+        return Root()->findChild<QAbstractItemModel*>("paletteModel");
+    }
+
+    // The cell of the palette's row of the command; null variant without one.
+    QVariant PaletteCell(const QString& command, const char* role) {
+        QAbstractItemModel* const model = PaletteModel();
+        if (model == nullptr) {
+            return {};
+        }
+        const QHash<int, QByteArray> names = model->roleNames();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const QModelIndex index = model->index(row, 0);
+            if (model->data(index, names.key("commandId", -1)).toString() ==
+                command) {
+                return model->data(index, names.key(role, -1));
+            }
+        }
+        return {};
+    }
+
+    void OpenPalette() {
+        Press(Qt::Key_P, PALETTE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PaletteOf() != nullptr && PaletteOf()->property("visible").toBool(),
+            TIMEOUT_MS);  // The letters of the command go to the field: it has
+                          // the keyboard.
+        QQuickItem* const field =
+            PaletteOf()->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The palette opened by its key, the id typed, Enter on the row: the
+    // command runs after the palette is closed.
+    void RunFromThePalette(const QString& command) {
+        OpenPalette();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const QChar letter : command) {
+            QTest::keyClick(Window(), letter.toLatin1());
+        }
+        QAbstractItemModel* const model = PaletteModel();
+        QVERIFY(model != nullptr);
+        const QHash<int, QByteArray> names = model->roleNames();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            model
+                ->data(model->index(PaletteOf()->property("currentRow").toInt(),
+                                    0),
+                       names.key("commandId", -1))
+                .toString(),
+            command, TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!PaletteOf()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    bool StripHas(const QString& part) {
+        const QStringList shown =
+            Root()->property("shownProblems").toStringList();
+        for (const QString& line : shown) {
+            if (line.contains(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static LayoutNode TerminalOnly() {
+        LayoutNode terminal;
+        terminal.Instance = "terminal";
+        terminal.Panel = TERMINAL;
+        return terminal;
+    }
+
+private slots:
+    void init() {
+        Prepare();
+        QVERIFY(QDir().mkpath(Dir_->filePath("home")));
+        Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
+    }
+
+    void cleanup() {
+        Teardown();
+        Home_.reset();
+    }
+
+    // One case for each key of the list: a real press, and what it does.
+    void EveryLetterOfTheListActs_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QString>("command");
+        const struct {
+            const char* Name;
+            const char* Key;
+            const char* Command;
+        } rows[] = {
+            {"J", "J", "sessions.next"},
+            {"K", "K", "sessions.previous"},
+            {"A", "A", "sessions.nextTab"},
+            {"V", "V", "sessions.toggleArchive"},
+            {"M", "M", "sessions.toggleCompact"},
+            {"Slash", "/", "sessions.search"},
+            {"Question", "?", "sessions.help"},
+            {"Comma", ",", "sessions.narrower"},
+            {"Period", ".", "sessions.wider"},
+            {"Less", "<", "sessions.narrower"},
+            {"Greater", ">", "sessions.wider"},
+            {"P", "P", "sessions.pinCategory"},
+            {"Z", "Z", "sessions.foldCategory"},
+            {"ShiftZ", "Shift+Z", "sessions.unfoldAll"},
+            {"C", "C", "sessions.setCategory"},
+            {"E", "E", "sessions.rename"},
+            {"X", "X", "sessions.archive"},
+            {"D", "D", "claude.remove"},
+            {"R", "R", "claude.respawn"},
+            {"ShiftR", "Shift+R", "claude.respawnAll"},
+        };
+        for (const auto& row : rows) {
+            QTest::newRow(row.Name)
+                << QString::fromLatin1(row.Name) << QString::fromLatin1(row.Key)
+                << QString::fromLatin1(row.Command);
+        }
+    }
+
+    void EveryLetterOfTheListActs() {
+        QFETCH(QString, name);
+        QFETCH(QString, key);
+        QFETCH(QString, command);
+        Start(name == "P" || name == "Z" || name == "ShiftZ");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The key is an entry of the table of the keymap, for the list.
+        QVERIFY2(TableHas(key, command), qPrintable(key + " " + command));
+        const auto asks = [&](const QString& heading) {
+            QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                     TIMEOUT_MS);
+            QVERIFY2(TextOf("sessionsQuestionTitle").contains(heading),
+                     qPrintable(TextOf("sessionsQuestionTitle")));
+        };
+        if (name == "J") {
+            Press(Qt::Key_J);
+            QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+        } else if (name == "K") {
+            Press(Qt::Key_Down);
+            QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+            Press(Qt::Key_K);
+            QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
+        } else if (name == "A") {
+            Press(Qt::Key_A);
+            QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("active"), TIMEOUT_MS);
+        } else if (name == "V") {
+            Press(Qt::Key_V);
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsTitle"),
+                                      QString("Archive"), TIMEOUT_MS);
+        } else if (name == "M") {
+            Press(Qt::Key_M);
+            QTRY_VERIFY_WITH_TIMEOUT(StoredView().value("compact").toBool(),
+                                     TIMEOUT_MS);
+        } else if (name == "Slash") {
+            Press(Qt::Key_Slash);
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+                                     TIMEOUT_MS);
+        } else if (name == "Question") {
+            Press(Qt::Key_Question, Qt::ShiftModifier);
+            QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
+        } else if (name == "Comma") {
+            Press(Qt::Key_Comma);
+            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
+                                      TIMEOUT_MS);
+        } else if (name == "Period") {
+            Press(Qt::Key_Period);
+            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH + WIDTH_STEP,
+                                      TIMEOUT_MS);
+        } else if (name == "Less") {
+            Press(Qt::Key_Less, Qt::ShiftModifier);
+            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
+                                      TIMEOUT_MS);
+        } else if (name == "Greater") {
+            Press(Qt::Key_Greater, Qt::ShiftModifier);
+            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH + WIDTH_STEP,
+                                      TIMEOUT_MS);
+        } else if (name == "P") {
+            MoveTo(BETA);
+            Press(Qt::Key_P);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                StoredDocument().value("pinned").toArray(), QJsonArray{"Ops"},
+                TIMEOUT_MS);
+        } else if (name == "Z" || name == "ShiftZ") {
+            MoveTo(BETA);
+            const int all = Count();
+            Press(Qt::Key_Z);
+            QTRY_VERIFY_WITH_TIMEOUT(Count() < all, TIMEOUT_MS);
+            if (name == "ShiftZ") {
+                Press(Qt::Key_Z, Qt::ShiftModifier);
+                QTRY_COMPARE_WITH_TIMEOUT(Count(), all, TIMEOUT_MS);
+            }
+        } else if (name == "C") {
+            Press(Qt::Key_C);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("category"),
+                                      TIMEOUT_MS);
+        } else if (name == "E") {
+            Press(Qt::Key_E);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"),
+                                      TIMEOUT_MS);
+        } else if (name == "X") {
+            Press(Qt::Key_X);
+            asks("Archive");
+        } else if (name == "D") {
+            Press(Qt::Key_D);
+            asks("Delete \"" + ALPHA_TITLE + "\"");
+        } else if (name == "R") {
+            Press(Qt::Key_R);
+            asks("Respawn \"" + ALPHA_TITLE + "\"");
+        } else {
+            Press(Qt::Key_R, Qt::ShiftModifier);
+            asks("Respawn all");
+        }
+        // No letter reached the agent without the answer of a dialog.
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The palette lists the commands with the keys the table gives them, and
+    // `claude.remove` has both the key of the window and the letter of the
+    // list, with the panel the letter is for.
+    void ThePaletteShowsTheKeysOfTheListCommands() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenPalette();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString next = PaletteCell("sessions.next", "key").toString();
+        QCOMPARE(next, QString("J (sessions.list)"));
+        QCOMPARE(PaletteCell("sessions.search", "key").toString(),
+                 QString("/ (sessions.list)"));
+        const QString remove = PaletteCell("claude.remove", "key").toString();
+        QVERIFY2(remove.contains("D (sessions.list)"), qPrintable(remove));
+        QVERIFY2(remove.contains(", "), qPrintable(remove));
+        QVERIFY2(
+            PaletteCell("claude.respawnAll", "key")
+                .toString()
+                .contains("Shift+R (sessions.list)"),
+            qPrintable(PaletteCell("claude.respawnAll", "key").toString()));
+        // The list's own table too: what the help of the list is made from.
+        const QJsonObject table = Api_->Keymap().Table();
+        bool found = false;
+        for (const QJsonValue& entry : table.value("bindings").toArray()) {
+            const QJsonObject binding = entry.toObject();
+            if (binding.value("command").toString() == "claude.remove" &&
+                binding.value("key").toString() == "D") {
+                QCOMPARE(binding.value("when").toString(),
+                         QString("sessions.list"));
+                found = true;
+            }
+        }
+        QVERIFY(found);
+    }
+
+    // keymap.json moves `sessions.next` from J to G: G moves the cursor, J does
+    // nothing, and the help of the list names G.
+    void KeymapJsonMovesAListKey() {
+        FailOnWarnings();
+        QVERIFY(WriteConfig(
+            "keymap.json",
+            R"([{"key": "J", "command": null, "when": "sessions.list"},
+                {"key": "G", "command": "sessions.next",
+                 "when": "sessions.list", "repeat": true}])"));
+        Boot(4, RECORDING_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(CursorId(), ALPHA);
+        Press(Qt::Key_J);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(CursorId(), ALPHA);
+        Press(Qt::Key_G);
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+
+        Press(Qt::Key_Question, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
+        QString help;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                help.clear();
+                for (auto* text :
+                     Part("sessionsHelp")->findChildren<QQuickItem*>()) {
+                    help += text->property("text").toString() + "\n";
+                }
+                return help.contains("move the cursor");
+            }(),
+            TIMEOUT_MS);
+        QVERIFY2(help.contains("↑ ↓ G K   move the cursor"), qPrintable(help));
+    }
+
+    // From the palette with the keyboard in the list: the command acts on the
+    // row under the cursor, and the keyboard comes back where the command puts
+    // it.
+    void PaletteCommandsInTheListActOnTheCursorRow() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheListTheKeyboard();
+        RunFromThePalette("sessions.next");
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+
+        RunFromThePalette("claude.remove");
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle").contains(BETA_TITLE),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+
+        // The keyboard goes where the command sends it: the search field, the
+        // field of the name.
+        RunFromThePalette("sessions.search");
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        RunFromThePalette("sessions.rename");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // With the keyboard in the terminal the palette's command is the linked
+    // list's: the cursor moves, and a command over a session takes the session
+    // of the terminal, not the row under the cursor.
+    void PaletteCommandsInATerminalActOnTheLinkedList() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ShowAlphaWithTheCursorOnBeta();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        RunFromThePalette("sessions.next");
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), GAMMA, TIMEOUT_MS);
+        GiveTheTerminalTheKeyboard();
+
+        RunFromThePalette("claude.remove");
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle").contains(ALPHA_TITLE),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+
+        RunFromThePalette("sessions.rename");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsPromptInput"), ALPHA_TITLE);
+        Press(Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+    }
+
+    // A window with no list: the palette's command says why nothing happened,
+    // in the strip, and sends nothing to the agent.
+    void WithoutAListACommandSaysWhyInTheStrip() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Shell_->SetLayout(Layout{.Root = TerminalOnly()});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal") != nullptr &&
+                                     PanelByInstance("list") == nullptr,
+                                 TIMEOUT_MS);
+        Terminal()->forceActiveFocus();
+        RunFromThePalette("sessions.next");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Move the cursor to the next session failed: no list of "
+                     "sessions is shown"),
+            TIMEOUT_MS);
+        RunFromThePalette("sessions.rename");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Rename the session failed: no list of sessions is shown"),
+            TIMEOUT_MS);
+    }
+
+    // The letters typed into the search field, the name field and the category
+    // field are text: they run no command.
+    void LettersInTheFieldsRunNoCommand() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        const QString typed = QStringLiteral("jkdrxaz");
+        const auto type = [&] {
+            for (const QChar letter : typed) {
+                QTest::keyClick(Window(), letter.toLatin1());
+            }
+            QTest::keyClick(Window(), 'R', Qt::ShiftModifier);
+        };
+
+        for (const auto& [key, kind] :
+             {std::pair{Qt::Key_E, QString("rename")},
+              std::pair{Qt::Key_C, QString("category")}}) {
+            Press(key);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), kind, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+                                     TIMEOUT_MS);
+            while (!TextOf("sessionsPromptInput").isEmpty()) {
+                Press(Qt::Key_Backspace);
+            }
+            type();
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
+                                      typed + "R", TIMEOUT_MS);
+            QVERIFY(!Asking());
+            QCOMPARE(PromptKind(), kind);
+            Press(Qt::Key_Escape);
+            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+        }
+        QCOMPARE(CursorId(), BETA);
+
+        Press(Qt::Key_Slash);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+                                 TIMEOUT_MS);
+        type();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsSearchInput"), typed + "R",
+                                  TIMEOUT_MS);
+        QVERIFY(!Asking());
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+
+        QCOMPARE(TabNow(), QString("all"));
+        QCOMPARE(TextOf("sessionsTitle"), QString("Sessions"));
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // d and r open the dialog with the keyboard on Cancel: Enter answers no.
+    void TheLettersOfTheAgentAskWithTheKeyboardOnCancel() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const auto& [modifiers, heading] :
+             {std::pair{Qt::KeyboardModifiers{}, QString("Delete")},
+              std::pair{Qt::KeyboardModifiers{}, QString("Respawn")},
+              std::pair{Qt::KeyboardModifiers{Qt::ShiftModifier},
+                        QString("Respawn all")}}) {
+            const Qt::Key key = heading == "Delete" ? Qt::Key_D : Qt::Key_R;
+            Press(key, modifiers);
+            QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                     TIMEOUT_MS);
+            QVERIFY2(TextOf("sessionsQuestionTitle").startsWith(heading),
+                     qPrintable(TextOf("sessionsQuestionTitle")));
+            Press(Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        }
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The key of the window over a list stays what it was: no dialog, nothing
+    // for the agent (the key of the terminal's session does not act on the
+    // row under the cursor).
+    void TheRespawnKeyOfTheWindowDoesNothingInTheList() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheListTheKeyboard();
+        const QStringList problems = Problems();
+        Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Problems(), problems);
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+};
+
+QTEST_MAIN(SessionsListKeysTest)
+#include "sessions_list_keys_test.moc"

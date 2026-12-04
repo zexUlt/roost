@@ -238,32 +238,40 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
     }
 
-    void RussianSlashOpensSearch() {
+    // A symbol key is the key of the US layout at its position once a letter
+    // has told the layout is Russian (16-keymap.md, "Клавиша"): the key that
+    // types "." there is the US slash key, so it opens the search, and Shift+\
+    // (which types "/" there) is the US "|" and opens nothing.
+    void TheUsSlashKeyOfTheRussianLayoutOpensSearch() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
 
-        // Shift+\ of the Russian PC layout types "/": kVK_ANSI_Backslash 0x2A,
-        // KEY_BACKSLASH + 8.
-        PressNative(Qt::Key_Slash, QStringLiteral("/"), 0x2A, 51,
-                    Qt::ShiftModifier);
+        // The layout is told by a letter (Ctrl+о, which the list does not
+        // take). Not ControlModifier: that is Cmd on macOS, and Cmd on the J
+        // key (0x26) is logs.togglePanel, whose status item this window does
+        // not have.
+        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
+        // kVK_ANSI_Slash 0x2C, KEY_SLASH + 8.
+        PressNative(Qt::Key_Period, QStringLiteral("."), 0x2C, 61);
 
         QVERIFY(Search()->hasActiveFocus());
         QCOMPARE(SearchText(), QString());
     }
 
-    void RussianPeriodDoesNotOpenSearch() {
+    void ShiftBackslashOfTheRussianLayoutDoesNotOpenSearch() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
 
-        // The "." of the Russian layout sits on the US slash key
-        // (kVK_ANSI_Slash 0x2C, KEY_SLASH + 8) and is not a "/".
-        PressNative(Qt::Key_Period, QStringLiteral("."), 0x2C, 61);
+        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
+        // kVK_ANSI_Backslash 0x2A, KEY_BACKSLASH + 8.
+        PressNative(Qt::Key_Slash, QStringLiteral("/"), 0x2A, 51,
+                    Qt::ShiftModifier);
 
         VerifyPromptClosed();
     }
@@ -621,9 +629,9 @@ private slots:
         const QString help = texts.join('\n');
         QVERIFY2(help.contains(QRegularExpression("(^|\n)/ {3}search")),
                  qPrintable(help));
-        QVERIFY2(help.contains(QRegularExpression("\nc {3}category")),
+        QVERIFY2(help.contains(QRegularExpression("\nC {3}category")),
                  qPrintable(help));
-        QVERIFY2(help.contains(QRegularExpression("\ne {3}rename")),
+        QVERIFY2(help.contains(QRegularExpression("\nE {3}rename")),
                  qPrintable(help));
     }
 

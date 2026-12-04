@@ -15,7 +15,10 @@
     ],
     "keybindings": [
       { "command": "claude.respawn", "key": "Ctrl+Shift+R", "mac": "Cmd+R" },
-      { "command": "claude.remove", "key": "Ctrl+Shift+Delete", "mac": "Cmd+Shift+Backspace" }
+      { "command": "claude.remove", "key": "Ctrl+Shift+Delete", "mac": "Cmd+Shift+Backspace" },
+      { "command": "claude.remove", "key": "D", "when": "sessions.list" },
+      { "command": "claude.respawn", "key": "R", "when": "sessions.list" },
+      { "command": "claude.respawnAll", "key": "Shift+R", "when": "sessions.list" }
     ]
   }
 }
