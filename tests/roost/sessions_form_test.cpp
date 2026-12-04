@@ -788,7 +788,7 @@ private slots:
                  QString("Search sessions"));
         QVERIFY(ListView()->hasActiveFocus());
 
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
 
         QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(!ListView()->hasActiveFocus());
@@ -807,7 +807,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("flaky");
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
 
@@ -825,7 +825,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         // Two sessions match, so that a Down that the list took would move
         // the cursor to the second one.
         Type("the");
@@ -849,7 +849,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("fl");
 
         QVERIFY(PressAccepted(Qt::Key_Tab));
@@ -1274,7 +1274,7 @@ private slots:
             Press(Qt::Key_Down);
         }
         QVERIFY(Cursor() >= 0);
-        Press(Qt::Key_D);
+        PressListCommand(Qt::Key_D);
         QTRY_VERIFY_WITH_TIMEOUT(QuestionOpen(), TIMEOUT_MS);
 
         // The dialog is modal: a click does not reach "+ New", and the command

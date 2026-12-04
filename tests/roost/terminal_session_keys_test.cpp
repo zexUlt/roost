@@ -284,7 +284,7 @@ private slots:
             return;
         }
         GiveTheListTheKeyboard();
-        Press(Qt::Key_Question, Qt::ShiftModifier);
+        PressListCommand(Qt::Key_Question, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("helpOpen").toBool(),
                                  TIMEOUT_MS);
         GiveTheTerminalTheKeyboard();

@@ -37,6 +37,15 @@ namespace {
 // The keys of the sessions in the document `sessions`.
 QString KeyOf(const QString& id) { return "claude/" + id; }
 
+// The respawn key of the window: Cmd+R on macOS (Qt's Control), Ctrl+Shift+R
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+
 // The session that `claude --bg` starts: not in the fixture.
 const QString STARTED = "bg-4e5f6071";
 
@@ -223,7 +232,7 @@ private:
     // The key that asks, and the wait for the dialog with the keyboard on
     // Cancel.
     void Ask(Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
-        Press(key, modifiers);
+        PressListCommand(key, modifiers);
         QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
     }
@@ -587,7 +596,7 @@ private slots:
 
         QVERIFY(!Asking());
         QVERIFY(PanelOf(LIST)->property("helpOpen").toBool());
-        Press(Qt::Key_Question, Qt::ShiftModifier);
+        PressListCommand(Qt::Key_Question, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(!PanelOf(LIST)->property("helpOpen").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(Commands().isEmpty());
@@ -602,7 +611,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
                                  TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
@@ -635,26 +644,6 @@ private slots:
                                   TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
         QVERIFY(PanelOf(LIST)->hasActiveFocus());
-    }
-
-    void RussianDThenTabAndSpaceDeletes() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("rm.agents", AgentsWithout({ALPHA})));
-
-        // "в" on the D key (kVK_ANSI_D 0x02, KEY_D + 8).
-        PressNative(0x0412, QStringLiteral("в"), 0x02, 40);
-        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
-        Answer();
-
-        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + ALPHA},
-                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{BETA, GAMMA, DELTA}),
-                                  TIMEOUT_MS);
     }
 
     void AFailedDeleteKeepsTheSession() {
@@ -757,16 +746,16 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_V);
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{GAMMA}), TIMEOUT_MS);
 
-        Press(Qt::Key_X);
+        PressListCommand(Qt::Key_X);
 
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), QStringList{}, TIMEOUT_MS);
         QVERIFY(Confirm().isEmpty());
         QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("archived").toArray(),
                                   QJsonArray{}, TIMEOUT_MS);
-        Press(Qt::Key_V);
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
         // No command ran: the one after is the only one.
         MoveTo(GAMMA);
@@ -790,7 +779,7 @@ private slots:
         }
         MoveTo(id);
 
-        Press(Qt::Key_X);
+        PressListCommand(Qt::Key_X);
         // No dialog at the press, and none once the answers of everything the
         // key started have come (the plugin list that decides it is one).
         QVERIFY(!Asking());
@@ -798,16 +787,17 @@ private slots:
         QVERIFY(!Asking());
 
         QTRY_VERIFY_WITH_TIMEOUT(
-            Notice().endsWith("\" archived · x in Archive restores"),
+            Notice().endsWith("\" archived · restore it in the Archive"),
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredDocument().value("archived").toArray().size(), 1, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!Ids().contains(id), TIMEOUT_MS);
 
-        // The notice is true: x in the Archive restores it, with no question.
-        Press(Qt::Key_V);
+        // The notice is true: the same command in the Archive restores it, with
+        // no question.
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), QStringList{id}, TIMEOUT_MS);
-        Press(Qt::Key_X);
+        PressListCommand(Qt::Key_X);
         QVERIFY(!Asking());
         WAIT_FOR_EFFECTS();
         QVERIFY(!Asking());
@@ -1032,12 +1022,12 @@ private slots:
             QtWarningMsg,
             QRegularExpression("^sessions: Respawn unavailable for codex$"));
 
-        Press(Qt::Key_D);
+        PressListCommand(Qt::Key_D);
         QTRY_COMPARE_WITH_TIMEOUT(
             Failure(), QString("Delete unavailable for codex"), TIMEOUT_MS);
         QCOMPARE(Notice(), QString("Another"));
         QVERIFY(Confirm().isEmpty());
-        Press(Qt::Key_R);
+        PressListCommand(Qt::Key_R);
         QTRY_COMPARE_WITH_TIMEOUT(
             Failure(), QString("Respawn unavailable for codex"), TIMEOUT_MS);
         QVERIFY(Confirm().isEmpty());
@@ -1092,7 +1082,7 @@ private slots:
         QVERIFY(Put("bg.agents", AgentsWithStarted()));
         QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
         Watch();
-        Press(Qt::Key_V);
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), QStringList{}, TIMEOUT_MS);
         const int cursor = Cursor();
 
@@ -1123,8 +1113,8 @@ private slots:
         QVERIFY(Put("bg.agents", AgentsWithStarted()));
         QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
         Watch();
-        Press(Qt::Key_A);
-        Press(Qt::Key_A);
+        PressListCommand(Qt::Key_A);
+        PressListCommand(Qt::Key_A);
         QTRY_COMPARE_WITH_TIMEOUT(TabNowOfList(), QString("unread"),
                                   TIMEOUT_MS);
         const int cursor = Cursor();
@@ -1182,7 +1172,7 @@ private slots:
         StartNewSession("do it");
         QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
                                  TIMEOUT_MS);
         // A text the new session matches, so that the panel's list has it.
@@ -1240,7 +1230,7 @@ private slots:
         QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
         Watch();
         MoveTo(BETA);
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
 
         StartNewSession("do it");
@@ -1269,16 +1259,16 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
 
-        Press(Qt::Key_D);
-        Press(Qt::Key_X);
-        Press(Qt::Key_R);
+        PressListCommand(Qt::Key_D);
+        PressListCommand(Qt::Key_X);
+        PressListCommand(Qt::Key_R);
 
         QVERIFY(Confirm().isEmpty());
         // Unfolded, the next command is the only one.
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z, Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), 0, TIMEOUT_MS);
         AskAndConfirm(Qt::Key_R);
@@ -1380,21 +1370,24 @@ private slots:
         QCOMPARE(Notice(), QString("\"Fix the flaky test\" deleted"));
     }
 
-    void ModifiedAndHeldCommandKeysAsknothing() {
+    // The letters of the list are gone: a typed letter asks nothing, with any
+    // modifier, and the held key of a command asks once at most.
+    void LettersAndHeldCommandKeysAskNothing() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
 
-        Press(Qt::Key_D, CONTROL_KEY);
-        Press(Qt::Key_D, Qt::AltModifier);
-        Press(Qt::Key_D, Qt::ShiftModifier);
-        Press(Qt::Key_X, Qt::ShiftModifier);
-        Press(Qt::Key_R, CONTROL_KEY);
-        PressRepeated(Qt::Key_D, Qt::NoModifier, "d");
-        PressRepeated(Qt::Key_R, Qt::ShiftModifier, "R");
-
+        for (const Qt::Key letter : {Qt::Key_D, Qt::Key_X, Qt::Key_R}) {
+            Press(letter);
+            Press(letter, Qt::ShiftModifier);
+            Press(letter, CONTROL_KEY);
+            Press(letter, Qt::AltModifier);
+        }
+        // The auto-repeat of the respawn key of the window is swallowed.
+        PressRepeated(Qt::Key_R, RESPAWN_MODIFIERS, "r");
+        WAIT_FOR_EFFECTS();
         QVERIFY(Confirm().isEmpty());
         QVERIFY(!Prompting());
         QCOMPARE(Count(), 4);
@@ -1406,7 +1399,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Question, Qt::ShiftModifier);
+        PressListCommand(Qt::Key_Question, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("helpOpen").toBool(),
                                  TIMEOUT_MS);
 
@@ -1414,15 +1407,33 @@ private slots:
         for (auto* text : Part("sessionsHelp")->findChildren<QQuickItem*>()) {
             help += text->property("text").toString() + "\n";
         }
-        for (const char* line :
-             {"D   delete", "X   archive", "R   respawn",
-              "Shift+R   respawn all", "   new session (the form)"}) {
-            QVERIFY2(help.contains(line), line);
+        // Each command with its key from the table, "palette" with none.
+#ifdef Q_OS_MACOS
+        const QStringList lines = {
+            "Cmd+Shift+Backspace   delete", "Cmd+Backspace   archive",
+            "Cmd+R   respawn it",           "Cmd+F   search field",
+            "Left   fold the category",     "Right   unfold the category"};
+#else
+        const QStringList lines = {
+            "Ctrl+Shift+Delete   delete", "Delete   archive",
+            "Ctrl+Shift+R   respawn it",  "Ctrl+Shift+F   search field",
+            "Left   fold the category",   "Right   unfold the category"};
+#endif
+        for (const QString& line : lines) {
+            QVERIFY2(help.contains(line), qPrintable(line + "\n" + help));
         }
+        for (const char* line :
+             {"palette   respawn all", "palette   rename the session",
+              "palette   pin the category", "palette   narrower list",
+              "palette   this help", "   new session (the form)"}) {
+            QVERIFY2(help.contains(line),
+                     qPrintable(QString(line) + "\n" + help));
+        }
+        QVERIFY2(help.contains("Down Up   move the cursor"), qPrintable(help));
         // n is no key of the list; the new session is the key of the window.
         QVERIFY2(!help.contains("N   new session: "), qPrintable(help));
         // The help takes the command keys too.
-        Press(Qt::Key_D);
+        PressListCommand(Qt::Key_D);
         QVERIFY(Confirm().isEmpty());
     }
 
@@ -1576,7 +1587,7 @@ private slots:
             QVERIFY(Failure().isEmpty());
             Decline(Qt::Key_Escape);
         } else {
-            Press(static_cast<Qt::Key>(key));
+            PressListCommand(static_cast<Qt::Key>(key));
             QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
             QVERIFY(Failure().isEmpty());
             Press(Qt::Key_Escape);
@@ -1612,14 +1623,14 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
 
-        Press(Qt::Key_D);
-        Press(Qt::Key_X);
-        Press(Qt::Key_R);
-        Press(Qt::Key_C);
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_D);
+        PressListCommand(Qt::Key_X);
+        PressListCommand(Qt::Key_R);
+        PressListCommand(Qt::Key_C);
+        PressListCommand(Qt::Key_E);
 
         QVERIFY(Confirm().isEmpty());
         QVERIFY(Failure().startsWith("Not deleted: "));

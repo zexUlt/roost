@@ -143,6 +143,8 @@ public:
 
     // Folds, pins, tabs. A category is its name, "" the uncategorized.
     Q_INVOKABLE void toggleFold(const QString& category);
+    // Folds or unfolds the category; nothing when it is so already.
+    Q_INVOKABLE void setFolded(const QString& category, bool folded);
     Q_INVOKABLE void unfoldAll();
     Q_INVOKABLE void togglePin(const QString& category);
     Q_INVOKABLE void nextTab();

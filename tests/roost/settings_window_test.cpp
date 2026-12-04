@@ -2270,18 +2270,18 @@ private slots:
         };
         QTRY_COMPARE_WITH_TIMEOUT(
             keysFor("sessions.next", "sessions.list"),
-            (QStringList{"J", "sessions.next  (sessions.list)"}), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            keysFor("claude.remove", "sessions.list"),
-            (QStringList{"D", "claude.remove  (sessions.list)"}), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            keysFor("claude.respawnAll", "sessions.list").value(0) == "Shift+R",
+            (QStringList{"Down", "sessions.next  (sessions.list)"}),
             TIMEOUT_MS);
-        // The key of the window for the same command is a row of its own.
+        // The remove command has the key of the window only, no key of the
+        // list; respawn all has no key.
         const QStringList windowKey = keysFor("claude.remove", "");
         QVERIFY(!windowKey.isEmpty());
         QVERIFY(!windowKey.first().isEmpty());
-        QVERIFY(windowKey.first() != "D");
+        QVERIFY(keysFor("claude.remove", "sessions.list").isEmpty());
+        QVERIFY(keysFor("claude.respawnAll", "sessions.list").isEmpty());
+        QVERIFY(keysFor("claude.respawnAll", "")
+                    .value(0)
+                    .endsWith("claude.respawnAll"));
     }
 
     // "Add key", the combination pressed in the dialog: one write sets the

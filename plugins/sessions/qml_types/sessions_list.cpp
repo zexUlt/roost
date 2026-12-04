@@ -429,6 +429,12 @@ void SessionsList::toggleFold(const QString& category) {
     edit([&] { return State_.ToggleFold(category); });
 }
 
+void SessionsList::setFolded(const QString& category, bool folded) {
+    if (State_.View().Folded.contains(category) != folded) {
+        toggleFold(category);
+    }
+}
+
 void SessionsList::unfoldAll() {
     edit([&] { return State_.UnfoldAll(); });
 }

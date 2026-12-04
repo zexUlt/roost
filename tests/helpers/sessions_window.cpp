@@ -562,6 +562,101 @@ void SessionsWindow::Press(Qt::Key key, Qt::KeyboardModifiers modifiers) {
     QTest::keyClick(Window(), key, modifiers);
 }
 
+void SessionsWindow::PressListCommand(Qt::Key key,
+                                      Qt::KeyboardModifiers modifiers) {
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    // Qt's Control is Command on macOS.
+#ifdef Q_OS_MACOS
+    constexpr Qt::KeyboardModifiers windowKey = Qt::ControlModifier;
+    constexpr Qt::Key archiveKey = Qt::Key_Backspace;
+    constexpr Qt::KeyboardModifiers archiveModifiers = Qt::ControlModifier;
+    constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+    constexpr Qt::KeyboardModifiers removeModifiers =
+        Qt::ControlModifier | Qt::ShiftModifier;
+    constexpr Qt::Key removeKey = Qt::Key_Backspace;
+#else
+    constexpr Qt::KeyboardModifiers windowKey =
+        Qt::ControlModifier | Qt::ShiftModifier;
+    constexpr Qt::Key archiveKey = Qt::Key_Delete;
+    constexpr Qt::KeyboardModifiers archiveModifiers = Qt::NoModifier;
+    constexpr Qt::KeyboardModifiers searchModifiers =
+        Qt::ControlModifier | Qt::ShiftModifier;
+    constexpr Qt::KeyboardModifiers removeModifiers =
+        Qt::ControlModifier | Qt::ShiftModifier;
+    constexpr Qt::Key removeKey = Qt::Key_Delete;
+#endif
+    const auto byPalette = [this](const QString& command) {
+        const QFuture<rpc::Result> ran = Api_->Commands().RunByPerson(command);
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+    };
+    if (modifiers != Qt::NoModifier && modifiers != Qt::ShiftModifier) {
+        Press(key, modifiers);
+        return;
+    }
+    switch (key) {
+        case Qt::Key_D:
+            Press(removeKey, removeModifiers);
+            return;
+        case Qt::Key_R:
+            if (shift) {
+                byPalette(QStringLiteral("claude.respawnAll"));
+            } else {
+                Press(Qt::Key_R, windowKey);
+            }
+            return;
+        case Qt::Key_X:
+            Press(archiveKey, archiveModifiers);
+            return;
+        case Qt::Key_Slash:
+            Press(Qt::Key_F, searchModifiers);
+            return;
+        case Qt::Key_J:
+            Press(Qt::Key_Down);
+            return;
+        case Qt::Key_K:
+            Press(Qt::Key_Up);
+            return;
+        case Qt::Key_Question:
+            byPalette(QStringLiteral("sessions.help"));
+            return;
+        case Qt::Key_A:
+            byPalette(QStringLiteral("sessions.nextTab"));
+            return;
+        case Qt::Key_V:
+            byPalette(QStringLiteral("sessions.toggleArchive"));
+            return;
+        case Qt::Key_M:
+            byPalette(QStringLiteral("sessions.toggleCompact"));
+            return;
+        case Qt::Key_P:
+            byPalette(QStringLiteral("sessions.pinCategory"));
+            return;
+        case Qt::Key_Z:
+            if (shift) {
+                byPalette(QStringLiteral("sessions.unfoldAll"));
+            } else {
+                Press(Qt::Key_Left);
+            }
+            return;
+        case Qt::Key_C:
+            byPalette(QStringLiteral("sessions.setCategory"));
+            return;
+        case Qt::Key_E:
+            byPalette(QStringLiteral("sessions.rename"));
+            return;
+        case Qt::Key_Comma:
+        case Qt::Key_Less:
+            byPalette(QStringLiteral("sessions.narrower"));
+            return;
+        case Qt::Key_Period:
+        case Qt::Key_Greater:
+            byPalette(QStringLiteral("sessions.wider"));
+            return;
+        default:
+            Press(key, modifiers);
+    }
+}
+
 // A press of a physical key on another layout: the Qt key and the text are
 // the letter typed, and the event carries the native codes of both
 // platforms (the macOS virtual key, the xkb keycode).

@@ -1,8 +1,10 @@
 // The keys of the sessions list as commands of the plugins `sessions` and
-// `claude` (`when: sessions.list`): what each letter does, what the palette
-// and the keymap table show for them, a key moved by keymap.json, the same
-// commands run from the palette with the keyboard in the list or in a terminal,
-// and the letters typed into the fields of the list. The window, the daemon and
+// `claude`: what each default key does (Down, Up, the search key, Left, Right,
+// the archive key and the remove and respawn keys of the window), what the
+// palette and the keymap table show for them, that no letter is a key of the
+// list, a key moved by keymap.json, the same commands run from the palette with
+// the keyboard in the list or in a terminal, and the keys without a modifier
+// typed into the fields of the list. The window, the daemon and
 // the fake `claude` are helpers/sessions_window.hpp, with a fake `claude` that
 // records what it is asked to do; the keys are real presses of the window
 // through the keymap table of roostd. HOME is a temporary directory, and no
@@ -83,11 +85,37 @@ constexpr Qt::KeyboardModifiers NEW_MODIFIERS = Qt::ControlModifier;
 constexpr Qt::KeyboardModifiers NEW_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 #endif
+// The search key of the list: Cmd+F on macOS, Ctrl+Shift+F elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers SEARCH_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers SEARCH_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+// The archive key of the list: Cmd+Backspace on macOS, Delete elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::Key ARCHIVE_KEY = Qt::Key_Backspace;
+constexpr Qt::KeyboardModifiers ARCHIVE_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::Key ARCHIVE_KEY = Qt::Key_Delete;
+constexpr Qt::KeyboardModifiers ARCHIVE_MODIFIERS = Qt::NoModifier;
+#endif
+// The keys of the table, as the table writes them on this platform.
+#ifdef Q_OS_MACOS
+const QString SEARCH_TEXT = QStringLiteral("Cmd+F");
+const QString ARCHIVE_TEXT = QStringLiteral("Cmd+Backspace");
+const QString REMOVE_TEXT = QStringLiteral("Cmd+Shift+Backspace");
+const QString RESPAWN_TEXT = QStringLiteral("Cmd+R");
+#else
+const QString SEARCH_TEXT = QStringLiteral("Ctrl+Shift+F");
+const QString ARCHIVE_TEXT = QStringLiteral("Delete");
+const QString REMOVE_TEXT = QStringLiteral("Ctrl+Shift+Delete");
+const QString RESPAWN_TEXT = QStringLiteral("Ctrl+Shift+R");
+#endif
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 
 constexpr int LIST_WIDTH = 320;
-constexpr int WIDTH_STEP = 20;
 
 }  // namespace
 
@@ -126,14 +154,15 @@ private:
         return WriteConfig("sessions.json", QJsonDocument(more).toJson());
     }
 
-    // Whether the table of the window has `key` for `command` in the list.
-    bool TableHas(const QString& key, const QString& command) {
+    // Whether the table of the window has `key` for `command` with `when`.
+    bool TableHas(const QString& key, const QString& command,
+                  const QString& when = QStringLiteral("sessions.list")) {
         for (const QJsonValue& entry :
              Api_->Keymap().Table().value("bindings").toArray()) {
             const QJsonObject binding = entry.toObject();
             if (binding.value("key").toString() == key &&
                 binding.value("command").toString() == command &&
-                binding.value("when").toString() == "sessions.list") {
+                binding.value("when").toString() == when) {
                 return true;
             }
         }
@@ -348,54 +377,46 @@ private slots:
         Home_.reset();
     }
 
-    // One case for each key of the list: a real press, and what it does.
-    void EveryLetterOfTheListActs_data() {
+    // One case for each default key of the list: a real press, and what it
+    // does. Each fails without its binding in the manifest.
+    void EveryKeyOfTheListActs_data() {
         QTest::addColumn<QString>("name");
         QTest::addColumn<QString>("key");
         QTest::addColumn<QString>("command");
+        QTest::addColumn<QString>("when");
         const struct {
             const char* Name;
-            const char* Key;
+            QString Key;
             const char* Command;
+            const char* When;
         } rows[] = {
-            {"J", "J", "sessions.next"},
-            {"K", "K", "sessions.previous"},
-            {"A", "A", "sessions.nextTab"},
-            {"V", "V", "sessions.toggleArchive"},
-            {"M", "M", "sessions.toggleCompact"},
-            {"Slash", "/", "sessions.search"},
-            {"Question", "?", "sessions.help"},
-            {"Comma", ",", "sessions.narrower"},
-            {"Period", ".", "sessions.wider"},
-            {"Less", "<", "sessions.narrower"},
-            {"Greater", ">", "sessions.wider"},
-            {"P", "P", "sessions.pinCategory"},
-            {"Z", "Z", "sessions.foldCategory"},
-            {"ShiftZ", "Shift+Z", "sessions.unfoldAll"},
-            {"C", "C", "sessions.setCategory"},
-            {"E", "E", "sessions.rename"},
-            {"X", "X", "sessions.archive"},
-            {"D", "D", "claude.remove"},
-            {"R", "R", "claude.respawn"},
-            {"ShiftR", "Shift+R", "claude.respawnAll"},
+            {"Down", "Down", "sessions.next", "sessions.list"},
+            {"Up", "Up", "sessions.previous", "sessions.list"},
+            {"Search", SEARCH_TEXT, "sessions.search", "sessions.list"},
+            {"Left", "Left", "sessions.foldCategory", "sessions.list"},
+            {"Right", "Right", "sessions.unfoldCategory", "sessions.list"},
+            {"Archive", ARCHIVE_TEXT, "sessions.archive", "sessions.list"},
+            {"Remove", REMOVE_TEXT, "claude.remove", ""},
+            {"Respawn", RESPAWN_TEXT, "claude.respawn", ""},
         };
         for (const auto& row : rows) {
-            QTest::newRow(row.Name)
-                << QString::fromLatin1(row.Name) << QString::fromLatin1(row.Key)
-                << QString::fromLatin1(row.Command);
+            QTest::newRow(row.Name) << QString::fromLatin1(row.Name) << row.Key
+                                    << QString::fromLatin1(row.Command)
+                                    << QString::fromLatin1(row.When);
         }
     }
 
-    void EveryLetterOfTheListActs() {
+    void EveryKeyOfTheListActs() {
         QFETCH(QString, name);
         QFETCH(QString, key);
         QFETCH(QString, command);
-        Start(name == "P" || name == "Z" || name == "ShiftZ");
+        QFETCH(QString, when);
+        Start(name == "Left" || name == "Right");
         if (QTest::currentTestFailed()) {
             return;
         }
-        // The key is an entry of the table of the keymap, for the list.
-        QVERIFY2(TableHas(key, command), qPrintable(key + " " + command));
+        // The key is an entry of the table of the keymap.
+        QVERIFY2(TableHas(key, command, when), qPrintable(key + " " + command));
         const auto asks = [&](const QString& heading) {
             QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
@@ -403,92 +424,89 @@ private slots:
             QVERIFY2(TextOf("sessionsQuestionTitle").contains(heading),
                      qPrintable(TextOf("sessionsQuestionTitle")));
         };
-        if (name == "J") {
-            Press(Qt::Key_J);
-            QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
-        } else if (name == "K") {
+        if (name == "Down") {
             Press(Qt::Key_Down);
             QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
-            Press(Qt::Key_K);
+        } else if (name == "Up") {
+            MoveTo(BETA);
+            Press(Qt::Key_Up);
             QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
-        } else if (name == "A") {
-            Press(Qt::Key_A);
-            QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("active"), TIMEOUT_MS);
-        } else if (name == "V") {
-            Press(Qt::Key_V);
-            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsTitle"),
-                                      QString("Archive"), TIMEOUT_MS);
-        } else if (name == "M") {
-            Press(Qt::Key_M);
-            QTRY_VERIFY_WITH_TIMEOUT(StoredView().value("compact").toBool(),
-                                     TIMEOUT_MS);
-        } else if (name == "Slash") {
-            Press(Qt::Key_Slash);
+        } else if (name == "Search") {
+            Press(Qt::Key_F, SEARCH_MODIFIERS);
             QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
                                      TIMEOUT_MS);
-        } else if (name == "Question") {
-            Press(Qt::Key_Question, Qt::ShiftModifier);
-            QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
-        } else if (name == "Comma") {
-            Press(Qt::Key_Comma);
-            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                      TIMEOUT_MS);
-        } else if (name == "Period") {
-            Press(Qt::Key_Period);
-            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH + WIDTH_STEP,
-                                      TIMEOUT_MS);
-        } else if (name == "Less") {
-            Press(Qt::Key_Less, Qt::ShiftModifier);
-            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                      TIMEOUT_MS);
-        } else if (name == "Greater") {
-            Press(Qt::Key_Greater, Qt::ShiftModifier);
-            QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH + WIDTH_STEP,
-                                      TIMEOUT_MS);
-        } else if (name == "P") {
-            MoveTo(BETA);
-            Press(Qt::Key_P);
-            QTRY_COMPARE_WITH_TIMEOUT(
-                StoredDocument().value("pinned").toArray(), QJsonArray{"Ops"},
-                TIMEOUT_MS);
-        } else if (name == "Z" || name == "ShiftZ") {
+        } else if (name == "Left" || name == "Right") {
             MoveTo(BETA);
             const int all = Count();
-            Press(Qt::Key_Z);
+            Press(Qt::Key_Left);
             QTRY_VERIFY_WITH_TIMEOUT(Count() < all, TIMEOUT_MS);
-            if (name == "ShiftZ") {
-                Press(Qt::Key_Z, Qt::ShiftModifier);
+            if (name == "Right") {
+                Press(Qt::Key_Right);
                 QTRY_COMPARE_WITH_TIMEOUT(Count(), all, TIMEOUT_MS);
             }
-        } else if (name == "C") {
-            Press(Qt::Key_C);
-            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("category"),
-                                      TIMEOUT_MS);
-        } else if (name == "E") {
-            Press(Qt::Key_E);
-            QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"),
-                                      TIMEOUT_MS);
-        } else if (name == "X") {
-            Press(Qt::Key_X);
+        } else if (name == "Archive") {
+            Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
             asks("Archive");
-        } else if (name == "D") {
-            Press(Qt::Key_D);
+        } else if (name == "Remove") {
+            Press(REMOVE_KEY, REMOVE_MODIFIERS);
             asks("Delete \"" + ALPHA_TITLE + "\"");
-        } else if (name == "R") {
-            Press(Qt::Key_R);
-            asks("Respawn \"" + ALPHA_TITLE + "\"");
         } else {
-            Press(Qt::Key_R, Qt::ShiftModifier);
-            asks("Respawn all");
+            Press(Qt::Key_R, RESPAWN_MODIFIERS);
+            asks("Respawn \"" + ALPHA_TITLE + "\"");
         }
-        // No letter reached the agent without the answer of a dialog.
+        // No key reached the agent without the answer of a dialog.
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // The palette lists the commands with the keys the table gives them, and
-    // `claude.remove` has both the key of the window and the letter of the
-    // list, with the panel the letter is for.
+    // The single-letter keys of the list are gone: every letter and symbol the
+    // list had does nothing. The table has no key of the list that is not an
+    // arrow, Delete, or a key with Cmd or Ctrl.
+    void ALetterTypedInTheListDoesNothing() {
+        Start(true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        const int all = Count();
+        const QStringList kinds = Kinds();
+        for (const char letter : QByteArray("jkavmpzcexdr/,.")) {
+            QTest::keyClick(Window(), letter);
+        }
+        for (const char letter : QByteArray("ZR?<>")) {
+            QTest::keyClick(Window(), letter, Qt::ShiftModifier);
+        }
+        Barrier();
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(CursorId(), BETA);
+        QCOMPARE(Count(), all);
+        QCOMPARE(Kinds(), kinds);
+        QVERIFY(!Asking());
+        QCOMPARE(PromptKind(), QString());
+        QVERIFY(!HelpOpen());
+        QVERIFY(ListView()->hasActiveFocus());
+        QCOMPARE(TabNow(), QString("all"));
+        QCOMPARE(ListWidth(), LIST_WIDTH);
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+        QVERIFY(StoredDocument().value("pinned").toArray().isEmpty());
+        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+        // The table: no key of the list is a letter or a symbol.
+        const QStringList allowed = {
+            "Down", "Up", "Left", "Right", "Delete", SEARCH_TEXT, ARCHIVE_TEXT};
+        for (const QJsonValue& entry :
+             Api_->Keymap().Table().value("bindings").toArray()) {
+            const QJsonObject binding = entry.toObject();
+            if (binding.value("when").toString() == "sessions.list") {
+                QVERIFY2(allowed.contains(binding.value("key").toString()),
+                         qPrintable(binding.value("key").toString() + " " +
+                                    binding.value("command").toString()));
+            }
+        }
+    }
+
+    // The palette lists the commands with the keys the table gives them: the
+    // default key with its panel for the list's own, the key of the window
+    // alone for the remove and respawn commands, no key for the rest.
     void ThePaletteShowsTheKeysOfTheListCommands() {
         Start();
         if (QTest::currentTestFailed()) {
@@ -498,40 +516,40 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        const QString next = PaletteCell("sessions.next", "key").toString();
-        QCOMPARE(next, QString("J (sessions.list)"));
+        QCOMPARE(PaletteCell("sessions.next", "key").toString(),
+                 QString("Down (sessions.list)"));
+        QCOMPARE(PaletteCell("sessions.previous", "key").toString(),
+                 QString("Up (sessions.list)"));
         QCOMPARE(PaletteCell("sessions.search", "key").toString(),
-                 QString("/ (sessions.list)"));
-        const QString remove = PaletteCell("claude.remove", "key").toString();
-        QVERIFY2(remove.contains("D (sessions.list)"), qPrintable(remove));
-        QVERIFY2(remove.contains(", "), qPrintable(remove));
-        QVERIFY2(
-            PaletteCell("claude.respawnAll", "key")
-                .toString()
-                .contains("Shift+R (sessions.list)"),
-            qPrintable(PaletteCell("claude.respawnAll", "key").toString()));
-        // The list's own table too: what the help of the list is made from.
-        const QJsonObject table = Api_->Keymap().Table();
-        bool found = false;
-        for (const QJsonValue& entry : table.value("bindings").toArray()) {
-            const QJsonObject binding = entry.toObject();
-            if (binding.value("command").toString() == "claude.remove" &&
-                binding.value("key").toString() == "D") {
-                QCOMPARE(binding.value("when").toString(),
-                         QString("sessions.list"));
-                found = true;
-            }
+                 SEARCH_TEXT + " (sessions.list)");
+        QCOMPARE(PaletteCell("sessions.foldCategory", "key").toString(),
+                 QString("Left (sessions.list)"));
+        QCOMPARE(PaletteCell("sessions.unfoldCategory", "key").toString(),
+                 QString("Right (sessions.list)"));
+        QCOMPARE(PaletteCell("sessions.archive", "key").toString(),
+                 ARCHIVE_TEXT + " (sessions.list)");
+        // The window's own keys, with no letter of the list beside them.
+        QCOMPARE(PaletteCell("claude.remove", "key").toString(), REMOVE_TEXT);
+        QCOMPARE(PaletteCell("claude.respawn", "key").toString(), RESPAWN_TEXT);
+        for (const char* command :
+             {"claude.respawnAll", "sessions.nextTab", "sessions.toggleArchive",
+              "sessions.toggleCompact", "sessions.narrower", "sessions.wider",
+              "sessions.pinCategory", "sessions.unfoldAll",
+              "sessions.setCategory", "sessions.rename", "sessions.help"}) {
+            QVERIFY2(PaletteCell(command, "key").toString().isEmpty(), command);
+            // The row is there: the palette runs it.
+            QVERIFY2(!PaletteCell(command, "commandId").toString().isEmpty(),
+                     command);
         }
-        QVERIFY(found);
     }
 
-    // keymap.json moves `sessions.next` from J to G: G moves the cursor, J does
-    // nothing, and the help of the list names G.
+    // keymap.json moves `sessions.next` from Down to G: G moves the cursor,
+    // Down does nothing, and the help of the list names G.
     void KeymapJsonMovesAListKey() {
         FailOnWarnings();
         QVERIFY(WriteConfig(
             "keymap.json",
-            R"([{"key": "J", "command": null, "when": "sessions.list"},
+            R"([{"key": "Down", "command": null, "when": "sessions.list"},
                 {"key": "G", "command": "sessions.next",
                  "when": "sessions.list", "repeat": true}])"));
         Boot(4, RECORDING_CLAUDE);
@@ -539,13 +557,13 @@ private slots:
             return;
         }
         QCOMPARE(CursorId(), ALPHA);
-        Press(Qt::Key_J);
+        Press(Qt::Key_Down);
         WAIT_FOR_EFFECTS();
         QCOMPARE(CursorId(), ALPHA);
         Press(Qt::Key_G);
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
 
-        Press(Qt::Key_Question, Qt::ShiftModifier);
+        RunFromThePalette("sessions.help");
         QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
         QString help;
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -558,7 +576,7 @@ private slots:
                 return help.contains("move the cursor");
             }(),
             TIMEOUT_MS);
-        QVERIFY2(help.contains("↑ ↓ G K   move the cursor"), qPrintable(help));
+        QVERIFY2(help.contains("G Up   move the cursor"), qPrintable(help));
     }
 
     // From the palette with the keyboard in the list: the command acts on the
@@ -673,7 +691,7 @@ private slots:
         }
         const int all = Count();
         if (hidden == "fold") {
-            Press(Qt::Key_Z);
+            Press(Qt::Key_Left);
             QTRY_VERIFY_WITH_TIMEOUT(Count() < all, TIMEOUT_MS);
         } else {
             QVERIFY(List()->setProperty("query", "no session is named so"));
@@ -712,20 +730,20 @@ private slots:
                 StoredDocument().value("pinned").toArray(), QJsonArray{"Ops"},
                 TIMEOUT_MS);
         } else {
-            // The fold toggles: Ops was folded by z, and is not by the search.
+            // The category is folded: it was by Left already, and the search
+            // did not fold it.
             QTRY_COMPARE_WITH_TIMEOUT(
-                StoredDocument().value("folded").toArray(),
-                hidden == "fold" ? QJsonArray{} : QJsonArray{"Ops"},
+                StoredDocument().value("folded").toArray(), QJsonArray{"Ops"},
                 TIMEOUT_MS);
         }
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // The question of x is about the session, not the view of the list: from a
-    // terminal with the list in the Archive view, the session that is not
-    // archived is asked about, and one that is archived is restored with the
-    // list in the Sessions view.
+    // The question of archive is about the session, not the view of the list:
+    // from a terminal with the list in the Archive view, the session that is
+    // not archived is asked about, and one that is archived is restored with
+    // the list in the Sessions view.
     void ArchiveFromATerminalDecidesBySessionNotByView() {
         Start(false, QJsonObject{{"archived", QJsonArray{KeyOf(BETA)}}}, 3);
         if (QTest::currentTestFailed()) {
@@ -830,8 +848,10 @@ private slots:
     }
 
     // The letters typed into the search field, the name field and the category
-    // field are text: they run no command.
-    void LettersInTheFieldsRunNoCommand() {
+    // field are text: they run no command. So are Left, Right and Delete,
+    // which are keys of commands in the list (fold, unfold, archive): in a
+    // field they move the caret and delete a character.
+    void KeysWithoutAModifierInTheFieldsEditTheText() {
         Start();
         if (QTest::currentTestFailed()) {
             return;
@@ -844,11 +864,32 @@ private slots:
             }
             QTest::keyClick(Window(), 'R', Qt::ShiftModifier);
         };
+        // "ab", the caret one to the left, X typed, and the character after
+        // the caret deleted: "aXb" becomes "aX".
+        const auto edit = [&](const QString& field) {
+            QTest::keyClick(Window(), 'a');
+            QTest::keyClick(Window(), 'b');
+            Press(Qt::Key_Left);
+            QTest::keyClick(Window(), 'X');
+            Press(Qt::Key_Left);
+            Press(Qt::Key_Right);
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf(field), QString("aXb"),
+                                      TIMEOUT_MS);
+            Press(Qt::Key_Delete);
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf(field), QString("aX"), TIMEOUT_MS);
+        };
+        const auto nothingRan = [&] {
+            QVERIFY(!Asking());
+            QCOMPARE(Count(), 4);
+            QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+            QCOMPARE(CursorId(), BETA);
+        };
 
-        for (const auto& [key, kind] :
-             {std::pair{Qt::Key_E, QString("rename")},
-              std::pair{Qt::Key_C, QString("category")}}) {
-            Press(key);
+        for (const auto& [name, kind] :
+             {std::pair{QString("sessions.rename"), QString("rename")},
+              std::pair{QString("sessions.setCategory"),
+                        QString("category")}}) {
+            RunFromThePalette(name);
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), kind, TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
                                      TIMEOUT_MS);
@@ -858,20 +899,37 @@ private slots:
             type();
             QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
                                       typed + "R", TIMEOUT_MS);
-            QVERIFY(!Asking());
+            while (!TextOf("sessionsPromptInput").isEmpty()) {
+                Press(Qt::Key_Backspace);
+            }
+            edit("sessionsPromptInput");
+            nothingRan();
             QCOMPARE(PromptKind(), kind);
             Press(Qt::Key_Escape);
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
         }
-        QCOMPARE(CursorId(), BETA);
 
-        Press(Qt::Key_Slash);
+        Press(Qt::Key_F, SEARCH_MODIFIERS);
         QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
                                  TIMEOUT_MS);
         type();
         QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsSearchInput"), typed + "R",
                                   TIMEOUT_MS);
+        while (!TextOf("sessionsSearchInput").isEmpty()) {
+            Press(Qt::Key_Backspace);
+        }
+        edit("sessionsSearchInput");
+        // The archive key itself, with its modifier, in the field, with the
+        // rows shown: it asks nothing (on macOS it is Cmd+Backspace, a key
+        // that edits the text).
+        while (!TextOf("sessionsSearchInput").isEmpty()) {
+            Press(Qt::Key_Backspace);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!CursorId().isEmpty(), TIMEOUT_MS);
+        Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
+        WAIT_FOR_EFFECTS();
         QVERIFY(!Asking());
+        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
         Press(Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
 
@@ -881,19 +939,61 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // d and r open the dialog with the keyboard on Cancel: Enter answers no.
-    void TheLettersOfTheAgentAskWithTheKeyboardOnCancel() {
+    // Cmd+Backspace is the archive key of the list and, in a terminal, the key
+    // that erases to the start of the line (`terminal.deleteToLineStart`, with
+    // `when` `terminal.view`): in the list it reaches the archive and not the
+    // terminal command, in the terminal the terminal command and not the
+    // archive. Elsewhere the archive key is Delete, which a terminal gets as
+    // it is.
+    void TheArchiveKeyOfTheListAndTheTerminalsEraseKeyDoNotMeet() {
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        for (const auto& [modifiers, heading] :
-             {std::pair{Qt::KeyboardModifiers{}, QString("Delete")},
-              std::pair{Qt::KeyboardModifiers{}, QString("Respawn")},
-              std::pair{Qt::KeyboardModifiers{Qt::ShiftModifier},
-                        QString("Respawn all")}}) {
-            const Qt::Key key = heading == "Delete" ? Qt::Key_D : Qt::Key_R;
-            Press(key, modifiers);
+        QStringList started;
+        connect(&Api_->Commands(), &api::CommandService::Started, this,
+                [&](const QString& command) { started.append(command); });
+        QVERIFY(ListView()->hasActiveFocus());
+        Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QCOMPARE(started, QStringList{"sessions.archive"});
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+
+        started.clear();
+        OpenRow(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheTerminalTheKeyboard();
+        Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
+#ifdef Q_OS_MACOS
+        QCOMPARE(started, QStringList{"terminal.deleteToLineStart"});
+#else
+        QVERIFY2(started.isEmpty(), qPrintable(started.join(',')));
+#endif
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The remove and respawn keys of the window and the respawn-all command of
+    // the palette open the dialog with the keyboard on Cancel: Enter answers
+    // no.
+    void TheCommandsOfTheAgentAskWithTheKeyboardOnCancel() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const QString heading : {"Delete", "Respawn", "Respawn all"}) {
+            if (heading == "Delete") {
+                Press(REMOVE_KEY, REMOVE_MODIFIERS);
+            } else if (heading == "Respawn") {
+                Press(Qt::Key_R, RESPAWN_MODIFIERS);
+            } else {
+                RunFromThePalette("claude.respawnAll");
+            }
             QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
                                      TIMEOUT_MS);
@@ -998,24 +1098,28 @@ private slots:
     // the agent gets one command (`respawnAll` once held no args and came back
     // to the list's handler).
     void TheAnswerYesRunsTheCommandOnceAndTheDialogDoesNotReopen_data() {
-        QTest::addColumn<int>("key");
-        QTest::addColumn<int>("modifiers");
+        QTest::addColumn<QString>("command");
         QTest::addColumn<QString>("sent");
-        QTest::newRow("d") << int(Qt::Key_D) << 0 << ("rm " + ALPHA);
-        QTest::newRow("r") << int(Qt::Key_R) << 0 << ("respawn " + ALPHA);
-        QTest::newRow("R") << int(Qt::Key_R) << int(Qt::ShiftModifier)
-                           << QString("respawn --all");
+        QTest::newRow("remove") << "claude.remove" << ("rm " + ALPHA);
+        QTest::newRow("respawn") << "claude.respawn" << ("respawn " + ALPHA);
+        QTest::newRow("respawnAll")
+            << "claude.respawnAll" << QString("respawn --all");
     }
 
     void TheAnswerYesRunsTheCommandOnceAndTheDialogDoesNotReopen() {
-        QFETCH(int, key);
-        QFETCH(int, modifiers);
+        QFETCH(QString, command);
         QFETCH(QString, sent);
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key(key), Qt::KeyboardModifiers(modifiers));
+        if (command == "claude.remove") {
+            Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        } else if (command == "claude.respawn") {
+            Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        } else {
+            RunFromThePalette(command);
+        }
         AnswerYes();
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{sent}, TIMEOUT_MS);
         Barrier();

@@ -283,6 +283,18 @@ public:
 
     void Press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 
+    // Runs a command of the list the way its default key does, or, for a
+    // command with no default key, the way the palette does (the command id
+    // through `RunByPerson`, which is what Enter in the palette runs). The
+    // command is named by the letter it had before the keys of the list were
+    // moved, so that the cases read as they did: D remove, R respawn, Shift+R
+    // respawn all, X archive, / search, ? help, J and K move the cursor (Down
+    // and Up), A the next tab, V the archive, M the compact view, P pin, Z
+    // fold (Left), Shift+Z unfold all, C category, E rename, , and < narrower,
+    // . and > wider. Any other key is pressed as it is.
+    void PressListCommand(Qt::Key key,
+                          Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+
     // A press of a physical key on another layout: the Qt key and the text are
     // the letter typed, and the event carries the native codes of both
     // platforms (the macOS virtual key, the xkb keycode).

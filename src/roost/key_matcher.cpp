@@ -20,6 +20,9 @@ const QString PANEL_SLOT = QStringLiteral("panelSlot");
 // The class of the item that Popup and Dialog live in (Qt Quick Templates);
 // the class is private, so it is found by name.
 const char* const OVERLAY_CLASS = "QQuickOverlay";
+// The class of a ComboBox (Qt Quick Templates), found by name for the same
+// reason: Up and Down choose in it.
+const char* const COMBO_BOX_CLASS = "QQuickComboBox";
 // The property of a window whose own Shortcuts are read before the table (the
 // window of the settings: Cmd+W closes it).
 const char* const SHORTCUTS_FIRST = "shortcutsFirst";
@@ -161,7 +164,8 @@ bool KeyMatcher::InOverlay(const QQuickItem* focus) {
 bool KeyMatcher::TakesText(const QQuickItem* focus) {
     return focus != nullptr &&
            (qobject_cast<const TerminalItem*>(focus) != nullptr ||
-            focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod));
+            focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod) ||
+            focus->inherits(COMBO_BOX_CLASS));
 }
 
 bool KeyMatcher::eventFilter(QObject* watched, QEvent* event) {

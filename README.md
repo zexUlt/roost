@@ -48,7 +48,7 @@ chmod +x roost-x86_64.AppImage && ./roost-x86_64.AppImage
 
 ## First steps
 
-- Session list: `↑`/`↓` or `j`/`k` move, Enter opens the session in the terminal,
+- Session list: `↑`/`↓` move, Enter opens the session in the terminal,
   `Ctrl+\` (Control, also on macOS) goes back to the list.
 - Command palette: `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS).
 - Right-click a panel: split, tabs, close, "Edit links…". The layout is saved.

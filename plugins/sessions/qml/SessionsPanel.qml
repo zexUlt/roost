@@ -14,17 +14,17 @@ import RoostSessions
 // head shows the title (Sessions, or Archive), the button "+ New", the search
 // field and the tabs with their counts.
 //
-// The letters of the list are commands (plugin.json of `sessions` and of
-// `claude`, `when: "sessions.list"`), so that the keymap table owns the keys,
-// the palette and the Keys page show them, and keymap.json moves them. The
-// window runs the `sessions.*` ones (LayoutView.qml, listCommand, which calls
-// the function of the same name here); this panel runs the commands of the
-// agent (`<agent>.remove`, `.respawn`, `.respawnAll`: agentCommand) for a key
-// of the list or the palette. The help overlay (?) reads the keys from the
-// table. Only Up, Down, Enter and Esc are the panel's own keys; `c` and `e`
-// (commands) open the prompt in the footer for the category and the name of the
-// session under the cursor. The key / moves the keyboard to the search field (Esc clears the query, Enter or
-// Down keeps it and returns to the list). "+ New" opens the form of a new
+// The keys of the list are commands (plugin.json of `sessions` and of `claude`,
+// mostly `when: "sessions.list"`), so that the keymap table owns the keys, the
+// palette and the Keys page show them, and keymap.json moves them; the
+// commands with no default key are for the palette and keymap.json. The window
+// runs the `sessions.*` ones (LayoutView.qml, listCommand, which calls the
+// function of the same name here); this panel runs the commands of the agent
+// (`<agent>.remove`, `.respawn`, `.respawnAll`: agentCommand) for a key of the
+// list or the palette. The help overlay (the command `sessions.help`) reads the
+// keys from the table. Only Enter and Esc are the panel's own keys. The
+// command `sessions.search` moves the keyboard to the search field (Esc clears
+// the query, Enter or Down keeps it and returns to the list). "+ New" opens the form of a new
 // session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The commands of the agent of the session (`<agent>.<verb>`,
 // Roost.commands) that cannot be taken back (remove, respawn, respawn all and
@@ -419,14 +419,14 @@ FocusScope {
         return known ? known.category : null;
     }
 
-    // z and p act on the category of the cursor: of the session under it, or of
-    // the folded header it is on; with `ref`, a session of another panel (the
-    // terminal that shows it), on its category. "" is the uncategorized, so the
-    // absence of a category is null, not falsy.
-    function foldCursorCategory(ref) {
+    // Fold, unfold and pin act on the category of the cursor: of the session
+    // under it, or of the folded header it is on; with `ref`, a session of
+    // another panel (the terminal that shows it), on its category. "" is the
+    // uncategorized, so the absence of a category is null, not falsy.
+    function foldCursorCategory(ref, folded) {
         const category = ref ? categoryOf(ref) : sessionsList.cursorCategory;
         if (category !== null) {
-            sessionsList.toggleFold(category);
+            sessionsList.setFolded(category, folded);
         }
     }
 
@@ -789,7 +789,7 @@ FocusScope {
         if (newOpen || helpOpen) {
             return "";
         }
-        const needsSession = ["pinCategory", "foldCategory", "setCategory", "rename", "archive"].includes(name);
+        const needsSession = ["pinCategory", "foldCategory", "unfoldCategory", "setCategory", "rename", "archive"].includes(name);
         if (needsSession && session === null) {
             return "the panel that has the keyboard shows no session";
         }
@@ -825,7 +825,10 @@ FocusScope {
             pinCursorCategory(session);
             break;
         case "foldCategory":
-            foldCursorCategory(session);
+            foldCursorCategory(session, true);
+            break;
+        case "unfoldCategory":
+            foldCursorCategory(session, false);
             break;
         case "unfoldAll":
             sessionsList.unfoldAll();
@@ -837,7 +840,12 @@ FocusScope {
             openSessionPrompt("rename", session);
             break;
         case "archive":
-            askArchive(session);
+            // Cmd+Backspace, the archive key on macOS, is the key that erases
+            // to the start of the line in a text field: with the keyboard in
+            // the search field it does not ask about the session.
+            if (!searchInput.activeFocus) {
+                askArchive(session);
+            }
             break;
         default:
             return "the list has no command " + name;
@@ -912,10 +920,10 @@ FocusScope {
         Roost.commands.run(agent + "." + verb, args, callback);
     }
 
-    // The agent's commands the keys of the list are bound to (d, r, R: the
-    // manifest of the agent has `<agent>.remove`, `.respawn`, `.respawnAll`
-    // with `when: "sessions.list"`). The list takes them, whatever started the
-    // run (its key, the key of the window, the palette), when it has the
+    // The agent's commands the list answers (the manifest of the agent has
+    // `<agent>.remove`, `.respawn`, `.respawnAll`; the first two have a key of
+    // the window, the last is for the palette). The list takes them, whatever
+    // started the run (the key of the window, the palette), when it has the
     // keyboard and the run has no `args`: it acts on the row under the cursor
     // and asks in the dialog of the list. Otherwise it declines, and the
     // command goes to the next registrant, then to roostd: without the
@@ -1018,7 +1026,6 @@ FocusScope {
             "title": "Move",
             "lines": [
                 {
-                    "extra": ["↑", "↓"],
                     "commands": ["sessions.next", "sessions.previous"],
                     "text": "move the cursor"
                 },
@@ -1049,6 +1056,10 @@ FocusScope {
                     "text": "fold the category under the cursor"
                 },
                 {
+                    "commands": ["sessions.unfoldCategory"],
+                    "text": "unfold the category under the cursor"
+                },
+                {
                     "commands": ["sessions.unfoldAll"],
                     "text": "unfold all"
                 },
@@ -1075,6 +1086,7 @@ FocusScope {
             "lines": [
                 {
                     "commands": ["claude.remove"],
+                    "anyWhen": true,
                     "text": "delete the session under the cursor (asks in a dialog)"
                 },
                 {
@@ -1083,6 +1095,7 @@ FocusScope {
                 },
                 {
                     "commands": ["claude.respawn"],
+                    "anyWhen": true,
                     "text": "respawn it (asks in a dialog)"
                 },
                 {
@@ -1132,9 +1145,9 @@ FocusScope {
                     }
                 }
             }
-            if (keys.length > 0) {
-                lines.push(keys.join(" ") + "   " + line.text);
-            }
+            // A command with no key is for the palette (and keymap.json).
+            const loaded = Object.keys(helpKeys).length > 0;
+            lines.push((keys.length > 0 ? keys.join(" ") : loaded ? "palette" : "…") + "   " + line.text);
         }
         return group.title + "\n" + lines.join("\n");
     }
@@ -1258,11 +1271,11 @@ FocusScope {
         });
     }
 
-    // x archives a row in Roost and stops it if the adapter can do that. An
-    // archive that stops nothing can be undone (x in the archive view), so it
-    // asks nothing; one that stops the agent cuts its turn and asks. In the
-    // archive view it restores the row at once. `target`, when given, is the
-    // session to archive instead of the one under the cursor.
+    // The command archives a row in Roost and stops it if the adapter can do
+    // that. An archive that stops nothing can be undone (the same command in
+    // the archive view), so it asks nothing; one that stops the agent cuts its
+    // turn and asks. In the archive view it restores the row at once. `target`,
+    // when given, is the session to archive instead of the one under the cursor.
     function askArchive(target) {
         const ref = target ? {
             "agent": target.agent,
@@ -1293,7 +1306,7 @@ FocusScope {
                 "title": title,
                 "stop": true,
                 "heading": "Archive \"" + title + "\"?",
-                "text": "The session goes to the Archive and its agent is stopped; a turn that is running is cut off. x in the Archive brings the row back.",
+                "text": "The session goes to the Archive and its agent is stopped; a turn that is running is cut off. In the Archive the same command brings the row back.",
                 "button": "Archive and stop"
             });
         });
@@ -1407,7 +1420,7 @@ FocusScope {
             selected = null;
         }
         if (!stop) {
-            showNotice("\"" + title + "\" archived · x in Archive restores");
+            showNotice("\"" + title + "\" archived · restore it in the Archive");
             return;
         }
         showNotice("Stopping…");
@@ -2291,10 +2304,9 @@ FocusScope {
         onCurrentIndexChanged: Qt.callLater(root.syncCursor)
         onCountChanged: Qt.callLater(root.syncCursor)
 
-        // Up and Down. The letter keys of the list are commands of the plugin
-        // (`sessions.next` on j and the rest, design.md §16): the window runs
-        // them before the key gets here, and `listCommand` is their handler.
-        // What is left here: Esc. With the help open every key is taken, and
+        // The keys of the list are commands of the plugin (`sessions.next` on
+        // Down and the rest, design.md §16): the window runs them before the key
+        // gets here, and `listCommand` is their handler. What is left here: Esc. With the help open every key is taken, and
         // Esc closes it (`?` is the command `sessions.help`, which closes it
         // too). A new session is `sessions.newSession` (the form), not a key
         // of the list.
@@ -2305,12 +2317,6 @@ FocusScope {
                 if (!event.isAutoRepeat && event.key === Qt.Key_Escape) {
                     root.helpOpen = false;
                 }
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Down) {
-                sessionsList.move(1);
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Up) {
-                sessionsList.move(-1);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Escape && plain && sessionsList.query !== "") {
                 // Esc drops the search the Enter of the prompt kept.

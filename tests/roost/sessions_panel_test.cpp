@@ -358,62 +358,31 @@ private slots:
 
         Press(Qt::Key_Down);
         QCOMPARE(Cursor(), 1);
-        Press(Qt::Key_J);
+        Press(Qt::Key_Down);
         QCOMPARE(Cursor(), 2);
         Press(Qt::Key_Up);
         QCOMPARE(Cursor(), 1);
-        Press(Qt::Key_K);
+        Press(Qt::Key_Up);
         QCOMPARE(Cursor(), 0);
         // The top and the bottom do not wrap.
         Press(Qt::Key_Up);
-        QCOMPARE(Cursor(), 0);
-        Press(Qt::Key_K);
         QCOMPARE(Cursor(), 0);
         for (int i = 0; i < 6; ++i) {
             Press(Qt::Key_Down);
         }
         QCOMPARE(Cursor(), 3);
+        Press(Qt::Key_Down);
+        QCOMPARE(Cursor(), 3);
+        // j and k are no keys of the list any more.
+        Press(Qt::Key_K);
         Press(Qt::Key_J);
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Cursor(), 3);
-        // j with a modifier is not j.
-        Press(Qt::Key_K, Qt::ControlModifier);
-        Press(Qt::Key_K, Qt::ShiftModifier);
-        QCOMPARE(Cursor(), 3);
-        // Not ControlModifier: that is Cmd on macOS, and Cmd+J is the key of
-        // logs.togglePanel, whose status item this window does not have.
-        Press(Qt::Key_J, Qt::MetaModifier);
-        QCOMPARE(Cursor(), 3);
-        Press(Qt::Key_Up);
-        Press(Qt::Key_J, Qt::AltModifier);
-        QCOMPARE(Cursor(), 2);
 
         // Moving opens nothing.
         QVERIFY(SelectedId().isEmpty());
         QCOMPARE(Status(), QString("none"));
         QCOMPARE(StatusText()->property("text").toString(), EMPTY_TEXT);
-    }
-
-    void JAndKMoveTheCursorOnTheRussianLayout() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(ListView()->hasActiveFocus());
-
-        // Cyrillic "о" and "к" sit on the J and K keys: kVK_ANSI_J 0x26 and
-        // KEY_J + 8, kVK_ANSI_K 0x28 and KEY_K + 8.
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44);
-        QCOMPARE(Cursor(), 1);
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44);
-        QCOMPARE(Cursor(), 2);
-        PressNative(0x041A, QStringLiteral("к"), 0x28, 45);
-        QCOMPARE(Cursor(), 1);
-        // A Cyrillic letter that is not on a key of the list moves nothing: ч
-        // sits on X (kVK_ANSI_X 0x07, KEY_X + 8).
-        PressNative(0x0427, QStringLiteral("ч"), 0x07, 53);
-        QCOMPARE(Cursor(), 1);
-        QVERIFY(SelectedId().isEmpty());
     }
 
     void ReturnOpensTheSessionUnderTheCursorInTheTerminal() {
@@ -617,7 +586,7 @@ private slots:
         PressWhenSettled(Qt::Key_Return);
         PressWhenSettled(Qt::Key_Enter, Qt::KeypadModifier);
         Press(Qt::Key_Down);
-        Press(Qt::Key_J);
+        PressListCommand(Qt::Key_J);
         WAIT_FOR_EFFECTS();
         QCOMPARE(Cursor(), NO_CURSOR);
         // `selected` is still null, not a ref of nothing.
