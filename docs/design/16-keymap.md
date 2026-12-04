@@ -32,12 +32,12 @@
 |---|---|---|---|
 | Фокус по направлению | `⌘⌥←→↑↓` | `⌃⇧←→↑↓` | нет команды |
 | Следующая / предыдущая панель | `⌘]` / `⌘[` | `⌃⇧]` / `⌃⇧[` | нет команды |
-| Следующая / предыдущая вкладка стопки | `⇧⌘]` / `⇧⌘[` | `⌃PgDn` / `⌃PgUp` | нет команды: `layout.tabLeft` и `layout.tabRight` переставляют вкладку, а не выбирают |
+| Следующая / предыдущая вкладка стопки | `⇧⌘]` / `⇧⌘[` | `⌃PgDn` / `⌃PgUp` | есть (`layout.nextTab`, `layout.previousTab`); `layout.tabLeft` и `layout.tabRight` переставляют вкладку, а не выбирают |
 | Фокус в список сессий | `⌃\` | `⌃\` | есть (`shell.focusList`) |
-| Разбить вправо / вниз | `⌘D` / `⇧⌘D` | `⌃⇧D` / `⌃⇧E` | команды есть, клавиш нет (`layout.splitRight`, `layout.splitDown`) |
-| Закрыть панель | `⌘W` | `⌃⇧W` | команда есть, клавиши нет (`layout.close`) |
-| Сдвинуть панель | `⇧⌘⌥←→↑↓` | нет: `⌃⇧⌥стрелки` заняты GNOME | команды есть, клавиш нет (`layout.moveLeft` и соседние) |
-| Скрыть / показать списки | `⌘B` | нет: `⌃⇧B` оставлена программе (принцип 1) | команда есть, клавиши нет (`layout.toggleLists`) |
+| Разбить вправо / вниз | `⌘D` / `⇧⌘D` | `⌃⇧D` / `⌃⇧E` | есть (`layout.splitRight`, `layout.splitDown`) |
+| Закрыть панель | `⌘W` | `⌃⇧W` | есть (`layout.close`) |
+| Сдвинуть панель | `⇧⌘⌥←→↑↓` | нет: `⌃⇧⌥стрелки` заняты GNOME | есть на macOS (`layout.moveLeft` и соседние) |
+| Скрыть / показать списки | `⌘B` | нет: `⌃⇧B` оставлена программе (принцип 1) | есть на macOS (`layout.toggleLists`) |
 | Новая сессия | `⌘N` | `⌃⇧N` | есть (`sessions.newSession`) |
 | Перезапустить сессию в фокусе | `⌘R` | `⌃⇧R` | нет: `claude.respawn` требует `args` |
 | Удалить сессию в фокусе (модальное окно) | `⇧⌘⌫` | `⌃⇧Delete` | нет: `claude.remove` требует `args`, модального окна нет |
@@ -48,7 +48,25 @@
 | Шрифт больше / меньше / сброс | `⌘=` / `⌘-` / `⌘0` | `⌃⇧=` / `⌃⇧-` / `⌃⇧0` | есть (`terminal.font*`) |
 | Терминал: начало и конец строки, слово, стереть до начала | `⌘←→`, `⌥←→`, `⌘⌫` | у программы | есть (`terminal.*`, только macOS) |
 
-Откуда клавиши: Ghostty — `src/config/Config.zig` (https://github.com/ghostty-org/ghostty), iTerm2 — https://iterm2.com/documentation-one-page.html, Warp — https://docs.warp.dev/getting-started/keyboard-shortcuts. `⌘W` в HIG закрывает окно. В roost он будет закрывать панель, как в Ghostty: панель здесь — единица работы, а последнюю панель `layout.close` не закрывает, так что окно этой клавишей не закрыть. `⌃PgDn` / `⌃PgUp` — переключение вкладок в GNOME Terminal (`org.gnome.Terminal.gschema.xml`).
+### Только палитра
+
+Команды встроенных плагинов, которым клавиша по умолчанию не положена. Это решение (принцип 7), а не пропуск: клавишу такой команде пользователь назначает в `keymap.json`. Список сверяется с манифестами `plugins/*/plugin.json`.
+
+- `layout.intoTabs`, `layout.outOfTabs`: правка раскладки, делается раз за сеанс; есть в меню панели.
+- `layout.rotate`: то же, редкая правка.
+- `layout.swap`: нужен аргумент `with` (вторая панель), клавиша его не передаёт (вклад не несёт `args`, «Вклады плагинов»).
+- `layout.tabLeft`, `layout.tabRight`: переставляют вкладку, редкая правка; частое действие со вкладками — выбрать соседнюю, у неё клавиши есть (таблица).
+- `layout.editLinks`: открывает диалог связей, делается раз при настройке окна.
+- `layout.reset`: редкая и крупная правка; ошибку отменяет `layout.undo`.
+- `shell.about`: нужна раз, есть в меню roost (macOS) и на панели инструментов (Linux).
+- `notifications.test`: проверка настройки, раз за сеанс настроек; кнопка на странице уведомлений.
+- `claude.stop`: частые случаи закрывают клавиши перезапуска и удаления сессии в фокусе (таблица, `claude.respawn` и `claude.remove`, #616 и #617); остановка отдельно бывает редко.
+- `claude.respawnAll`: редкая групповая команда.
+- `claude.newSession`: `⌘N` запускает `sessions.newSession`, которая спрашивает агента; вторая клавиша для той же формы лишняя.
+
+`claude.respawn` и `claude.remove` в список не входят: их клавиши для сессии в фокусе в таблице (план, #616 и #617). Клавиши команд над сессией в списке сессий — отдельная задача (#622).
+
+Откуда клавиши: Ghostty — `src/config/Config.zig` (https://github.com/ghostty-org/ghostty), iTerm2 — https://iterm2.com/documentation-one-page.html, Warp — https://docs.warp.dev/getting-started/keyboard-shortcuts. `⌘W` в HIG закрывает окно. В roost он закрывает панель, как в Ghostty: панель здесь — единица работы, а последнюю панель `layout.close` не закрывает, так что окно этой клавишей не закрыть. `⌃PgDn` / `⌃PgUp` — переключение вкладок в GNOME Terminal (`org.gnome.Terminal.gschema.xml`).
 
 ### Почему фокус на `⌘⌥стрелках`, а не на `⌘стрелках`
 
@@ -138,14 +156,15 @@
 | `terminal.fontSmaller` | `Ctrl+Shift+-`, `mac`: `Cmd+-` и `Cmd+Shift+-` (вторая запись вклада, как у `terminal.fontBigger`), без `when` (вклад плагина `terminal`) | `Main.qml`: размер на 1 меньше, не ниже 6 |
 | `terminal.fontDefault` | `Ctrl+Shift+0`, `mac`: `Cmd+0`, без `when` (вклад плагина `terminal`) | `Main.qml`: убирает `size` из `settings.terminalFont` |
 | `logs.togglePanel` | `Cmd+J` на macOS, на Linux нет | вклад плагина `logs`: обработчик ставит `LogStatus.qml` (`Roost.commands.registerCommand`), открывает и закрывает нижнюю панель журнала `logs.log` (`06-panels.md`, «Журнал: панель и строка состояния»); в палитре есть на обеих платформах |
-| `layout.splitRight`, `layout.splitDown` | нет | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
+| `layout.splitRight`, `layout.splitDown` | `Ctrl+Shift+D`, `Ctrl+Shift+E`; `mac`: `Cmd+D`, `Cmd+Shift+D`; без `when` | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
 | `layout.intoTabs`, `layout.outOfTabs` | нет | `LayoutView.qml`: панель в стопку вкладок и обратно |
-| `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | нет | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
+| `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | только `mac`: `Cmd+Shift+Alt+` `Left`, `Right`, `Up`, `Down`; без `when`; на Linux нет (`⌃⇧⌥стрелки` заняты GNOME) | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
 | `layout.rotate` | нет | `LayoutView.qml`: сплит над панелью меняет направление, размеры сохраняются |
-| `layout.close` | нет | `LayoutView.qml`: закрывает панель; последнюю не закрывает |
-| `layout.toggleLists` | нет | `LayoutView.qml`: скрывает все списки сессий окна и показывает снова (`06-panels.md`, «Скрыть и показать списки») |
+| `layout.close` | `Ctrl+Shift+W`, `mac`: `Cmd+W`, без `when` | `LayoutView.qml`: закрывает панель; последнюю не закрывает |
+| `layout.toggleLists` | только `mac`: `Cmd+B`, без `when`; на Linux нет (`Ctrl+Shift+B` оставлена программе) | `LayoutView.qml`: скрывает все списки сессий окна и показывает снова (`06-panels.md`, «Скрыть и показать списки») |
 | `layout.editLinks` | нет | `LayoutView.qml`: диалог связей панели |
 | `layout.swap` | нет | `LayoutView.qml`: меняет панель местами с другой (аргумент `with` — `instance` второй; без него отказ с причиной в полосе проблем) |
+| `layout.nextTab`, `layout.previousTab` | `Ctrl+PageDown`, `Ctrl+PageUp`; `mac`: `Cmd+Shift+]`, `Cmd+Shift+[`; без `when` | `LayoutView.qml` (`stepTab`) и `TabNode.qml`: показывает следующую или предыдущую вкладку ближайшей стопки над панелью в фокусе и отдаёт клавиатуру панели на ней, как клик по вкладке (`tabChosen`: выбор пишется в `active` стопки и не попадает в историю `layout.undo`). После последней вкладки идёт первая, перед первой последняя, как у `Ctrl+PgDn` браузеров; вкладки скрытых списков (у них нет кнопки) пропускаются. Вне стопки и без другой вкладки не делает ничего и ничего не сообщает |
 | `layout.tabLeft`, `layout.tabRight` | нет | `LayoutView.qml`: сдвигает вкладку панели на одно место в стопке; на краю и вне стопки — отказ в полосе проблем |
 | `layout.reset` | нет | `LayoutView.qml`: без вопроса заменяет раскладку умолчательной (`06-panels.md`, «Правка раскладки») |
 | `layout.undo` | `Ctrl+Shift+Z`, `mac`: `Cmd+Alt+Z`, без `when` (вклад плагина `shell`) | `LayoutView.qml`: возвращает раскладку к документу перед последней правкой, до 20 шагов; нечего отменять — отказ в полосе проблем |
