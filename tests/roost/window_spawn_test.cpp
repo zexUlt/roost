@@ -120,7 +120,7 @@ private slots:
         QVERIFY(QFile::copy(QStringLiteral(FIXTURES_DIR "/claude_agents.json"),
                             Path("bin/agents.json")));
         // The store document of the sessions plugin with one session opened,
-        // so that the window attaches to it (design/08-state.md).
+        // so that the window attaches to it (design.md §8).
         const QByteArray document =
             QByteArray("{\"version\":1,\"view\":{\"opened\":\"") + SESSION +
             "\"}}";

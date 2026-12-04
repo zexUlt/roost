@@ -1,4 +1,4 @@
-# The log of roost and roostd (docs/design/06-panels.md): build/<preset>/roost-plugins/logs
+# The log of roost and roostd (design.md §6): build/<preset>/roost-plugins/logs
 # holds plugin.json and the QML module RoostLogs in qml/RoostLogs/ (qmldir, the
 # library, the types), which the manifest key native.qmlImportPath makes the
 # window put on the import path. No backend: the window reads the log files

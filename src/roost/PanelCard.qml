@@ -1,7 +1,7 @@
 import QtQuick
 import Roost.Api
 
-// A card of the window (docs/design/18-style.md): `surface` with a 1 px `line`
+// A card of the window (design.md §18): `surface` with a 1 px `line`
 // outline and rounded corners, on the canvas of the window. What is put in it
 // (`content`) fills the card, and the outline is drawn over it. A panel that
 // paints a background of its own rounds its corners with `radiusCard` too; a

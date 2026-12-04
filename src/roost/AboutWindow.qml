@@ -6,7 +6,7 @@ import Roost.Api
 // "About roost": the icon, the name, the version, the licence and the project
 // page, and Copy for the version lines. One top-level window, made once by
 // Main.qml and shown again by open(); closing it only hides it. The look is the
-// one of the settings window (docs/design/18-style.md): no mockup.
+// one of the settings window (design.md §18): no mockup.
 ApplicationWindow {
     id: root
 
@@ -71,7 +71,7 @@ ApplicationWindow {
 
         // Escape closes the window, from here or from a button that has the
         // focus. Not a Shortcut: the window of the shell has none but the two
-        // that stand in for the table (design/16-keymap.md).
+        // that stand in for the table (design.md §16).
         focus: true
         Keys.onEscapePressed: root.close()
         anchors.fill: parent

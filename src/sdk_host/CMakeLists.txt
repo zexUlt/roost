@@ -1,4 +1,4 @@
-# The window's side of the C SDK (05-plugins.md, "Нативные плагины"): loads the
+# The window's side of the C SDK (design.md §5, "Нативные плагины"): loads the
 # native library of a plugin through QLibrary, checks the handshake and gives
 # the plugin its roost_host. Window only; Qt Core, no GUI.
 add_library(roost_sdk_host STATIC

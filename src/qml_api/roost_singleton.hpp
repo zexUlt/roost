@@ -46,10 +46,10 @@ class RoostSingleton : public QObject {
     // plugin). Present before setApi; without roostd it counts the window's
     // own.
     Q_PROPERTY(roost::Logs* logs READ logs CONSTANT)
-    // Whether a newer release is out (design/17-updates.md). Present before
+    // Whether a newer release is out (design.md §17). Present before
     // setApi, and idle without an API.
     Q_PROPERTY(roost::Updates* updates READ updates CONSTANT)
-    // The panel of the bottom area of the window (06-panels.md). Present
+    // The panel of the bottom area of the window (design.md §6). Present
     // before setApi; without the window's controller open() only warns.
     Q_PROPERTY(roost::BottomPanel* bottomPanel READ bottomPanel CONSTANT)
     // Whether the window is connected to roostd now.

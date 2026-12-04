@@ -20,7 +20,7 @@ namespace roost {
 void WithActivationToken(const QString& token, const std::function<void()>& fn);
 
 // The facts of the main window that a native plugin needs and the dispatcher
-// does not have (docs/design/05-plugins.md, "Один API"), for QML and the SDK
+// does not have (design.md §5, "Один API"), for QML and the SDK
 // host alike:
 //   window.get             -> {focused, connected}
 //   window.shownSessions   -> {sessions: [{agent, id}]}

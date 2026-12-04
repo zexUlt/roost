@@ -18,7 +18,7 @@
 #   <output directory>/lib/lib<id>.<ext>
 #
 # <ext> is dylib on macOS and so on Linux, the extension roost adds to
-# native.library (05-plugins.md).
+# native.library (docs/design/05-plugins.md).
 #
 # <target> is a MODULE library with hidden symbol visibility that exports the
 # symbols of RoostSdkExports.txt and nothing else, and defines ROOST_PLUGIN_ID
@@ -43,13 +43,13 @@
 # does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
 # the MAJOR.MINOR of the Qt found, the Qt the library is built with. roost
 # loads the library when that has the same major as the Qt in roost and a minor
-# not higher than it (05-plugins.md). Without QT_COMPONENTS the library links
-# no Qt, plugin.json has no native.qt, and the source defines
+# not higher than it (docs/design/05-plugins.md). Without QT_COMPONENTS the
+# library links no Qt, plugin.json has no native.qt, and the source defines
 # ROOST_PLUGIN_QT_VERSION as "".
 #
 # QML_MODULE <URI> makes the library also the plugin of a QML module with C++
-# types, the Qt tier of 05-plugins.md. It implies QT_COMPONENTS Qml. The
-# library is made with qt_add_plugin and qt_add_qml_module (PLUGIN_TARGET is
+# types, the Qt tier of docs/design/05-plugins.md. It implies QT_COMPONENTS Qml.
+# The library is made with qt_add_plugin and qt_add_qml_module (PLUGIN_TARGET is
 # <target>, NO_CACHEGEN, version 1.0), and lies where the module is:
 #
 #   <output directory>/qml/<URI, dots as directories>/{qmldir,lib<id>.<ext>,...}
@@ -191,8 +191,8 @@ function(roost_add_plugin target)
         set(library_subdir qml/${qml_path})
         # PLUGIN_TARGET is the target itself: without it Qt makes a separate
         # library and plugin, and the module's directory is not self-contained
-        # (05-plugins.md). qt6_*, not qt_*: they exist whatever the caller set
-        # for the versionless names.
+        # (docs/design/05-plugins.md). qt6_*, not qt_*: they exist whatever the
+        # caller set for the versionless names.
         qt6_add_plugin(${target} CLASS_NAME ${qml_class}Plugin ${arg_SOURCES})
         # The default resource prefix of a module, :/qt/qml/ (QTP0001), which
         # is the `prefer` line of qmldir.

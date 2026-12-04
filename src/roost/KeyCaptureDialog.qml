@@ -9,7 +9,7 @@ import Roost.Api
 // is set the dialog does not capture: it shows the warning with Confirm and
 // Cancel, and `confirmed` is Confirm (the dialog stays until the window
 // closes it). The look is the one of the other dialogs
-// (a card, the accepting button primary), see docs/design/18-style.md.
+// (a card, the accepting button primary), see design.md §18.
 //
 // A dialog, not a mode of the row: a key that is caught by the window's table
 // does not reach a field of the window, but the matcher stands aside for the

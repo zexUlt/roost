@@ -36,7 +36,7 @@ struct DefaultColor {
     const char* Value;
 };
 
-// Every colour token and its value in the default (light) theme, 18-style.md.
+// Every colour token and its value in the default (light) theme, design.md §18.
 // A token that is not here fails EveryTokenIsInTheTable.
 constexpr DefaultColor DEFAULT_COLORS[] = {
     // The window and the cards on it.
@@ -130,7 +130,7 @@ QJsonObject TestTheme() {
 }
 
 // The relative luminance and the contrast ratio of WCAG 2.x, for the pairs of
-// the style guide (docs/design/18-style.md).
+// the style guide (design.md §18).
 double Luminance(const QColor& color) {
     const auto channel = [](double value) {
         return value <= 0.04045 ? value / 12.92
@@ -312,7 +312,7 @@ private slots:
     }
 
     // Text is 4.5:1 against what it lies on, a ring is 3:1 against the surface
-    // and the canvas (18-style.md).
+    // and the canvas (design.md §18).
     void TheDefaultThemeHasTheContrastOfTheStyleGuide() {
         FailOnWarnings();
         const Theme theme;
@@ -372,7 +372,7 @@ private slots:
             {"windowError", "canvas", 4.5},
             {"primaryText", "primary", 4.5},
             {"primaryText", "primaryHover", 4.5},
-            // The palette's hint is text in `focus` (18-style.md).
+            // The palette's hint is text in `focus` (design.md §18).
             {"focus", "surface", 4.5},
             {"focus", "canvas", 3.0},
             {"focus", "cursorFocused", 3.0},
@@ -468,9 +468,10 @@ private slots:
     }
 
     // The strips of the window, the toolbar and the placeholder are the tokens
-    // of the style (18-style.md): a failure of the connection is in the colour
-    // of the error, the rest of the banner waits for the user (`attention`).
-    // The toolbar is built on macOS too, though it is not shown there.
+    // of the style (design.md §18): a failure of the connection is in the
+    // colour of the error, the rest of the banner waits for the user
+    // (`attention`). The toolbar is built on macOS too, though it is not shown
+    // there.
     void TheStripsTakeTheTextColoursOfTheStyle() {
         FailOnWarnings();
         Boot();
@@ -484,7 +485,7 @@ private slots:
             QCOMPARE(ColorOf(bannerText), Given(token));
         };
         QVERIFY(Singleton_->theme()->load(TestTheme()));
-        // `bannerText` is the contract with the plugins (05-plugins.md).
+        // `bannerText` is the contract with the plugins (design.md §5).
         textIs("connecting", "bannerText");
         textIs("starting", "bannerText");
         textIs("restarting", "bannerText");

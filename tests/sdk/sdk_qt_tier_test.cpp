@@ -1,4 +1,4 @@
-// The Qt tier of 05-plugins.md: a native plugin built outside the tree
+// The Qt tier of design.md §5: a native plugin built outside the tree
 // (tests/sdk/projects/qml) whose library is also the plugin of its QML module
 // with a C++ type, against the installed SDK and the Qt of this build, loaded
 // by the real roostd and the window's loader.

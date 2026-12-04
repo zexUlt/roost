@@ -31,7 +31,7 @@ signals:
 };
 
 // Roost.logs: where the logs are and how many warnings and errors there are
-// that the user has not seen (design/06-panels.md). The log plugin's panel and
+// that the user has not seen (design.md §6). The log plugin's panel and
 // status item read it; the window and roostd write the files.
 //
 // `directory` is the log directory (protocol::LogDirectory of the socket),
@@ -52,7 +52,7 @@ signals:
 // has one observer slot, and this object takes it: one Logs per counter, and
 // nothing else may observe the counter of the window's handler. Roostd's are
 // `logs.counts`: the event, subscribed before the method is asked
-// (design/04-protocol.md), and the method on each connection. A `since` that
+// (design.md §4), and the method on each connection. A `since` that
 // differs from the last one is a roostd that started again: its counts began
 // from zero, what markSeen took off the old one does not apply to them, and
 // what the old one had unseen stays until the next markSeen. Without roostd

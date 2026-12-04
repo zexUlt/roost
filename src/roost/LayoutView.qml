@@ -13,7 +13,7 @@ Item {
     // number of pixels, 0 for the rest. null: nothing is built.
     property var tree: null
     // How narrow and how low the layout may get: what the root node needs
-    // (docs/design/06-panels.md); the window takes it as its own minimum.
+    // (design.md §6); the window takes it as its own minimum.
     readonly property real minimumWidth: rootNode.minWidth
     readonly property real minimumHeight: rootNode.minHeight
     // The lists of sessions are hidden: collapsed, not closed. Read-only; the

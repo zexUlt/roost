@@ -1,5 +1,5 @@
 // The native library of the notifications plugin, loaded by the window before
-// the QML of the plugin (docs/design/05-plugins.md, "Нативные плагины"): the
+// the QML of the plugin (design.md §5, "Нативные плагины"): the
 // window's side of the desktop notifications. The window shows what the
 // backend of the plugin publishes as `notifications.show` (WindowNotifications)
 // through the notifier of the platform (DesktopNotifier). Nothing of it is in

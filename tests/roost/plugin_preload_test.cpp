@@ -1,4 +1,4 @@
-// The built-in plugins with `"window": {"preload": true}` (05-plugins.md): the
+// The built-in plugins with `"window": {"preload": true}` (design.md §5): the
 // window loads them before roostd answers plugins.list, so a plugin such as the
 // log panel works while roostd is down. The real window (Main.qml), the real
 // loader and roost::StatusItems over an Api that cannot reach its roostd (the
@@ -648,7 +648,7 @@ private slots:
         QVERIFY(!entry.contains("builtIn"));
     }
 
-    // Pins a known limit, not a wish (05-plugins.md): Preload does not read
+    // Pins a known limit, not a wish (design.md §5): Preload does not read
     // plugins.disabled, so a built-in plugin that the settings disable is
     // shown from the start of the window, stays while roostd does not answer,
     // and is gone when the first list comes without it. If the window learns

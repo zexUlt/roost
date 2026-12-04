@@ -100,7 +100,7 @@ private:
     // laid over the entry of each session, and without those in `gone`; the
     // file is replaced whole. The adapter tells roostd of a new session, of a
     // changed `state` and of a removed one, not of a changed name or cwd
-    // alone (docs/design/07-agent-adapters.md): an entry changed here carries
+    // alone (design.md §7): an entry changed here carries
     // a `state` that differs from the one listed before, and its whole row
     // reaches the model with it.
     bool List(const QMap<QString, QJsonObject>& changes,

@@ -17,7 +17,7 @@
 namespace roost {
 
 // The download of one release package and the check of it
-// (design/17-updates.md), owned by Updates: SHA256SUMS and its minisign
+// (design.md §17), owned by Updates: SHA256SUMS and its minisign
 // signature first, the package after them, each streamed to a file of a
 // directory made for this attempt. The signature and the package's line are
 // checked before the package is fetched, the package's digest after. A failure

@@ -1,4 +1,4 @@
-// The installer of the AppImage (design/17-updates.md), Linux: the real files
+// The installer of the AppImage (design.md §17), Linux: the real files
 // in temporary directories, the real process for the relaunch. Never the
 // user's $APPIMAGE or $HOME: both are set to the temporary directory here.
 // The target is read from APPIMAGE and APPDIR as the window reads them, the

@@ -20,7 +20,7 @@ Item {
     property bool stacked: false
 
     // How narrow and how low the node may get; the split that holds it takes
-    // them as the minimum of the child (docs/design/06-panels.md). A leaf: what
+    // them as the minimum of the child (design.md §6). A leaf: what
     // its panel declares (PanelSlot), 40 when it declares none. A split or a
     // stack of tabs: what its children need (SplitNode, TabNode).
     readonly property int defaultMinimum: 40

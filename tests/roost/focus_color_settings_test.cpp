@@ -1,7 +1,7 @@
 // The colour of the focus ring (settings.focusColor, SettingsWindow.qml,
 // Theme::follow): Base, Contrast and Custom change the `focus` token of every
 // window, any "#rrggbb" is applied, and a colour below the contrast of
-// 18-style.md only adds a warning to the problems of the theme; what is not a
+// design.md §18 only adds a warning to the problems of the theme; what is not a
 // colour is refused with its reason and the token is the theme's own. The
 // choice is still there after roostd restarts. Settings windows of several
 // engines against one real roostd; ROOST_CONFIG is the directory of roostd's

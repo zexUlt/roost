@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the AppImage of tools/package_linux.sh has to be (docs/design/11-build.md):
+# What the AppImage of tools/package_linux.sh has to be (design.md §11):
 #   - every ELF in it finds all its libraries (ldd, with no LD_LIBRARY_PATH),
 #     so it does not lean on the Qt of the machine that built it;
 #   - every RPATH/RUNPATH entry of every ELF is relative to $ORIGIN: one that
@@ -57,7 +57,7 @@ system_library() {
 # shared library belongs to, as its heading in THIRD_PARTY_LICENSES; "roost"
 # for our own; nothing for a library that is not in the inventory. A component
 # is added here and in THIRD_PARTY_LICENSES together, after the owner agreed
-# to it (docs/design/10-licenses.md).
+# to it (design.md §10).
 classify() {
     case $1 in
         usr/lib/roost/plugins/*) echo roost ;;
@@ -282,7 +282,7 @@ done
 # The agent icons of the sessions list are SVG.
 [ -f "$appdir/usr/plugins/imageformats/libqsvg.so" ] ||
     fail "usr/plugins/imageformats/libqsvg.so is missing"
-# The check for a newer release is HTTPS (design/17-updates.md); the backend
+# The check for a newer release is HTTPS (design.md §17); the backend
 # loads the libssl of the system when it runs.
 [ -f "$appdir/usr/plugins/tls/libqopensslbackend.so" ] ||
     fail "usr/plugins/tls/libqopensslbackend.so is missing"

@@ -19,7 +19,7 @@
 
 namespace roost::notifications {
 
-// The desktop notifications of the window (docs/design/05-plugins.md): the
+// The desktop notifications of the window (design.md §5): the
 // window's side of the notifications plugin, a controller of its native
 // library over roost::sdk::Host, that is, over the public API only. It shows
 // what the backend of the plugin asks for on the bus, `notifications.show`

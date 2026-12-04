@@ -1,4 +1,4 @@
-// The installer of the AppImage (design/17-updates.md): the running AppImage
+// The installer of the AppImage (design.md §17): the running AppImage
 // file is replaced by the downloaded one with a rename (core/appimage_install),
 // and the new one is started detached with the environment of a start from the
 // desktop. The old file is not kept: its inode lives on while this window runs
@@ -22,7 +22,7 @@ QString installTarget() { return RunningAppImagePath().value_or(QString()); }
 std::expected<InstallDone, QString> installPackage(
     const InstallRequest& request) {
     // No version check of the file, unlike the macOS bundle: it is not run to
-    // ask (design/17-updates.md, "Версия"). Request.Rename and Request.Trash do
+    // ask (design.md §17, "Версия"). Request.Rename and Request.Trash do
     // not apply: ReplaceAppImage renames by itself, and there is no old file
     // to move away.
     if (const auto replaced =

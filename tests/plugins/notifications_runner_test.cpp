@@ -1,5 +1,5 @@
 // The runner of the commands of the notifications plugin: the real bash, in
-// the limits the plugin promises (docs/design/05-plugins.md, M8).
+// the limits the plugin promises (design.md §5, M8).
 
 #include <QFile>
 #include <QJsonDocument>

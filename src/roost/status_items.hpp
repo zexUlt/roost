@@ -11,7 +11,7 @@
 
 namespace roost {
 
-// The controller of the status bar (StatusBar.qml, 06-panels.md): it asks the
+// The controller of the status bar (StatusBar.qml, design.md §6): it asks the
 // loader for the status items that plugins contribute
 // (`contributes.statusItems`), makes each, hands them to the window and takes
 // them back when a plugin goes. Plain C++, made from main() next to Shell;

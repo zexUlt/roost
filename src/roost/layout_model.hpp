@@ -13,7 +13,7 @@
 
 namespace roost {
 
-// The layout of the window (design/06-panels.md, "Раскладка"): one document
+// The layout of the window (design.md §6, "Раскладка"): one document
 // `{version, root}`, a tree of splits, tab stacks and panel leaves. This file
 // is the model only: parsing with validation, writing and the default tree.
 // No QML and no plugins loaded: the panel types and their ports are an input.
@@ -142,7 +142,7 @@ LayoutParseResult ParseLayout(const QJsonValue& document,
 // The document `{version, root}` of a tree.
 QJsonObject LayoutToJson(const Layout& layout);
 
-// The state of the bottom area (06-panels.md), the optional top-level key
+// The state of the bottom area (design.md §6), the optional top-level key
 // `bottomPanel: {open, panel, height}` of the layout document. It is not a
 // part of `Layout`: the layout edits and their undo do not touch it, and it is
 // written by its own patch (roost::BottomPanels).

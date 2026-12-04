@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Roost.Api
 
-// The on/off switch of a form (docs/design/18-style.md): a track and a knob in
+// The on/off switch of a form (design.md §18): a track and a knob in
 // the tokens (derived, no mockup), `primary` on, `textMuted` off (the white
 // knob keeps its contrast). Not `enabled`: as the FormButton that is not, the
 // track `controlBackground` with a 1 px border `line` (else it vanishes on the

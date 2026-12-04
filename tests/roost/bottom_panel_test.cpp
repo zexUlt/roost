@@ -1,4 +1,4 @@
-// The bottom area of the window (BottomPanelArea.qml, 06-panels.md), the
+// The bottom area of the window (BottomPanelArea.qml, design.md §6), the
 // manifest key `contributes.bottomPanels` and `Roost.bottomPanel`: fixture
 // plugins in the plugins directory of the real roostd, the real window
 // (Main.qml), the real loader and roost::BottomPanels. QML opens, closes and

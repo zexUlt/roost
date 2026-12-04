@@ -45,7 +45,7 @@ PanelCard {
         // A bigger font makes the bar higher, and the stack needs more.
         onHeightChanged: stack.recountMinimum()
         // The strip the tabs lie on: the `canvas`, so that the current tab,
-        // a `surface` one, stands out (derived, no mockup: docs/design/18-style.md).
+        // a `surface` one, stands out (derived, no mockup: design.md §18).
         background: Rectangle {
             color: Roost.theme.canvas
         }
@@ -70,7 +70,7 @@ PanelCard {
                 width: visible ? implicitWidth : -bar.spacing
                 text: modelData.kind === "leaf" ? modelData.instance : "Tab " + (index + 1)
                 font: Roost.theme.rowFont
-                // The plate has room around the text (18-style.md, sizes
+                // The plate has room around the text (design.md §18, sizes
                 // without tokens).
                 horizontalPadding: 12
                 verticalPadding: 6

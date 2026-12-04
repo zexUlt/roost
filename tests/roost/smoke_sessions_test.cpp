@@ -213,7 +213,7 @@ private:
                                 "fx", QStringLiteral(FIXTURE_BACKEND_PATH))) {
             return false;
         }
-        // The store document of the sessions plugin (design/08-state.md).
+        // The store document of the sessions plugin (design.md §8).
         if (!opened.isEmpty() &&
             !WriteFile(Daemon_->ConfigPath() + "/sessions.json",
                        QByteArray("{\"version\":1,\"view\":{\"opened\":\"") +

@@ -29,7 +29,7 @@ class Api;
 namespace roost {
 
 // A release version, numeric X.Y.Z, or a beta of one, X.Y.Z-beta.<date>.<time>
-// (design/17-updates.md). The order is the one of SemVer: a beta is below the
+// (design.md §17). The order is the one of SemVer: a beta is below the
 // release of the same X.Y.Z and above everything older, betas of one X.Y.Z by
 // date, then time, both as numbers.
 struct ReleaseVersion {
@@ -98,14 +98,14 @@ struct UpdateAsset {
 // `dismiss()` hides the offer in `available` until a newer version comes.
 //
 // The package of the offered release is fetched and checked by download()
-// (design/17-updates.md): `downloadState` is "" (nothing), "downloading",
+// (design.md §17): `downloadState` is "" (nothing), "downloading",
 // "ready" or "failed", `downloadProgress` runs 0 to 1, `downloadError` is the
 // reason of a failure. The verified package is `downloadedPackage()` (C++ only)
 // and `packageReady(path)` says it is there; the installer uses these. The
 // directory of the package is deleted with the window, by a cancel (a newer
 // offer, the check turned off) and by the next download.
 //
-// install() is the click of "Install and restart" (design/17-updates.md):
+// install() is the click of "Install and restart" (design.md §17):
 // download if the package is not there yet, install it by the installer of the
 // platform (update_install.hpp) on a worker thread, start the new version and
 // quit this window. `canInstall` is whether this run can do that (a platform

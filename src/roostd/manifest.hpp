@@ -49,7 +49,7 @@ struct PluginAgent {
 };
 
 // The "native" key: the QML module of the plugin and its library on the SDK
-// (13-plan.md, M9). roostd checks them; the window loads them.
+// (design.md §13, M9). roostd checks them; the window loads them.
 struct PluginNative {
     // As declared, "6.N"; empty if the manifest leaves it out.
     QString Qt;
@@ -85,7 +85,7 @@ struct PluginManifest {
     std::optional<PluginNative> Native;
     QJsonObject Contributes;
     // `window.preload`: the window loads the plugin before roostd answers
-    // plugins.list (design 05-plugins.md). Never with a Backend or a
+    // plugins.list (design.md §5). Never with a Backend or a
     // Native->Library.
     bool Preload = false;
     // Found in the built-in path of roostd (BuiltInPluginsPath), never in the
@@ -97,7 +97,7 @@ struct PluginManifest {
 // Whether a library built with SDK declaredMajor.declaredMinor loads in a roost
 // of SDK hostMajor.hostMinor: the same major; in 0.x the same minor too, as the
 // ABI is not stable there, and from 1.0 a minor not newer (design
-// 05-plugins.md, "Версии SDK").
+// design.md §5, "Версии SDK").
 bool SdkVersionLoads(int hostMajor, int hostMinor, int declaredMajor,
                      int declaredMinor);
 

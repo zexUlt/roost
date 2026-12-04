@@ -19,7 +19,7 @@
 
 namespace roost::sdk_host {
 
-// The roost_host of one plugin (05-plugins.md, "Загрузка и рукопожатие"): the
+// The roost_host of one plugin (design.md §5, "Загрузка и рукопожатие"): the
 // table the plugin gets in init and the state behind it, so that every
 // callback knows who is calling from the table it receives. It is an adapter
 // over the API of one window (src/api/), like the singleton Roost

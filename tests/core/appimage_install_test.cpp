@@ -1,4 +1,4 @@
-// Replacing the running AppImage (design/17-updates.md): the package is copied
+// Replacing the running AppImage (design.md §17): the package is copied
 // beside the AppImage and renamed over it. Real files in temporary
 // directories; never the $APPIMAGE of the user.
 

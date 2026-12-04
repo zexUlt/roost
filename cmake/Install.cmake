@@ -1,4 +1,4 @@
-# The install layout, one per OS (docs/design/11-build.md). The build tree does
+# The install layout, one per OS (design.md §11). The build tree does
 # not change: binaries stay in build/<preset>/bin and the plugins in
 # build/<preset>/roost-plugins. `cmake --install <build> --prefix <dir>` lays
 # the files out again for the OS:

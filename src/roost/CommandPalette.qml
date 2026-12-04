@@ -20,7 +20,7 @@ Popup {
     property string pendingCommand: ""
     // The command of the chosen row: a rebuild of the rows chooses it again.
     property string chosenCommand: ""
-    // The height of a palette row (18-style.md): the least the list may have.
+    // The height of a palette row (design.md §18): the least the list may have.
     readonly property int rowHeight: 47
     // The card never gets higher than this: half of the window, but not below
     // the fixed parts and one row, and not above what the window leaves after
@@ -54,7 +54,7 @@ Popup {
 
     objectName: "commandPalette"
     parent: Overlay.overlay
-    // The card of the prototype's side view (docs/design/18-style.md): 304
+    // The card of the prototype's side view (design.md §18): 304
     // wide, as tall as its content (the rows of the list included) up to
     // maxHeight; the list scrolls when the rows do not fit. The top is where a
     // card of maxHeight would have it centred, so typing, which changes the

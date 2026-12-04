@@ -1,4 +1,4 @@
-// The status bar at the bottom of the window (StatusBar.qml, 06-panels.md) and
+// The status bar at the bottom of the window (StatusBar.qml, design.md §6) and
 // the manifest key `contributes.statusItems`: fixture plugins in the plugins
 // directory of the real roostd, the real window (Main.qml), the real loader
 // and roost::StatusItems. An item is shown in the bar with its `pluginId`, in

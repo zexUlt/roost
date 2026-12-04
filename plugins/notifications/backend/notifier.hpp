@@ -29,7 +29,7 @@ struct NotifierOptions {
 // when a session needs a human, is done or failed, so that it works while no
 // window runs and comes once however many do.
 //
-// It asks roostd, as the backend of a plugin (docs/design/05-plugins.md), for
+// It asks roostd, as the backend of a plugin (design.md §5), for
 // the events `session.*` and `store.changed` (bus.subscribe) and for its own
 // document (store.get); it writes the outcome of each command with
 // store.patch.
