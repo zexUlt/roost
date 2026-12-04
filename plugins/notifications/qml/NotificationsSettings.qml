@@ -62,6 +62,10 @@ Item {
     // the document}. Null when there is nothing to give back: the next change
     // of the page or the closing of the window ends it.
     property var removed: null
+    // The `commands` that the page wrote last, as canonical(): a document with
+    // other commands is a change that another writer made, and it ends the
+    // offer to give a command back (Undo would write over it).
+    property string writtenCommands: ""
 
     // What the backend takes for a missing field (backend/settings.hpp): the
     // banner on, the sound off, the commands on, the events blocked and failed,
@@ -109,6 +113,19 @@ Item {
             "isEnabled": typeof command.enabled === "boolean" ? command.enabled : true,
             "saved": true
         };
+    }
+
+    // The value as text with the keys of every object in order: the document
+    // that roostd gives back need not have the keys in the order they were
+    // written in.
+    function canonical(value) {
+        if (Array.isArray(value)) {
+            return "[" + value.map(canonical).join(",") + "]";
+        }
+        if (isObject(value)) {
+            return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+        }
+        return JSON.stringify(value) ?? "null";
     }
 
     function nameOf(command) {
@@ -219,6 +236,9 @@ Item {
     // that is gone takes its row away. The rows that are not saved yet stay,
     // after the others.
     function showCommands(items) {
+        if (removed !== null && canonical(items) !== writtenCommands) {
+            removed = null;
+        }
         const taken = {};
         const matches = items.map(item => {
             if (!isObject(item)) {
@@ -346,6 +366,7 @@ Item {
                 originals[entry.key] = value[nextOrder.indexOf(entry)];
             }
         }
+        writtenCommands = canonical(value);
         write({
             "commands": value
         });

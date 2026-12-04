@@ -325,6 +325,13 @@ private:
                });
     }
 
+    // The line with Undo is on the page and shown: false while there is no
+    // such item (the page makes it only for a command that was removed).
+    static bool UndoLineShown(const NotificationsWindow& window) {
+        const QQuickItem* line = window.Find("commandUndoLine");
+        return line != nullptr && line->isVisible();
+    }
+
     static QString TextIn(const NotificationsWindow& window, int index,
                           const QString& name) {
         const QQuickItem* item = InRow(window, index, name);
@@ -1112,7 +1119,7 @@ private slots:
                                   Command("c", "true")};
         auto window = OpenWithCommands(commands);
         QVERIFY(window);
-        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+        QVERIFY(!UndoLineShown(*window));
 
         PressOn(
             *window, [&] { return InRow(*window, 1, "commandRemove"); },
@@ -1122,7 +1129,8 @@ private slots:
             Settings().value("commands").toArray(),
             (QJsonArray{Command("a", "true"), Command("c", "true")}),
             TIMEOUT_MS);
-        QVERIFY(window->Find("commandUndoLine")->isVisible());
+        QVERIFY(UndoLineShown(*window));
+        QVERIFY(window->Find("commandUndoText") != nullptr);
         QCOMPARE(window->Find("commandUndoText")->property("text").toString(),
                  QString("Command \"b\" removed"));
         QCOMPARE(Focused(*window), InRow(*window, 1, "commandName"));
@@ -1136,7 +1144,7 @@ private slots:
                                   commands, TIMEOUT_MS);
         QCOMPARE(TextIn(*window, 1, "commandName"), QString("b"));
         QCOMPARE(TextIn(*window, 1, "commandRun"), QString("echo b"));
-        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+        QVERIFY(!UndoLineShown(*window));
         QCOMPARE(Focused(*window), InRow(*window, 1, "commandName"));
     }
 
@@ -1148,12 +1156,32 @@ private slots:
         QVERIFY(window);
         ClickInRow(*window, 0, "commandRemove");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
-        QVERIFY(window->Find("commandUndoLine")->isVisible());
+        QVERIFY(UndoLineShown(*window));
         ClickInRow(*window, 0, "commandBlocked");
-        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("commandUndoLine")->isVisible(),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
                                   1, TIMEOUT_MS);
+    }
+
+    // A change of the commands that this page did not write ends the offer:
+    // Undo would put the removed command back by its name over the change, or
+    // beside a command that took the name.
+    void TheUndoLineGoesWhenAnotherWriterChangesTheCommands() {
+        auto window = OpenWithCommands(
+            {Command("a", "true"), Command("b", "true"), Command("c", "true")});
+        QVERIFY(window);
+        ClickInRow(*window, 1, "commandRemove");
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Settings().value("commands").toArray().size(),
+                                  2, TIMEOUT_MS);
+        // The page's own write and its answer do not end it.
+        QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
+        QJsonArray changed = Settings().value("commands").toArray();
+        changed.append(Command("b", "echo other"));
+        QVERIFY(PutCommands(changed));
+        QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
+        QCOMPARE(Settings().value("commands").toArray(), changed);
     }
 
     // A row with no command typed holds nothing to give back: no line.
@@ -1165,7 +1193,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 1), TIMEOUT_MS);
         ClickInRow(*window, 0, "commandRemove");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 0), TIMEOUT_MS);
-        QVERIFY(!window->Find("commandUndoLine")->isVisible());
+        QVERIFY(!UndoLineShown(*window));
     }
 
     // Tab goes through every control of a row, in reading order, and on to the
