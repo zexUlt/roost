@@ -38,7 +38,7 @@ QString KeyChords::chordOf(QObject* event) const {
 
 QString KeyChords::sameKey(const QString& text) const {
     const auto chord = ParseKeyChord(text, HostPlatform());
-    return chord ? WriteKeyChord(api::MatchForm(*chord)) : QString();
+    return chord ? WriteKeyChord(MatchForm(*chord)) : QString();
 }
 
 QString KeyChords::actingChord(const QVariant& key, const QVariant& mac,
@@ -71,7 +71,7 @@ QVariantMap KeyChords::holder(const QString& chordText,
         return {};
     }
     const api::KeyBinding* const binding =
-        Singleton_->api()->Keymap().Find(api::MatchForm(*chord), when);
+        Singleton_->api()->Keymap().Find(MatchForm(*chord), when);
     if (binding == nullptr) {
         return {};
     }

@@ -256,6 +256,7 @@ Popup {
                 required property string conflict
                 required property bool overridden
                 required property bool capturesInput
+                required property string shadowed
 
                 objectName: "paletteRow"
                 width: ListView.view.width
@@ -347,6 +348,17 @@ Popup {
                         font: Roost.theme.smallFont
                         color: Roost.theme.warning
                         text: row.conflict
+                    }
+
+                    Label {
+                        objectName: "paletteShadowed"
+                        width: row.availableWidth
+                        Layout.fillWidth: true
+                        visible: row.shadowed !== ""
+                        wrapMode: Text.Wrap
+                        font: Roost.theme.smallFont
+                        color: Roost.theme.warning
+                        text: row.shadowed
                     }
                 }
             }

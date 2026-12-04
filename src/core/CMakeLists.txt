@@ -14,6 +14,7 @@ add_library(roost_core STATIC
     rpc.cpp
     rpc_client.cpp
     store.cpp
+    symbol_keys.cpp
     terminal_theme.cpp
     theme_source.cpp
     update_verify.cpp

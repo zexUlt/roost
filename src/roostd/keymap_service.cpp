@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
 #include <QtLogging>
 
 #include <algorithm>
@@ -65,6 +66,8 @@ struct Binding {
     QJsonValue Args;
     QString Source;
     bool Repeat = false;
+    // The position in the file of a binding the file made, for its problems.
+    qsizetype Position = -1;
 };
 
 // An entry of the file, checked. No Command: it removes the pair.
@@ -228,6 +231,40 @@ std::expected<Target, QString> TargetOf(const QJsonObject& params) {
 }
 
 constexpr std::array<EPlatform, 2> PLATFORMS{EPlatform::Mac, EPlatform::Linux};
+
+// An entry of the file without `when` whose key a plugin binds for a panel
+// type: in that panel the plugin's command runs and the entry does not
+// (design.md §16, the lookup tries the pair with `when` first). The entry
+// works in every other panel, so it is not ignored, but its key means two
+// things and the user is told. Keys are compared in MatchForm, as the window
+// compares them.
+void AddShadowProblems(const std::vector<std::optional<Binding>>& bindings,
+                       QJsonArray& problems) {
+    for (const auto& entry : bindings) {
+        if (!entry || entry->Source != USER || !entry->When.isEmpty()) {
+            continue;
+        }
+        const KeyChord form = MatchForm(entry->Chord);
+        // One problem for the entry and a panel type, whatever the spelling
+        // of the key the plugins hold there.
+        QSet<QString> reported;
+        for (const auto& held : bindings) {
+            if (!held || held->Source == USER || held->When.isEmpty() ||
+                held->Command == entry->Command ||
+                MatchForm(held->Chord) != form ||
+                reported.contains(held->When)) {
+                continue;
+            }
+            reported.insert(held->When);
+            problems.append(
+                QStringLiteral("keymap.json entry %1: %2 does not work in "
+                               "%3: %4 has it there")
+                    .arg(entry->Position)
+                    .arg(WriteKeyChord(entry->Chord), held->When,
+                         held->Command));
+        }
+    }
+}
 
 }  // namespace
 
@@ -419,7 +456,8 @@ KeymapService::Table KeymapService::ResolveWith(
                 continue;
             }
             Binding binding{parsed.Chord, parsed.When, *parsed.Command,
-                            parsed.Args,  USER,        parsed.Repeat};
+                            parsed.Args,  USER,        parsed.Repeat,
+                            position};
             if (taken != index.end()) {
                 bindings[*taken] = std::move(binding);
             } else {
@@ -428,6 +466,7 @@ KeymapService::Table KeymapService::ResolveWith(
             }
         }
     }
+    AddShadowProblems(bindings, table.Problems);
     for (const auto& binding : bindings) {
         if (!binding) {
             continue;

@@ -18,13 +18,6 @@
 
 namespace roost::api {
 
-// The form in which a chord is compared with a pressed key (design.md §16,
-// "Клавиша"). Shift with a symbol or digit key is part of the symbol the key
-// types on the US layout: Ctrl+Shift+= and Ctrl++ are one physical key and one
-// form, Ctrl++; so are Cmd+Shift+4 and Cmd+$. Shift with a letter, a name or
-// a function key stays a modifier.
-KeyChord MatchForm(KeyChord chord);
-
 // One entry of the table: what a pressed key runs.
 struct KeyBinding {
     // In MatchForm.
