@@ -32,7 +32,7 @@ struct TableKey {
 // The pair that a key is in the table: the chord in the form that keys are
 // compared in, and the panel type, which cannot hold a NUL.
 QString PairOf(const KeyChord& chord, const QString& when) {
-    return WriteKeyChord(api::MatchForm(chord)) + QChar(u'\0') + when;
+    return WriteKeyChord(MatchForm(chord)) + QChar(u'\0') + when;
 }
 
 // A key as a person reads it.

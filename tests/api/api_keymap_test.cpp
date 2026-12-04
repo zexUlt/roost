@@ -35,7 +35,7 @@ QString Spelled(QString text) {
 // The chord as the table has it for this platform.
 KeyChord Form(const QString& text) {
     const auto chord = ParseKeyChord(Spelled(text), HostPlatform());
-    return chord ? api::MatchForm(*chord) : KeyChord{};
+    return chord ? MatchForm(*chord) : KeyChord{};
 }
 
 // An entry of keymap.json, `key` as written for Linux.
@@ -121,9 +121,9 @@ private slots:
     void MatchFormMakesShiftPartOfASymbol() {
         QFETCH(QString, chord);
         QFETCH(QString, form);
-        QCOMPARE(WriteKeyChord(
-                     api::MatchForm(*ParseKeyChord(chord, EPlatform::Linux))),
-                 WriteKeyChord(*ParseKeyChord(form, EPlatform::Linux)));
+        QCOMPARE(
+            WriteKeyChord(MatchForm(*ParseKeyChord(chord, EPlatform::Linux))),
+            WriteKeyChord(*ParseKeyChord(form, EPlatform::Linux)));
     }
 
     void TheTableIsLoadedOnConnect() {

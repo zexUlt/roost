@@ -200,6 +200,11 @@ roost_add_qt_test(warm_pool_test roostd/warm_pool_test.cpp roostd_lib)
 target_compile_definitions(warm_pool_test PRIVATE FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>")
 add_dependencies(warm_pool_test fake_tui)
 roost_add_qt_test(manifest_test roostd/manifest_test.cpp roostd_lib roost_test_helpers)
+# The keys of the built-in manifests of the build tree: no key without `when`
+# that a key with `when` shadows.
+roost_add_qt_test(builtin_keys_test roostd/builtin_keys_test.cpp roostd_lib)
+target_compile_definitions(builtin_keys_test PRIVATE
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 
 # The C ABI of the SDK (sdk/include/roost/plugin.h). layout.c and the sample
 # plugin are C11 and -Werror on their own terms, not under roost::compile_options.
