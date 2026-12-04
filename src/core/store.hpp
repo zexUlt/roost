@@ -62,6 +62,9 @@ public:
                                       const QJsonObject& document) const;
 
 private:
+    // Fails when the store directory is not absolute or the plugin id is not
+    // valid or is reserved (the window's own document excepted); the error
+    // names the directory or the id.
     std::expected<void, QString> CheckRequest(const QString& pluginId) const;
     QString PathOf(const QString& pluginId) const;
 

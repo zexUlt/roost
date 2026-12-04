@@ -91,6 +91,9 @@ public:
     Locked Lock();
 
     void Write(const Locked& lock, QByteArrayView bytes);
+    // Fails for a size outside 1..MAX_SIZE and when the library cannot resize
+    // (see VtTerminal::Resize), and with "wrong lock token" for a token of
+    // another session, as every call that takes one.
     std::expected<void, QString> Resize(const Locked& lock, quint16 columns,
                                         quint16 rows);
     // For tests: see VtTerminal::Dump.
@@ -129,7 +132,10 @@ public:
     std::expected<bool, QString> ViewportAtBottom(const Locked& lock) const;
     // The selection, kept in the terminal; see VtTerminal for the gestures.
     // The viewport and the selection change, so the caller asks for a frame
-    // after each of these.
+    // after each of these. They fail with "wrong lock token" for a token of
+    // another session, and when the library cannot find the cell under the
+    // pointer or carry out the gesture (the error names the call).
+    // ClearSelection and ResetSelectionGesture fail only for the token.
     std::expected<void, QString> SelectionPress(
         const Locked& lock, const VtTerminal::SelectionPointer& pointer,
         const MouseGeometry& geometry, const VtTerminal::SelectionClick& click);

@@ -174,6 +174,8 @@ struct KeyEvent {
 // One encoder is used from one thread at a time.
 class VtKeyEncoder {
 public:
+    // Fails when the library cannot create the encoder or its event; the error
+    // says which.
     static std::expected<VtKeyEncoder, QString> Create();
 
     // A moved-from encoder may only be destroyed or assigned to.
