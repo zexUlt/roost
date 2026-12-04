@@ -298,8 +298,9 @@ private slots:
 
     // The key of shell.settings is Cmd+, on macOS only (plugins/shell/
     // plugin.json). The press goes the way a user's does, from a terminal;
-    // elsewhere Ctrl+, is the terminal program's, and Ctrl+\ that follows
-    // (the table runs it in order) is the barrier that the press did nothing.
+    // elsewhere Ctrl+, is the terminal program's, and the barrier shows that
+    // the press did nothing (a bound key runs the local command in the event
+    // filter, before the barrier).
     void CmdCommaOpensTheSettingsOnMacOnly() {
         FailOnWarnings();
         Boot();
@@ -315,8 +316,7 @@ private slots:
 #ifdef Q_OS_MACOS
         QTRY_VERIFY_WITH_TIMEOUT(settings->isVisible(), TIMEOUT_MS);
 #else
-        Press(Qt::Key_Backslash, CONTROL_KEY);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
         QVERIFY(!settings->isVisible());
 #endif
     }
