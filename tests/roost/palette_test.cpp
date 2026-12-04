@@ -13,6 +13,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItemGrabResult>
 #include <QRegularExpression>
@@ -870,6 +872,69 @@ private slots:
             TIMEOUT_MS);
         Press(Qt::Key_G, CTRL_ALT);
         QTRY_VERIFY_WITH_TIMEOUT(!StripHas("failed"), TIMEOUT_MS);
+    }
+
+    // `Roost.commands.run` without a callback is a call of code, not a
+    // person's command: its refusal is logged, it does not show in the strip
+    // and does not take away the error that is there. Only `runByPerson`
+    // (a key, the palette, a head button) does. The `answered` barrier is a
+    // run with a callback of a later request: roostd answers in order, so the
+    // refusal of the first has been handled when it comes.
+    void ARunWithoutACallbackNeitherShowsNorClearsTheStrip() {
+        FailOnWarnings();
+        QVERIFY(WriteKeymap(
+            R"([{"key": "Ctrl+Alt+B", "command": "pa.beta"},
+                {"key": "Ctrl+Alt+G", "command": "shell.focusList"}])"));
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQmlComponent component(qmlEngine(Root()));
+        component.setData(R"(
+            import QtQuick
+            import Roost.Api
+            QtObject {
+                property bool answered: false
+                function runWithoutCallback(command) {
+                    Roost.commands.run(command)
+                }
+                function runAndWait(command) {
+                    answered = false
+                    Roost.commands.run(command, undefined,
+                                       function (e, r) { answered = true })
+                }
+            })",
+                          QUrl());
+        std::unique_ptr<QObject> probe(component.create());
+        QVERIFY2(probe != nullptr, qPrintable(component.errorString()));
+        const auto run = [&](const char* method, const QString& command) {
+            return QMetaObject::invokeMethod(probe.get(), method,
+                                             Q_ARG(QVariant, command));
+        };
+        const QRegularExpression refusal(
+            "roost: commands.run failed: plugin pa has no backend");
+
+        // Nothing is shown for a refusal of code.
+        QTest::ignoreMessage(QtWarningMsg, refusal);
+        QVERIFY(run("runWithoutCallback", "pa.alpha"));
+        QVERIFY(run("runAndWait", "pa.delta"));
+        QTRY_VERIFY_WITH_TIMEOUT(probe->property("answered").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!StripHas("failed"));
+
+        // The error of a person's command stays when code runs another one.
+        Press(Qt::Key_B, CTRL_ALT);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            StripHas("Beta command failed: plugin pa has no backend"),
+            TIMEOUT_MS);
+        QTest::ignoreMessage(QtWarningMsg, refusal);
+        QVERIFY(run("runWithoutCallback", "pa.alpha"));
+        QVERIFY(StripHas("Beta command failed"));
+        QVERIFY(run("runAndWait", "pa.delta"));
+        QTRY_VERIFY_WITH_TIMEOUT(probe->property("answered").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(StripHas("Beta command failed: plugin pa has no backend"));
+        QVERIFY(!StripHas("Alpha"));
     }
 
     // Enter on a command of a backend: roostd gets commands.run, and the

@@ -376,6 +376,23 @@ private slots:
         QVERIFY(!Shell_->CurrentLayout().ListsHidden);
     }
 
+    // The buttons of the head run their command as a person's: through
+    // `runByPerson`, so that a failure is in the strip and the next command of
+    // a person takes an old one away (the service says `Started`).
+    void TheButtonsOfTheHeadRunTheirCommandAsAPersons() {
+        BootTwoPairs();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
+        Click("terminal", "listsButton");
+        QTRY_COMPARE_WITH_TIMEOUT(started.size(), 1, TIMEOUT_MS);
+        QCOMPARE(started.at(0).at(0).toString(), QString("layout.toggleLists"));
+        Click("terminal", "commandsButton");
+        QTRY_COMPARE_WITH_TIMEOUT(started.size(), 2, TIMEOUT_MS);
+        QCOMPARE(started.at(1).at(0).toString(), QString("shell.palette"));
+    }
+
     void CommandsOpensThePalette() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {

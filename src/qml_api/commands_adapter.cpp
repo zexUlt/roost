@@ -21,19 +21,23 @@ void CommandsAdapter::run(const QString& command, const QJSValue& args,
     if (context == nullptr) {
         return;
     }
-    // No callback: nobody reads the answer, so a person ran it (a palette row,
-    // a button of a head, a key of the window) and a failure is told to the
-    // window, which shows it in the strip (design.md §19, "Сообщения").
-    if (!callback.isCallable()) {
-        Api_.Commands().RunByPerson(command, toJson(Engine_, args));
-        return;
-    }
     QJsonObject params{{QStringLiteral("command"), command}};
     if (!args.isUndefined()) {
         params.insert(QStringLiteral("args"), toJson(Engine_, args));
     }
     callMethod(Api_, Engine_, context, QStringLiteral("commands.run"), params,
                callback);
+}
+
+void CommandsAdapter::runByPerson(const QString& command,
+                                  const QJSValue& args) {
+    if (Owners_.contextFor(Engine_, this,
+                           QStringLiteral("commands.runByPerson")) == nullptr) {
+        return;
+    }
+    // A failure is told to the window, which shows it in the strip (design.md
+    // §19, "Сообщения"), and the next command of a person takes it away.
+    Api_.Commands().RunByPerson(command, toJson(Engine_, args));
 }
 
 bool CommandsAdapter::registerCommand(const QString& command,

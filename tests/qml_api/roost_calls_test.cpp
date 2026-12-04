@@ -74,6 +74,7 @@ QtObject {
         })
     }
     function runWithoutCallback(command) { Roost.commands.run(command) }
+    function runByPerson(command) { Roost.commands.runByPerson(command) }
     function runThrowing(command) {
         Roost.commands.run(command, undefined, function (e, r) {
             throw new Error("boom")
@@ -354,14 +355,33 @@ private slots:
                  BACKEND_UNAVAILABLE);
     }
 
-    // Nobody reads the answer of a run without a callback, so it is a person's
-    // command: the service says Started, then Failed with roostd's reason, and
-    // the window shows it (shell tests); a log warning is not the only trace.
-    void AFailureWithoutACallbackIsToldToTheWindow() {
+    // A run without a callback is not a person's command: the failure is
+    // logged and the window is not told (the strip neither shows it nor loses
+    // the error it has).
+    void AFailureWithoutACallbackIsLogged() {
         QVERIFY(Setup());
         QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
         QSignalSpy failed(&Api_->Commands(), &api::CommandService::Failed);
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: commands.run failed: no plugin has "
+                               "command no.such \\(-32602\\)"));
         Invoke("runWithoutCallback", {"no.such"});
+        // The answer comes, and the process is alive for what follows.
+        Invoke("run", {"fixture.echo"});
+        QVERIFY2(!WaitForTag("fixture.echo").contains("timedOut"), "no answer");
+        QCOMPARE(started.size(), 0);
+        QCOMPARE(failed.size(), 0);
+    }
+
+    // The command of a person: the service says Started, then Failed with
+    // roostd's reason, and the window shows it (shell tests); a log warning is
+    // not the only trace.
+    void AFailureOfRunByPersonIsToldToTheWindow() {
+        QVERIFY(Setup());
+        QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
+        QSignalSpy failed(&Api_->Commands(), &api::CommandService::Failed);
+        Invoke("runByPerson", {"no.such"});
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, TIMEOUT_MS);
         QCOMPARE(started.size(), 1);
         QCOMPARE(failed.first().at(0).toString(), QString("no.such"));
