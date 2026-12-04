@@ -353,7 +353,7 @@ private slots:
 
     // The current tab is a `surface` plate with its text in `focus`, the
     // others have `textSecondary` and no plate; the colours follow a click.
-    // Derived, no mockup (docs/design/18-style.md).
+    // Derived, no mockup (design.md §18).
     void TheCurrentTabIsASurfacePlateWithFocusText() {
         StackOfThree();
         if (QTest::currentTestFailed()) {
@@ -396,7 +396,7 @@ private slots:
 
     // A tab is a plate with room around its text, not the text with a hair of
     // padding: at least as high as the text and both vertical paddings, and
-    // at least as wide as the text and both horizontal ones (18-style.md).
+    // at least as wide as the text and both horizontal ones (design.md §18).
     void ATabIsAPlateWithRoomAroundItsText() {
         StackOfThree();
         if (QTest::currentTestFailed()) {

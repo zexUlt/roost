@@ -18,7 +18,7 @@
 
 namespace roost::logs {
 
-// The numbers of the log reader and its model (docs/design/09-budgets.md).
+// The numbers of the log reader and its model (design.md §9).
 inline constexpr qsizetype CHUNK_BYTES = 64 * 1024;
 // What may pile up in the files while the log is hidden before the reader
 // starts over instead of reading it through.

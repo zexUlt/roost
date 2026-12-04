@@ -114,7 +114,7 @@ inline const QString FOCUS_CONTRAST_COLOR = QStringLiteral("#1b2430");
 
 // The swatches of the settings window for the colour of the ring: the colours
 // that read as a ring on the cards of the default theme, each one holds every
-// pair of the focus contrast (docs/design/18-style.md). The first two are the
+// pair of the focus contrast (design.md §18). The first two are the
 // presets, Base of the default theme and Contrast. Picking one writes it as the
 // "custom" colour; the field takes any other.
 inline const QStringList FOCUS_SWATCHES{

@@ -599,7 +599,7 @@ private slots:
                  QJsonValue("s3"));
     }
 
-    // 07-agent-adapters.md: the end of a listing follows its changes, so a
+    // design.md §7: the end of a listing follows its changes, so a
     // window that hears it has the whole listing.
     void TheEndOfAListingIsSentAfterItsChanges() {
         Put("agents.json",

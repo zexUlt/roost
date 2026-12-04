@@ -13,7 +13,7 @@
 namespace roost::sdk_host {
 
 // The native libraries of the plugins that are loaded in this window, by
-// plugin id (05-plugins.md, "Загрузка и рукопожатие"): for each, the
+// plugin id (design.md §5, "Загрузка и рукопожатие"): for each, the
 // NativeLibrary and the Host whose table it got in init. PluginLoader
 // owns the order (the library before the QML of its plugin, shutdown after it);
 // this class owns the pair and keeps the two calls that bracket the life of a

@@ -8,7 +8,7 @@
 # submodules, built in dependency order: qtdeclarative needs qtshadertools.
 # qtsvg adds the SVG image plugin: the agent icons are SVG, and without the
 # plugin an Image fails with "Error decoding". The packages carry the same
-# plugin (docs/design/11-build.md).
+# plugin (design.md §11).
 #
 # Usage: tools/build_qt_tsan.sh <qt-version> <prefix>
 set -euo pipefail

@@ -34,6 +34,8 @@
 #include "roost/window_methods.hpp"
 #include "roostd/manifest.hpp"
 
+namespace roost {
+
 namespace {
 
 // Long enough for a cold start of the software renderer on a loaded CI runner.
@@ -159,11 +161,13 @@ private:
 
 }  // namespace
 
+}  // namespace roost
+
 int main(int argc, char* argv[]) {
     // Before anything that can log: Qt reads QT_MESSAGE_PATTERN at its first
     // message and ignores the pattern set after that.
     roost::InstallLogMessagePattern();
-    SessionArguments arguments(argc, argv);
+    roost::SessionArguments arguments(argc, argv);
     QGuiApplication app(arguments.Count(), arguments.Values());
     // First, so that everything the window says after this is in roost.log.
     roost::InstallWindowLog(
@@ -354,7 +358,7 @@ int main(int argc, char* argv[]) {
                       qPrintable(QQuickStyle::name()));
             return 1;
         }
-        ExitAfterFirstFrame(window, session.get());
+        roost::ExitAfterFirstFrame(window, session.get());
     }
 
     if (parser.isSet(smokeSessions)) {
@@ -371,7 +375,7 @@ int main(int argc, char* argv[]) {
                 qPrintable(QQuickStyle::name()));
             return 1;
         }
-        ExitWhenSessionsShown(window, &*shell);
+        roost::ExitWhenSessionsShown(window, &*shell);
     }
 
     return QGuiApplication::exec();

@@ -1,4 +1,4 @@
-// The check for a newer release (design/17-updates.md): the real window, the
+// The check for a newer release (design.md §17): the real window, the
 // real roostd and the real store; only GitHub is replaced, by a server on the
 // loopback that answers what a case says, and ROOST_TEST_UPDATES_URL points the
 // check at it. The cases: a newer release is offered, what is not newer or not
@@ -934,7 +934,7 @@ private slots:
     }
 
     // The offer waits for the user: its text is in `attention` (derived, no
-    // mockup: docs/design/18-style.md).
+    // mockup: design.md §18).
     void TheTextOfTheOfferIsInAttention() {
         Serve(200, Release("v9.9.9"));
         Boot();
@@ -2709,7 +2709,7 @@ private slots:
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
         QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
         // A package the window downloads itself has no quarantine attribute,
-        // so the installer has no xattr step (design/17-updates.md).
+        // so the installer has no xattr step (design.md §17).
         QVERIFY(!Attributes(Dir_->filePath("cache/updates"))
                      .contains("com.apple.quarantine"));
         QVERIFY(!InstallButton()->isEnabled());

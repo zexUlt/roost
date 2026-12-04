@@ -1,5 +1,5 @@
 // The platforms that have no installer: the update line only links to the
-// release (design/17-updates.md).
+// release (design.md §17).
 
 #include "qml_api/update_install.hpp"
 

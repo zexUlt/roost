@@ -1,6 +1,6 @@
 # The exports of a native plugin library: exactly the names of
 # sdk/cmake/RoostSdkExports.txt, as the linker made them (what a roost_add_plugin
-# library is meant to be, 05-plugins.md). Run by ctest as
+# library is meant to be, design.md §5). Run by ctest as
 #   cmake -DLIBRARY=<file> -DEXPORTS=<RoostSdkExports.txt> -P check_library_exports.cmake
 # so that the check reads the real library with the nm of the platform and
 # takes the list from the file the linker options are made from, not from a

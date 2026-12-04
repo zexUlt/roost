@@ -14,7 +14,7 @@
 
 namespace roost {
 
-// The controller of the bottom area (BottomPanelArea.qml, 06-panels.md): it
+// The controller of the bottom area (BottomPanelArea.qml, design.md §6): it
 // answers `Roost.bottomPanel` (qml_api/bottom_panel.hpp), asks the loader for
 // the instance of a panel that plugins contribute (`contributes.bottomPanels`),
 // hands the current one to the window and takes it back when its plugin goes.
@@ -39,19 +39,19 @@ namespace roost {
 // current is made at its next open().
 //
 // The state is kept in the `layout` document under the optional key
-// `bottomPanel: {open, panel, height}` (08-state.md, layout_model.hpp), outside
-// the layout and its undo, as `listsHidden` is kept. It is read when the
-// connection is up (`Api::Connected`, the controller is made before that): the
-// state applies once per session, the height the user dragged to goes to the
-// area, and the area opens on `panel` as soon as the loader has that panel; the
-// panel waits for the first list of plugins only, and one that is not in it is
-// forgotten (the stored state is left as it is, until the user opens a panel).
-// A read that failed with the connection is asked again at the next one; what
-// the user did before the read, while roostd was away, or in a patch that
-// roostd did not answer, is written after it instead of the stored state being
-// applied. It is written by its own
-// `store.patch` when the user opens, closes or switches the panel and, with the
-// height only, when a drag of the divider ends while the area is open
+// `bottomPanel: {open, panel, height}` (design.md §8, layout_model.hpp),
+// outside the layout and its undo, as `listsHidden` is kept. It is read when
+// the connection is up (`Api::Connected`, the controller is made before that):
+// the state applies once per session, the height the user dragged to goes to
+// the area, and the area opens on `panel` as soon as the loader has that panel;
+// the panel waits for the first list of plugins only, and one that is not in it
+// is forgotten (the stored state is left as it is, until the user opens a
+// panel). A read that failed with the connection is asked again at the next
+// one; what the user did before the read, while roostd was away, or in a patch
+// that roostd did not answer, is written after it instead of the stored state
+// being applied. It is written by its own `store.patch` when the user opens,
+// closes or switches the panel and, with the height only, when a drag of the
+// divider ends while the area is open
 // (`dragFinished` of the area), not before the document is read and not without
 // a connection. What the plugins do (a plugin that goes or is loaded again
 // closes the area, and opens it again) is not the user's choice and is not

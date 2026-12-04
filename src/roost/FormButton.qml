@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Roost.Api
 
-// A button of a dialog or of a form in the light style (docs/design/18-style.md):
+// A button of a dialog or of a form in the light style (design.md §18):
 // quiet by default, primary when `primary`. The Fusion button is restyled by
 // its own background and content, as the style guide asks; no Controls style.
 Button {

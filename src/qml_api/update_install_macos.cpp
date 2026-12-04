@@ -1,4 +1,4 @@
-// The installer of macOS (design/17-updates.md): the .dmg is mounted read-only
+// The installer of macOS (design.md §17): the .dmg is mounted read-only
 // at a directory of ours, roost.app is copied with ditto next to the running
 // bundle under a temporary name, the image is detached, the copy is checked,
 // and the Contents of the two bundles trade places by rename: the directory of

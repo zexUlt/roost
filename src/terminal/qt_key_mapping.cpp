@@ -1,11 +1,11 @@
 #include "terminal/qt_key_mapping.hpp"
 
-#include "terminal/physical_keys.hpp"
-
 #include <QChar>
 #include <QList>
 
 #include <optional>
+
+#include "terminal/physical_keys.hpp"
 
 namespace roost {
 

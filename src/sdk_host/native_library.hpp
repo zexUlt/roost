@@ -27,7 +27,7 @@ struct NativeSpec {
     QString Qt;
 };
 
-// A native library of a plugin, loaded through QLibrary (05-plugins.md,
+// A native library of a plugin, loaded through QLibrary (design.md §5,
 // "Загрузка и рукопожатие"). Window only, GUI thread only.
 //
 // A library is never unloaded: it stays in a process registry, by canonical

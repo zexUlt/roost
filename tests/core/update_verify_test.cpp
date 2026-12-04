@@ -1,4 +1,4 @@
-// The check of a downloaded release (design/17-updates.md): the minisign
+// The check of a downloaded release (design.md §17): the minisign
 // signature of SHA256SUMS and the SHA-256 of the package against its line. The
 // files are made by the real minisign
 // (tests/fixtures/updates/make_fixtures.sh); a case changes one thing in them

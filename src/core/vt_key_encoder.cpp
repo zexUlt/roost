@@ -1,12 +1,11 @@
 #include "core/vt_key_encoder.hpp"
 
-#include "core/ghostty_result.hpp"
-#include "core/vt_terminal.hpp"
-
 #include <ghostty/vt.h>
-
 #include <array>
 #include <utility>
+
+#include "core/ghostty_result.hpp"
+#include "core/vt_terminal.hpp"
 
 namespace roost {
 

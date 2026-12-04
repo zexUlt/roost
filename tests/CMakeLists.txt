@@ -1608,18 +1608,18 @@ roost_add_qt_test(controls_style_test roost/controls_style_test.cpp
 roost_add_qt_test(layout_model_test roost/layout_model_test.cpp roost_app)
 
 # The installer of an update on macOS: the swap of a bundle for the one in a
-# .dmg, on fixture bundles in a temporary directory (design/17-updates.md).
+# .dmg, on fixture bundles in a temporary directory (design.md §17).
 roost_add_qt_test(update_install_test roost/update_install_test.cpp roost_qml_api)
 
 # The installer of an update on Linux: the AppImage replaced and the new one
-# started, on fake files in a temporary directory (design/17-updates.md).
+# started, on fake files in a temporary directory (design.md §17).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     roost_add_qt_test(update_install_appimage_test roost/update_install_appimage_test.cpp
         roost_qml_api roost_test_helpers)
 endif()
 
 # The check for a newer release: the real window and roostd against a canned
-# server of the loopback (design/17-updates.md).
+# server of the loopback (design.md §17).
 roost_add_qt_test(updates_test roost/updates_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
     roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)

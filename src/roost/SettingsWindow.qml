@@ -66,7 +66,7 @@ ApplicationWindow {
     // layout, copy and paste) are the `shell` plugin's manifest, and a window
     // with no keys and no palette is a trap. The menu and the button of the
     // settings do not depend on it. The list and the terminal of the layout are
-    // plugins that can be replaced (docs/design/05-plugins.md), and are not on
+    // plugins that can be replaced (design.md §5), and are not on
     // this list.
     readonly property var requiredPlugins: [shellPluginId]
     readonly property string shellPluginId: "shell"
@@ -1438,7 +1438,7 @@ ApplicationWindow {
     }
 
     // What the ring of a focused control takes outside of it: the gap and the
-    // ring (docs/design/18-style.md). The scroll area leaves it free.
+    // ring (design.md §18). The scroll area leaves it free.
     readonly property int ringSpace: 2 + Roost.theme.cursorRingWidth
     // The height of a row of the list of categories.
     readonly property real categoryRowHeight: 34
@@ -1447,7 +1447,7 @@ ApplicationWindow {
     // The least height of the page: the title of a page and one row of a form,
     // as the Appearance page has them, with the padding of the scroll area.
     readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + themeBox.implicitHeight + scroll.topPadding + scroll.bottomPadding
-    // The room between the edge of the window and the card (docs/design/18-style.md).
+    // The room between the edge of the window and the card (design.md §18).
     readonly property real cardMargin: 8
     // The room around the list of categories, inside the card: the ring of a
     // row is inside the row, so the list needs no more than a gap to the edge.
@@ -2318,7 +2318,7 @@ ApplicationWindow {
                     }
 
                     // A newer release, shown whether the strip of the window
-                    // was dismissed or not (design/17-updates.md). An install in
+                    // was dismissed or not (design.md §17). An install in
                     // work keeps the row, as it keeps the strip.
                     FieldRow {
                         objectName: "updatesOfferRow"
@@ -2376,7 +2376,7 @@ ApplicationWindow {
                     }
 
                     // The plugins that wait for a restart of roostd, in the
-                    // colours of the banner of the main window (18-style.md).
+                    // colours of the banner of the main window (design.md §18).
                     // It stays while the restart runs: the page has no rows
                     // then (the document is read again), so the callout is
                     // not tied to them.

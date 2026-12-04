@@ -35,7 +35,7 @@ constexpr auto BETA_TAG = "beta";
 // network, and the link is opened by the system.
 constexpr auto RELEASE_PAGE_PREFIX =
     "https://github.com/zexUlt/roost/releases/";
-// For tests only: the URL of the check (design/17-updates.md).
+// For tests only: the URL of the check (design.md §17).
 constexpr auto TEST_URL_VARIABLE = "ROOST_TEST_UPDATES_URL";
 // For tests only: the public key (the text of a minisign.pub) that checks the
 // signature of SHA256SUMS instead of the built-in one. Read only while
@@ -774,7 +774,7 @@ void Updates::readAnswer(QNetworkReply& reply) {
               assetsOf(release));
 }
 
-// The answer for the tag `beta` (design/17-updates.md): the release is the one
+// The answer for the tag `beta` (design.md §17): the release is the one
 // of CI, a prerelease named "roost v<version>", with the package of this
 // platform and the signed sums. Anything else is "no beta", without a warning,
 // as is the 404 of a time when there is none; only a request that failed is

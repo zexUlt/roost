@@ -9,7 +9,7 @@
 namespace roost {
 
 // Replacing the running AppImage with a verified package
-// (design/17-updates.md). POSIX file operations, no GUI; a failure is one text
+// (design.md §17). POSIX file operations, no GUI; a failure is one text
 // for the user and leaves the AppImage as it was.
 
 // The path of the AppImage this process runs from, or nothing. `appImage` is

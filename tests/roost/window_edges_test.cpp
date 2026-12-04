@@ -1,5 +1,5 @@
 // What shows at the edges of the window, against the light design
-// (18-style.md): the gap between two cards is the canvas, and the row of the
+// (design.md §18): the gap between two cards is the canvas, and the row of the
 // menu bar takes no room where Qt makes the menu bar native. In the real window
 // against a real roostd. With ROOST_TEST_SNAPSHOTS set to a directory, the
 // window is saved there as a picture.

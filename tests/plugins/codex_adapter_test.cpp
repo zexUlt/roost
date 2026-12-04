@@ -344,7 +344,7 @@ private slots:
                  QJsonValue("old"));
     }
 
-    // 07-agent-adapters.md: the end of a listing follows its changes, so a
+    // design.md §7: the end of a listing follows its changes, so a
     // window that hears it has the whole listing. The first listing has no
     // changes and ends all the same.
     void TheEndOfAListingFollowsItsChanges() {

@@ -9,7 +9,7 @@
 
 namespace roost {
 
-// The check of a downloaded release (design/17-updates.md): the minisign
+// The check of a downloaded release (design.md §17): the minisign
 // signature of SHA256SUMS, then the SHA-256 of the package against its line.
 // Pure computation, no network; a failure is one text for the user.
 

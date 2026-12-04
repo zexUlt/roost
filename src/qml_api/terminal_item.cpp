@@ -1,9 +1,5 @@
 #include "qml_api/terminal_item.hpp"
 
-#include "api/api.hpp"
-#include "core/vt_terminal.hpp"
-#include "qml_api/roost_singleton.hpp"
-
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QGuiApplication>
@@ -26,6 +22,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <utility>
+
+#include "api/api.hpp"
+#include "core/vt_terminal.hpp"
+#include "qml_api/roost_singleton.hpp"
 
 namespace roost {
 

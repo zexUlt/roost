@@ -1,4 +1,4 @@
-// The signs of a row of the sessions panel (docs/design/18-style.md): open,
+// The signs of a row of the sessions panel (design.md §18): open,
 // cursor, unread and waiting are independent and combine on one row. The
 // window, the daemon and the fake `claude` are helpers/sessions_window.hpp; the
 // panel and the model are the real ones, and what is checked is the items of

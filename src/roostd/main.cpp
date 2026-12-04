@@ -30,6 +30,8 @@
 #include "roostd/store_service.hpp"
 #include "roostd/terminal_colors_service.hpp"
 
+namespace roost {
+
 namespace {
 
 // The signal handler writes a byte here; the event loop reads it.
@@ -95,6 +97,8 @@ void LogInTheWindowsFormat() {
 
 }  // namespace
 
+}  // namespace roost
+
 int main(int argc, char* argv[]) {
     const qint64 startedMs = QDateTime::currentMSecsSinceEpoch();
     roost::OpenClosedStdio();
@@ -140,7 +144,7 @@ int main(int argc, char* argv[]) {
         qCritical("roostd: %s", qUtf8Printable(config.error()));
         return 1;
     }
-    if (!StopOnSignals(app)) {
+    if (!roost::StopOnSignals(app)) {
         qCritical("roostd: cannot handle signals: %s", strerror(errno));
         return 1;
     }
@@ -158,7 +162,7 @@ int main(int argc, char* argv[]) {
             qCritical("roostd: %s", qUtf8Printable(redirected.error()));
             return 1;
         }
-        LogInTheWindowsFormat();
+        roost::LogInTheWindowsFormat();
     }
     qInfo("roostd: listening on %s", qUtf8Printable(socketPath));
 

@@ -1720,7 +1720,7 @@ FocusScope {
         }
     }
 
-    // The controls of the panel, in the light style (docs/design/18-style.md).
+    // The controls of the panel, in the light style (design.md §18).
     // The plugin does not import them from the shell: they follow the same
     // tokens and sizes as FormButton, FormField and FormComboBox of the shell.
     component PanelButton: Button {
@@ -2198,7 +2198,7 @@ FocusScope {
                 "agent": model.agent,
                 "id": model.id
             })
-            // The signs of a row (docs/design/18-style.md), each on its own:
+            // The signs of a row (design.md §18), each on its own:
             // the cursor, an unread session, a session that waits.
             readonly property bool isCursor: index === list.currentIndex
             readonly property bool isUnread: !isHeader && model.unread

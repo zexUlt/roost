@@ -1,4 +1,4 @@
-// The installer of macOS (design/17-updates.md): the swap of the running
+// The installer of macOS (design.md §17): the swap of the running
 // bundle for the one in a .dmg, on fixture bundles in a temporary directory;
 // never the real /Applications. The images are made with the real hdiutil, the
 // copy and the mount are the real ones. The success case and each failure that

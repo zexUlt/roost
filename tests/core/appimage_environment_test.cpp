@@ -1,4 +1,4 @@
-// The environment of what an AppImage starts (design/17-updates.md,
+// The environment of what an AppImage starts (design.md §17,
 // "Установка и перезапуск"): each family of variables that AppRun and the
 // runtime set is dropped, the user's own variables stay. Pure functions: the
 // input environment is written here, nothing is read from the process.

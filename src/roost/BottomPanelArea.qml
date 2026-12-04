@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The bottom area of the window (docs/design/06-panels.md, 18-style.md): a row
+// The bottom area of the window (design.md §6, §18): a row
 // under the layout and above the problems strip and the status bar, as wide as
 // the window, `surface`, with a hairline of `line` on top that is also the
 // divider: dragging it changes the height. Closed (`panel` is null) it is not

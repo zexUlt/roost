@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Roost.Api
 
 // A button of the toolbar (Linux only: macOS has the native menu bar) in the
-// light style, derived with no mockup (docs/design/18-style.md): `radiusControl`,
+// light style, derived with no mockup (design.md §18): `radiusControl`,
 // `hoverBackground` under the mouse, the ring of the focus outside with a gap of
 // 2 px. The Fusion button is restyled by its own background and content, no
 // Controls style.

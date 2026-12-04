@@ -257,7 +257,7 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
                 QStringLiteral("\"native.library\" must be a path "
                                "inside the plugin directory"));
         }
-        // roost adds the extension of the platform (05-plugins.md).
+        // roost adds the extension of the platform (design.md §5).
         for (const QString& extension : LIBRARY_EXTENSIONS) {
             if (libraryPath.endsWith(extension, Qt::CaseInsensitive)) {
                 return Fail(

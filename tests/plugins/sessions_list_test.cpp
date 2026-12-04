@@ -646,7 +646,7 @@ void SessionsListTest::AFoldIsSavedAndRestored() {
     QCOMPARE(Role(again.List, 0, "count").toInt(), 2);
 }
 
-// 06-panels.md:15
+// design.md §6, line 15
 void SessionsListTest::ARemovedSessionMovesTheCursorToTheNextStop() {
     Env env;
     env.Open({{"a"}, {"b"}, {"c"}});
@@ -663,7 +663,7 @@ void SessionsListTest::ARemovedSessionMovesTheCursorToTheNextStop() {
     QCOMPARE(env.List.cursorRow(), -1);
 }
 
-// 06-panels.md:16
+// design.md §6, line 16
 void SessionsListTest::AResetPutsTheCursorBackElseOnTheOpenedElseFirst() {
     Env env;
     env.Open({{"a"}, {"b"}, {"c"}});
@@ -689,7 +689,7 @@ void SessionsListTest::AResetPutsTheCursorBackElseOnTheOpenedElseFirst() {
     QCOMPARE(Cur(env.List), Key("d"));
 }
 
-// 06-panels.md:17
+// design.md §6, line 17
 void SessionsListTest::RowsInAnEmptyListPutTheCursorOnTheFirst() {
     Env env;
     env.Open({});
@@ -700,8 +700,8 @@ void SessionsListTest::RowsInAnEmptyListPutTheCursorOnTheFirst() {
     QCOMPARE(env.List.cursorSession().toMap(), Ref("a"));
 }
 
-// 06-panels.md:128. The rows of one fill reach the list in more than one sync;
-// an unread session is listed above the one that came first.
+// design.md §6, line 128. The rows of one fill reach the list in more than one
+// sync; an unread session is listed above the one that came first.
 void SessionsListTest::
     RowsThatComeInPartsToAnEmptyListKeepTheCursorOnTheFirst() {
     Env env;
@@ -737,8 +737,8 @@ void SessionsListTest::
     QCOMPARE(Cur(env.List), Key("b"));
 }
 
-// 06-panels.md:128. The listing that filled the list is over: a session that
-// comes now is a new one, listed above the cursor but not taking it.
+// design.md §6, line 128. The listing that filled the list is over: a session
+// that comes now is a new one, listed above the cursor but not taking it.
 void SessionsListTest::
     AfterTheEndOfTheListingANewUnreadSessionDoesNotTakeTheCursor() {
     Env env;
@@ -812,7 +812,7 @@ void SessionsListTest::TheEndOfTheListingOfTheSameSyncEndsTheDefault() {
     QCOMPARE(Cur(env.List), Key("a"));
 }
 
-// 06-panels.md:128. The sessions the list does not show do not count: an
+// design.md §6, line 128. The sessions the list does not show do not count: an
 // archived session of an agent that never sends the marker (a backend that is
 // down, a plugin that has none) does not hold the default.
 void SessionsListTest::AnArchivedSessionOfAnotherAgentDoesNotHoldTheDefault() {
@@ -1284,7 +1284,7 @@ void SessionsListTest::
     QVERIFY(!env.List.reveal(Ref("missing")));
 }
 
-// 06-panels.md, 3.6: roostd announces every successful write, equal or not,
+// design.md §6, 3.6: roostd announces every successful write, equal or not,
 // before it answers (store_service.cpp:94-95); an echo belongs to its write.
 void SessionsListTest::NoEchoOutlivesItsWrite() {
     Env env;
@@ -1459,7 +1459,7 @@ void SessionsListTest::AForeignDocumentUpdatesKeysWeDidNotTouch() {
     QVERIFY(!env.List.saving());
 }
 
-// 08-state.md: the view of a panel is `view.<instanceId>`, so that two lists
+// design.md §8: the view of a panel is `view.<instanceId>`, so that two lists
 // of one window do not share the open session.
 void SessionsListTest::TwoInstancesKeepTheirOwnOpened() {
     Pair pair;

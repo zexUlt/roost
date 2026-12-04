@@ -1,4 +1,4 @@
-// The state of the bottom area in `layout.json` (06-panels.md, 08-state.md):
+// The state of the bottom area in `layout.json` (design.md §6, §8):
 // the optional key `bottomPanel: {open, panel, height}`, written by its own
 // `store.patch` when the area opens, closes or switches panel and at the end of
 // a divider drag, read once at the start. The real window (Main.qml), the real

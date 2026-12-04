@@ -976,7 +976,7 @@ private slots:
 
     // A line of megabytes (the raw stderr of a backend) is shown cut, so that
     // the delegate does not lay out all of it (the limit is maxLineChars of
-    // LogPanel.qml, 09-budgets.md); a short line is shown whole.
+    // LogPanel.qml, design.md §9); a short line is shown whole.
     void ALongLineIsShownCut() {
         constexpr qsizetype longBytes = 2 * 1024 * 1024;
         QVERIFY(Append(RoostLog(), Line(1, 'I', "load", "a short line")));

@@ -1,5 +1,5 @@
-// The benchmark that fixes the encoding of SDK 0.x (05-plugins.md, "Загрузка и
-// рукопожатие"; 14-open-questions.md): what the GUI thread pays, in CPU time,
+// The benchmark that fixes the encoding of SDK 0.x (design.md §5, "Загрузка и
+// рукопожатие"; design.md §14): what the GUI thread pays, in CPU time,
 // for a round trip of host->call, and for an event, when the data is JSON text.
 //
 // Everything is the real code. The methods are registered with
@@ -28,7 +28,7 @@
 // the drift of the machine and the state of the heap do not favour one path.
 // The table has the median and the 95th percentile.
 //
-// Budgets (09-budgets.md: 4 ms of GUI-thread work per frame, a quarter of it
+// Budgets (design.md §9: 4 ms of GUI-thread work per frame, a quarter of it
 // for the SDK): p95 of path (a) is within 20 us for an event of ~200 B, 0.1 ms
 // for a result of sessions.list with 50 rows, 1 ms for 500 rows, and is not
 // above the p95 of path (c) for the same data.
@@ -314,7 +314,7 @@ QJsonObject SessionRow(int number) {
     };
 }
 
-// The result of sessions.list with `rows` sessions (04-protocol.md).
+// The result of sessions.list with `rows` sessions (design.md §4).
 QJsonObject SessionsList(int rows) {
     QJsonArray sessions;
     for (int i = 0; i < rows; ++i) {
@@ -759,7 +759,7 @@ private slots:
     // store.get through the window's own StoreService, over a scripted roostd,
     // after the document is warm: the answer comes from the cache, a value the
     // window made itself (no frame), so the host serializes it as before
-    // (05-plugins.md). Numbers only; the cold answer is the case above, which
+    // (design.md §5). Numbers only; the cold answer is the case above, which
     // has the frame of roostd.
     void AWarmStoreGetOfTheDocumentOf64Kilobytes() {
         Dir_ = std::make_unique<QTemporaryDir>();

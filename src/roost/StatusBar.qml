@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The status bar: the last row of the window (docs/design/06-panels.md,
-// 18-style.md). A `surface` bar with a hairline of `line` on top, as high as a
+// The status bar: the last row of the window (design.md §6,
+// design.md §18). A `surface` bar with a hairline of `line` on top, as high as a
 // line of the window's font and a margin; it is there only while a plugin
 // contributes an item. `items` is what roost::StatusItems writes: a list of
 // {pluginId, id, align, order, item} in the order of the bar, `item` the live

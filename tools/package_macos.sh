@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The macOS package: roost.app and a .dmg of it (docs/design/11-build.md).
+# The macOS package: roost.app and a .dmg of it (design.md §11).
 #
 #   1. cmake --install of the build into a staging directory (cmake/Install.cmake)
 #   2. macdeployqt copies the Qt frameworks and plugins into roost.app and

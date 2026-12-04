@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Roost.Api
 
-// A text field of a form in the light style (docs/design/18-style.md): 38 high,
+// A text field of a form in the light style (design.md §18): 38 high,
 // a hairline of `line`, which the ring of the focus replaces while it has the
 // keyboard.
 TextField {

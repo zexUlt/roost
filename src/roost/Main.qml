@@ -46,7 +46,7 @@ ApplicationWindow {
     // The Restart roostd button of a version mismatch, and the one of the
     // Plugins page of the settings window.
     signal restartRequested
-    // The user pressed the link of the update line (design/17-updates.md).
+    // The user pressed the link of the update line (design.md §17).
     signal releaseOpened(url page)
 
     // The items that plugins put in the status bar at the bottom of the window
@@ -324,7 +324,7 @@ ApplicationWindow {
 
         // Not on macOS: there the action is in the native menu bar. A `surface`
         // bar with a hairline of `line` under it (derived, no mockup:
-        // docs/design/18-style.md).
+        // design.md §18).
         ToolBar {
             objectName: "toolBar"
             visible: Qt.platform.os !== "osx"
@@ -447,7 +447,7 @@ ApplicationWindow {
             }
         }
 
-        // A newer release is out: an offer, not a problem (design/17-updates.md).
+        // A newer release is out: an offer, not a problem (design.md §17).
         Rectangle {
             objectName: "updateStrip"
             Layout.fillWidth: true
