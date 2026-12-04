@@ -422,6 +422,10 @@ void TerminalItem::updateGridSize() {
         Columns_ = columns;
         Rows_ = rows;
         emit gridSizeChanged();
+        // The cells of the link moved, or left the grid.
+        if (LinkModifierHeld_) {
+            refreshLink(true, true);
+        }
     }
     if (!GridKnown_ && holdsACell()) {
         GridKnown_ = true;
@@ -1128,6 +1132,10 @@ void TerminalItem::wheelEvent(QWheelEvent* event) {
     syncHasSelection();
     update();
     if (scrolled) {
+        // Other text is under the pointer now.
+        if (LinkModifierHeld_) {
+            refreshLink(true, true);
+        }
         return;
     }
 

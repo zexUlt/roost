@@ -17,6 +17,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
+#include <QWheelEvent>
 
 #include <memory>
 
@@ -251,7 +252,8 @@ private slots:
     }
 
     void AUrlTheTerminalWrappedIsOneLink() {
-        // 49 characters on 40 columns: the URL goes on in the second row.
+        // The URL takes columns 3 to 48 on 40 columns: it goes on in the
+        // second row.
         Show("go https://example.com/a/rather/long/wrapped/path end");
         const QUrl url("https://example.com/a/rather/long/wrapped/path");
 
@@ -259,8 +261,9 @@ private slots:
         LinkClick(10, 0);
         QCOMPARE(Opened_, (QList<QUrl>{url, url}));
 
-        // Both rows of it are underlined, and nothing else. The clicks left
-        // the pointer over the link with the modifier: it goes first.
+        // Both rows of it are underlined, and nothing else. A hover without
+        // the modifier first, so that the link is not shown before the
+        // baseline is taken, whatever state the clicks left.
         Write(*Session_, "\r\n\r\nplain text");
         Hover(5, 1, {});
         QCOMPARE(Item_->hoveredLink(), QString());
@@ -277,6 +280,31 @@ private slots:
         QVERIFY(RowImage(after, 0) != RowImage(before, 0));
         QVERIFY(RowImage(after, 1) != RowImage(before, 1));
         QCOMPARE(RowImage(after, 3), RowImage(before, 3));
+    }
+
+    void TheWheelLooksForTheLinkAgain() {
+        // 30 lines, line 26 a URL: the screen shows lines 22 to 29, the URL
+        // on row 4.
+        QByteArray output;
+        for (int line = 0; line < 30; ++line) {
+            output += line == 26 ? QByteArray("https://example.com/a")
+                                 : "L" + QByteArray::number(line);
+            if (line != 29) {
+                output += "\r\n";
+            }
+        }
+        Show(output);
+        Hover(5, 4, LINK_MODIFIER);
+        QCOMPARE(Item_->hoveredLink(), QStringLiteral("https://example.com/a"));
+
+        // A notch up scrolls three rows: "L23" is under the pointer.
+        QWheelEvent wheel(QPointF(CellCenter(5, 4)),
+                          QPointF(Window_.mapToGlobal(CellCenter(5, 4))), {},
+                          QPoint(0, 120), Qt::NoButton, LINK_MODIFIER,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&Window_, &wheel);
+        QCOMPARE(Item_->hoveredLink(), QString());
+        QCOMPARE(Item_->cursor().shape(), Qt::ArrowCursor);
     }
 
     void HoldingTheModifierOverALinkShowsIt() {
