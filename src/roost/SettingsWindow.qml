@@ -186,7 +186,7 @@ ApplicationWindow {
     // its keys are for, from the commands of the plugins and the table.
     readonly property var keyRows: buildKeyRows(plugins, keymap)
     // The row the capture dialog is for, null when it is closed; and what a
-    // key that another command holds waits with until Confirm.
+    // key that another command holds waits with until "Move key".
     property var capturing: null
     property var held: null
     // The category that the user chose last, kept while the window lives:
@@ -1014,7 +1014,7 @@ ApplicationWindow {
         if (next) {
             next(err);
         }
-        // Not while another write has begun (the second of a Confirm), nor
+        // Not while another write has begun (the second of a "Move key"), nor
         // while the dialog is open: it gives the keyboard back when it closes.
         if (!keysWriting && !captureDialog.visible) {
             restoreKeysFocus();
@@ -1246,7 +1246,7 @@ ApplicationWindow {
 
     // A chord was pressed in the dialog. A key that the command has is no
     // news; one that another command holds in the same panel type waits for
-    // Confirm; any other is written. While a write is under way the chord is
+    // "Move key"; any other is written. While a write is under way the chord is
     // dropped: the dialog says so.
     function captureChord(chord) {
         const row = capturing;
