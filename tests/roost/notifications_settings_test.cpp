@@ -1259,13 +1259,17 @@ private slots:
         ClickInRow(*window, 1, "commandRemove");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 2), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(UndoLineShown(*window), TIMEOUT_MS);
-        const QStringList once{"Command \"b\" removed, Undo is available"};
-        QCOMPARE(announced.Texts(), once);
+        // Only the line is counted: the window may say other things meanwhile
+        // (a result of the update check that comes late, on Linux).
+        const QString undo = "Command \"b\" removed, Undo is available";
+        QVERIFY2(announced.CountOf(undo) == 1,
+                 qPrintable(announced.Texts().join(QStringLiteral(" | "))));
 
         ClickNamed(*window, "commandUndo");
         QTRY_VERIFY_WITH_TIMEOUT(ShowsRows(*window, 3), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!UndoLineShown(*window), TIMEOUT_MS);
-        QCOMPARE(announced.Texts(), once);
+        QVERIFY2(announced.CountOf(undo) == 1,
+                 qPrintable(announced.Texts().join(QStringLiteral(" | "))));
     }
 
     // The keyboard goes to the row above the removed one, and the line under
