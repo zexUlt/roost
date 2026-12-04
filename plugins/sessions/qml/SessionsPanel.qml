@@ -20,8 +20,9 @@ import RoostSessions
 // it for the task and the category of a new session. "+ New" opens the form of
 // a new session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The keys d, x, r and R run the commands of the agent of the
-// session (`<agent>.<verb>`, Roost.commands); the footer asks for a
-// confirmation (y) and shows the outcome as a notice. A start that the agent
+// session (`<agent>.<verb>`, Roost.commands); a command that cannot be taken
+// back (d, r, R and x with a stop) asks in a modal dialog, and the footer shows
+// the outcome as a notice. A start that the agent
 // refuses because the directory is not trusted opens a dialog: "Trust in
 // terminal" runs the same start in the terminal view, where the agent asks, and
 // the new session is opened once it is listed.
@@ -59,10 +60,15 @@ FocusScope {
     // The help overlay is open: it takes every key until `?` or Esc closes it.
     property bool helpOpen: false
 
-    // The footer. `confirm` is null or {action, ref, text}: a command that
-    // waits for y. `notice` is the outcome of a command, cleared after
+    // The question of a command that cannot be taken back, while the dialog
+    // asks: null or {action, ref, title, stop, agents, heading, text, button}.
+    // `questionShown` is the last one, which the dialog keeps showing while it
+    // closes.
+    property var question: null
+    property var questionShown: null
+
+    // The footer. `notice` is the outcome of a command, cleared after
     // `noticeMs`.
-    property var confirm: null
     property string notice: ""
     property int noticeMs: 8000
 
@@ -368,12 +374,6 @@ FocusScope {
     // header unfolds and opens nothing. Not while the list is being replaced:
     // the cursor is then not the user's.
     function openCurrent() {
-        // The help takes every key, Enter included; a confirmation is
-        // cancelled by any key but y.
-        if (confirm !== null) {
-            confirm = null;
-            return;
-        }
         if (resetting || helpOpen) {
             return;
         }
@@ -393,13 +393,13 @@ FocusScope {
 
     // The command sessions.open {agent, id}, which the window runs when a
     // desktop notification is clicked: the session becomes `selected` and is
-    // activated, as Enter on its row does, with the same guards: a confirmation
-    // is cancelled and nothing is opened; nothing while the list is replaced or
+    // activated, as Enter on its row does, with the same guards: a question is
+    // cancelled and nothing is opened; nothing while the list is replaced or
     // the help is open. A session that is not listed is a warning and nothing
     // else.
     function openSession(args) {
-        if (confirm !== null) {
-            confirm = null;
+        if (question !== null) {
+            dropQuestion();
             return;
         }
         if (resetting || helpOpen) {
@@ -575,9 +575,8 @@ FocusScope {
         if (!newOpen) {
             // A question or a prompt of the list is dropped, not left for the
             // list that is hidden: the prompt would hand the keyboard to it
-            // when the task takes it, and the question would wait for a key
-            // that never comes.
-            confirm = null;
+            // when the task takes it.
+            dropQuestion();
             resetPrompt();
             const base = newSessionBase();
             draftTask = "";
@@ -976,7 +975,7 @@ FocusScope {
                 return false;
             }
             if (act) {
-                askForSession("delete", "remove", "Delete");
+                askForSession("delete", "remove", "Delete", "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk.");
             }
             return true;
         case Qt.Key_X:
@@ -992,7 +991,7 @@ FocusScope {
                 if (shift) {
                     askRespawnAll();
                 } else {
-                    askForSession("respawn", "respawn", "Respawn");
+                    askForSession("respawn", "respawn", "Respawn", "The agent starts again with the same id and flags; a turn that is running is cut off.");
                 }
             }
             return true;
@@ -1008,21 +1007,26 @@ FocusScope {
         return false;
     }
 
-    function isModifierKey(key) {
-        return key === Qt.Key_Shift || key === Qt.Key_Control || key === Qt.Key_Alt || key === Qt.Key_AltGr || key === Qt.Key_Meta || key === Qt.Key_Super_L || key === Qt.Key_Super_R || key === Qt.Key_CapsLock || key === Qt.Key_NumLock || key === Qt.Key_ScrollLock;
+    // The answer of the plugin list comes later than the key: by then the
+    // window may have moved to another question, the prompt, the form or the
+    // help, and the dialog must not open over them.
+    function canAsk() {
+        return question === null && promptKind === "" && !newOpen && !helpOpen;
     }
 
-    // A key while a confirmation waits: y (and the Russian н) runs it with no
-    // modifier; any other key cancels it and is taken. A bare modifier and a
-    // held key do nothing, so that the key that asked does not cancel itself.
-    function confirmKey(event, key) {
-        if (isModifierKey(event.key) || event.isAutoRepeat) {
-            return;
-        }
-        const asked = confirm;
-        confirm = null;
-        if (key === Qt.Key_Y && (event.modifiers & ~Qt.KeypadModifier) === 0) {
-            runConfirmed(asked);
+    // The question comes to the dialog; the keyboard starts on Cancel.
+    function askQuestion(asked) {
+        question = asked;
+        questionShown = asked;
+        questionDialog.open();
+    }
+
+    // The question is dropped without an answer, by a command that takes the
+    // window elsewhere.
+    function dropQuestion() {
+        question = null;
+        if (questionDialog.visible) {
+            questionDialog.close();
         }
     }
 
@@ -1056,26 +1060,30 @@ FocusScope {
     }
 
     // d and r ask only when the agent under the cursor offers the command.
-    function askForSession(action, verb, label) {
+    // `label` is the verb of the main button and of the title, `text` says what
+    // goes.
+    function askForSession(action, verb, label, text) {
         const ref = cursorRef();
         if (ref === null) {
             return;
         }
         const title = titleOf(ref);
         agentsWithCommand(verb, agents => {
-            if (confirm !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
             if (!agents.has(ref.agent)) {
                 showNotice(label + " unavailable for " + ref.agent);
                 return;
             }
-            confirm = {
+            askQuestion({
                 "action": action,
                 "ref": ref,
                 "title": title,
-                "text": label + " \"" + title + "\"? (y: yes, any other key: no)"
-            };
+                "heading": label + " \"" + title + "\"?",
+                "text": text,
+                "button": label
+            });
         });
     }
 
@@ -1114,8 +1122,10 @@ FocusScope {
         });
     }
 
-    // x archives a row in Roost and stops it if the adapter can do that.
-    // In the archive view it restores the row at once.
+    // x archives a row in Roost and stops it if the adapter can do that. An
+    // archive that stops nothing can be undone (x in the archive view), so it
+    // asks nothing; one that stops the agent cuts its turn and asks. In the
+    // archive view it restores the row at once.
     function askArchive() {
         const ref = cursorRef();
         if (ref === null) {
@@ -1127,17 +1137,22 @@ FocusScope {
         }
         const title = titleOf(ref);
         agentsWithCommand("stop", agents => {
-            if (confirm !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
-            const stop = agents.has(ref.agent);
-            confirm = {
+            if (!agents.has(ref.agent)) {
+                archiveSession(ref, title, false);
+                return;
+            }
+            askQuestion({
                 "action": "archive",
                 "ref": ref,
                 "title": title,
-                "stop": stop,
-                "text": (stop ? "Archive and stop " : "Archive ") + "\"" + title + "\"? (y: yes, any other key: no)"
-            };
+                "stop": true,
+                "heading": "Archive \"" + title + "\"?",
+                "text": "The session goes to the Archive and its agent is stopped; a turn that is running is cut off. x in the Archive brings the row back.",
+                "button": "Archive and stop"
+            });
         });
     }
 
@@ -1168,18 +1183,20 @@ FocusScope {
 
     function askRespawnAll() {
         agentsWithCommand("respawnAll", supported => {
-            if (confirm !== null || promptKind !== "") {
+            if (!canAsk()) {
                 return;
             }
             const agents = listedAgents().filter(agent => supported.has(agent));
             if (agents.length === 0) {
                 return;
             }
-            confirm = {
+            askQuestion({
                 "action": "respawnAll",
                 "agents": agents,
-                "text": "Respawn all sessions (" + runningCount(supported) + " running)? (y: yes, any other key: no)"
-            };
+                "heading": "Respawn all sessions?",
+                "text": "The respawn-all command of the agent acts on all its sessions, the archived ones and those the search or the tab hides included, not only the listed ones (" + runningCount(supported) + " running now); turns that are running are cut off.",
+                "button": "Respawn all"
+            });
         });
     }
 
@@ -1246,7 +1263,7 @@ FocusScope {
             selected = null;
         }
         if (!stop) {
-            showNotice("\"" + title + "\" archived");
+            showNotice("\"" + title + "\" archived · x in Archive restores");
             return;
         }
         showNotice("Stopping…");
@@ -1601,6 +1618,104 @@ FocusScope {
                 text: "Cancel"
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: trustDialog.close()
+            }
+        }
+    }
+
+    // The question of a command that cannot be taken back (d, r, R, x with a
+    // stop): a copy of the shell's ConfirmDialog (src/roost/ConfirmDialog.qml)
+    // with the panel's controls, like `trustDialog`. The main button is the
+    // verb of the command, Esc and Cancel decline, and the keyboard starts on
+    // Cancel, so that a key pressed by mistake does not run the command. On
+    // close the keyboard returns to where it was.
+    Dialog {
+        id: questionDialog
+
+        objectName: "sessionsQuestionDialog"
+        modal: true
+        width: 420
+        anchors.centerIn: Overlay.overlay
+        closePolicy: Popup.CloseOnEscape
+        padding: Roost.theme.panelPadding
+        title: root.questionShown === null ? "" : root.questionShown.heading
+
+        background: Rectangle {
+            radius: Roost.theme.radiusCard
+            color: Roost.theme.surface
+            border.width: 1
+            border.color: Roost.theme.line
+        }
+
+        header: Label {
+            objectName: "sessionsQuestionTitle"
+            text: questionDialog.title
+            font: Roost.theme.headingFont
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            padding: Roost.theme.panelPadding
+            bottomPadding: 0
+        }
+
+        // The item that had the keyboard before the dialog took it.
+        property Item keyboardBefore: null
+
+        onAboutToShow: {
+            keyboardBefore = root.Window.window ? root.Window.window.activeFocusItem : null;
+            questionCancel.forceActiveFocus();
+        }
+        // Esc, Cancel and the main button end here; the main button has taken
+        // the question before it closes the dialog. The keyboard goes back to
+        // where it was, unless that item is gone, hidden or disabled: then to
+        // the list.
+        onClosed: {
+            root.question = null;
+            const before = keyboardBefore;
+            keyboardBefore = null;
+            if (root.newOpen || root.promptKind !== "") {
+                return;
+            }
+            if (before !== null && before.visible && before.enabled) {
+                before.forceActiveFocus();
+            } else {
+                list.forceActiveFocus();
+            }
+        }
+
+        contentItem: Label {
+            objectName: "sessionsQuestionText"
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: root.questionShown === null ? "" : root.questionShown.text
+        }
+
+        footer: DialogButtonBox {
+            padding: Roost.theme.panelPadding
+            topPadding: 0
+            spacing: 8
+            background: null
+
+            PanelButton {
+                objectName: "sessionsQuestionButton"
+                text: root.questionShown === null ? "" : root.questionShown.button
+                primary: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                onClicked: {
+                    const asked = root.question;
+                    root.question = null;
+                    questionDialog.close();
+                    if (asked !== null) {
+                        root.runConfirmed(asked);
+                    }
+                }
+            }
+
+            PanelButton {
+                id: questionCancel
+
+                objectName: "sessionsQuestionCancel"
+                text: "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: questionDialog.close()
             }
         }
     }
@@ -2040,9 +2155,6 @@ FocusScope {
                 if (!event.isAutoRepeat && (key === Qt.Key_Question || event.key === Qt.Key_Escape)) {
                     root.helpOpen = false;
                 }
-                event.accepted = true;
-            } else if (root.confirm !== null) {
-                root.confirmKey(event, key);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Down || (key === Qt.Key_J && plain)) {
                 sessionsList.move(1);
@@ -2689,8 +2801,7 @@ FocusScope {
 
     // The footer: one area under the list, lines one over the other, each only
     // as high as its text and none when it has no text. Its lines keep their
-    // places: the problem of the store; the confirmation of a command; the prompt;
-    // the notice of a command.
+    // places: the problem of the store; the prompt; the notice of a command.
     Column {
         id: footer
 
@@ -2712,21 +2823,6 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: sessionsList.problem
-        }
-
-        // A command that waits for y.
-        Label {
-            objectName: "sessionsConfirm"
-            textFormat: Text.PlainText
-            width: parent.width
-            leftPadding: Roost.theme.panelPadding
-            rightPadding: Roost.theme.panelPadding
-            bottomPadding: 4
-            visible: root.confirm !== null
-            color: Roost.theme.text
-            font: Roost.theme.rowFont
-            wrapMode: Text.Wrap
-            text: root.confirm === null ? "" : root.confirm.text
         }
 
         // The prompt, one for the whole footer: the category and the name of a
@@ -2897,7 +2993,7 @@ FocusScope {
                 width: parent.width
                 color: root.textColor
                 wrapMode: Text.Wrap
-                text: "Sessions\nd   delete the session under the cursor (asks)\nx   archive and stop it (asks); in the archive: restore it\nr   respawn it (asks)\nShift+r   respawn all sessions (asks)\nn   new session: Task, then Category"
+                text: "Sessions\nd   delete the session under the cursor (asks in a dialog)\nx   archive it, and stop it if the agent can (asks only for the stop); in the archive: restore it\nr   respawn it (asks in a dialog)\nShift+r   respawn all sessions (asks in a dialog)\nn   new session: Task, then Category"
             }
 
             Label {

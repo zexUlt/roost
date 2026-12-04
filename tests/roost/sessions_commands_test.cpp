@@ -195,8 +195,50 @@ private:
         return Part(name)->property("text").toString();
     }
 
+    // The dialog that asks before a command that cannot be taken back.
+    bool Asking() {
+        const QObject* const dialog =
+            PanelOf(LIST)->findChild<QObject*>("sessionsQuestionDialog");
+        return dialog != nullptr && dialog->property("visible").toBool();
+    }
+    // The title and the text of the open dialog; empty while it is closed.
     QString Confirm() {
-        return Shown("sessionsConfirm") ? TextOf("sessionsConfirm") : QString();
+        return Asking() ? TextOf("sessionsQuestionTitle") + "\n" +
+                              TextOf("sessionsQuestionText")
+                        : QString();
+    }
+    QString AskButton() { return TextOf("sessionsQuestionButton"); }
+    bool HasTheKeyboard(const QString& part) {
+        const QQuickItem* const item = Part(part);
+        return item != nullptr && Window()->activeFocusItem() == item;
+    }
+    bool CancelHasTheKeyboard() {
+        return HasTheKeyboard("sessionsQuestionCancel");
+    }
+    bool AnswerHasTheKeyboard() {
+        return HasTheKeyboard("sessionsQuestionButton");
+    }
+    bool ListHasTheKeyboard() { return ListView()->hasActiveFocus(); }
+    // The key that asks, and the wait for the dialog with the keyboard on
+    // Cancel.
+    void Ask(Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
+        Press(key, modifiers);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+    }
+    // Tab from Cancel to the main button and Space on it.
+    void Answer() {
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(AnswerHasTheKeyboard(), TIMEOUT_MS);
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+    }
+    // Enter on Cancel and Esc: the dialog closes and the list has the
+    // keyboard.
+    void Decline(Qt::Key key) {
+        Press(key);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
     }
     QString Notice() {
         return Shown("sessionsNotice") ? TextOf("sessionsNotice") : QString();
@@ -221,12 +263,14 @@ private:
         QCOMPARE(CursorId(), id);
     }
 
-    // d, x or r, then y; waits for the question to be on screen first.
+    // d, x or r, then Tab to the main button and Space; waits for the dialog
+    // to be on screen first.
     void AskAndConfirm(Qt::Key key, Qt::KeyboardModifiers modifiers = {}) {
-        Press(key, modifiers);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Y);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
+        Ask(key, modifiers);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Answer();
     }
 
     // The Directory step of n, with the default it was prefilled with kept by
@@ -379,6 +423,66 @@ private:
             .contains(KeyOf(id).toUtf8());
     }
 
+    // The dialog of a command that cannot be taken back: it has the main
+    // button of the command and the keyboard on Cancel; Enter on Cancel and
+    // Esc close it, the keyboard goes back to the list, and nothing is sent
+    // (the command that follows, whose answer comes after anything the
+    // declined one could have sent, is the only one that ran); Tab to the main
+    // button and Space send the command.
+    struct Question {
+        Qt::Key Key;
+        Qt::KeyboardModifiers Modifiers;
+        QString Button;
+        QString Heading;
+        // What the command sends when it is answered.
+        QString Command;
+        // The command that serves as the barrier, and what it sends.
+        Qt::Key Follow;
+        Qt::KeyboardModifiers FollowModifiers;
+        QString FollowCommand;
+    };
+
+    void VerifyTheQuestion(const Question& question) {
+        Ask(question.Key, question.Modifiers);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(AskButton(), question.Button);
+        QVERIFY2(Confirm().contains(question.Heading), qPrintable(Confirm()));
+        Decline(Qt::Key_Return);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(SelectedId().isEmpty());
+        QCOMPARE(CursorId(), ALPHA);
+
+        Ask(question.Key, question.Modifiers);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Decline(Qt::Key_Escape);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        AskAndConfirm(question.Follow, question.FollowModifiers);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Commands(), QStringList{question.FollowCommand}, TIMEOUT_MS);
+
+        AskAndConfirm(question.Key, question.Modifiers);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Commands(), (QStringList{question.FollowCommand, question.Command}),
+            TIMEOUT_MS);
+        // The keyboard is back in the list.
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
+    }
+
 private slots:
     void init() {
         Prepare();
@@ -391,41 +495,74 @@ private slots:
         Home_.reset();
     }
 
-    void DAsksAndAnotherKeyCancels() {
+    void DAsksInTheDialogAndEnterOnCancelDoesNotDelete() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        QVERIFY(Confirm().contains("Fix the flaky test"));
-        QVERIFY(Confirm().contains("Delete"));
-
-        // j cancels and is taken: the cursor stays.
-        Press(Qt::Key_J);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
-        QCOMPARE(CursorId(), ALPHA);
-
-        // Enter cancels and opens nothing; so does Esc.
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
-        QVERIFY(SelectedId().isEmpty());
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
-
-        // Nothing ran: the one command after them is the only one.
-        AskAndConfirm(Qt::Key_R);
-        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
-                                  TIMEOUT_MS);
+        VerifyTheQuestion({Qt::Key_D,
+                           {},
+                           "Delete",
+                           "Delete \"Fix the flaky test\"?",
+                           "rm " + ALPHA,
+                           Qt::Key_R,
+                           {},
+                           "respawn " + ALPHA});
     }
 
-    void DThenYDeletesAndForgetsAfterRemoval() {
+    void RAsksInTheDialogAndEnterOnCancelDoesNotRespawn() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        VerifyTheQuestion({Qt::Key_R,
+                           {},
+                           "Respawn",
+                           "Respawn \"Fix the flaky test\"?",
+                           "respawn " + ALPHA,
+                           Qt::Key_R,
+                           Qt::ShiftModifier,
+                           "respawn --all"});
+    }
+
+    void ShiftRAsksInTheDialogAndEnterOnCancelDoesNotRespawnAll() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        VerifyTheQuestion({Qt::Key_R,
+                           Qt::ShiftModifier,
+                           "Respawn all",
+                           "Respawn all sessions?",
+                           "respawn --all",
+                           Qt::Key_R,
+                           {},
+                           "respawn " + ALPHA});
+    }
+
+    void XWithAStopAsksInTheDialogAndEnterOnCancelDoesNotArchive() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        VerifyTheQuestion({Qt::Key_X,
+                           {},
+                           "Archive and stop",
+                           "Archive \"Fix the flaky test\"?",
+                           "stop " + ALPHA,
+                           Qt::Key_R,
+                           {},
+                           "respawn " + ALPHA});
+        // The answer archived the session.
+        QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("archived").toArray(),
+                                  QJsonArray{KeyOf(ALPHA)}, TIMEOUT_MS);
+    }
+
+    void ADeletedSessionStaysKnownWhileListedAndIsForgottenOnceGone() {
         FailOnWarnings();
         Start(QJsonObject{{"names", QJsonObject{{KeyOf(GAMMA), "Cleanup"}}},
                           {"categories", QJsonObject{{KeyOf(GAMMA), "Ops"}}}});
@@ -437,10 +574,9 @@ private slots:
         QVERIFY(Put("rm.agents", AgentsWithout({})));
         MoveTo(GAMMA);
 
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
+        Ask(Qt::Key_D);
         QVERIFY(Confirm().contains("Cleanup"));
-        Press(Qt::Key_Y);
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + GAMMA},
                                   TIMEOUT_MS);
@@ -473,7 +609,90 @@ private slots:
         QCOMPARE(Unread(), 0);
     }
 
-    void RussianDThenNDeletes() {
+    // The command that takes the window elsewhere closes the question without
+    // an answer and opens nothing; nothing is sent (the command that follows,
+    // answered after anything the dropped one could have sent, is the only one
+    // that ran).
+    void SessionsOpenWhileTheQuestionWaitsDropsItAndSendsNothing() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Ask(Qt::Key_D);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        const QFuture<rpc::Result> ran = Api_->Commands().Run(
+            "sessions.open", QJsonObject{{"agent", "claude"}, {"id", BETA}});
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QVERIFY(ran.result().has_value());
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(SelectedId().isEmpty());
+
+        AskAndConfirm(Qt::Key_R);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
+                                  TIMEOUT_MS);
+    }
+
+    // The answer of the plugin list comes after the key: the help opened in
+    // between is not covered by the dialog.
+    void AQuestionDoesNotOpenOverTheHelp() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The question is asked while the help is open, as a key pressed
+        // before it would be answered after it; the key itself cannot: the
+        // help takes every key.
+        QVERIFY(PanelOf(LIST)->setProperty("helpOpen", true));
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
+        WAIT_FOR_EFFECTS();
+
+        QVERIFY(!Asking());
+        QVERIFY(PanelOf(LIST)->property("helpOpen").toBool());
+        Press(Qt::Key_Question, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!PanelOf(LIST)->property("helpOpen").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(Commands().isEmpty());
+    }
+
+    // The keyboard goes back to where it was, not to the list: a question
+    // asked while the search field has it (the key and the answer of the
+    // plugin list are apart) leaves it there.
+    void TheKeyboardReturnsToTheSearchFieldAQuestionCameFrom() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Slash);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+
+        Press(Qt::Key_Escape);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!ListHasTheKeyboard());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(Commands().isEmpty());
+    }
+
+    // The row the question was about is gone when it is answered: the keyboard
+    // is still in the panel's list.
+    void TheKeyboardStaysInTheListWhenTheRowAskedAboutIsGone() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -481,11 +700,27 @@ private slots:
         }
         QVERIFY(Put("rm.agents", AgentsWithout({ALPHA})));
 
-        // "в" on the D key (kVK_ANSI_D 0x02, KEY_D + 8), "н" on the Y key
-        // (kVK_ANSI_Y 0x10).
+        AskAndConfirm(Qt::Key_D);
+
+        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{BETA, GAMMA, DELTA}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasTheKeyboard(), TIMEOUT_MS);
+        QVERIFY(PanelOf(LIST)->hasActiveFocus());
+    }
+
+    void RussianDThenTabAndSpaceDeletes() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("rm.agents", AgentsWithout({ALPHA})));
+
+        // "в" on the D key (kVK_ANSI_D 0x02, KEY_D + 8).
         PressNative(0x0412, QStringLiteral("в"), 0x02, 40);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        PressNative(0x041D, QStringLiteral("н"), 0x10, 29);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + ALPHA},
                                   TIMEOUT_MS);
@@ -524,9 +759,7 @@ private slots:
         QCOMPARE(SelectedId(), ALPHA);
         Watch();
 
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Y);
+        AskAndConfirm(Qt::Key_D);
 
         // Before the command is answered, the window does not hold it.
         QVERIFY(SelectedId().isEmpty());
@@ -547,10 +780,9 @@ private slots:
         }
         OpenAndBack(0);
 
-        Press(Qt::Key_X);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().contains("Fix the flaky test"),
-                                 TIMEOUT_MS);
-        Press(Qt::Key_Y);
+        Ask(Qt::Key_X);
+        QVERIFY(Confirm().contains("Fix the flaky test"));
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"stop " + ALPHA},
                                   TIMEOUT_MS);
@@ -607,6 +839,46 @@ private slots:
                                   TIMEOUT_MS);
     }
 
+    // An archive that stops nothing can be undone, so it asks nothing and the
+    // notice says how to undo it. Codex has no `stop`.
+    void XWithoutAStopArchivesAtOnceAndSaysHowToUndo() {
+        FailOnWarnings();
+        const QString id = "codex_fixture";
+        const QString cwd = Dir_->filePath("home");
+        const ScopedEnv executable("ROOST_CODEX_EXECUTABLE", FAKE_CODEX_PATH);
+        const ScopedEnv scenario("ROOST_TEST_SCENARIO", "mixed-panel");
+        const ScopedEnv project("ROOST_TEST_PROJECT", cwd.toUtf8());
+        Start({}, 5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(id);
+
+        Press(Qt::Key_X);
+        // No dialog at the press, and none once the answers of everything the
+        // key started have come (the plugin list that decides it is one).
+        QVERIFY(!Asking());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Notice().endsWith("\" archived · x in Archive restores"),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredDocument().value("archived").toArray().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Ids().contains(id), TIMEOUT_MS);
+
+        // The notice is true: x in the Archive restores it, with no question.
+        Press(Qt::Key_V);
+        QTRY_COMPARE_WITH_TIMEOUT(Ids(), QStringList{id}, TIMEOUT_MS);
+        Press(Qt::Key_X);
+        QVERIFY(!Asking());
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredDocument().value("archived").toArray().size(), 0, TIMEOUT_MS);
+    }
+
     void RAsksThenRespawns() {
         FailOnWarnings();
         Start();
@@ -616,11 +888,10 @@ private slots:
         QSignalSpy respawned(PanelOf(LIST), SIGNAL(respawned(QVariant)));
         MoveTo(BETA);
 
-        Press(Qt::Key_R);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().contains("Review the PR"),
-                                 TIMEOUT_MS);
+        Ask(Qt::Key_R);
+        QVERIFY(Confirm().contains("Review the PR"));
         QVERIFY(Confirm().contains("Respawn"));
-        Press(Qt::Key_Y);
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + BETA},
                                   TIMEOUT_MS);
@@ -638,10 +909,11 @@ private slots:
             return;
         }
 
-        Press(Qt::Key_R, Qt::ShiftModifier);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        QVERIFY2(Confirm().contains("(2 running)"), qPrintable(Confirm()));
-        Press(Qt::Key_Y);
+        Ask(Qt::Key_R, Qt::ShiftModifier);
+        QVERIFY2(Confirm().contains("2 running"), qPrintable(Confirm()));
+        // The command of the adapter takes the sessions the list hides too.
+        QVERIFY2(Confirm().contains("archived"), qPrintable(Confirm()));
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn --all"},
                                   TIMEOUT_MS);
@@ -778,9 +1050,7 @@ private slots:
         }
         // ALPHA is working: its attach ends and it is opened again.
         OpenAndBack(0);
-        Press(Qt::Key_R, Qt::ShiftModifier);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Y);
+        AskAndConfirm(Qt::Key_R, Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(Calls(), (QStringList{ALPHA, ALPHA}),
                                   TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
@@ -796,9 +1066,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls(), (QStringList{ALPHA, ALPHA, GAMMA}),
                                   TIMEOUT_MS);
         BackToList();
-        Press(Qt::Key_R, Qt::ShiftModifier);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-        Press(Qt::Key_Y);
+        AskAndConfirm(Qt::Key_R, Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(
             Calls(), (QStringList{ALPHA, ALPHA, GAMMA, GAMMA}), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
@@ -1664,7 +1932,7 @@ private slots:
                                   TIMEOUT_MS);
     }
 
-    void ConfirmIgnoresBareModifiers() {
+    void TheDialogIgnoresBareModifiersAndHeldKeys() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -1672,76 +1940,85 @@ private slots:
         }
         QVERIFY(Put("rm.agents", AgentsWithout({ALPHA})));
 
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
+        Ask(Qt::Key_D);
         Press(Qt::Key_Shift);
         Press(Qt::Key_Control);
         Press(Qt::Key_Alt);
         Press(Qt::Key_Meta);
-        QVERIFY(!Confirm().isEmpty());
+        QVERIFY(Asking());
         // A held key is not an answer either.
         PressRepeated(Qt::Key_D, Qt::NoModifier, "d");
-        QVERIFY(!Confirm().isEmpty());
-        Press(Qt::Key_Y);
+        QVERIFY(Asking());
+        QVERIFY(CancelHasTheKeyboard());
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + ALPHA},
                                   TIMEOUT_MS);
     }
 
-    void YWithAModifierCancels() {
+    // The footer's answer is gone: y, with a modifier or without, is no
+    // answer to the dialog.
+    void YWithAModifierDoesNotAnswerTheDialog() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
+        Ask(Qt::Key_D);
 
         Press(Qt::Key_Y, CONTROL_KEY);
 
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
-        AskAndConfirm(Qt::Key_R);
-        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
-                                  TIMEOUT_MS);
-    }
-
-    void ShiftYCancelsTheQuestion() {
-        FailOnWarnings();
-        Start();
+        QVERIFY(Asking());
+        Decline(Qt::Key_Escape);
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(!Confirm().isEmpty(), TIMEOUT_MS);
-
-        Press(Qt::Key_Y, Qt::ShiftModifier);
-
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().isEmpty(), TIMEOUT_MS);
         // Nothing ran: the one command after it is the only one.
         AskAndConfirm(Qt::Key_R);
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
                                   TIMEOUT_MS);
     }
 
-    // The question names the session and holds it: when the list changes
-    // before y, the command still goes to it and the notice calls it by the
-    // title it had.
-    void YDeletesTheSessionAskedAboutAfterItLeftTheList() {
+    void YDoesNotAnswerTheDialog() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_D);
-        QTRY_VERIFY_WITH_TIMEOUT(Confirm().contains("Fix the flaky test"),
-                                 TIMEOUT_MS);
+        Ask(Qt::Key_D);
+
+        Press(Qt::Key_Y, Qt::ShiftModifier);
+        Press(Qt::Key_Y);
+
+        QVERIFY(Asking());
+        QVERIFY(CancelHasTheKeyboard());
+        Decline(Qt::Key_Escape);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        AskAndConfirm(Qt::Key_R);
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
+                                  TIMEOUT_MS);
+    }
+
+    // The question names the session and holds it: when the list changes
+    // before the answer, the command still goes to it and the notice calls it
+    // by the title it had.
+    void DeletesTheSessionAskedAboutAfterItLeftTheList() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Ask(Qt::Key_D);
+        QVERIFY(Confirm().contains("Fix the flaky test"));
         QVERIFY(Put("agents.json", AgentsWithout({ALPHA})));
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{BETA, GAMMA, DELTA}),
                                   TIMEOUT_MS);
         QVERIFY(CursorId() != ALPHA);
-        QVERIFY(!Confirm().isEmpty());
+        QVERIFY(Asking());
 
-        Press(Qt::Key_Y);
+        Answer();
 
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + ALPHA},
                                   TIMEOUT_MS);

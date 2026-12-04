@@ -34,7 +34,7 @@
 | сбой | куда | образец |
 |---|---|---|
 | конфиг, манифест, клавиша, плагин: что-то не действует, пока причина не исправлена | полоса проблем окна: текст `<что> is ignored: <причина>` и, если есть, что действует вместо | `shownProblems`, `src/roost/Main.qml:30-39`; тексты — 16-keymap.md, конец раздела «Кто читает и кто исполняет» |
-| команда, которую человек запустил в панели | сообщение в этой панели | `showNotice`, `plugins/sessions/qml/SessionsPanel.qml:1029-1032` |
+| команда, которую человек запустил в панели | сообщение в этой панели | `showNotice`, `plugins/sessions/qml/SessionsPanel.qml:1033-1036` |
 | действие в диалоге | причина в самом диалоге, диалог остаётся открытым | `KeyCaptureDialog` (16-keymap.md, «Окно настроек как автор») |
 | сбой без того, кто ждёт ответа | журнал | `answer` без колбэка, `src/qml_api/js_callback.cpp:53-60` |
 
@@ -68,8 +68,8 @@
 - Тип только для QML окна — модуль `Roost.Shell`, `src/roost/`. Его методы тоже в camelCase, а проверку имён в объявлении снимает `NOLINTBEGIN(readability-identifier-naming)` (`src/roost/key_chords.hpp:23`).
 - Тип плагина для его QML — в `plugins/<id>/qml_types/` без зависимости от QtQml, а регистрация — отдельно, в `plugins/<id>/module/`, через `QML_FOREIGN` (`plugins/logs/module/log_model_foreign.hpp:10-16`).
 - Вызов из QML отвечает колбэком `callback(error, result)`, всегда из цикла событий и никогда внутри вызывающего. Колбэк не вызывается, если его контекст уже удалён (`src/qml_api/js_callback.hpp:25-54`). Сбой без колбэка и исключение в колбэке уходят в журнал предупреждением.
-- Элемент QML, который читает тест, получает `objectName`, и тест ищет его по имени, а не по устройству дерева: `confirmDialog` (`src/roost/ConfirmDialog.qml:22`, тест — `tests/roost/layout_reset_undo_test.cpp:182`), `sessionsNotice` (`plugins/sessions/qml/SessionsPanel.qml:2844`, тест — `tests/roost/sessions_commands_test.cpp:202`).
-- Комментарий в начале файла QML говорит, что это за компонент и что он делает сам, а что оставляет вызывающему (`src/roost/ConfirmDialog.qml:6-10`).
+- Элемент QML, который читает тест, получает `objectName`, и тест ищет его по имени, а не по устройству дерева: `confirmDialog` (`src/roost/ConfirmDialog.qml:23`, тест — `tests/roost/layout_reset_undo_test.cpp:182`), `sessionsNotice` (`plugins/sessions/qml/SessionsPanel.qml:2940`, тест — `tests/roost/sessions_commands_test.cpp:244`).
+- Комментарий в начале файла QML говорит, что это за компонент и что он делает сам, а что оставляет вызывающему (`src/roost/ConfirmDialog.qml:6-11`).
 
 Цена: два модуля QML в окне и `NOLINT` на типах `Roost.Shell`. Отвергнуто: всё окно в `Roost.Api`. Тогда типы, нужные только оболочке, стали бы API плагинов.
 
