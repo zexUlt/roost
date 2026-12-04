@@ -19,15 +19,15 @@ self_test() {
     local root fixtures work os
     root=$(cd "$(dirname "$0")/.." && pwd)
     fixtures=$root/tests/gates/qt_dynamic
-    case $(uname -s) in
-        Darwin) os=darwin ;;
-        *) os=linux ;;
-    esac
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
 
-    # The binary is a text file with the list of libraries it "loads".
-    mkdir "$work/bin"
+    # The binary is a text file with the list of libraries it "loads". A fake
+    # `uname` per system makes one run cover both: the checked modules differ.
+    mkdir "$work/bin" "$work/darwin" "$work/linux"
+    printf '#!/bin/sh\necho Darwin\n' >"$work/darwin/uname"
+    printf '#!/bin/sh\necho Linux\n' >"$work/linux/uname"
+    chmod +x "$work/darwin/uname" "$work/linux/uname"
     # shellcheck disable=SC2016  # the fake commands expand their own arguments
     printf '#!/bin/sh\ncat "$2"\n' >"$work/bin/otool"
     # shellcheck disable=SC2016
@@ -40,9 +40,10 @@ self_test() {
     check() {
         local name=$1 expect=$2 omit=$3
         shift 3
-        local tree=$work/$name${omit//\//_} libs=$fixtures/$name/$os.txt
+        local tree=$work/$os-$name${omit//\//_} libs=$fixtures/$name/$os.txt
         local lib=libnotifications.dylib
         [ "$os" = linux ] && lib=libnotifications.so
+        [ "$omit" = notifications_lib ] && omit=roost-plugins/notifications/lib/$lib
         local binary
         mkdir -p "$tree/bin" "$tree/roost-plugins/notifications/lib"
         for binary in bin/roost bin/roostd bin/ghostty_formatter_test \
@@ -53,45 +54,60 @@ self_test() {
         done
 
         local output status=0
-        output=$(PATH="$work/bin:$PATH" bash "$0" "$tree" 2>&1) || status=$?
+        output=$(PATH="$work/$os:$work/bin:$PATH" bash "$0" "$tree" 2>&1) || status=$?
         if [ "$expect" = pass ] && [ "$status" -ne 0 ]; then
-            echo "FAIL $name: the gate failed, it should pass:"
+            echo "FAIL $os $name: the gate failed, it should pass:"
             printf '%s\n' "$output" | sed 's/^/    /'
             failed=1
             return
         fi
         if [ "$expect" = fail ] && [ "$status" -eq 0 ]; then
-            echo "FAIL $name: the gate passed, it should fail"
+            echo "FAIL $os $name: the gate passed, it should fail"
             failed=1
             return
         fi
         local text
         for text in "$@"; do
             if ! grep -qF -- "$text" <<<"$output"; then
-                echo "FAIL $name: output lacks \"$text\":"
+                echo "FAIL $os $name: output lacks \"$text\":"
                 printf '%s\n' "$output" | sed 's/^/    /'
                 failed=1
                 return
             fi
         done
-        echo "ok $name${omit:+ without $omit}"
+        echo "ok $os $name${omit:+ without $omit}"
     }
 
-    check clean pass "" \
-        "ok:   roost loads QtQuick dynamically" \
-        "ok:   roostd loads QtCore dynamically" \
-        "ok:   ghostty_formatter_test loads QtTest dynamically"
-    check missing_quick fail "" \
-        "FAIL: roost does not load QtQuick dynamically"
-    # QtQuickControls2 is not QtQuick.
-    check quick_controls_only fail "" \
-        "FAIL: roost does not load QtQuick dynamically"
-    check missing_test fail "" \
-        "FAIL: ghostty_formatter_test does not load QtTest dynamically"
-    check static_qt fail "" \
-        "FAIL: roost does not load QtCore dynamically" \
-        "FAIL: roostd does not load QtCore dynamically"
-    check clean fail bin/roostd "roostd was not built"
+    for os in darwin linux; do
+        check clean pass "" \
+            "ok:   roost loads QtQuick dynamically" \
+            "ok:   roostd loads QtCore dynamically" \
+            "ok:   ghostty_formatter_test loads QtTest dynamically"
+        check missing_quick fail "" \
+            "FAIL: roost does not load QtQuick dynamically"
+        # QtQuickControls2 is not QtQuick.
+        check quick_controls_only fail "" \
+            "FAIL: roost does not load QtQuick dynamically"
+        check missing_gui fail "" \
+            "FAIL: roost does not load QtGui dynamically"
+        check missing_qml fail "" \
+            "FAIL: roost does not load QtQml dynamically"
+        check missing_test fail "" \
+            "FAIL: ghostty_formatter_test does not load QtTest dynamically"
+        check static_qt fail "" \
+            "FAIL: roost does not load QtCore dynamically" \
+            "FAIL: roostd does not load QtCore dynamically" \
+            "FAIL: roost-plugins/notifications/lib/"
+        check clean fail bin/roostd "roostd was not built"
+        check clean fail notifications_lib "libnotifications"
+        # QtDBus is the plugin library's on Linux only.
+        if [ "$os" = linux ]; then
+            check missing_dbus fail "" \
+                "FAIL: roost-plugins/notifications/lib/libnotifications.so does not load QtDBus dynamically"
+        else
+            check missing_dbus pass ""
+        fi
+    done
     exit "$failed"
 }
 
