@@ -462,7 +462,10 @@ private slots:
     }
 
     // The key has no `when`: in the search field of the list it is the
-    // window's, and the field keeps its text.
+    // window's, and the field keeps its text. The field's own undo (Cmd+Z,
+    // Ctrl+Z on Linux) still undoes the typing and leaves the layout: had it
+    // undone the split, the undo key would find nothing to undo and refuse in
+    // the problem bar.
     void TheUndoKeyInATextFieldTakesBackTheLayoutAndLeavesTheText() {
         FailOnWarnings();
         Boot();
@@ -483,11 +486,18 @@ private slots:
         QTest::keyClick(Window(), 'a');
         QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
                                   QString("a"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString(), TIMEOUT_MS);
+        QTest::keyClick(Window(), 'a');
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("text").toString(),
+                                  QString("a"), TIMEOUT_MS);
         UndoByKey();
         QCOMPARE(Shell_->CurrentLayout(), start);
         QCOMPARE(search->property("text").toString(), QString("a"));
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") == nullptr,
                                  TIMEOUT_MS);
+        QVERIFY(Problems().isEmpty());
     }
 
     // The menu does not fit a window, if a row of it is out of the window:

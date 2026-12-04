@@ -92,6 +92,7 @@ private slots:
             << linux << "Ctrl+\\" << "" << false;
         QTest::newRow("mac Alt+Backslash") << mac << "Alt+\\" << "" << false;
         QTest::newRow("mac Cmd+K") << mac << "Cmd+K" << "" << false;
+        QTest::newRow("mac Cmd+Alt+Z") << mac << "Cmd+Alt+Z" << "" << false;
         QTest::newRow("mac Alt+Left in the terminal")
             << mac << "Alt+Left" << "terminal.view" << true;
         QTest::newRow("mac Cmd+Left in the terminal")
