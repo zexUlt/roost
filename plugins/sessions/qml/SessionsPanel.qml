@@ -21,10 +21,9 @@ import RoostSessions
 // the function of the same name here); this panel runs the commands of the
 // agent (`<agent>.remove`, `.respawn`, `.respawnAll`: agentCommand) for a key
 // of the list or the palette. The help overlay (?) reads the keys from the
-// table. Only Up, Down, Enter, Esc and n are the panel's own keys: n opens the
-// prompt in the footer for the task and the category of a new session; c and
-// e open it for the category and the name of the session under the cursor. The
-// key / moves the keyboard to the search field (Esc clears the query, Enter or
+// table. Only Up, Down, Enter and Esc are the panel's own keys; `c` and `e`
+// (commands) open the prompt in the footer for the category and the name of the
+// session under the cursor. The key / moves the keyboard to the search field (Esc clears the query, Enter or
 // Down keeps it and returns to the list). "+ New" opens the form of a new
 // session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The commands of the agent of the session (`<agent>.<verb>`,
@@ -83,29 +82,17 @@ FocusScope {
     property string noticeError: ""
     property int noticeMs: 8000
 
-    // The prompt of the footer: "category", "rename", "task", "newDirectory"
-    // and "newCategory" (the three steps of n), or "" when there is none. The session
-    // a category or a name is for is taken when the prompt opens (`promptRef`),
-    // and the agent, the directory and the task of a new one are (`promptNew`),
-    // whatever the cursor and the polls do while the user types.
+    // The prompt of the footer: "category" or "rename", or "" when there is
+    // none. The session it is for is taken when the prompt opens
+    // (`promptRef`), whatever the cursor and the polls do while the user types.
     property string promptKind: ""
     property var promptRef: null
-    property var promptNew: null
-    // The start of n: while it runs Enter does nothing; a failure returns the
-    // prompt to the task, kept, with `promptProblem`. `promptStart` numbers it,
-    // as `newStart` does.
-    property bool promptStarting: false
-    property string promptProblem: ""
-    property int promptStart: 0
     readonly property var promptLabels: ({
             "category": "Category:",
-            "rename": "Name:",
-            "task": "Task:",
-            "newDirectory": "Directory:",
-            "newCategory": "Category:"
+            "rename": "Name:"
         })
     // The field takes a known category by its digit.
-    readonly property bool promptPicksCategory: promptKind === "category" || promptKind === "newCategory"
+    readonly property bool promptPicksCategory: promptKind === "category"
 
     // The sessions deleted (d) whose rows have not left Roost.sessions yet:
     // they are forgotten by the list only when they have, or the list would
@@ -213,10 +200,9 @@ FocusScope {
     // The start that the agent refused for a directory it does not trust, while
     // the dialog asks (`trustAsk`) and while the terminal view runs it
     // (`trusting`).
-    // `trustAsk` is null or {trust, from, start, category, name, task, cwd}:
-    // `trust` is the data of the refusal ({agent, cwd, home, pending}), `from`
-    // is "form" or "prompt", `start` numbers the prompt's start, the rest is
-    // the draft.
+    // `trustAsk` is null or {trust, category, name, task, cwd}: `trust` is the
+    // data of the refusal ({agent, cwd, home, pending}), the rest is the draft
+    // of the form.
     // `trusting` is null or {ref, cwds, known, acceptedAt, category, name}:
     // `ref` is the pending session, the id the agent gave the refused start,
     // which no list has; the new session is the one of the agent in a
@@ -249,7 +235,7 @@ FocusScope {
         return ids;
     }
 
-    // The refusal comes to the dialog; the form and the prompt wait behind it.
+    // The refusal comes to the dialog; the form waits behind it.
     function askTrust(ask) {
         trustAsk = ask;
         trustShown = ask;
@@ -257,44 +243,29 @@ FocusScope {
     }
 
     // Cancel and Esc: the start is dropped and the draft stays where the user
-    // typed it, the form with the keyboard on its task, the prompt back on the
-    // task, as after a failure.
+    // typed it, the form with the keyboard on its task.
     function declineTrust() {
         const ask = trustAsk;
         trustAsk = null;
         if (ask === null) {
             return;
         }
-        if (ask.from === "form") {
-            if (newOpen) {
-                newTaskField.forceActiveFocus();
-            }
-        } else if (ask.start === promptStart) {
-            promptNew = {
-                "agent": ask.trust.agent,
-                "cwd": ask.cwd,
-                "category": ask.category,
-                "task": ask.task
-            };
-            openPrompt("task", null, ask.task);
+        if (newOpen) {
+            newTaskField.forceActiveFocus();
         }
     }
 
-    // "Trust in terminal": the form or the prompt ends, as after a start that
-    // worked, and the terminal view opens the pending start, which runs the
-    // same command in its directory. The terminal has the keyboard, as after
-    // Enter on a session. Not through sessions.open: it wants a listed session.
+    // "Trust in terminal": the form ends, as after a start that worked, and
+    // the terminal view opens the pending start, which runs the same command
+    // in its directory. The terminal has the keyboard, as after Enter on a
+    // session. Not through sessions.open: it wants a listed session.
     function acceptTrust() {
         const ask = trustAsk;
         trustAsk = null;
         if (ask === null) {
             return;
         }
-        if (ask.from === "form") {
-            closeNewForm(false);
-        } else if (ask.start === promptStart) {
-            closePrompt();
-        }
+        closeNewForm(false);
         const agent = ask.trust.agent;
         trusting = {
             "ref": {
@@ -506,10 +477,9 @@ FocusScope {
     property bool draftNewCategory: false
     property string draftNewName: ""
     // The directory of the session as typed (`~` allowed), prefilled with the
-    // default of n; checked when Create is pressed.
+    // default of the cursor; checked when Create is pressed.
     property string draftDirectory: ""
-    // The agent of the session under the cursor when the form opens, as n
-    // takes it: the default of `draftAgent`. The directory of the cursor goes
+    // The agent of the session under the cursor when the form opens: the default of `draftAgent`. The directory of the cursor goes
     // to `draftDirectory`.
     property var draftTarget: null
     // The agent the form starts the session with: the one of the cursor if it
@@ -679,8 +649,7 @@ FocusScope {
         return newAgentsLoaded && agentProblem === "" && draftTask.trim() !== "" && (!draftNewCategory || draftNewName.trim() !== "");
     }
 
-    // Create: the session starts as n starts it, with the task as its first
-    // message. A name, when there is one, becomes its title; without one the
+    // Create: the session starts with the task as its first message. A name, when there is one, becomes its title; without one the
     // title stays the agent's. The form stays open until the agent answers:
     // then it closes, or, on a failure, it stays with the draft and the
     // reason. A second Create while the start runs does nothing. A directory
@@ -720,8 +689,6 @@ FocusScope {
                 newProblem = "";
                 askTrust({
                     "trust": trust,
-                    "from": "form",
-                    "start": 0,
                     "category": category,
                     "name": name,
                     "task": task,
@@ -753,9 +720,6 @@ FocusScope {
     function openPrompt(kind, ref, text) {
         promptKind = kind;
         promptRef = ref;
-        promptStarting = false;
-        promptStart++;
-        promptProblem = "";
         promptInput.text = text;
         promptInput.cursorPosition = text.length;
         promptInput.forceActiveFocus();
@@ -765,10 +729,6 @@ FocusScope {
     function resetPrompt() {
         promptKind = "";
         promptRef = null;
-        promptNew = null;
-        promptStarting = false;
-        promptProblem = "";
-        promptStart++;
         promptInput.text = "";
     }
 
@@ -777,99 +737,17 @@ FocusScope {
         list.forceActiveFocus();
     }
 
-    // Enter: the category or the name goes to the model. In n the task goes on
-    // to the directory, the directory (checked: `checkDirectory`) to the
-    // category, and the category starts the session: the prompt stays until
-    // the agent answers, and on a failure it goes back to the task, kept, with
-    // the reason. A directory that cannot be entered keeps the prompt on the
-    // directory with the reason.
+    // Enter: the category or the name goes to the model.
     function submitPrompt() {
-        if (promptStarting) {
-            return;
-        }
         const ref = promptRef;
         const text = promptInput.text;
         const kind = promptKind;
-        if (kind === "task") {
-            const task = text.trim();
-            // An empty task is not sent.
-            if (task !== "") {
-                promptNew = {
-                    "agent": promptNew.agent,
-                    "cwd": promptNew.cwd,
-                    "category": promptNew.category,
-                    "task": task
-                };
-                openPrompt("newDirectory", null, sessionsList.shownDirectory(promptNew.cwd));
-            }
-            return;
-        }
-        if (kind === "newDirectory") {
-            const directory = sessionsList.checkDirectory(text);
-            if (directory.problem !== "") {
-                promptProblem = directory.problem;
-                return;
-            }
-            promptNew = {
-                "agent": promptNew.agent,
-                "cwd": directory.path,
-                "category": promptNew.category,
-                "task": promptNew.task
-            };
-            openPrompt("newCategory", null, promptNew.category);
-            return;
-        }
-        if (kind === "newCategory") {
-            startFromPrompt(text.trim());
-            return;
-        }
         closePrompt();
         if (kind === "category") {
             sessionsList.setCategory(ref, text.trim());
         } else if (kind === "rename") {
             sessionsList.rename(ref, text);
         }
-    }
-
-    function startFromPrompt(category) {
-        const started = promptNew;
-        const start = ++promptStart;
-        promptStarting = true;
-        promptProblem = "";
-        startSession(started.agent, started.cwd, started.task, category, "", (problem, trust) => {
-            if (start !== promptStart) {
-                // Cancelled meanwhile: the prompt is not waiting for this.
-                if (problem !== "") {
-                    showError(problem);
-                }
-                return;
-            }
-            if (trust !== null) {
-                askTrust({
-                    "trust": trust,
-                    "from": "prompt",
-                    "start": start,
-                    "category": category,
-                    "name": "",
-                    "task": started.task,
-                    "cwd": started.cwd
-                });
-                return;
-            }
-            if (problem === "") {
-                closePrompt();
-                return;
-            }
-            // The task and the category come back as typed.
-            promptNew = {
-                "agent": started.agent,
-                "cwd": started.cwd,
-                "category": category,
-                "task": started.task
-            };
-            openPrompt("task", null, started.task);
-            promptProblem = problem;
-        });
     }
 
     // Esc: nothing changes.
@@ -967,29 +845,6 @@ FocusScope {
         return "";
     }
 
-    // The key of a new session, n, matched as the keys of the commands were
-    // before they became commands of the plugin (the keys of the list are in
-    // its manifest, design.md §16): the letter by Roost.bindingKey(event) and
-    // Shift, no Ctrl, Alt or Meta. A key held down does not ask again. Whether
-    // the key was taken.
-    function commandKey(event, key) {
-        if ((event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) !== 0) {
-            return false;
-        }
-        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-        const act = !event.isAutoRepeat;
-        if (key === Qt.Key_N) {
-            if (shift) {
-                return false;
-            }
-            if (act) {
-                openNewSessionPrompt();
-            }
-            return true;
-        }
-        return false;
-    }
-
     // The answer of the plugin list comes later than the key: by then the
     // window may have moved to another question, the prompt, the form or the
     // help, and the dialog must not open over them.
@@ -1059,18 +914,17 @@ FocusScope {
 
     // The agent's commands the keys of the list are bound to (d, r, R: the
     // manifest of the agent has `<agent>.remove`, `.respawn`, `.respawnAll`
-    // with `when: "sessions.list"`). The list takes them when it has the
-    // keyboard and the run comes from the person at the list: a key bound for
-    // `sessions.list` or the palette (`Roost.commands.origin`). Then it acts on
-    // the row under the cursor and asks in the dialog of the list. Otherwise
-    // it declines, and the command goes to the next registrant, then to
-    // roostd: without the keyboard in the list (a terminal that has it answers
-    // for its own session, TerminalPanel.qml), with `args`, for a key of the
-    // window (Cmd+R over a list does nothing) and for the run of the list
-    // itself after the answer of the dialog. A form or the help over the list:
-    // the key is taken and nothing is asked. Registered for every agent that
-    // offers the command, and again when the plugins change; nothing to
-    // unregister.
+    // with `when: "sessions.list"`). The list takes them, whatever started the
+    // run (its key, the key of the window, the palette), when it has the
+    // keyboard and the run has no `args`: it acts on the row under the cursor
+    // and asks in the dialog of the list. Otherwise it declines, and the
+    // command goes to the next registrant, then to roostd: without the
+    // keyboard in the list (a terminal that has it answers for its own
+    // session, TerminalPanel.qml), and with `args`, as the run of the list
+    // itself after the answer of the dialog (it passes `{session}`, `{}` for
+    // respawnAll). A form or the help over the list: the key is taken and
+    // nothing is asked. Registered for every agent that offers the command,
+    // and again when the plugins change; nothing to unregister.
     property var agentCommandIds: ({})
 
     readonly property var agentVerbs: ["remove", "respawn", "respawnAll"]
@@ -1105,8 +959,7 @@ FocusScope {
     }
 
     function agentCommand(verb, args) {
-        const origin = Roost.commands.origin;
-        if ((args !== undefined && args !== null) || !activeFocus || (origin !== "palette" && origin !== "key:sessions.list")) {
+        if ((args !== undefined && args !== null) || !activeFocus) {
             return Roost.commands.decline;
         }
         if (newOpen || helpOpen) {
@@ -1237,9 +1090,9 @@ FocusScope {
                     "text": "respawn all sessions (asks in a dialog)"
                 },
                 {
-                    "extra": ["N"],
-                    "commands": [],
-                    "text": "new session: Task, then Category"
+                    "commands": ["sessions.newSession"],
+                    "anyWhen": true,
+                    "text": "new session (the form)"
                 }
             ]
         },
@@ -1595,7 +1448,9 @@ FocusScope {
         let failed = "";
         showNotice("Respawning all…");
         for (const agent of agents) {
-            runCommand(agent, "respawnAll", undefined, error => {
+            // `{}`, not no args: a run without args is what this list's own
+            // handler of the command takes (`agentCommand`).
+            runCommand(agent, "respawnAll", {}, error => {
                 if (error && failed === "") {
                     failed = failure(error);
                 }
@@ -1611,21 +1466,6 @@ FocusScope {
                 }
             });
         }
-    }
-
-    // n opens the prompt immediately and keeps the cursor's directory and
-    // category, the directory as the default of its step. The agent is chosen
-    // when the completed prompt is submitted.
-    function openNewSessionPrompt() {
-        dismissError();
-        const base = newSessionBase();
-        promptNew = {
-            "agent": base.agent,
-            "cwd": base.cwd,
-            "category": base.category,
-            "task": ""
-        };
-        openPrompt("task", null, "");
     }
 
     // The agent, the directory and the category of a new session: those of the
@@ -2454,11 +2294,11 @@ FocusScope {
         // Up and Down. The letter keys of the list are commands of the plugin
         // (`sessions.next` on j and the rest, design.md §16): the window runs
         // them before the key gets here, and `listCommand` is their handler.
-        // What is left here: n, and Esc. With the help open every key is
-        // taken, and Esc closes it (`?` is the command `sessions.help`, which
-        // closes it too).
+        // What is left here: Esc. With the help open every key is taken, and
+        // Esc closes it (`?` is the command `sessions.help`, which closes it
+        // too). A new session is `sessions.newSession` (the form), not a key
+        // of the list.
         Keys.onPressed: event => {
-            const key = Roost.bindingKey(event);
             const plain = event.modifiers === Qt.NoModifier;
             if (root.helpOpen) {
                 // A held Esc closes it once, not through the keys behind.
@@ -2479,8 +2319,6 @@ FocusScope {
             } else if (event.key === Qt.Key_Escape && plain && root.noticeError !== "") {
                 // Esc takes a failure of a command away.
                 root.dismissError();
-                event.accepted = true;
-            } else if (root.commandKey(event, key)) {
                 event.accepted = true;
             }
         }
@@ -3142,8 +2980,7 @@ FocusScope {
         }
 
         // The prompt, one for the whole footer: the category and the name of a
-        // session, and the Task, the Directory and the Category of a new one.
-        // Enter submits, Esc cancels; the text is typed as it is, not through
+        // session. Enter submits, Esc cancels; the text is typed as it is, not through
         // bindingKey, so that any layout types its letters.
         Column {
             objectName: "sessionsPrompt"
@@ -3183,22 +3020,11 @@ FocusScope {
                     color: root.textColor
                     selectionColor: Roost.theme.selection
                     selectByMouse: true
-                    // The task is on its way: what is typed now would not go
-                    // with it.
-                    readOnly: root.promptStarting
-
                     onAccepted: root.submitPrompt()
-                    // The reason of a directory is about what was typed.
-                    onTextEdited: {
-                        if (root.promptKind === "newDirectory") {
-                            root.promptProblem = "";
-                        }
-                    }
                     // A tap on the list takes the keyboard away: the prompt is
-                    // dropped. Not when the whole window lost the focus, nor
-                    // when the dialog of a refused start took it.
+                    // dropped. Not when the whole window lost the focus.
                     onActiveFocusChanged: {
-                        if (!activeFocus && root.promptKind !== "" && Window.active && root.trustAsk === null) {
+                        if (!activeFocus && root.promptKind !== "" && Window.active) {
                             root.cancelPrompt();
                         }
                     }
@@ -3208,33 +3034,18 @@ FocusScope {
                     // keyboard to the list and drop what was typed.
                     Keys.onTabPressed: event => event.accepted = true
                     Keys.onBacktabPressed: event => event.accepted = true
-                    // A digit 1-9 in an empty category field (of `c` or of
-                    // `n`) picks the category with that number.
+                    // A digit 1-9 in an empty category field (of `c`) picks the
+                    // category with that number.
                     Keys.onPressed: event => {
                         const index = event.key - Qt.Key_1;
                         const plain = (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier;
-                        if (!root.promptStarting && root.promptPicksCategory && text === "" && plain && index >= 0 && index < 9 && index < sessionsList.knownCategories.length) {
+                        if (root.promptPicksCategory && text === "" && plain && index >= 0 && index < 9 && index < sessionsList.knownCategories.length) {
                             text = sessionsList.knownCategories[index];
                             root.submitPrompt();
                             event.accepted = true;
                         }
                     }
                 }
-            }
-
-            // The start of n: under way, or why it failed (the task is as
-            // typed), or why the directory is none.
-            Label {
-                objectName: "sessionsPromptProblem"
-                textFormat: Text.PlainText
-                width: parent.width
-                leftPadding: Roost.theme.panelPadding
-                rightPadding: Roost.theme.panelPadding
-                visible: root.promptStarting || root.promptProblem !== ""
-                color: root.promptStarting ? Roost.theme.textMuted : Roost.theme.error
-                font: Roost.theme.metaFont
-                wrapMode: Text.Wrap
-                text: root.promptStarting ? "Starting…" : root.promptProblem
             }
 
             // The categories the digits pick.

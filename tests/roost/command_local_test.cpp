@@ -217,36 +217,6 @@ private slots:
         QCOMPARE(Proxy_->CommandRequests(), 1);
     }
 
-    // A handler can tell what started the run: the origin of a run by a
-    // person is what the key or the palette said; any other run, and a run that
-    // a handler starts in its turn, has none. Outside a handler there is none.
-    void AHandlerSeesTheOriginOfTheRun() {
-        QVERIFY(Boot());
-        QObject owner;
-        QStringList seen;
-        QVERIFY(Api_->Commands().Register(
-            "local.origin", &owner, [&](const QJsonValue&) {
-                seen.append(Api_->Commands().Origin());
-                // A run in its turn starts without an origin.
-                (void)Api_->Commands().Run("local.inner");
-                return rpc::Result(QJsonValue::Null);
-            }));
-        QVERIFY(Api_->Commands().Register(
-            "local.inner", &owner, [&](const QJsonValue&) {
-                seen.append("inner:" + Api_->Commands().Origin());
-                return rpc::Result(QJsonValue::Null);
-            }));
-
-        QVERIFY(WaitFor(Api_->Commands().RunByPerson(
-            "local.origin", QJsonValue::Undefined, "key:sessions.list")));
-        QVERIFY(WaitFor(Api_->Commands().RunByPerson(
-            "local.origin", QJsonValue::Undefined, "palette")));
-        QVERIFY(Run("local.origin"));
-        QCOMPARE(seen, (QStringList{"key:sessions.list", "inner:", "palette",
-                                    "inner:", "", "inner:"}));
-        QCOMPARE(Api_->Commands().Origin(), QString());
-    }
-
     // A handler that declines leaves the run to the next registrant, and when
     // all have declined, to roostd with the args as they were.
     void ADeclinedRunGoesToTheNextHandlerAndThenToRoostd() {

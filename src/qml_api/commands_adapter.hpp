@@ -21,17 +21,11 @@ class CommandsAdapter : public QObject {
 public:
     // What a handler of registerCommand returns to decline the run.
     Q_PROPERTY(QJSValue decline READ decline CONSTANT)
-    // What started the run that the handler in progress serves: `palette`, or
-    // `key:<when>` for a key of the table (`<when>` is the panel type of the
-    // binding, empty for a key of the window), or empty for any other run. Read
-    // it inside a handler only; it is empty outside one.
-    Q_PROPERTY(QString origin READ origin CONSTANT)
 
     CommandsAdapter(api::Api& api, QJSEngine& engine, const CallOwners& owners,
                     QObject* parent);
 
     [[nodiscard]] QJSValue decline() const { return Decline_; }
-    [[nodiscard]] QString origin() const { return Api_.Commands().Origin(); }
 
     // callback(error, result): the answer of the backend of the command's
     // plugin. args is any JSON value, or absent. Without a callback a failure
@@ -45,11 +39,8 @@ public:
     // it goes through CommandService::RunByPerson, so that its failure is
     // shown by the window in the strip (`Failed`) and not only logged, and the
     // next one takes the line away. Nobody reads its answer.
-    // `origin` is what the handler reads as `Roost.commands.origin`: `palette`
-    // for the palette; absent for a button.
     Q_INVOKABLE void runByPerson(const QString& command,
-                                 const QJSValue& args = QJSValue(),
-                                 const QString& origin = QString());
+                                 const QJSValue& args = QJSValue());
 
     // Gives the command a handler written in QML: `handler(args)` runs in the
     // window when the command is run (by a key, the palette or `run`), without

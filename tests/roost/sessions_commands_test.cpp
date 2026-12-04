@@ -1,4 +1,4 @@
-// The commands of the sessions panel in the shell's window: d, x, r, R and n
+// The commands of the sessions panel in the shell's window: d, x, r and R
 // with their confirmations, notices and prompt, and the reopen of a respawned
 // session in the terminal. The window, the daemon and the fake `claude` are
 // helpers/sessions_window.hpp with a fake `claude` of its own that records what
@@ -271,11 +271,6 @@ private:
     bool Prompting() { return Shown("sessionsPrompt"); }
     QString PromptLabel() { return TextOf("sessionsPromptLabel"); }
     QString PromptText() { return TextOf("sessionsPromptInput"); }
-    // The number the panel gives each start of a session and each prompt it
-    // opens or ends (`promptStart`): it stays while the prompt only refuses.
-    int PromptStarts() {
-        return PanelOf(LIST)->property("promptStart").toInt();
-    }
 
     int Unread() {
         return List()->property("counts").toMap().value("unread").toInt();
@@ -298,112 +293,21 @@ private:
         Answer();
     }
 
-    // The Directory step of n, with the default it was prefilled with kept by
-    // Enter: the Category step follows.
-    void KeepTheDirectory() {
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Directory:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-    }
-
-    // n with the task typed and Enter pressed: the prompt is on the Directory
-    // step.
-    void OpenTheDirectoryStep(const QString& task) {
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
+    // A new session through the form of the list (what the key of the window
+    // opens): the task typed, the defaults of the cursor kept, Create.
+    void StartNewSession(const QString& task) {
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openNewForm"));
+        QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("newOpen").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsNewTask")->hasActiveFocus(),
                                  TIMEOUT_MS);
         Type(task);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Directory:"),
-                                  TIMEOUT_MS);
-    }
-
-    // The input of the prompt emptied by Backspace, then `text` typed.
-    void Retype(const QString& text) {
-        const int limit = static_cast<int>(PromptText().size()) + 8;
-        for (int i = 0; i < limit && !PromptText().isEmpty(); ++i) {
-            Press(Qt::Key_Backspace);
-        }
-        QVERIFY2(PromptText().isEmpty(),
-                 "the prompt input did not empty by Backspace");
-        Type(text);
-    }
-
-    // Enter on the Directory step with `typed` in it: the prompt stays on the
-    // step with `reason` under the input, and the task is kept for the steps
-    // that follow.
-    void VerifyDirectoryRefused(const QString& typed, const QString& reason) {
-        const int starts = PromptStarts();
-        Retype(typed);
-        QCOMPARE(PromptText(), typed);
-        // Editing the text took the reason of the earlier refusal away.
-        QVERIFY(PromptProblem().isEmpty());
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(PromptProblem().contains(reason), TIMEOUT_MS);
-        // No start was made for it: the panel numbers each start it sends.
-        QCOMPARE(PromptStarts(), starts);
-        QVERIFY(!PanelOf(LIST)->property("promptStarting").toBool());
-        QVERIFY(Prompting());
-        QCOMPARE(PromptLabel(), QString("Directory:"));
-        QCOMPARE(PromptText(), typed);
-        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
-        QVERIFY(Notice().isEmpty());
-    }
-
-    // n with the task and the category as typed, ending with the Enters.
-    void StartNewSession(const QString& task, const QString& category = {}) {
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Part("sessionsNewCreate")->property("enabled").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "createFromForm"));
+        QTRY_VERIFY_WITH_TIMEOUT(!PanelOf(LIST)->property("newOpen").toBool(),
                                  TIMEOUT_MS);
-        QCOMPARE(PromptLabel(), QString("Task:"));
-        Type(task);
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        if (!category.isEmpty()) {
-            Type(category);
-        }
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-    }
-
-    // n with the task and the category typed and both Enters pressed, the
-    // answer of the agent not waited for.
-    void TypeNewSession(const QString& task, const QString& category = {}) {
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        Type(task);
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        if (!category.isEmpty()) {
-            Type(category);
-        }
-        Press(Qt::Key_Return);
-    }
-
-    // The reason the prompt shows for a start that failed.
-    QString PromptProblem() {
-        const QQuickItem* const problem = Part("sessionsPromptProblem");
-        return problem != nullptr && problem->isVisible()
-                   ? problem->property("text").toString()
-                   : QString();
-    }
-
-    // The prompt after a failed start: open on the task as typed, with the
-    // reason in it and no notice in the footer.
-    void VerifyPromptKeepsTheTask(const QString& task, const QString& reason) {
-        QTRY_VERIFY_WITH_TIMEOUT(PromptProblem().contains(reason), TIMEOUT_MS);
-        QVERIFY(Prompting());
-        QCOMPARE(PromptLabel(), QString("Task:"));
-        QCOMPARE(PromptText(), task);
-        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
-        QVERIFY(Notice().isEmpty());
-        QCOMPARE(Count(), 4);
     }
 
     int Runs() const { return static_cast<int>(Lines("bg.runs").size()); }
@@ -1142,113 +1046,11 @@ private slots:
         AskAndConfirm(Qt::Key_R, Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn --all"},
                                   TIMEOUT_MS);
-
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        // These keystrokes go straight to the task input. The command
-        // lookup has to wait for submit, so d and x cannot act on the list.
-        Press(Qt::Key_N);
-        QVERIFY(Prompting());
-        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
-        Type("dx do it");
-        QCOMPARE(PromptText(), QString("dx do it"));
-        QVERIFY(Confirm().isEmpty());
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(cwd));
-        QCOMPARE(BgRan().value(1), QString("[--bg][--][dx do it]"));
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
     }
 
-    void NStartsASessionInTheCursorsDirectory() {
-        FailOnWarnings();
-        Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        QVERIFY(Put("bg.agents", AgentsWithStarted()));
-        QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
-        Watch();
-        MoveTo(BETA);
-
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        QCOMPARE(PromptLabel(), QString("Task:"));
-        Type("do it");
-        QCOMPARE(PromptText(), QString("do it"));
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        // The category is prefilled with the cursor's.
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        QCOMPARE(PromptText(), QString("Ops"));
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(BinPath("work/beta")));
-        QCOMPARE(BgRan().value(1), QString("[--bg][--][do it]"));
-        // The session is listed with the next list of the agent and is under
-        // "Ops"; it is not opened.
-        QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
-        const int row = ViewRow(static_cast<int>(Ids().indexOf(STARTED)));
-        QCOMPARE(Role(row, "category").toString(), QString("Ops"));
-        QCOMPARE(CursorId(), BETA);
-        QVERIFY(SelectedId().isEmpty());
-        QVERIFY(Calls().isEmpty());
-        QCOMPARE(activated.count(), 0);
-        QTRY_COMPARE_WITH_TIMEOUT(StoredDocument()
-                                      .value("categories")
-                                      .toObject()
-                                      .value(KeyOf(STARTED)),
-                                  QJsonValue("Ops"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
-    }
-
-    // The Category step of n is the field of c: a digit in the empty field
-    // picks the known category with that number and starts the session.
-    void ADigitPicksAKnownCategoryInNsCategoryStep() {
-        FailOnWarnings();
-        Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        QVERIFY(Put("bg.agents", AgentsWithStarted()));
-        QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
-        Watch();
-        MoveTo(ALPHA);
-
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        Type("do it");
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        // The session under the cursor has no category: the field is empty.
-        QCOMPARE(PromptText(), QString());
-        Press(Qt::Key_1);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(StoredDocument()
-                                      .value("categories")
-                                      .toObject()
-                                      .value(KeyOf(STARTED)),
-                                  QJsonValue("Ops"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
-        WAIT_FOR_EFFECTS();
-        QVERIFY(SelectedId().isEmpty());
-        QCOMPARE(activated.count(), 0);
-    }
-
-    // n starts the session and announces it; the panel does not open it, move
-    // the cursor or take the keyboard.
-    void NStartsASessionAndLeavesTheCursorSelectionAndFocusAlone() {
+    // A new session from the form starts and is announced; the panel does not
+    // open it, move the cursor or take the keyboard.
+    void ANewSessionLeavesTheCursorSelectionAndFocusAlone() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -1279,7 +1081,7 @@ private slots:
 
     // In the archive view the new session is not in the panel's list: it is
     // started and announced, and nothing is opened or switched.
-    void NInTheArchiveViewStartsASessionAndOpensNothing() {
+    void ANewSessionInTheArchiveViewIsStartedAndOpensNothing() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -1310,7 +1112,7 @@ private slots:
 
     // On the Unread tab the new session (working) is not listed; it is
     // started, and when it turns unread and shows up, it is still not opened.
-    void NOnTheUnreadTabStartsASessionAndOpensNothing() {
+    void ANewSessionOnTheUnreadTabIsStartedAndOpensNothing() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
@@ -1364,7 +1166,7 @@ private slots:
         QVERIFY(ListView()->hasActiveFocus());
     }
 
-    // The search prompt opened before the session of n appears: the session
+    // The search prompt opened before the new session appears: the session
     // shows up while the prompt is open, the prompt keeps its text and the
     // keyboard, and nothing is opened.
     void ASessionThatAppearsUnderAnOpenPromptDoesNotTakeItOrOpen() {
@@ -1423,10 +1225,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
     }
 
-    // A folded header: n takes its category, and there is no session, so the
-    // directory is the home directory and the agent is the one that has
+    // A folded header: the form takes its category, and there is no session, so
+    // the directory is the home directory and the agent is the one that has
     // newSession.
-    void NOnAHeaderTakesItsCategory() {
+    void ANewSessionOnAHeaderTakesItsCategory() {
         FailOnWarnings();
         Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
         if (QTest::currentTestFailed()) {
@@ -1441,13 +1243,7 @@ private slots:
         Press(Qt::Key_Z);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
 
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        Type("do it");
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        QCOMPARE(PromptText(), QString("Ops"));
-        Press(Qt::Key_Return);
+        StartNewSession("do it");
 
         QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
         QCOMPARE(Canonical(BgRan().value(0)),
@@ -1465,495 +1261,6 @@ private slots:
         QVERIFY(SelectedId().isEmpty());
         QCOMPARE(activated.count(), 0);
         QCOMPARE(Cursor(), ON_HEADER);
-    }
-
-    // The Directory step: the directory typed there is the cwd of the new
-    // session, with `~` for the home directory expanded.
-    void TheDirectoryTypedInTheStepIsTheCwdOfTheSession() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        const QString project = Dir_->filePath("projects/app");
-        QVERIFY(QDir().mkpath(project));
-        QVERIFY(QDir().mkpath(Dir_->filePath("home/notes")));
-        MoveTo(BETA);
-
-        OpenTheDirectoryStep("do it");
-        Retype(project);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(project));
-        QCOMPARE(Runs(), 1);
-
-        // `~/…` is the home directory of the user (HOME of the window).
-        QVERIFY(QFile::remove(BinPath("bg.ran")));
-        OpenTheDirectoryStep("again");
-        Retype("~/notes");
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)),
-                 Canonical(Dir_->filePath("home/notes")));
-        QCOMPARE(BgRan().value(1), QString("[--bg][--][again]"));
-    }
-
-    // Enter on the prefilled step keeps today's default: the directory of the
-    // session under the cursor, the home directory as `~` on a header.
-    void EnterOnThePrefilledDirectoryKeepsTheDefault() {
-        FailOnWarnings();
-        Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        MoveTo(BETA);
-
-        OpenTheDirectoryStep("do it");
-        QCOMPARE(Canonical(PromptText()), Canonical(BinPath("work/beta")));
-        QVERIFY(PromptProblem().isEmpty());
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        // The prompt closes when the agent answers; a key before that goes to
-        // the prompt, not to the list.
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(BinPath("work/beta")));
-
-        // On a header the default is the home directory, shown as `~`.
-        QVERIFY(QFile::remove(BinPath("bg.ran")));
-        Press(Qt::Key_Z);
-        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
-        OpenTheDirectoryStep("home");
-        QCOMPARE(PromptText(), QString("~"));
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)),
-                 Canonical(Dir_->filePath("home")));
-    }
-
-    // What cannot be the directory of a session keeps the prompt on the step
-    // with the reason and the panel sends no start (`promptStart` stays), until
-    // a good directory does: the fake claude has seen the one run at the end.
-    // The claude adapter refuses such a directory itself, so a start that
-    // leaked would not show in the runs of the fake.
-    void ADirectoryThatCannotBeEnteredKeepsThePromptAndStartsNothing() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        const QString project = Dir_->filePath("projects/app");
-        QVERIFY(QDir().mkpath(project));
-        const QString file = Dir_->filePath("projects/plain.txt");
-        QSaveFile plain(file);
-        QVERIFY(plain.open(QIODevice::WriteOnly) && plain.commit());
-        const QString locked = Dir_->filePath("projects/locked");
-        QVERIFY(QDir().mkpath(locked));
-        const QFile::Permissions open = QFile::permissions(locked);
-        MoveTo(BETA);
-
-        OpenTheDirectoryStep("do it");
-        const QString missing = Dir_->filePath("projects/missing");
-        VerifyDirectoryRefused(missing, missing + " does not exist");
-        VerifyDirectoryRefused(file, file + " is not a directory");
-        VerifyDirectoryRefused("projects/app", "is not an absolute path");
-        VerifyDirectoryRefused("~nobody/app", "is not an absolute path");
-        VerifyDirectoryRefused(
-            "~/missing", Dir_->filePath("home/missing") + " does not exist");
-        VerifyDirectoryRefused("   ", "No directory");
-        // root enters any directory.
-        if (geteuid() != 0) {
-            QVERIFY(QFile::setPermissions(
-                locked, QFile::ReadOwner | QFile::WriteOwner));
-            VerifyDirectoryRefused(locked, locked + " cannot be entered");
-            // Enterable but not readable: the claude adapter refuses it too.
-            QVERIFY(QFile::setPermissions(locked,
-                                          QFile::WriteOwner | QFile::ExeOwner));
-            VerifyDirectoryRefused(locked, locked + " cannot be read");
-            QVERIFY(QFile::setPermissions(locked, open));
-        }
-
-        // The same prompt goes on with a directory that can be entered.
-        Retype(project);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        QVERIFY(PromptProblem().isEmpty());
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(project));
-        QCOMPARE(Runs(), 1);
-    }
-
-    // A directory whose name ends with a blank is used as typed, not trimmed.
-    void ADirectoryWithATrailingBlankIsUsedAsTyped() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        const QString blank = Dir_->filePath("projects/dir ");
-        QVERIFY(QDir().mkpath(blank));
-        MoveTo(BETA);
-
-        OpenTheDirectoryStep("do it");
-        Retype(blank);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        QVERIFY(PromptProblem().isEmpty());
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(BgRan().value(0), Canonical(blank));
-        QVERIFY(BgRan().value(0).endsWith(u' '));
-        QCOMPARE(Runs(), 1);
-    }
-
-    // A start that fails returns to the task; the directory typed comes back
-    // on the next step, not the default.
-    void AFailedNewSessionKeepsTheDirectoryTyped() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
-        const QString project = Dir_->filePath("projects/app");
-        QVERIFY(QDir().mkpath(project));
-        MoveTo(BETA);
-
-        OpenTheDirectoryStep("do it");
-        Retype(project);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Category:"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        VerifyPromptKeepsTheTask("do it", "claude is broken");
-
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptLabel(), QString("Directory:"),
-                                  TIMEOUT_MS);
-        QCOMPARE(PromptText(), project);
-    }
-
-    void ThePromptKeepsItsTargetAcrossAPoll() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        MoveTo(BETA);
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        Type("do it");
-
-        // The next list has BETA in another directory.
-        // (A change of the state is what the adapter reports.)
-        QJsonArray changed;
-        for (QJsonValue entry :
-             QJsonDocument::fromJson(ReadFile(BinPath("agents.json")))
-                 .array()) {
-            QJsonObject object = entry.toObject();
-            if (object.value("id") == BETA) {
-                object.insert("cwd", "/work/other");
-                object.insert("state", "done");
-            }
-            changed.append(object);
-        }
-        QVERIFY(Put("agents.json",
-                    QJsonDocument(changed).toJson(QJsonDocument::Compact)));
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Role(ViewRow(static_cast<int>(Ids().indexOf(BETA))), "cwd")
-                .toString()
-                .endsWith("/work/other"),
-            TIMEOUT_MS);
-        QVERIFY(Prompting());
-        QCOMPARE(PromptText(), QString("do it"));
-
-        Press(Qt::Key_Return);
-        Press(Qt::Key_Return);
-        Press(Qt::Key_Return);
-
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
-        QCOMPARE(Canonical(BgRan().value(0)), Canonical(BinPath("work/beta")));
-    }
-
-    void AFailedNewSessionKeepsThePromptWithTheTask() {
-        FailOnWarnings();
-        Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
-
-        // The cursor starts on the category "Ops", which the step offers; the
-        // typed letter is added to it.
-        TypeNewSession("do it", "X");
-
-        VerifyPromptKeepsTheTask("do it", "claude is broken");
-        QVERIFY(PromptProblem().startsWith("Not started: "));
-        QVERIFY(SelectedId().isEmpty());
-
-        // The same prompt starts it once the cause is gone, in the category
-        // typed before.
-        QVERIFY(QFile::remove(BinPath("bg.exit")));
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        QVERIFY(Put("bg.agents", AgentsWithStarted()));
-        Press(Qt::Key_Return);
-        KeepTheDirectory();
-        QCOMPARE(PromptText(), QString("OpsX"));
-        QVERIFY(PromptProblem().isEmpty());
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(StoredDocument()
-                                      .value("categories")
-                                      .toObject()
-                                      .value(KeyOf(STARTED)),
-                                  QJsonValue("OpsX"), TIMEOUT_MS);
-        QCOMPARE(Runs(), 2);
-    }
-
-    void NoAgentThatCanStartKeepsThePromptWithTheTask() {
-        FailOnWarnings();
-        WithoutCommands_ = {"claude.newSession"};
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-
-        TypeNewSession("do it");
-
-        VerifyPromptKeepsTheTask("do it", "No agent can start a session");
-        QCOMPARE(Runs(), 0);
-    }
-
-    void AStartThatTimesOutKeepsThePromptWithTheTask() {
-        FailOnWarnings();
-        // The adapter's own limit of a start: the window has none.
-        AdapterArgs_ = {"--new-session-timeout-ms", "300"};
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.hold", ""));
-
-        TypeNewSession("do it");
-
-        VerifyPromptKeepsTheTask("do it", "did not finish in 300 ms");
-    }
-
-    void AnAnswerWithoutAnIdKeepsThePromptWithTheTask() {
-        FailOnWarnings();
-        AnswerWithoutSessionId_ = true;
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-
-        TypeNewSession("do it");
-
-        VerifyPromptKeepsTheTask("do it", "answered without a session id");
-        QCOMPARE(Runs(), 1);
-    }
-
-    void ABackendThatExitsDuringTheStartKeepsThePromptWithTheTask() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.crash", ""));
-
-        TypeNewSession("do it");
-
-        VerifyPromptKeepsTheTask("do it", "the backend of claude");
-        // The window and roostd are alive, and roostd answers.
-        QVERIFY(Window()->isVisible());
-        QCOMPARE(Daemon_->state(), QProcess::Running);
-        WAIT_FOR_EFFECTS();
-        QVERIFY(Prompting());
-    }
-
-    void ASecondEnterWhileTheStartRunsStartsNothing() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        QVERIFY(Put("bg.agents", AgentsWithStarted()));
-        QVERIFY(Put("bg.hold", ""));
-
-        TypeNewSession("do it");
-
-        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
-        QVERIFY(Prompting());
-        QTRY_COMPARE_WITH_TIMEOUT(PromptProblem(), QString("Starting…"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        Press(Qt::Key_Return);
-        QVERIFY(Prompting());
-
-        QVERIFY(QFile::remove(BinPath("bg.hold")));
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
-        // Barrier: two more polls of the agents, one of which began after the
-        // Enters; a start they had made would have run.
-        const int polls = Polls();
-        QTRY_VERIFY_WITH_TIMEOUT(Polls() >= polls + 2, TIMEOUT_MS);
-        QCOMPARE(Runs(), 1);
-    }
-
-    void EscWhileTheStartRunsClosesThePromptAndAFailureComesToTheFooter() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", "claude is broken. Run it by hand.\n"));
-        QVERIFY(Put("bg.hold", ""));
-        QTest::ignoreMessage(
-            QtWarningMsg,
-            QRegularExpression("^sessions: Not started: .*claude is broken"));
-
-        TypeNewSession("do it");
-        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptProblem(), QString("Starting…"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QVERIFY(QFile::remove(BinPath("bg.hold")));
-
-        QTRY_VERIFY_WITH_TIMEOUT(Failure().startsWith("Not started: "),
-                                 TIMEOUT_MS);
-        QVERIFY(Failure().contains("claude is broken"));
-        QVERIFY(!Prompting());
-    }
-
-    void ADigitWhileTheStartRunsChangesNothing() {
-        FailOnWarnings();
-        Start(QJsonObject{{"categories", QJsonObject{{KeyOf(BETA), "Ops"}}}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(Put("bg.stdout",
-                    "backgrounded · " + STARTED.toUtf8() + " · Do it\n"));
-        QVERIFY(Put("bg.agents", AgentsWithStarted()));
-        QVERIFY(Put("bg.hold", ""));
-        MoveTo(ALPHA);
-
-        TypeNewSession("do it");
-        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(PromptProblem(), QString("Starting…"),
-                                  TIMEOUT_MS);
-        // The category of the session under the cursor is empty: a digit
-        // would pick the first known one.
-        QCOMPARE(PromptText(), QString());
-        Press(Qt::Key_1);
-        Type("x");
-
-        QCOMPARE(PromptText(), QString());
-        QVERIFY(Prompting());
-
-        QVERIFY(QFile::remove(BinPath("bg.hold")));
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
-        QCOMPARE(Runs(), 1);
-    }
-
-    void AReasonIsWrappedByWordsAtTheLeastWidthOfTheList() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        const QString reason =
-            "claude is broken. Run it by hand once, accept the trust "
-            "dialog of the folder, and start the session again from here, "
-            "then wait for the final word of this long reason: LASTWORD";
-        QVERIFY(Put("bg.exit", "1"));
-        QVERIFY(Put("bg.stderr", reason.toUtf8() + "\n"));
-        // The panel at its minimum width.
-        QCOMPARE(PanelOf(LIST)->property("minimumWidth").toInt(), 200);
-        Window()->resize(Window()->width() / 6, Window()->height());
-        QTRY_COMPARE_WITH_TIMEOUT(PanelOf(LIST)->width(), qreal(200),
-                                  TIMEOUT_MS);
-
-        TypeNewSession("do it");
-
-        VerifyPromptKeepsTheTask("do it", "LASTWORD");
-        const QQuickItem* const problem = Part("sessionsPromptProblem");
-        QVERIFY(problem->property("lineCount").toInt() > 1);
-    }
-
-    void ThePromptTakesTextWithoutListKeysAndEscCancels() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-
-        // Letters of list keys are text, and Cyrillic stays Cyrillic.
-        Type("zdax");
-        PressNative(0x0444, QStringLiteral("ф"), 0x00, 38);
-        PressNative(0x044F, QStringLiteral("я"), 0x06, 52);
-        QCOMPARE(PromptText(), QString("zdaxфя"));
-        QVERIFY(Confirm().isEmpty());
-        QCOMPARE(TabNowOfList(), QString("all"));
-        QCOMPARE(Count(), 4);
-        // An empty task starts nothing.
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Prompting(), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QVERIFY(Prompting());
-        QCOMPARE(PromptLabel(), QString("Task:"));
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!Prompting(), TIMEOUT_MS);
-
-        // Nothing was started: the next command is the only one.
-        AskAndConfirm(Qt::Key_R);
-        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + ALPHA},
-                                  TIMEOUT_MS);
-        QVERIFY(BgRan().isEmpty());
     }
 
     void SessionKeysOnAHeaderDoNothing() {
@@ -2084,11 +1391,9 @@ private slots:
         Press(Qt::Key_D, Qt::AltModifier);
         Press(Qt::Key_D, Qt::ShiftModifier);
         Press(Qt::Key_X, Qt::ShiftModifier);
-        Press(Qt::Key_N, Qt::ShiftModifier);
         Press(Qt::Key_R, CONTROL_KEY);
         PressRepeated(Qt::Key_D, Qt::NoModifier, "d");
         PressRepeated(Qt::Key_R, Qt::ShiftModifier, "R");
-        PressRepeated(Qt::Key_N, Qt::NoModifier, "n");
 
         QVERIFY(Confirm().isEmpty());
         QVERIFY(!Prompting());
@@ -2109,10 +1414,13 @@ private slots:
         for (auto* text : Part("sessionsHelp")->findChildren<QQuickItem*>()) {
             help += text->property("text").toString() + "\n";
         }
-        for (const char* line : {"D   delete", "X   archive", "R   respawn",
-                                 "Shift+R   respawn all", "N   new session"}) {
+        for (const char* line :
+             {"D   delete", "X   archive", "R   respawn",
+              "Shift+R   respawn all", "   new session (the form)"}) {
             QVERIFY2(help.contains(line), line);
         }
+        // n is no key of the list; the new session is the key of the window.
+        QVERIFY2(!help.contains("N   new session: "), qPrintable(help));
         // The help takes the command keys too.
         Press(Qt::Key_D);
         QVERIFY(Confirm().isEmpty());
@@ -2239,14 +1547,13 @@ private slots:
 
     // A command that applies to the row takes the failure of the one before
     // away: the keys of the commands that ask (d, x, r), and of the prompts
-    // (n, c, e).
+    // (c, e).
     void TheKeysOfTheCommandsTakeTheFailureAway_data() {
         QTest::addColumn<int>("key");
         QTest::addColumn<bool>("asks");
         QTest::newRow("d") << int(Qt::Key_D) << true;
         QTest::newRow("x") << int(Qt::Key_X) << true;
         QTest::newRow("r") << int(Qt::Key_R) << true;
-        QTest::newRow("n") << int(Qt::Key_N) << false;
         QTest::newRow("c") << int(Qt::Key_C) << false;
         QTest::newRow("e") << int(Qt::Key_E) << false;
     }

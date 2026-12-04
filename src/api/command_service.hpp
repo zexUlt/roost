@@ -77,18 +77,8 @@ public:
     // `Failed` with the reason when the answer is an error, so that the window
     // can show the failure where the person is (design.md §19, "Сообщения").
     // The log keeps a debug line only. The same future as Run's.
-    // `origin` says what the person used: `palette`, or `key:<when>` for a key
-    // of the table (`<when>` is the panel type the binding is for, empty for a
-    // key of the window). A handler reads it with Origin().
     QFuture<rpc::Result> RunByPerson(
-        const QString& command, const QJsonValue& args = QJsonValue::Undefined,
-        const QString& origin = {});
-
-    // What started the run that the handler in progress is serving: the
-    // `origin` of RunByPerson, empty for every other run (a call of
-    // commands.run, a command that a handler runs in its turn). Only valid
-    // inside a handler.
-    [[nodiscard]] const QString& Origin() const { return Origin_; }
+        const QString& command, const QJsonValue& args = QJsonValue::Undefined);
 
 signals:
     // A command that a person asked for is about to run.
@@ -104,11 +94,7 @@ private:
         FocusProbe Focused;
     };
 
-    QFuture<rpc::Result> RunFrom(const QString& command, const QJsonValue& args,
-                                 const QString& origin);
-
     IoThread& Io_;
-    QString Origin_;
     // By command: the registrations in the order they came, the last first to
     // run.
     QHash<QString, QList<Local>> Locals_;

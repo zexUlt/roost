@@ -566,8 +566,9 @@ Item {
     // and the keyboard stays there, but for the commands that open a field of
     // the list (search, category, rename), which take it. No list (hidden, or
     // none in the layout) or no session where one is needed: the command is
-    // refused with the reason, which the window shows in the strip when a
-    // person ran it.
+    // refused by a thrown error: the handler answers InternalError, which the
+    // window shows in the strip when a person ran the command (`<title> failed:
+    // the handler of <command> threw: Error: <reason>`).
     function listCommand(name) {
         const list = view.listsHidden ? null : view.listOfKeyboard();
         if (list === null || list.panel === null || typeof list.panel.listCommand !== "function") {

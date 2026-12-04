@@ -67,6 +67,22 @@ constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS = Qt::ControlModifier;
 constexpr Qt::KeyboardModifiers RESPAWN_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 #endif
+// The remove key of the window: Cmd+Shift+Backspace on macOS, Ctrl+Shift+Delete
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::Key REMOVE_KEY = Qt::Key_Backspace;
+#else
+constexpr Qt::Key REMOVE_KEY = Qt::Key_Delete;
+#endif
+constexpr Qt::KeyboardModifiers REMOVE_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+// The key of a new session: Cmd+N on macOS, Ctrl+Shift+N elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers NEW_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers NEW_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 
@@ -193,6 +209,18 @@ private:
         Press(Qt::Key_Down);
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
         GiveTheTerminalTheKeyboard();
+    }
+
+    // Tab from Cancel to the main button and Space on it: the answer yes.
+    void AnswerYes() {
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionButton"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
     }
 
     // A command of the list's way (with args), which reaches the fake claude
@@ -789,12 +817,15 @@ private slots:
         Terminal()->forceActiveFocus();
         RunFromThePalette("sessions.next");
         QTRY_VERIFY_WITH_TIMEOUT(
-            StripHas("Move the cursor to the next session failed: no list of "
-                     "sessions is shown"),
+            StripHas("Move the cursor to the next session failed: the handler "
+                     "of sessions.next threw: Error: no list of sessions is "
+                     "shown"),
             TIMEOUT_MS);
         RunFromThePalette("sessions.rename");
         QTRY_VERIFY_WITH_TIMEOUT(
-            StripHas("Rename the session failed: no list of sessions is shown"),
+            StripHas("Rename the session failed: the handler of "
+                     "sessions.rename threw: Error: no list of sessions is "
+                     "shown"),
             TIMEOUT_MS);
     }
 
@@ -876,21 +907,121 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // The key of the window over a list stays what it was: no dialog, nothing
-    // for the agent (the key of the terminal's session does not act on the
-    // row under the cursor).
-    void TheRespawnKeyOfTheWindowDoesNothingInTheList() {
+    // n is no key of the list: no prompt opens and nothing is sent. A new
+    // session is the key of the window (Cmd+N, Ctrl+Shift+N), which opens the
+    // form with the keyboard on its task.
+    void NInTheListDoesNothingAndTheKeyOfTheWindowOpensTheForm() {
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        GiveTheListTheKeyboard();
-        const QStringList problems = Problems();
+        QVERIFY(ListView()->hasActiveFocus());
+        const int row = Cursor();
+        Press(Qt::Key_N);
+        Press(Qt::Key_N, Qt::ShiftModifier);
+        Barrier();
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(PromptKind(), QString());
+        QVERIFY(!PanelOf(LIST)->property("newOpen").toBool());
+        QVERIFY(!Asking());
+        QVERIFY(ListView()->hasActiveFocus());
+        QCOMPARE(Cursor(), row);
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+
+        Press(Qt::Key_N, NEW_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("newOpen").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsNewTask"), TIMEOUT_MS);
+    }
+
+    // The respawn key of the window with the keyboard in the list does what r
+    // does: it asks about the row under the cursor, with the keyboard on
+    // Cancel. Enter and Esc answer no and send nothing; Tab and Space send
+    // exactly `respawn <the row>`.
+    void TheRespawnKeyOfTheWindowInTheListAsksAboutTheRowUnderTheCursor() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        for (const Qt::Key no : {Qt::Key_Return, Qt::Key_Escape}) {
+            Press(Qt::Key_R, RESPAWN_MODIFIERS);
+            QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                     TIMEOUT_MS);
+            QVERIFY2(TextOf("sessionsQuestionTitle")
+                         .startsWith("Respawn \"" + BETA_TITLE + "\""),
+                     qPrintable(TextOf("sessionsQuestionTitle")));
+            Press(no);
+            QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        }
         Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        AnswerYes();
+        // What the two answers no sent would be here before the respawn. The
+        // barrier waits for the command: the daemon runs the requests of the
+        // agent side by side, so it is not ordered with them.
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"respawn " + BETA},
+                                  TIMEOUT_MS);
         Barrier();
         QVERIFY(!Asking());
-        QCOMPARE(Problems(), problems);
-        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+        QCOMPARE(Commands(), (QStringList{"respawn " + BETA, "stop " + GAMMA}));
+    }
+
+    // The same for the remove key of the window: it asks about the row under
+    // the cursor, as d does.
+    void TheRemoveKeyOfTheWindowInTheListAsksAboutTheRowUnderTheCursor() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle")
+                     .startsWith("Delete \"" + BETA_TITLE + "\""),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        AnswerYes();
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + BETA},
+                                  TIMEOUT_MS);
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Commands(), (QStringList{"rm " + BETA, "stop " + GAMMA}));
+    }
+
+    // The answer yes of the dialog runs the command with its own args, which
+    // the list's handler leaves to roostd: the dialog does not open again, and
+    // the agent gets one command (`respawnAll` once held no args and came back
+    // to the list's handler).
+    void TheAnswerYesRunsTheCommandOnceAndTheDialogDoesNotReopen_data() {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<int>("modifiers");
+        QTest::addColumn<QString>("sent");
+        QTest::newRow("d") << int(Qt::Key_D) << 0 << ("rm " + ALPHA);
+        QTest::newRow("r") << int(Qt::Key_R) << 0 << ("respawn " + ALPHA);
+        QTest::newRow("R") << int(Qt::Key_R) << int(Qt::ShiftModifier)
+                           << QString("respawn --all");
+    }
+
+    void TheAnswerYesRunsTheCommandOnceAndTheDialogDoesNotReopen() {
+        QFETCH(int, key);
+        QFETCH(int, modifiers);
+        QFETCH(QString, sent);
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key(key), Qt::KeyboardModifiers(modifiers));
+        AnswerYes();
+        QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{sent}, TIMEOUT_MS);
+        Barrier();
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!Asking());
+        QCOMPARE(Commands(), (QStringList{sent, "stop " + GAMMA}));
     }
 };
 

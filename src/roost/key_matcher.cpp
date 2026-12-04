@@ -235,8 +235,7 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
         return true;
     }
     // A failure is told to the window (the strip), not only to the log.
-    Commands_.RunByPerson(binding->Command, binding->Args,
-                          QStringLiteral("key:") + binding->When);
+    Commands_.RunByPerson(binding->Command, binding->Args);
     return true;
 }
 
