@@ -6034,6 +6034,65 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
     }
 
+    // A size that is typed and not confirmed is written when the window
+    // closes, as if Return was pressed.
+    void EscapeWritesTheSizeThatIsBeingTyped() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "14");
+        QCOMPARE(field->property("text"), QVariant("14"));
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("settings"),
+                                  (QJsonObject{{"uiFontSize", 14}}),
+                                  TIMEOUT_MS);
+    }
+
+    // The same by the close key, for another of the three fields built so.
+    void TheCloseKeyWritesTheTerminalSizeThatIsBeingTyped() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("terminalSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "15");
+        QTest::keyClick(window->Window(), Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("terminalFont").toObject(),
+            (QJsonObject{{"size", 15}}), TIMEOUT_MS);
+    }
+
+    // A text the field rejects is not written, as on Return.
+    void ClosingDoesNotWriteASizeTheFieldRejects() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QQuickItem* field = window->Find("uiSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->width() > 0, TIMEOUT_MS);
+        field->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        TypeText(window->Window(), "big");
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        // A barrier: the write that follows is heard, and by then a write of
+        // the rejected text would have been.
+        QVERIFY(window->Edit("terminalSizeField", "15"));
+        QTRY_VERIFY_WITH_TIMEOUT(Document("settings").contains("terminalFont"),
+                                 TIMEOUT_MS);
+        QVERIFY(!Document("settings").contains("uiFontSize"));
+    }
+
     // macOS: a title and a close button, no minimize, zoom or full-screen
     // button; with CustomizeWindowHint and no WindowFullscreenButtonHint Qt
     // sets FullScreenAuxiliary, and the window opens over a full-screen main

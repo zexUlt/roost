@@ -1568,11 +1568,16 @@ ApplicationWindow {
         }
     }
 
+    // Every close (Escape, Cmd+W, the close button) ends the edit first, so a
+    // value that is being typed is written as if Return was pressed: a field
+    // writes on editingFinished, which it emits when it loses the focus.
+    onClosing: contentItem.forceActiveFocus()
+
     // Cmd+W (Ctrl+W on Linux) closes the window. While the capture dialog is
     // open the key is the answer of the user, as every key there: the modal
-    // popup takes it before the shortcut. Like the two shortcuts of Main.qml
-    // it is read before KeyMatcher, so a key of the same name in keymap.json
-    // does not run in this window.
+    // popup takes it before the shortcut. The shortcut is always enabled (the
+    // two of Main.qml are off while the keymap is loaded) and is read before
+    // KeyMatcher, so a Cmd+W from keymap.json does not run in this window.
     Shortcut {
         context: Qt.WindowShortcut
         sequences: [StandardKey.Close]
