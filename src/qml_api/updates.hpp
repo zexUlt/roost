@@ -83,7 +83,7 @@ struct UpdateAsset {
     QString Url;
 };
 
-// Roost.updates: whether a newer release than this one is out (design/17).
+// Roost.updates: whether a newer release than this one is out (design.md §17).
 // The window asks the GitHub API once it has read the settings, then every 24
 // hours; it installs nothing.
 //
