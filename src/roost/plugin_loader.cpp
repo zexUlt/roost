@@ -115,6 +115,10 @@ QString PluginLoader::PanelProblem::Text() const {
         case EKind::Panel:
             what = QStringLiteral("panel %1 of plugin %2").arg(Panel, Plugin);
             break;
+        case EKind::Declaration:
+            what = QStringLiteral("declared %1 of panel %2 of plugin %3")
+                       .arg(Declared, Panel, Plugin);
+            break;
     }
     return QStringLiteral("%1 is ignored: %2").arg(what, Message);
 }
@@ -1074,7 +1078,20 @@ void PluginLoader::AddProblem(const QString& plugin, const ProblemName& name,
              qPrintable(plugin),
              qPrintable(hasId ? name.Panel : QStringLiteral("(no id)")),
              qPrintable(message));
-    Problems_.append({plugin, name.Panel, message, name.Kind});
+    Problems_.append({plugin, name.Panel, message, name.Kind, QString()});
+    ProblemsDirty_ = true;
+}
+
+void PluginLoader::AddDeclarationProblem(const QString& plugin,
+                                         const QString& panel,
+                                         const QString& declared,
+                                         const QString& reason) {
+    qWarning(
+        "roost: plugin %s, panel %s: declared %s: %s; the declaration is "
+        "ignored",
+        qPrintable(plugin), qPrintable(panel), qPrintable(declared),
+        qPrintable(reason));
+    Problems_.append({plugin, panel, reason, EKind::Declaration, declared});
     ProblemsDirty_ = true;
 }
 
@@ -1086,19 +1103,19 @@ void PluginLoader::CheckDeclared(const Plugin& plugin, const PanelType& type,
             if (item.metaObject()->indexOfProperty(qPrintable(it.key())) >= 0) {
                 continue;
             }
-            const QString message =
-                QStringLiteral(
-                    "declared %1 \"%2\" is not a property of the "
-                    "root")
-                    .arg(QLatin1String(kind), it.key());
+            const QString name =
+                QStringLiteral("%1 \"%2\"").arg(QLatin1String(kind), it.key());
             const bool known = std::ranges::any_of(
                 Problems_, [&](const PanelProblem& problem) {
                     return problem.Plugin == plugin.Id &&
                            problem.Panel == type.Id &&
-                           problem.Message == message;
+                           problem.Kind == EKind::Declaration &&
+                           problem.Declared == name;
                 });
             if (!known) {
-                AddProblem(plugin.Id, type.Id, message);
+                AddDeclarationProblem(
+                    plugin.Id, type.Id, name,
+                    QStringLiteral("it is not a property of the root"));
                 added = true;
             }
         }
