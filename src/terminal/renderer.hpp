@@ -134,6 +134,8 @@ private:
     // The selection colour of the last frame; a new one rebuilds every row.
     VtRenderState::Rgb Selection_{.R = 255, .G = 255, .B = 255};
     bool Stale_ = true;
+    // The last Update failed and said so: the next failure stays quiet.
+    bool Failed_ = false;
     std::atomic<int> RowsRebuilt_ = 0;
 };
 

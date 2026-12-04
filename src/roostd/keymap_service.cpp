@@ -889,12 +889,26 @@ void KeymapService::Sync() {
     for (auto it = Seen_.begin(); it != Seen_.end();) {
         it = wanted.contains(it.key()) ? std::next(it) : Seen_.erase(it);
     }
+    Unwatchable_.removeIf(
+        [&wanted](const QString& path) { return !wanted.contains(path); });
     if (missing.isEmpty()) {
         return;
     }
     const QStringList failed = Watcher_.addPaths(missing);
-    if (!failed.isEmpty()) {
-        qWarning("roostd: cannot watch %s", qUtf8Printable(failed.join(u", ")));
+    // Every change event comes here: a path that cannot be watched is said
+    // once, until it is watched again.
+    QStringList reported;
+    for (const QString& path : missing) {
+        if (!failed.contains(path)) {
+            Unwatchable_.remove(path);
+        } else if (!Unwatchable_.contains(path)) {
+            Unwatchable_.insert(path);
+            reported.append(path);
+        }
+    }
+    if (!reported.isEmpty()) {
+        qWarning("roostd: cannot watch %s",
+                 qUtf8Printable(reported.join(u", ")));
     }
     // A change between the signature and addPaths has no event: look again.
     for (const QString& path : missing) {

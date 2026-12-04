@@ -9,6 +9,8 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <unistd.h>
+
 #include <memory>
 
 #include "core/protocol.hpp"
@@ -240,6 +242,11 @@ private slots:
     }
 
     void cleanup() {
+        // A case that took the directory's read permission away: the
+        // temporary directory cannot be removed with it.
+        QFile::setPermissions(Daemon_->ConfigPath(), QFile::ReadOwner |
+                                                         QFile::WriteOwner |
+                                                         QFile::ExeOwner);
         Events_.reset();
         Client_.reset();
         Daemon_.reset();
@@ -1569,6 +1576,42 @@ private slots:
         QCOMPARE(Changes()[1].value("bindings").toArray().size(), 4);
         QTest::qWait(SETTLE_MS);
         QCOMPARE(Changes().size(), 2);
+    }
+
+    // A directory Qt cannot watch (no read permission) is refused by
+    // addPaths on every Sync, and every change of the file runs one: the log
+    // says so once. The file is watched on its own, and a change to it is the
+    // barrier: its event comes after the Sync that one runs.
+    void ADirectoryThatCannotBeWatchedIsLoggedOnce() {
+#ifndef Q_OS_LINUX
+        // inotify refuses a directory that is not readable; kqueue and
+        // FSEvents of macOS do not.
+        QSKIP("the watch of an unreadable directory fails on Linux only");
+#endif
+        if (::geteuid() == 0) {
+            QSKIP("root reads any directory: the watch does not fail");
+        }
+        QVERIFY(QDir().mkpath(Daemon_->ConfigPath()));
+        QVERIFY(SaveFile(QJsonArray{}));
+        QVERIFY(QFile::setPermissions(Daemon_->ConfigPath(),
+                                      QFile::WriteOwner | QFile::ExeOwner));
+        const QString log = QDir::cleanPath(Daemon_->PluginsPath() +
+                                            QStringLiteral("/../roostd.log"));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH, {"--log", log}));
+        QVERIFY(Connect());
+        QCOMPARE(Get("linux").value("bindings").toArray().size(), 4);
+
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+S"}, {"command", "beta.new"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Changes().size(), 1, TIMEOUT_MS);
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+K"}, {"command", "beta.new"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Changes().size(), 2, TIMEOUT_MS);
+
+        QVERIFY(Daemon_->Stop());
+        QFile logFile(log);
+        QVERIFY(logFile.open(QIODevice::ReadOnly));
+        QCOMPARE(logFile.readAll().count("roostd: cannot watch"), 1);
     }
 
     // A file under the limit whose table does not fit a frame (a problem for
