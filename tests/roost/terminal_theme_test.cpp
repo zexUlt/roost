@@ -139,7 +139,17 @@ private:
             "PATH", Dir_->filePath("bin") + u':' + environment.value("PATH"));
         Daemon_ = std::make_unique<QProcess>();
         Daemon_->setProcessEnvironment(environment);
-        RelayStandardError(*Daemon_);
+        // As RelayStandardError does, and the text is kept for the test.
+        Daemon_->setProcessChannelMode(QProcess::SeparateChannels);
+        QObject::connect(
+            Daemon_.get(), &QProcess::readyReadStandardError, Daemon_.get(),
+            [this] {
+                const QByteArray text = Daemon_->readAllStandardError();
+                DaemonErrors_ += QString::fromUtf8(text);
+                std::fwrite(text.constData(), 1,
+                            static_cast<size_t>(text.size()), stderr);
+                std::fflush(stderr);
+            });
         if (!Lifeline_.Attach(*Daemon_)) {
             return false;
         }
@@ -226,6 +236,7 @@ private:
     std::unique_ptr<QTemporaryDir> Dir_;
     ProcessLifeline Lifeline_;
     std::unique_ptr<QProcess> Daemon_;
+    QString DaemonErrors_;
     std::unique_ptr<api::Api> Api_;
     std::unique_ptr<QQmlEngine> Engine_;
     OpenedSession Opened_;
@@ -338,6 +349,13 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(WindowBackground(), QStringLiteral("#ffffff"),
                                   TIMEOUT_MS);
         QVERIFY(AskUntilAnswered("\x1b]11;?\x07", ASKED_DEFAULT));
+        // roostd says what it ignored and what it uses instead, in the form
+        // of the problem strip.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonErrors_.contains(QRegularExpression(
+                "roostd: terminal colours of theme \"test\" are ignored: .+; "
+                "the default is used")),
+            TIMEOUT_MS);
     }
 };
 

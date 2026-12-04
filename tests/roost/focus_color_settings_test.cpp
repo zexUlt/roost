@@ -475,28 +475,34 @@ private slots:
         QTest::addColumn<QString>("reason");
         // Whether the box has no preset to show, so that it shows Base.
         QTest::addColumn<bool>("boxIsBase");
+        const QString CUSTOM_PROBLEM =
+            "settings.focusColor.custom is ignored: it must be a colour "
+            "#rrggbb; the focus colour of the theme is used";
         QTest::newRow("not an object")
-            << QJsonValue("red") << "settings.focusColor must be an object"
+            << QJsonValue("red")
+            << "settings.focusColor is ignored: it must be an object with "
+               "preset and custom; the focus colour of the theme is used"
             << true;
         QTest::newRow("unknown preset")
             << QJsonValue(QJsonObject{{"preset", "neon"}})
-            << "settings.focusColor.preset must be base, contrast or custom"
+            << "settings.focusColor.preset is ignored: it must be base, "
+               "contrast or custom; the focus colour of the theme is used"
             << true;
         QTest::newRow("custom without a colour")
-            << QJsonValue(QJsonObject{{"preset", "custom"}})
-            << "settings.focusColor.custom must be a colour #rrggbb" << false;
+            << QJsonValue(QJsonObject{{"preset", "custom"}}) << CUSTOM_PROBLEM
+            << false;
         QTest::newRow("custom not a colour")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", "red"}})
-            << "settings.focusColor.custom must be a colour #rrggbb" << false;
+            << CUSTOM_PROBLEM << false;
         QTest::newRow("custom not a string")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", 7}})
-            << "settings.focusColor.custom must be a colour #rrggbb" << false;
+            << CUSTOM_PROBLEM << false;
         QTest::newRow("custom a short colour")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", "#12g"}})
-            << "settings.focusColor.custom must be a colour #rrggbb" << false;
+            << CUSTOM_PROBLEM << false;
         QTest::newRow("custom empty")
             << QJsonValue(QJsonObject{{"preset", "custom"}, {"custom", ""}})
-            << "settings.focusColor.custom must be a colour #rrggbb" << false;
+            << CUSTOM_PROBLEM << false;
     }
 
     void ANonColourIsBaseWithAReason() {

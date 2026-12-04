@@ -48,8 +48,11 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     ResolvedTheme theme = ResolveTheme(settings);
     const ResolvedTerminalColors resolved = ResolveTerminalColors(theme.Tokens);
     if (resolved.Fallback) {
-        theme.Problem = QStringLiteral("theme \"%1\": %2; the default is used")
-                            .arg(theme.Id, resolved.Problem);
+        theme.Problem =
+            QStringLiteral(
+                "terminal colours of theme \"%1\" are ignored: %2; the "
+                "default is used")
+                .arg(theme.Id, resolved.Problem);
     }
     if (theme.Problem != Logged_) {
         Logged_ = theme.Problem;

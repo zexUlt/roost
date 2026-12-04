@@ -335,9 +335,9 @@ struct Resolver {
         for (auto it = node.Links.begin(); it != node.Links.end(); ++it) {
             it->Problem = LinkProblem(node, own, it.key(), it.value());
             if (!it->Problem.isEmpty()) {
-                Report.Add(
-                    QStringLiteral("%1.links.%2").arg(path, it.key()),
-                    QStringLiteral("%1; the link is off").arg(it->Problem));
+                Report.Add(QStringLiteral("%1.links.%2").arg(path, it.key()),
+                           QStringLiteral("link to input %1 is ignored: %2")
+                               .arg(it.key(), it->Problem));
             }
         }
     }

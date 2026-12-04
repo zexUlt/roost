@@ -1606,14 +1606,16 @@ private slots:
         QTest::addColumn<QString>("problem");
         QTest::newRow("a string")
             << QJsonValue("no") << false
-            << "settings.updates.check must be true or false; the check is on";
+            << "settings.updates.check is ignored: it must be true or false; "
+               "the check is on";
         QTest::newRow("a number")
             << QJsonValue(0) << false
-            << "settings.updates.check must be true or false; the check is on";
+            << "settings.updates.check is ignored: it must be true or false; "
+               "the check is on";
         QTest::newRow("the section is no object")
             << QJsonValue("off") << true
-            << "settings.updates must be an object with check; the check is "
-               "on";
+            << "settings.updates is ignored: it must be an object with "
+               "check; the check is on";
     }
 
     void ACheckThatIsNoBoolIsOnAndAProblem() {
@@ -2100,13 +2102,13 @@ private slots:
         QTest::ignoreMessage(
             QtWarningMsg,
             QRegularExpression(QRegularExpression::escape(
-                "roost: settings.updates.beta must be true or false; beta "
-                "builds are off")));
+                "roost: settings.updates.beta is ignored: it must be true or "
+                "false; beta builds are off")));
         CheckAs(updates, "0.8.0", {{"updates", QJsonObject{{"beta", "yes"}}}});
         QVERIFY(!updates.beta());
         QCOMPARE(updates.problems(),
-                 QStringList{"settings.updates.beta must be true or false; "
-                             "beta builds are off"});
+                 QStringList{"settings.updates.beta is ignored: it must be "
+                             "true or false; beta builds are off"});
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 0);
     }
 

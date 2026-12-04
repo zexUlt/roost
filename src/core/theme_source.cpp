@@ -40,8 +40,8 @@ double ReadFontSize(const QJsonValue& value, const QString& setting,
     }
     problems.append(
         {.Setting = setting,
-         .Text = QStringLiteral("%1 must be a number from %2 to %3; the "
-                                "default size is used")
+         .Text = QStringLiteral("%1 is ignored: it must be a number from %2 "
+                                "to %3; the default size is used")
                      .arg(key)
                      .arg(MIN_FONT_SIZE)
                      .arg(MAX_FONT_SIZE)});
@@ -183,8 +183,8 @@ FocusSettings ResolveFocusSettings(const QJsonObject& settings) {
     };
     if (!wanted.isObject()) {
         return refuse(
-            QStringLiteral("settings.focusColor must be an object "
-                           "with preset and custom; the focus "
+            QStringLiteral("settings.focusColor is ignored: it must be an "
+                           "object with preset and custom; the focus "
                            "colour of the theme is used"));
     }
     const QJsonObject object = wanted.toObject();
@@ -203,13 +203,13 @@ FocusSettings ResolveFocusSettings(const QJsonObject& settings) {
             return focus;
         }
         return refuse(
-            QStringLiteral("settings.focusColor.custom must be a "
-                           "colour #rrggbb; the focus colour of "
+            QStringLiteral("settings.focusColor.custom is ignored: it must "
+                           "be a colour #rrggbb; the focus colour of "
                            "the theme is used"));
     }
     return refuse(
-        QStringLiteral("settings.focusColor.preset must be base, "
-                       "contrast or custom; the focus colour of "
+        QStringLiteral("settings.focusColor.preset is ignored: it must be "
+                       "base, contrast or custom; the focus colour of "
                        "the theme is used"));
 }
 

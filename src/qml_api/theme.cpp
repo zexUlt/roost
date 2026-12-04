@@ -235,11 +235,11 @@ void Theme::followFonts(const QJsonObject& settings) {
         } else {
             problems.append(
                 {.Setting = QStringLiteral("terminalFont"),
-                 .Text = QStringLiteral(
-                             "settings.terminalFont.family \"%1\" is not "
-                             "an installed monospace font; the system "
-                             "monospace font is used")
-                             .arg(wanted.TerminalFamily)});
+                 .Text =
+                     QStringLiteral("settings.terminalFont.family \"%1\" is "
+                                    "ignored: it is not an installed monospace "
+                                    "font; the system monospace font is used")
+                         .arg(wanted.TerminalFamily)});
         }
     }
     QFont ui = DefaultUiFont_;
@@ -258,10 +258,10 @@ void Theme::followFonts(const QJsonObject& settings) {
         } else {
             problems.append(
                 {.Setting = QStringLiteral("uiFont"),
-                 .Text =
-                     QStringLiteral("settings.uiFont.family \"%1\" is not an "
-                                    "installed font; the system font is used")
-                         .arg(wanted.UiFamily)});
+                 .Text = QStringLiteral("settings.uiFont.family \"%1\" is "
+                                        "ignored: it is not an installed font; "
+                                        "the system font is used")
+                             .arg(wanted.UiFamily)});
         }
     }
 

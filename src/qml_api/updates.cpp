@@ -252,22 +252,23 @@ void Updates::follow(const QJsonObject& settings) {
             section.toObject().value(QStringLiteral("beta"));
         if (!section.isObject()) {
             problems.append(
-                QStringLiteral("settings.updates must be an object with "
-                               "check; the check is on"));
+                QStringLiteral("settings.updates is ignored: it must be an "
+                               "object with check; the check is on"));
         } else if (value.isBool()) {
             check = value.toBool();
         } else if (!value.isUndefined()) {
             problems.append(
-                QStringLiteral("settings.updates.check must be true or "
-                               "false; the check is on"));
+                QStringLiteral("settings.updates.check is ignored: it must "
+                               "be true or false; the check is on"));
         }
         if (section.isObject()) {
             if (betaValue.isBool()) {
                 beta = betaValue.toBool();
             } else if (!betaValue.isUndefined()) {
                 problems.append(
-                    QStringLiteral("settings.updates.beta must be true or "
-                                   "false; beta builds are off"));
+                    QStringLiteral("settings.updates.beta is ignored: it "
+                                   "must be true or false; beta builds are "
+                                   "off"));
             }
         }
     }
