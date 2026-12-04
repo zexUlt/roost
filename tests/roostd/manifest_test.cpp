@@ -292,7 +292,8 @@ private slots:
         PluginRegistry registry;
         QVERIFY(registry.Add(*manifest));
         QCOMPARE(registry.Problems(),
-                 QStringList{"plugin claude: " + manifest->NameProblem});
+                 QStringList{"name of plugin claude is ignored: " +
+                             manifest->NameProblem});
     }
 
     void AGoodNameIsNotAProblem() {
@@ -1179,10 +1180,10 @@ private slots:
         QCOMPARE(registry.Find("same")->Directory,
                  root.filePath("bundled/same"));
         QCOMPARE(registry.Problems().size(), 1);
-        QVERIFY2(registry.Problems().front().contains(
-                     "in " + root.filePath("config/plugins/same") +
-                     " is not loaded"),
-                 qPrintable(registry.Problems().front()));
+        QVERIFY2(
+            registry.Problems().front().contains(
+                "in " + root.filePath("config/plugins/same") + " is ignored"),
+            qPrintable(registry.Problems().front()));
     }
 
     void PluginsAreFoundInOrder() {

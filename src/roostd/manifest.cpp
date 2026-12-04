@@ -692,14 +692,14 @@ QStringList FindPluginDirectories(const QStringList& searchPath) {
 bool PluginRegistry::Add(PluginManifest manifest) {
     if (const PluginManifest* loaded = Find(manifest.Id)) {
         Problems_.append(
-            QStringLiteral("plugin %1 in %2 is not loaded: the one in %3 "
+            QStringLiteral("plugin %1 in %2 is ignored: the one in %3 "
                            "came first")
                 .arg(manifest.Id, manifest.Directory, loaded->Directory));
         return false;
     }
     const std::size_t index = Plugins_.size();
     if (!manifest.NameProblem.isEmpty()) {
-        Problems_.append(QStringLiteral("plugin %1: %2")
+        Problems_.append(QStringLiteral("name of plugin %1 is ignored: %2")
                              .arg(manifest.Id, manifest.NameProblem));
     }
     // The owner of a taken name, for the message: an earlier plugin, or this

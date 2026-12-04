@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <tuple>
 
 namespace roost {
@@ -35,24 +36,66 @@ QString InsidePlugin(const QString& directory, const QString& path) {
     return resolved;
 }
 
-// The name of the settings page in a problem, where a panel has its id.
+// The names in a problem, where a panel has its id (PanelProblem).
 constexpr const char* SETTINGS_PROBLEM_NAME = "(settings)";
+constexpr const char* NATIVE_PROBLEM_NAME = "(native)";
+constexpr const char* PANELS_PROBLEM_NAME = "(panels)";
+constexpr const char* PANEL_ENTRY_PROBLEM_NAME = "(panel)";
+constexpr QLatin1String STATUS_PROBLEM_PREFIX("(status)");
+constexpr QLatin1String BOTTOM_PROBLEM_PREFIX("(bottom)");
 
 // The name of a status item in a problem: the id after the prefix, or the
 // prefix alone.
 QString StatusProblemName(const QString& id = QString()) {
-    return id.isEmpty() ? QStringLiteral("(status)")
-                        : QStringLiteral("(status) ") + id;
+    return id.isEmpty() ? QString(STATUS_PROBLEM_PREFIX)
+                        : QString(STATUS_PROBLEM_PREFIX) + u' ' + id;
 }
 
 // The name of a bottom panel in a problem: the id after the prefix, or the
 // prefix alone.
 QString BottomProblemName(const QString& id = QString()) {
-    return id.isEmpty() ? QStringLiteral("(bottom)")
-                        : QStringLiteral("(bottom) ") + id;
+    return id.isEmpty() ? QString(BOTTOM_PROBLEM_PREFIX)
+                        : QString(BOTTOM_PROBLEM_PREFIX) + u' ' + id;
 }
 
 }  // namespace
+
+QString PluginLoader::PanelProblem::Text() const {
+    // The item of a prefix: the id after "(status) ", empty for the prefix
+    // alone.
+    const auto itemOf = [this](QLatin1String prefix) -> std::optional<QString> {
+        if (Panel == prefix) {
+            return QString();
+        }
+        if (Panel.startsWith(QString(prefix) + u' ')) {
+            return Panel.mid(prefix.size() + 1);
+        }
+        return std::nullopt;
+    };
+    QString what;
+    if (Panel == QLatin1String(NATIVE_PROBLEM_NAME)) {
+        what = QStringLiteral("plugin %1").arg(Plugin);
+    } else if (Panel == QLatin1String(PANELS_PROBLEM_NAME)) {
+        what = QStringLiteral("panel list of plugin %1").arg(Plugin);
+    } else if (Panel == QLatin1String(PANEL_ENTRY_PROBLEM_NAME)) {
+        what = QStringLiteral("a panel of plugin %1").arg(Plugin);
+    } else if (Panel == QLatin1String(SETTINGS_PROBLEM_NAME)) {
+        what = QStringLiteral("settings page of plugin %1").arg(Plugin);
+    } else if (const auto status = itemOf(STATUS_PROBLEM_PREFIX)) {
+        what = status->isEmpty()
+                   ? QStringLiteral("status items of plugin %1").arg(Plugin)
+                   : QStringLiteral("status item %1 of plugin %2")
+                         .arg(*status, Plugin);
+    } else if (const auto bottom = itemOf(BOTTOM_PROBLEM_PREFIX)) {
+        what = bottom->isEmpty()
+                   ? QStringLiteral("bottom panels of plugin %1").arg(Plugin)
+                   : QStringLiteral("bottom panel %1 of plugin %2")
+                         .arg(*bottom, Plugin);
+    } else {
+        what = QStringLiteral("panel %1 of plugin %2").arg(Panel, Plugin);
+    }
+    return QStringLiteral("%1 is ignored: %2").arg(what, Message);
+}
 
 PluginLoader::PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
                            RoostSingleton& roost,
@@ -429,7 +472,7 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Open(
     Plugin& ref = *plugin;
     // The library first: a plugin that is refused loads none of its QML.
     if (const QString refusal = LoadNative(ref); !refusal.isEmpty()) {
-        AddProblem(ref.Id, {}, refusal);
+        AddProblem(ref.Id, NATIVE_PROBLEM_NAME, refusal);
         ref.Refused = true;
     }
     return plugin;
@@ -442,7 +485,7 @@ void PluginLoader::LoadQml(Plugin& plugin) {
 
     const QJsonValue panels = plugin.Contributes.value("panels");
     if (!panels.isUndefined() && !panels.isArray()) {
-        AddProblem(plugin.Id, {},
+        AddProblem(plugin.Id, PANELS_PROBLEM_NAME,
                    QStringLiteral("\"panels\" must be an array"));
     }
     for (const QJsonValue& entry : panels.toArray()) {
@@ -712,14 +755,14 @@ void PluginLoader::LoadBottomPanel(Plugin& plugin, const QJsonValue& entry) {
 
 void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
     if (!entry.isObject()) {
-        AddProblem(plugin.Id, {},
+        AddProblem(plugin.Id, PANEL_ENTRY_PROBLEM_NAME,
                    QStringLiteral("a panel entry must be an object"));
         return;
     }
     const QJsonObject panel = entry.toObject();
     const QJsonValue idValue = panel.value("id");
     if (!idValue.isString() || idValue.toString().isEmpty()) {
-        AddProblem(plugin.Id, {},
+        AddProblem(plugin.Id, PANEL_ENTRY_PROBLEM_NAME,
                    QStringLiteral("\"id\" must be a non-empty string"));
         return;
     }

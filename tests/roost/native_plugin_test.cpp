@@ -323,7 +323,7 @@ private slots:
         QVERIFY(!Natives_->IsLoaded("init_fails"));
         QCOMPARE(Loader_->Problems().size(), 1);
         QCOMPARE(Loader_->Problems().first().Plugin, QString("init_fails"));
-        QVERIFY(Loader_->Problems().first().Panel.isEmpty());
+        QCOMPARE(Loader_->Problems().first().Panel, QString("(native)"));
         QVERIFY(!Loader_->CreatePanel("init_fails." + PANEL_NAME));
 
         // Unload the plugin whose shutdown is recorded.
@@ -365,7 +365,7 @@ private slots:
         QCOMPARE(Loader_->Problems().size(), 1);
         const auto problem = Loader_->Problems().first();
         QCOMPARE(problem.Plugin, QString("other_minor"));
-        QVERIFY(problem.Panel.isEmpty());
+        QCOMPARE(problem.Panel, QString("(native)"));
         const QString reason =
             QStringLiteral(
                 "the library is built with SDK %1.%2, the manifest says %3")
@@ -379,7 +379,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Window_->property("problems")
                 .toStringList()
-                .contains("plugin other_minor: " + problem.Message),
+                .contains("plugin other_minor is ignored: " + problem.Message),
             TIMEOUT_MS);
         QCOMPARE(EVENTS, QStringList{"init ok #1"});
     }

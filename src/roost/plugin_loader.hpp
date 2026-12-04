@@ -122,12 +122,20 @@ class PluginLoader : public QObject {
     Q_OBJECT
 
 public:
-    // A panel that cannot be offered. Panel is empty when the entry has no
-    // usable id.
+    // A panel that cannot be offered, or another part of a plugin that cannot
+    // be used. Panel is the id of the panel, or a name in parentheses for what
+    // has none: "(native)" for the library of the plugin, "(panels)" for the
+    // list of panels, "(panel)" for a panel entry without a usable id,
+    // "(settings)", "(status)" and "(bottom)", the last two with the item's id
+    // after a space.
     struct PanelProblem {
         QString Plugin;
         QString Panel;
         QString Message;
+
+        // The text for the problem strip: "<what> is ignored: <Message>"
+        // (docs/design/20-code.md, "Как сбой доходит до человека").
+        QString Text() const;
     };
 
     // What a panel type declares: the plugin that has it and its typed inputs

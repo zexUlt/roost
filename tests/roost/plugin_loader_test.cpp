@@ -479,12 +479,12 @@ private slots:
                             const QString& panelId, const QString& message) {
             QTest::newRow(name) << entry << panelId << message;
         };
-        row("entry-not-an-object", "text", "", "must be an object");
-        row("id-missing", QJsonObject{{"qml", "good.qml"}}, "",
+        row("entry-not-an-object", "text", "(panel)", "must be an object");
+        row("id-missing", QJsonObject{{"qml", "good.qml"}}, "(panel)",
             "\"id\" must be a non-empty string");
-        row("id-not-a-string", QJsonObject{{"id", 5}, {"qml", "good.qml"}}, "",
-            "\"id\" must be a non-empty string");
-        row("id-empty", QJsonObject{{"id", ""}, {"qml", "good.qml"}}, "",
+        row("id-not-a-string", QJsonObject{{"id", 5}, {"qml", "good.qml"}},
+            "(panel)", "\"id\" must be a non-empty string");
+        row("id-empty", QJsonObject{{"id", ""}, {"qml", "good.qml"}}, "(panel)",
             "\"id\" must be a non-empty string");
         // Not a name relative to the plugin: the problem names the entry as
         // written.
