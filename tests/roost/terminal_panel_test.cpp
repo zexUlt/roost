@@ -600,6 +600,62 @@ private slots:
         QVERIFY(!text->isVisible());
     }
 
+    // With the link modifier held over an OSC 8 link, the tip says its
+    // address, which is not the text shown, and keeps off the cell under the
+    // pointer. The terminal shows a session of the test (setSession): what is
+    // checked is the panel's tip, not roostd.
+    void TheLinkTipShowsTheAddressOfTheLinkAndKeepsOffIt() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TerminalItem* const terminal = Terminal();
+        const int rows = terminal->rows();
+        QVERIFY(rows > 2);
+        auto created =
+            TerminalSession::Create(static_cast<quint16>(terminal->columns()),
+                                    static_cast<quint16>(rows));
+        QVERIFY(created.has_value());
+        const std::shared_ptr<TerminalSession> session(std::move(*created));
+        {
+            const auto lock = session->Lock();
+            session->Write(lock,
+                           "\x1b]8;;https://example.com/osc\x1b\\the docs"
+                           "\x1b]8;;\x1b\\\x1b[" +
+                               QByteArray::number(rows) +
+                               ";1H\x1b]8;;https://example.com/low\x1b\\low"
+                               "\x1b]8;;\x1b\\");
+        }
+        terminal->setSession(session);
+        auto* const tip = PanelOf(TERMINAL)->findChild<QObject*>("linkTip");
+        QVERIFY(tip != nullptr);
+        const auto cell = [&](int column, int row) {
+            return terminal
+                ->mapToScene(QPointF((column + 0.5) * terminal->cellWidth(),
+                                     (row + 0.5) * terminal->cellHeight()))
+                .toPoint();
+        };
+
+        QTest::mouseEvent(QTest::MouseMove, Window(), Qt::NoButton, {},
+                          cell(10, 1));
+        QTest::mouseEvent(QTest::MouseMove, Window(), Qt::NoButton,
+                          Qt::ControlModifier, cell(2, 0));
+        QCOMPARE(terminal->hoveredLink(), QString("https://example.com/osc"));
+        QCOMPARE(tip->property("text").toString(),
+                 QString("https://example.com/osc"));
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("visible").toBool(), TIMEOUT_MS);
+        QCOMPARE(tip->property("y").toReal(),
+                 terminal->height() - tip->property("height").toReal());
+
+        // On the last row the tip would cover the link: it goes to the top.
+        QTest::mouseEvent(QTest::MouseMove, Window(), Qt::NoButton,
+                          Qt::ControlModifier, cell(1, rows - 1));
+        QCOMPARE(tip->property("text").toString(),
+                 QString("https://example.com/low"));
+        QCOMPARE(tip->property("y").toReal(), 0.0);
+    }
+
     // The build holds copies of the plugin's files (configure_file); a copy
     // that is older than the source is a panel the window does not show.
     void TheBuildCopiesOfThePluginAreTheSourceFiles() {

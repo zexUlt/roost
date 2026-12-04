@@ -117,6 +117,7 @@ roost_add_qt_test(roost_binding_key_test qml_api/roost_binding_key_test.cpp
     roost_qml_api roost_qml_apiplugin Qt6::Qml)
 roost_add_qt_test(terminal_item_mouse_test qml_api/terminal_item_mouse_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_selection_test qml_api/terminal_item_selection_test.cpp roost_qml_api)
+roost_add_qt_test(terminal_item_link_test qml_api/terminal_item_link_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_paint_node_test qml_api/terminal_paint_node_test.cpp
     roost_qml_api Qt6::Quick)
 set_tests_properties(terminal_paint_node_test PROPERTIES
@@ -1329,6 +1330,7 @@ set_tests_properties(
     terminal_item_paste_test
     terminal_item_mouse_test
     terminal_item_selection_test
+    terminal_item_link_test
     terminal_paint_node_test
     PROPERTIES LABELS threads
 )

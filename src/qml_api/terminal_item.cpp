@@ -1,6 +1,7 @@
 #include "qml_api/terminal_item.hpp"
 
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QJSValue>
 #include <QKeyEvent>
@@ -9,6 +10,7 @@
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSGRectangleNode>
 #include <QStyleHints>
 #include <QUrl>
@@ -19,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 #include "api/api.hpp"
 #include "core/vt_terminal.hpp"
@@ -92,6 +95,42 @@ EMouseButton heldButton(Qt::MouseButtons buttons) {
     return EMouseButton::None;
 }
 
+// The modifier a link is opened with: Command on macOS, Control on Linux, as
+// in Ghostty. Qt calls both Qt::ControlModifier (see QtKeyOptions).
+bool holdsLinkModifier(Qt::KeyboardModifiers modifiers) {
+    return modifiers.testFlag(Qt::ControlModifier);
+}
+
+// The modifiers once the key of the event is down or up: a key event of a
+// modifier itself does not say that modifier the same way on every platform.
+Qt::KeyboardModifiers modifiersAfter(const QKeyEvent& event) {
+    Qt::KeyboardModifiers modifiers = event.modifiers();
+    if (event.key() == Qt::Key_Control) {
+        modifiers.setFlag(Qt::ControlModifier,
+                          event.type() == QEvent::KeyPress);
+    }
+    return modifiers;
+}
+
+// The schemes a click on a link opens; a program could point a link at
+// anything else (file:, a custom scheme that starts an application).
+bool opensScheme(const QString& scheme) {
+    return scheme == u"http" || scheme == u"https" || scheme == u"mailto";
+}
+
+// A URI as the tooltip shows it: fully encoded, so that a space, a bidi
+// control or a look-alike letter of another script is an escape or punycode
+// rather than text that reads as another address. One that is no URL to
+// QUrl has every byte outside printable ASCII escaped.
+QString shownUri(const QString& uri) {
+    const QUrl url(uri);
+    if (url.isValid()) {
+        return url.toString(QUrl::FullyEncoded);
+    }
+    return QString::fromLatin1(
+        QUrl::toPercentEncoding(uri, "!#$&'()*+,/:;=?@[]~"));
+}
+
 // The text of a status, as QML reads it.
 QString statusName(EPaneStatus status) {
     switch (status) {
@@ -147,6 +186,9 @@ TerminalItem::TerminalItem(QQuickItem* parent) : QQuickItem(parent) {
     AutoscrollTimer_.setInterval(AUTOSCROLL_INTERVAL_MS);
     connect(&AutoscrollTimer_, &QTimer::timeout, this,
             &TerminalItem::autoscrollTick);
+    // An item made with a parent is in its window before this, and the
+    // change did not come to itemChange; later ones do.
+    watchWindow(window());
 }
 
 QString TerminalItem::logLabel(bool hasSession) const {
@@ -170,8 +212,15 @@ void TerminalItem::setSession(std::shared_ptr<TerminalSession> session) {
            qPrintable(label));
     LoggedSession_ = label;
     PaintLogPending_ = session != nullptr;
-    // The old gesture is not the new session's.
+    // The old gesture is not the new session's, nor is its link.
     endDrag();
+    PressedLink_.reset();
+    const bool hadCell = !hoveredLinkCell().isNull();
+    LinkCell_.reset();
+    showLink(std::nullopt);
+    if (hadCell) {
+        emit hoveredLinkCellChanged();
+    }
     Session_ = std::move(session);
     syncHasSelection();
     // The old session's rows are still in the scene; a clean session on the
@@ -305,7 +354,16 @@ bool TerminalItem::ensurePane() {
         setSession(pane->Session());
         syncSuperseded();
     });
-    connect(pane, &SessionPane::Updated, this, [this] { update(); });
+    connect(pane, &SessionPane::Updated, this, [this] {
+        // New output may have moved or changed the link under the pointer.
+        // Output comes in many batches a frame: the link is looked for once,
+        // before the frame, as the rows are drawn once.
+        if (LinkModifierHeld_) {
+            LinkStale_ = true;
+            polish();
+        }
+        update();
+    });
     connect(pane, &SessionPane::StatusChanged, this, [this, pane] {
         // An invalid ref owns the status ("failed"): the pane's "none" from
         // closing its session must not show in between.
@@ -388,6 +446,10 @@ void TerminalItem::updateGridSize() {
         Columns_ = columns;
         Rows_ = rows;
         emit gridSizeChanged();
+        // The cells of the link moved, or left the grid.
+        if (LinkModifierHeld_) {
+            refreshLink(true, true);
+        }
     }
     if (!GridKnown_ && holdsACell()) {
         GridKnown_ = true;
@@ -407,15 +469,36 @@ void TerminalItem::itemChange(ItemChange change, const ItemChangeData& value) {
         Pane_->SetVisible(value.boolValue);
         syncSuperseded();
     }
+    if (change == ItemSceneChange) {
+        watchWindow(value.window);
+    }
+}
+
+void TerminalItem::watchWindow(QQuickWindow* window) {
+    // Cmd+Tab away with the modifier held: its release goes to another
+    // application, so the link would stay shown. A terminal without the
+    // focus shows one too, on a hover with the modifier.
+    disconnect(WindowActive_);
+    if (window != nullptr) {
+        WindowActive_ =
+            connect(window, &QWindow::activeChanged, this, [this, window] {
+                if (!window->isActive()) {
+                    refreshLink(false);
+                }
+            });
+    }
 }
 
 void TerminalItem::keyPressEvent(QKeyEvent* event) {
     handleKey(event,
               event->isAutoRepeat() ? EKeyAction::Repeat : EKeyAction::Press);
+    // The link modifier pressed with the pointer still over a link.
+    refreshLink(holdsLinkModifier(modifiersAfter(*event)));
 }
 
 void TerminalItem::keyReleaseEvent(QKeyEvent* event) {
     handleKey(event, EKeyAction::Release);
+    refreshLink(holdsLinkModifier(modifiersAfter(*event)));
 }
 
 void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
@@ -517,6 +600,11 @@ void TerminalItem::scrollToBottom() {
             qWarning("TerminalItem: %s", qPrintable(scrolled.error()));
             return;
         }
+    }
+    // Other text is under the pointer now: a key typed or a paste made with
+    // the modifier held (Cmd+Return).
+    if (LinkModifierHeld_) {
+        refreshLink(true, true);
     }
     update();
 }
@@ -671,6 +759,16 @@ void TerminalItem::mousePressEvent(QMouseEvent* event) {
         event->ignore();
         return;
     }
+    // A link with the modifier held is the item's to open, whoever has the
+    // mouse, as in Ghostty, iTerm2 and kitty. It opens on the release.
+    if (event->button() == Qt::LeftButton &&
+        holdsLinkModifier(event->modifiers())) {
+        if (const auto link = linkAt(event->position())) {
+            PressedLink_ = link->Uri;
+            event->accept();
+            return;
+        }
+    }
     // A program that tracks the mouse owns it, but Shift takes it back for
     // selecting, and the press is then not reported (Ghostty's
     // mouse-shift-capture = false).
@@ -718,6 +816,17 @@ void TerminalItem::mouseReleaseEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
+    // The link opens if the button is let go over it; elsewhere the click is
+    // given up, as a button's is.
+    if (PressedLink_ && event->button() == Qt::LeftButton) {
+        const QString pressed = *std::exchange(PressedLink_, std::nullopt);
+        if (const auto link = linkAt(event->position());
+            link && link->Uri == pressed) {
+            openLink(pressed);
+        }
+        event->accept();
+        return;
+    }
     // A press that began a selection ends it, and is not reported, as it
     // never was.
     if (Selecting_ && event->button() == Qt::LeftButton) {
@@ -735,6 +844,10 @@ void TerminalItem::mouseMoveEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
+    if (PressedLink_ && event->buttons().testFlag(Qt::LeftButton)) {
+        event->accept();
+        return;
+    }
     if (Selecting_ && event->buttons().testFlag(Qt::LeftButton)) {
         dragSelection(event);
         return;
@@ -746,6 +859,7 @@ void TerminalItem::mouseMoveEvent(QMouseEvent* event) {
 
 void TerminalItem::mouseUngrabEvent() {
     MiddlePasted_ = false;
+    PressedLink_.reset();
     endDrag();
 }
 
@@ -888,9 +1002,146 @@ void TerminalItem::copy() {
     }
 }
 
+void TerminalItem::hoverEnterEvent(QHoverEvent* event) {
+    QQuickItem::hoverEnterEvent(event);
+    Hovering_ = true;
+    HoverPosition_ = event->position();
+    refreshLink(holdsLinkModifier(event->modifiers()));
+}
+
 void TerminalItem::hoverMoveEvent(QHoverEvent* event) {
+    Hovering_ = true;
+    HoverPosition_ = event->position();
+    refreshLink(holdsLinkModifier(event->modifiers()));
     reportMouse(EMouseAction::Motion, EMouseButton::None, event->position(),
                 Qt::NoButton, event->modifiers());
+}
+
+void TerminalItem::hoverLeaveEvent(QHoverEvent* event) {
+    QQuickItem::hoverLeaveEvent(event);
+    Hovering_ = false;
+    refreshLink(holdsLinkModifier(event->modifiers()));
+}
+
+std::optional<QPoint> TerminalItem::cellAt(const QPointF& position) const {
+    const auto cell = Renderer_.Metrics();
+    if (cell.Width <= 0 || cell.Height <= 0 || position.x() < 0 ||
+        position.y() < 0) {
+        return std::nullopt;
+    }
+    const auto column = static_cast<int>(position.x() / cell.Width);
+    const auto row = static_cast<int>(position.y() / cell.Height);
+    if (column >= Columns_ || row >= Rows_) {
+        return std::nullopt;
+    }
+    return QPoint(column, row);
+}
+
+std::optional<VtTerminal::Link> TerminalItem::linkAt(
+    const QPointF& position) const {
+    const auto cell = cellAt(position);
+    if (!Session_ || !cell) {
+        return std::nullopt;
+    }
+    std::expected<std::optional<VtTerminal::Link>, QString> link;
+    ++LinkLookups_;
+    {
+        const auto lock = Session_->Lock();
+        link = Session_->LinkAt(lock, static_cast<quint16>(cell->x()),
+                                static_cast<quint16>(cell->y()));
+    }
+    if (!link) {
+        qWarning("TerminalItem: %s", qPrintable(link.error()));
+        return std::nullopt;
+    }
+    return *link;
+}
+
+void TerminalItem::refreshLink(bool held, bool force) {
+    const auto cell = Hovering_ && held ? cellAt(HoverPosition_) : std::nullopt;
+    if (!force && held == LinkModifierHeld_ && cell == LinkCell_) {
+        return;
+    }
+    const QRectF before = hoveredLinkCell();
+    LinkModifierHeld_ = held;
+    LinkCell_ = cell;
+    showLink(cell ? linkAt(HoverPosition_) : std::nullopt);
+    if (hoveredLinkCell() != before) {
+        emit hoveredLinkCellChanged();
+    }
+}
+
+QRectF TerminalItem::hoveredLinkCell() const {
+    if (!Link_ || !LinkCell_) {
+        return {};
+    }
+    const auto cell = Renderer_.Metrics();
+    return {static_cast<qreal>(LinkCell_->x()) * cell.Width,
+            static_cast<qreal>(LinkCell_->y()) * cell.Height,
+            static_cast<qreal>(cell.Width), static_cast<qreal>(cell.Height)};
+}
+
+void TerminalItem::showLink(std::optional<VtTerminal::Link> link) {
+    if (link == Link_) {
+        return;
+    }
+    const QString before = hoveredLink();
+    Link_ = std::move(link);
+    Renderer_.SetLink(Link_ ? Link_->Spans : QList<VtTerminal::LinkSpan>());
+    if (Link_) {
+        setCursor(Qt::PointingHandCursor);
+    } else {
+        unsetCursor();
+    }
+    if (hoveredLink() != before) {
+        emit hoveredLinkChanged();
+    }
+    update();
+}
+
+QString TerminalItem::hoveredLink() const {
+    return Link_ ? shownUri(Link_->Uri) : QString();
+}
+
+void TerminalItem::updatePolish() {
+    QQuickItem::updatePolish();
+    if (std::exchange(LinkStale_, false) && LinkModifierHeld_) {
+        refreshLink(true, true);
+    }
+}
+
+void TerminalItem::focusOutEvent(QFocusEvent* event) {
+    QQuickItem::focusOutEvent(event);
+    refreshLink(false);
+}
+
+void TerminalItem::openLink(const QString& uri) {
+    const QUrl url(uri);
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || !opensScheme(scheme)) {
+        // The log keeps no terminal output, so not the URI: its scheme says
+        // why, if it is one, and not whatever text came before a colon.
+        static const QRegularExpression SCHEME(
+            QStringLiteral(R"(^[a-z][a-z0-9+.-]*$)"));
+        if (SCHEME.match(scheme).hasMatch()) {
+            qCWarning(TerminalCategory,
+                      "a link with the scheme \"%s\" was clicked; it is "
+                      "ignored, only http, https and mailto links open",
+                      qPrintable(scheme));
+        } else {
+            qCWarning(TerminalCategory,
+                      "a link with an invalid scheme was clicked; it is "
+                      "ignored, only http, https and mailto links open");
+        }
+        return;
+    }
+    const bool opened = UrlOpenerForTest_ ? UrlOpenerForTest_(url)
+                                          : QDesktopServices::openUrl(url);
+    if (!opened) {
+        qCWarning(TerminalCategory,
+                  "the system did not open a %s link; nothing is opened",
+                  qPrintable(scheme));
+    }
 }
 
 void TerminalItem::wheelEvent(QWheelEvent* event) {
@@ -964,6 +1215,10 @@ void TerminalItem::wheelEvent(QWheelEvent* event) {
     syncHasSelection();
     update();
     if (scrolled) {
+        // Other text is under the pointer now.
+        if (LinkModifierHeld_) {
+            refreshLink(true, true);
+        }
         return;
     }
 
