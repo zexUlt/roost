@@ -318,6 +318,23 @@ Item {
         }
     }
 
+    // The list that fed the panel of `instance` its session (the link of the
+    // input `session`: the list that `focusFed` and `reopenFed` act for) asks
+    // whether to remove or respawn `session`: `method` is its function
+    // `askRemove` or `askRespawn`. A panel fed by no list, or by a panel that
+    // has no such function, gets nothing: the key does nothing there.
+    function askFrom(instance, method, session) {
+        const slot = view.slotOf(instance);
+        if (slot === null) {
+            return;
+        }
+        const link = slot.links.find(candidate => candidate.input === "session");
+        const source = link === undefined ? null : view.slotOf(link.from);
+        if (source !== null && source.panel !== null && typeof source.panel[method] === "function") {
+            source.panel[method](session);
+        }
+    }
+
     function reopenFed(instance, session) {
         for (const slot of fedBy(instance)) {
             const panel = slot.panel;

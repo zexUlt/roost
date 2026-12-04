@@ -12,7 +12,11 @@ namespace roost {
 
 CommandsAdapter::CommandsAdapter(api::Api& api, QJSEngine& engine,
                                  const CallOwners& owners, QObject* parent)
-    : QObject(parent), Api_(api), Engine_(engine), Owners_(owners) {}
+    : QObject(parent),
+      Api_(api),
+      Engine_(engine),
+      Owners_(owners),
+      Decline_(engine.newObject()) {}
 
 void CommandsAdapter::run(const QString& command, const QJSValue& args,
                           const QJSValue& callback) {
@@ -92,8 +96,9 @@ bool CommandsAdapter::registerCommand(const QString& command,
     }
     const bool added = Api_.Commands().Register(
         command, owner,
-        [engine = QPointer<QJSEngine>(&Engine_), handler,
-         command](const QJsonValue& args) -> rpc::Result {
+        [engine = QPointer<QJSEngine>(&Engine_), handler, command,
+         decline =
+             Decline_](const QJsonValue& args) -> std::optional<rpc::Result> {
             if (!engine) {
                 return std::unexpected(rpc::Error::FromCode(
                     rpc::EErrorCode::InternalError,
@@ -107,6 +112,9 @@ bool CommandsAdapter::registerCommand(const QString& command,
                     rpc::EErrorCode::InternalError,
                     QStringLiteral("the handler of %1 threw: %2")
                         .arg(command, returned.toString())));
+            }
+            if (returned.strictlyEquals(decline)) {
+                return std::nullopt;
             }
             const QJsonValue value = toJson(*engine, returned);
             return value.isUndefined() ? QJsonValue(QJsonValue::Null) : value;

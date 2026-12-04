@@ -19,8 +19,13 @@ class CommandsAdapter : public QObject {
     QML_ANONYMOUS
 
 public:
+    // What a handler of registerCommand returns to decline the run.
+    Q_PROPERTY(QJSValue decline READ decline CONSTANT)
+
     CommandsAdapter(api::Api& api, QJSEngine& engine, const CallOwners& owners,
                     QObject* parent);
+
+    [[nodiscard]] QJSValue decline() const { return Decline_; }
 
     // callback(error, result): the answer of the backend of the command's
     // plugin. args is any JSON value, or absent. Without a callback a failure
@@ -46,7 +51,11 @@ public:
     // the window. A command may have handlers of several panels: the one
     // whose panel has the keyboard focus runs; if none of them has it, the
     // panel that had it last; failing that, or for a handler set outside a
-    // panel, the most recent live one. Returns
+    // panel, the most recent live one. A handler that returns `decline` (the
+    // property of this object) leaves the run to the next handler of the
+    // command, in the same order, and after the last to roostd, with the args
+    // as given: a panel acts on the command only when it fits it (for
+    // example, only without args). Returns
     // false, and the handler is not set, if the id is empty or the caller is
     // being torn down. A handler that is not a function throws TypeError. The
     // name is not `register`: that is a C++ keyword, and moc names the method
@@ -60,6 +69,8 @@ private:
     const CallOwners& Owners_;
     // The owners whose panel is watched for the focus.
     QSet<const QObject*> FocusWatched_;
+    // The one object that a handler returns to decline; compared by identity.
+    QJSValue Decline_;
 };
 
 }  // namespace roost

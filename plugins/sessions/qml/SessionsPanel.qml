@@ -980,7 +980,7 @@ FocusScope {
                 return false;
             }
             if (act) {
-                askForSession("delete", "remove", "Delete", "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk.");
+                askForSession("delete", "remove", "Delete", deleteText);
             }
             return true;
         case Qt.Key_X:
@@ -996,7 +996,7 @@ FocusScope {
                 if (shift) {
                     askRespawnAll();
                 } else {
-                    askForSession("respawn", "respawn", "Respawn", "The agent starts again with the same id and flags; a turn that is running is cut off.");
+                    askForSession("respawn", "respawn", "Respawn", respawnText);
                 }
             }
             return true;
@@ -1098,11 +1098,42 @@ FocusScope {
         };
     }
 
+    // The text of the question of the removal of a session.
+    readonly property string deleteText: "The agent is stopped and the session leaves the list. Roost cannot bring it back; the transcript stays on disk."
+
+    // The text of the question of the respawn of a session.
+    readonly property string respawnText: "The agent starts again with the same id and flags; a turn that is running is cut off."
+
+    // The terminal that shows `ref` asks to remove it (the shell calls this on
+    // the panel's `removeRequested`): the same question as d, for that session
+    // and not the one under the cursor. The keyboard goes back to the terminal
+    // when the dialog closes (it returns to where it was).
+    function askRemove(ref) {
+        askAbout(ref, "delete", "remove", "Delete", deleteText);
+    }
+
+    // The same for `respawnRequested` and r: the answer runs the respawn of
+    // the list, which tells the terminal to wait for the session to return.
+    function askRespawn(ref) {
+        askAbout(ref, "respawn", "respawn", "Respawn", respawnText);
+    }
+
+    function askAbout(ref, action, verb, label, text) {
+        if (!ref) {
+            return;
+        }
+        askForSession(action, verb, label, text, {
+            "agent": ref.agent,
+            "id": ref.id
+        });
+    }
+
     // d and r ask only when the agent under the cursor offers the command.
     // `label` is the verb of the main button and of the title, `text` says what
-    // goes.
-    function askForSession(action, verb, label, text) {
-        const ref = cursorRef();
+    // goes. `target`, when given, is the session to ask about instead of the
+    // one under the cursor.
+    function askForSession(action, verb, label, text, target) {
+        const ref = target ?? cursorRef();
         if (ref === null) {
             return;
         }
@@ -1110,6 +1141,11 @@ FocusScope {
         const title = titleOf(ref);
         agentsWithCommand(verb, agents => {
             if (!canAsk()) {
+                // A key of the cursor's row meets what it is. A key of the
+                // terminal comes from another panel: it says why nothing opened.
+                if (target) {
+                    showError(label + " not asked: a question, a form or the help is open in the list; close it and try again");
+                }
                 return;
             }
             if (!agents.has(ref.agent)) {
