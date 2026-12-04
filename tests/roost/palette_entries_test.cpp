@@ -188,6 +188,36 @@ private slots:
         QVERIFY(text.contains("Ctrl+Alt+J is bound by pa and pb"));
     }
 
+    // A key for any panel that a key of a panel type has too: the first row is
+    // marked, with the panel and the command that has the key there. The row
+    // of the panel key is not marked, nor is a key nobody holds in a panel.
+    void AKeyShadowedByAPanelKeyIsMarked() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.any", "pa.panel", "pa.free"})}),
+            Table({Row("Ctrl+Alt+L", "pa.any", "pa"),
+                   Row("Ctrl+Alt+L", "pa.panel", "pa", "sessions.list"),
+                   Row("Ctrl+Alt+F", "pa.free", "pa")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.any")->Shadowed,
+                 "Ctrl+Alt+L is shadowed in sessions.list by pa.panel");
+        QCOMPARE(Find(entries, "pa.panel")->Shadowed, "");
+        QCOMPARE(Find(entries, "pa.free")->Shadowed, "");
+    }
+
+    // The keys are compared in the form the window compares them in, and
+    // every panel that has the key is named.
+    void TheShadowIsFoundInEverySpellingAndPanel() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.any", "pa.one", "pa.two"})}),
+            Table({Row("Ctrl+Shift+=", "pa.any", "pa"),
+                   Row("Ctrl++", "pa.one", "pa", "terminal.view"),
+                   Row("Ctrl+Shift+=", "pa.two", "user", "sessions.list")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.any")->Shadowed,
+                 "Ctrl+Shift+= is shadowed in terminal.view by pa.one; "
+                 "Ctrl+Shift+= is shadowed in sessions.list by pa.two");
+    }
+
     // Each key of a command is shown with its panel: the same key in the list
     // and in any panel are two items, not "Ctrl+Alt+L, Ctrl+Alt+L".
     void EveryKeyIsShownWithItsPanel() {

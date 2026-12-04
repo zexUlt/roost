@@ -598,6 +598,19 @@ private:
         return notes;
     }
 
+    // The notes of a row about its keys that a key of a panel type shadows.
+    static QStringList ShadowNotes(const SettingsWindow& window,
+                                   const QString& command) {
+        QQuickItem* row = KeyRow(window, command);
+        QStringList notes;
+        if (row != nullptr) {
+            for (QQuickItem* note : FindAll(row, "keymapShadowed")) {
+                notes.append(note->property("text").toString());
+            }
+        }
+        return notes;
+    }
+
     // The row of a command is not `changed` and has no Reset button.
     static void VerifyNotChanged(const SettingsWindow& window,
                                  const QString& command) {
@@ -3253,6 +3266,33 @@ private slots:
         });
         QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
                                   QStringList{"Ctrl+Alt+J"}, TIMEOUT_MS);
+    }
+
+    // A key of a row for any panel that a key of a panel type has too is
+    // marked on the row, with the panel and the command that has it there; the
+    // rows whose keys nothing shadows have no mark.
+    void AKeyShadowedByAPanelKeyIsMarkedOnItsRow() {
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QByteArray(
+                R"([{"key": "Ctrl+Alt+J", "when": "sessions.list", "command": "settings-fixture.other"}])"
+                "\n")));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShadowNotes(*window, HELLO),
+            QStringList{"Ctrl+Alt+J is shadowed in sessions.list by Other"},
+            TIMEOUT_MS);
+        // OTHER's first row has its own key of the plugin, which nobody
+        // shadows; its row for the panel type holds the shadowing key.
+        QVERIFY(ShadowNotes(*window, OTHER).isEmpty());
+        QQuickItem* note =
+            FindAll(KeyRow(*window, HELLO), "keymapShadowed").first();
+        QVERIFY(note->isVisible());
     }
 
     // The window on the Keys page with the keymap.json of the test. HELLO has

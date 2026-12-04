@@ -173,6 +173,38 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
         entry.Key = keys.join(QStringLiteral(", "));
     }
 
+    // A key without a panel type that a key of a panel type has too (in
+    // MatchForm) does not work in that panel: the window looks the pair with
+    // the panel type up first (design.md §16, "Разрешение"). The row of the
+    // key says where, and who has it there.
+    QHash<QString, QList<int>> inPanels;
+    for (std::size_t index = 0; index < table.size(); ++index) {
+        if (!table[index].When.isEmpty()) {
+            inPanels[PairOf(table[index].Chord, {})].append(
+                static_cast<int>(index));
+        }
+    }
+    for (const TableKey& key : table) {
+        const auto own = byId.constFind(key.Command);
+        const auto panels = inPanels.constFind(PairOf(key.Chord, {}));
+        if (!key.When.isEmpty() || own == byId.constEnd() ||
+            panels == inPanels.constEnd()) {
+            continue;
+        }
+        for (const int panel : *panels) {
+            const TableKey& holder = table[static_cast<std::size_t>(panel)];
+            const auto holderEntry = byId.constFind(holder.Command);
+            AddSentence(
+                entries[static_cast<std::size_t>(*own)].Shadowed,
+                QStringLiteral("%1 is shadowed in %2 by %3")
+                    .arg(key.Text, holder.When,
+                         holderEntry == byId.constEnd()
+                             ? holder.Command
+                             : entries[static_cast<std::size_t>(*holderEntry)]
+                                   .Title));
+        }
+    }
+
     // The keys that the manifests ask for, against the table: the loser of a
     // conflict and the key that keymap.json took are not in the table under
     // their command, so they are found from the manifest. The losers of one
@@ -338,6 +370,8 @@ QVariant PaletteModel::data(const QModelIndex& index, int role) const {
             return entry.Overridden;
         case CapturesInputRole:
             return entry.CapturesInput;
+        case ShadowedRole:
+            return entry.Shadowed;
         default:
             return {};
     }
@@ -352,6 +386,7 @@ QHash<int, QByteArray> PaletteModel::roleNames() const {
         {ConflictRole, "conflict"},
         {OverriddenRole, "overridden"},
         {CapturesInputRole, "capturesInput"},
+        {ShadowedRole, "shadowed"},
     };
 }
 
