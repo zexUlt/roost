@@ -810,7 +810,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Type("focus the");
+        Type("focus the session");
         QCOMPARE(Shown(), QStringList{"shell.focusList"});
         Press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
