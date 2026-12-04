@@ -354,15 +354,20 @@ private slots:
                  BACKEND_UNAVAILABLE);
     }
 
-    void AFailureWithoutACallbackIsLogged() {
+    // Nobody reads the answer of a run without a callback, so it is a person's
+    // command: the service says Started, then Failed with roostd's reason, and
+    // the window shows it (shell tests); a log warning is not the only trace.
+    void AFailureWithoutACallbackIsToldToTheWindow() {
         QVERIFY(Setup());
-        QTest::ignoreMessage(
-            QtWarningMsg,
-            QRegularExpression("roost: commands.run failed: no plugin has "
-                               "command no.such \\(-32602\\)"));
+        QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
+        QSignalSpy failed(&Api_->Commands(), &api::CommandService::Failed);
         Invoke("runWithoutCallback", {"no.such"});
-        // The answer comes, and the process is alive for what follows.
-        QTest::qWait(300);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, TIMEOUT_MS);
+        QCOMPARE(started.size(), 1);
+        QCOMPARE(failed.first().at(0).toString(), QString("no.such"));
+        QCOMPARE(failed.first().at(1).toString(),
+                 QString("no plugin has command no.such"));
+        // The process is alive for what follows.
         Invoke("run", {"fixture.echo"});
         QVERIFY2(!WaitForTag("fixture.echo").contains("timedOut"), "no answer");
     }

@@ -269,6 +269,10 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
         }
     });
     connect(&Api_, &api::Api::Refused, this, &Shell::OnRefused);
+    connect(&Api_.Commands(), &api::CommandService::Started, this,
+            &Shell::OnCommandStarted);
+    connect(&Api_.Commands(), &api::CommandService::Failed, this,
+            &Shell::OnCommandFailed);
     if (Launcher_ != nullptr) {
         // Only the text of the banner follows the launcher.
         const auto refresh = [this] {
@@ -1058,6 +1062,37 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     }
 }
 
+void Shell::OnCommandStarted() {
+    if (!CommandProblem_.isEmpty()) {
+        CommandProblem_.clear();
+        UpdateProblems();
+    }
+}
+
+void Shell::OnCommandFailed(const QString& command, const QString& message) {
+    // The title the manifest gives (what the palette shows), the id for a
+    // command no plugin declares.
+    QString title = command;
+    const QJsonArray plugins =
+        Api_.Plugins().Plugins().value(QStringLiteral("plugins")).toArray();
+    for (const QJsonValue& plugin : plugins) {
+        const QJsonArray commands = plugin.toObject()
+                                        .value(QStringLiteral("contributes"))
+                                        .toObject()
+                                        .value(QStringLiteral("commands"))
+                                        .toArray();
+        for (const QJsonValue& item : commands) {
+            const QJsonObject declared = item.toObject();
+            if (declared.value(QStringLiteral("id")).toString() == command) {
+                title =
+                    declared.value(QStringLiteral("title")).toString(command);
+            }
+        }
+    }
+    CommandProblem_ = QStringLiteral("%1 failed: %2").arg(title, message);
+    UpdateProblems();
+}
+
 void Shell::FocusInstance(const QString& instance) {
     if (!instance.isEmpty() &&
         Root_.metaObject()->indexOfMethod("focusInstance(QVariant)") >= 0) {
@@ -1228,6 +1263,9 @@ void Shell::UpdateProblems() {
     problems.append(LayoutProblems_);
     if (!EditProblem_.isEmpty()) {
         problems.append(EditProblem_);
+    }
+    if (!CommandProblem_.isEmpty()) {
+        problems.append(CommandProblem_);
     }
     if (!WriteProblem_.isEmpty()) {
         problems.append(WriteProblem_);

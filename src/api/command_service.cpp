@@ -86,4 +86,23 @@ QFuture<rpc::Result> CommandService::Run(const QString& command,
                                    {QStringLiteral("args"), args}});
 }
 
+QFuture<rpc::Result> CommandService::RunByPerson(const QString& command,
+                                                 const QJsonValue& args) {
+    if (!CheckThread(*this, "CommandService::RunByPerson")) {
+        return rpc::Ready(std::unexpected(WrongThread()));
+    }
+    emit Started(command);
+    QFuture<rpc::Result> answer = Run(command, args);
+    // The answer of a command of roostd finishes in the IO thread; the
+    // context brings the continuation to this one.
+    answer.then(this, [this, command](rpc::Result result) {
+        if (!result) {
+            qDebug("commands: %s failed: %s", qUtf8Printable(command),
+                   qUtf8Printable(result.error().Message));
+            emit Failed(command, result.error().Message);
+        }
+    });
+    return answer;
+}
+
 }  // namespace roost::api

@@ -66,6 +66,21 @@ public:
     QFuture<rpc::Result> Run(const QString& command,
                              const QJsonValue& args = QJsonValue::Undefined);
 
+    // Run, for a command that a person asked for by a key, the palette or a
+    // button and whose answer nobody else reads: `Started` is said first and
+    // `Failed` with the reason when the answer is an error, so that the window
+    // can show the failure where the person is (design.md §19, "Сообщения").
+    // The log keeps a debug line only. The same future as Run's.
+    QFuture<rpc::Result> RunByPerson(
+        const QString& command, const QJsonValue& args = QJsonValue::Undefined);
+
+signals:
+    // A command that a person asked for is about to run.
+    void Started(const QString& command);
+    // Its answer is an error: `message` is the reason roostd or the handler
+    // gave.
+    void Failed(const QString& command, const QString& message);
+
 private:
     struct Local {
         LocalHandler Handler;

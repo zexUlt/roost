@@ -223,15 +223,8 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
     if (event.isAutoRepeat() && !binding->Repeat) {
         return true;
     }
-    const QString command = binding->Command;
-    Commands_.Run(command, binding->Args)
-        .then(this, [command](rpc::Result answer) {
-            if (!answer) {
-                qWarning("keymap: command %s failed: %s",
-                         qUtf8Printable(command),
-                         qUtf8Printable(answer.error().Message));
-            }
-        });
+    // A failure is told to the window (the strip), not only to the log.
+    Commands_.RunByPerson(binding->Command, binding->Args);
     return true;
 }
 

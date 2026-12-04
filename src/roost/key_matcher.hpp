@@ -42,8 +42,9 @@ namespace roost {
 //     the release of a caught key, which is eaten so that
 //     the terminal does not see a release without a press.
 //
-// The command goes through CommandService::Run, as a click in the palette
-// will; a refusal is a warning in the log.
+// The command goes through CommandService::RunByPerson, as a click in the
+// palette does; a refusal reaches the window's strip through the service's
+// `Failed` (design.md §19, "Сообщения"), and the log keeps a debug line.
 class KeyMatcher : public QObject {
     Q_OBJECT
 

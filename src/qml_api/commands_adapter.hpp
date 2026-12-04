@@ -23,7 +23,10 @@ public:
                     QObject* parent);
 
     // callback(error, result): the answer of the backend of the command's
-    // plugin. args is any JSON value, or absent.
+    // plugin. args is any JSON value, or absent. Without a callback nobody
+    // reads the answer: the command is a person's (a palette row, a button of
+    // a head) and goes through CommandService::RunByPerson, so that its
+    // failure is shown by the window (`Failed`) and not only logged.
     Q_INVOKABLE void run(const QString& command,
                          const QJSValue& args = QJSValue(),
                          const QJSValue& callback = QJSValue());
