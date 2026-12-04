@@ -397,8 +397,8 @@ Item {
 
     // The nearest stack of tabs above the leaf `instance` in `node`, as {path,
     // node, branch} (`branch` is the tab that holds the leaf); null when the
-    // leaf is not in `node` or has no stack above it. `path` is the child
-    // indices from the root to `node`.
+    // leaf is not in `node`, {found: true, stack: null} when it is but has no
+    // stack above it. `path` is the child indices from the root to `node`.
     function stackAbove(node, instance, path) {
         if (node.kind === "leaf") {
             return node.instance === instance ? {

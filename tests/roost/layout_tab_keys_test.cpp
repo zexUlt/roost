@@ -28,8 +28,10 @@ Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
 namespace {
 
 #ifdef Q_OS_MACOS
-constexpr Qt::Key NEXT_KEY = Qt::Key_BracketRight;
-constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BracketLeft;
+// Cmd+Shift+] and Cmd+Shift+[ as a US keyboard sends them: with Shift the
+// bracket key gives a brace.
+constexpr Qt::Key NEXT_KEY = Qt::Key_BraceRight;
+constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BraceLeft;
 constexpr Qt::KeyboardModifiers TAB_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 // Cmd+D, the split to the right: the barrier of a press that does nothing.
