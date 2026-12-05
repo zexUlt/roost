@@ -16,6 +16,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -599,6 +600,34 @@ private slots:
         QCOMPARE(seen, (QStringList{"blockedSwitch", "doneSwitch",
                                     "failedSwitch", "bannerBox", "soundBox",
                                     "customBox", "variablesToggle"}));
+    }
+
+    // The fold of the variables is a link: the keyboard on it draws the ring
+    // of `focus` outside it with a gap of 2 px (as a button does), not a border
+    // of its own.
+    void TheLinkHasTheRingOfTheFocusOutsideIt() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsReady(*window), TIMEOUT_MS);
+        window->Find("customBox")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QQuickItem* link = window->Find("variablesToggle");
+        QVERIFY(link != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(link->hasActiveFocus(), TIMEOUT_MS);
+        const Theme* theme = window->Singleton->theme();
+        auto* ring = link->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QCOMPARE(QQmlProperty(ring, "border.width").read().toInt(),
+                 theme->cursorRingWidth());
+        QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
+                 theme->focus());
+        const QRectF inner =
+            link->mapRectToScene(QRectF(0, 0, link->width(), link->height()));
+        const QRectF outer =
+            ring->mapRectToScene(QRectF(0, 0, ring->width(), ring->height()));
+        const qreal grow = 2 + theme->cursorRingWidth();
+        QCOMPARE(outer, inner.adjusted(-grow, -grow, grow, grow));
     }
 
     // The list of the commands and "Add command" are below the boxes while

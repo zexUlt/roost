@@ -441,7 +441,12 @@ private slots:
         const auto fontOf = [](const QQuickItem* item) {
             return item->property("font").value<QFont>();
         };
-        const qreal before = sizeOf(button);
+        // The button of the strip is a FormButton: on the type scale
+        // (`rowFont`, a share of the size of the window), not the font of the
+        // window.
+        const qreal before = Singleton_->theme()->uiFont().pointSizeF();
+        const qreal buttonBefore = sizeOf(button);
+        QCOMPARE(buttonBefore, Singleton_->theme()->rowFont().pointSizeF());
         // The placeholder of a slot is on the type scale (`metaFont`, a share
         // of the size of the window), not the font of the window itself.
         const qreal placeholderBefore = sizeOf(text);
@@ -455,7 +460,12 @@ private slots:
 
         WriteSettings({{"uiFontSize", bigger}});
 
-        QTRY_COMPARE_WITH_TIMEOUT(sizeOf(button), bigger, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Singleton_->theme()->uiFont().pointSizeF(),
+                                  bigger, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(sizeOf(button),
+                                  Singleton_->theme()->rowFont().pointSizeF(),
+                                  TIMEOUT_MS);
+        QVERIFY(sizeOf(button) > buttonBefore);
         QCOMPARE(sizeOf(text), Singleton_->theme()->metaFont().pointSizeF());
         QVERIFY(sizeOf(text) > placeholderBefore);
         // The title and the chips are on the type scale: the font of the
@@ -472,7 +482,7 @@ private slots:
         QCOMPARE(Terminal()->font(), DefaultTerminalFont());
 
         WriteSettings({});
-        QTRY_COMPARE_WITH_TIMEOUT(sizeOf(button), before, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(sizeOf(button), buttonBefore, TIMEOUT_MS);
         QCOMPARE(sizeOf(text), placeholderBefore);
         QCOMPARE(sizeOf(tab), chipBefore);
         QCOMPARE(fontOf(prompt), promptBefore);
@@ -573,9 +583,12 @@ private slots:
         // The size in its own key goes with the family.
         WriteSettings(
             {{"uiFont", QJsonObject{{"family", family}}}, {"uiFontSize", 17}});
+        QTRY_COMPARE_WITH_TIMEOUT(theme->uiFont().pointSizeF(), 17.0,
+                                  TIMEOUT_MS);
+        // The button is on the type scale: a share of the 17.
         QTRY_COMPARE_WITH_TIMEOUT(
-            button->property("font").value<QFont>().pointSizeF(), 17.0,
-            TIMEOUT_MS);
+            button->property("font").value<QFont>().pointSizeF(),
+            theme->rowFont().pointSizeF(), TIMEOUT_MS);
         QCOMPARE(familyOf(button), family);
 
         QTest::ignoreMessage(

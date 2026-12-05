@@ -4960,6 +4960,79 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > before, TIMEOUT_MS);
     }
 
+    // The capture area has a frame like a field of a form: `line` while the
+    // keyboard is elsewhere, the ring of `focus` (which replaces the frame)
+    // while the area has it.
+    void TheCaptureAreaShowsTheRingWhileItHasTheKeyboard() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(OpenCapture(*window, HELLO));
+        const Theme* theme = window->Singleton->theme();
+        QQuickItem* frame = window->Find("keyCaptureFrame");
+        QVERIFY(frame != nullptr);
+        const auto border = [&](const char* name) {
+            return QQmlProperty(frame, name).read();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(),
+                                  theme->cursorRingWidth(), TIMEOUT_MS);
+        QCOMPARE(border("border.color").value<QColor>(), theme->focus());
+        // Tab leaves the area for a button: the frame is the hairline again.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keyCaptureCancel")->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(border("border.color").value<QColor>(), theme->line());
+    }
+
+    // The handle of the scroll bar of the page is a token (`textMuted`
+    // through the palette of the window), not the `mid` of the default
+    // palette of Fusion.
+    void TheScrollBarHandleOfThePageIsAToken() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* scroll = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (scroll = window->Find("settingsScroll")) != nullptr, TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : scroll->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+    }
+
+    // The width of the capture dialog and the column of the labels of a form
+    // row are the values of the table of sizes (design.md §18, "Радиусы и
+    // размеры").
+    void TheDialogAndTheLabelColumnTakeTheSizesOfTheTable() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"category", "appearance"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("fieldLabel") != nullptr &&
+                                     window->Find("fieldLabel")->width() > 0,
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Find("fieldLabel")->width(), 160.0);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(OpenCapture(*window, HELLO));
+        QCOMPARE(CaptureDialog(*window)->property("width").toInt(), 420);
+    }
+
     // Escape leaves the dialog and writes nothing: the file is as it was and
     // the keys are the same.
     void EscapeCancelsTheCapture() {

@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -26,6 +27,7 @@
 #include "api/api_test_support.hpp"
 #include "core/log_handler.hpp"
 #include "core/log_sink.hpp"
+#include "helpers/combo_popup.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -872,6 +874,67 @@ private slots:
         QQuickItem* empty = window->Find("logEmpty");
         QVERIFY(empty != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(empty->isVisible(), TIMEOUT_MS);
+    }
+
+    // The filters are FormField and FormComboBox at the height of a bar: the
+    // side padding of a control is 12 and the rows of its list are 34 high
+    // (design.md §18, "Радиусы и размеры").
+    void TheFiltersHaveThePaddingAndTheRowsOfTheStyle() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "alpha", "a line")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("logTextFilter") != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* field = window->Find("logTextFilter");
+        QCOMPARE(field->property("leftPadding").toInt(), 12);
+        QCOMPARE(field->property("rightPadding").toInt(), 12);
+        for (const char* name :
+             {"logLevelFilter", "logSourceFilter", "logCategoryFilter"}) {
+            QQuickItem* box = window->Find(name);
+            QVERIFY(box != nullptr);
+            QCOMPARE(box->property("leftPadding").toInt(), 12);
+        }
+        QQuickItem* box = window->Find("logLevelFilter");
+        QCOMPARE(testing::OpenedRowTexts(window->Window(), box, 2, TIMEOUT_MS)
+                     .size(),
+                 2);
+        auto* popup = box->property("popup").value<QObject*>();
+        auto* list = popup->property("contentItem").value<QQuickItem*>();
+        QVERIFY(list != nullptr);
+        for (int i = 0; i < 2; ++i) {
+            QQuickItem* row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                              Q_RETURN_ARG(QQuickItem*, row),
+                                              Q_ARG(int, i)));
+            QVERIFY(row != nullptr);
+            QCOMPARE(row->height(), 34.0);
+            QCOMPARE(row->property("leftPadding").toInt(), 12);
+        }
+    }
+
+    // The handle of the scroll bar of the list is a token (`textMuted`), not
+    // the `mid` of the default palette of Fusion.
+    void TheScrollBarHandleIsAToken() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "alpha", "a line")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QQuickItem* list = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((list = window->Find("logList")) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : list->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
+                 window->Singleton->theme()->textMuted());
     }
 
     // The list stays at its end while lines come, stops when the user scrolls

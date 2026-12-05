@@ -10,6 +10,7 @@
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QStandardPaths>
@@ -23,6 +24,7 @@
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 
 using namespace roost;
@@ -143,6 +145,43 @@ private slots:
 #endif
     }
 
+    // The width of the dialog and the side padding of its text field are the
+    // values of the table of design.md §18 (520, 12).
+    void TheDialogAndTheFieldHaveTheSizesOfTheStyle() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        QCOMPARE(Dialog()->property("width").toInt(), 520);
+        auto* field = Window_->findChild<QQuickItem*>("descriptionField");
+        QVERIFY(field != nullptr);
+        QCOMPARE(field->property("leftPadding").toInt(), 12);
+        QCOMPARE(field->property("rightPadding").toInt(), 12);
+    }
+
+    // The handle of the scroll bar of the description is a token (`textMuted`
+    // through the palette of the window), not the `mid` of the default palette
+    // of Fusion.
+    void TheScrollBarHandleOfTheDescriptionIsAToken() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* scroll = Window_->findChild<QQuickItem*>("descriptionScroll");
+        QVERIFY(scroll != nullptr);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : scroll->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(
+            QQmlProperty(handle, "color").read().value<QColor>(),
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost")
+                ->theme()
+                ->textMuted());
+    }
+
     // The texts of the dialog can be selected and copied: read-only text
     // with the mouse selection, not Labels.
     void TheShownTextsAreSelectable() {
@@ -250,6 +289,41 @@ private slots:
         QStringList left = QDir(output).entryList(
             QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
         QCOMPARE(left.size(), 1);
+    }
+
+    // The box is painted from the tokens (not by the palette of Fusion), and
+    // the keyboard on it draws the ring of `focus`; Tab reaches it.
+    void TheSettingsBoxIsPaintedWithTheTokensAndHasTheRing() {
+        const Theme* theme =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost")
+                ->theme();
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* box = Window_->findChild<QQuickItem*>("includeSettingsBox");
+        QVERIFY(box != nullptr);
+        // The description has the keyboard at open and takes Tab as text, so
+        // the way out is Shift+Tab.
+        for (int step = 0; step < 300 && !box->hasActiveFocus(); ++step) {
+            QTest::keyClick(Window_, Qt::Key_Backtab, Qt::ShiftModifier);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(box->hasActiveFocus(), TIMEOUT_MS);
+        auto* ring = box->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QCOMPARE(QQmlProperty(ring, "border.width").read().toInt(),
+                 theme->cursorRingWidth());
+        QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
+                 theme->focus());
+        auto* indicator = box->property("indicator").value<QObject*>();
+        QVERIFY(indicator != nullptr);
+        QCOMPARE(QQmlProperty(indicator, "color").read().value<QColor>(),
+                 theme->inputBackground());
+        QCOMPARE(QQmlProperty(indicator, "border.color").read().value<QColor>(),
+                 theme->textMuted());
+        QTest::keyClick(Window_, Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(box->property("checked").toBool(), TIMEOUT_MS);
+        QCOMPARE(QQmlProperty(indicator, "color").read().value<QColor>(),
+                 theme->primary());
     }
 
     void TheSettingsBoxAddsTheStoreFiles() {

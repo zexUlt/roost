@@ -708,8 +708,18 @@ Item {
         background: Rectangle {
             radius: Roost.theme.radiusSmall
             color: "transparent"
-            border.width: link.visualFocus ? Roost.theme.cursorRingWidth : 0
-            border.color: Roost.theme.focus
+
+            // The ring of the focus, outside with a gap of 2 px.
+            Rectangle {
+                objectName: "focusRing"
+                anchors.fill: parent
+                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                visible: link.visualFocus
+                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
         }
     }
 

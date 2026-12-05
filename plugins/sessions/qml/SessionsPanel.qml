@@ -1964,8 +1964,18 @@ FocusScope {
         background: Rectangle {
             radius: Roost.theme.radiusSmall
             color: "transparent"
-            border.width: link.visualFocus ? Roost.theme.cursorRingWidth : 0
-            border.color: Roost.theme.focus
+
+            // The ring of the focus, outside with a gap of 2 px.
+            Rectangle {
+                objectName: "focusRing"
+                anchors.fill: parent
+                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                visible: link.visualFocus
+                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
         }
     }
 
@@ -3004,15 +3014,31 @@ FocusScope {
 
             Item {
                 width: parent.width
-                height: promptInput.implicitHeight + 4
+                height: 38 + 4
+
+                // The frame of a field of a form (as PanelField): the hairline
+                // of `line`, which the ring of the focus replaces while the
+                // prompt has the keyboard.
+                Rectangle {
+                    objectName: "sessionsPromptFrame"
+                    anchors.fill: parent
+                    anchors.leftMargin: Roost.theme.panelPadding
+                    anchors.rightMargin: Roost.theme.panelPadding
+                    anchors.bottomMargin: 4
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.inputBackground
+                    border.width: promptInput.activeFocus ? Roost.theme.cursorRingWidth : 1
+                    border.color: promptInput.activeFocus ? Roost.theme.focus : Roost.theme.line
+                }
 
                 Label {
                     id: promptLabel
 
                     objectName: "sessionsPromptLabel"
                     anchors.left: parent.left
-                    anchors.leftMargin: Roost.theme.panelPadding
+                    anchors.leftMargin: Roost.theme.panelPadding + 12
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: -2
                     color: Roost.theme.textSecondary
                     font: Roost.theme.rowFont
                     text: root.promptLabels[root.promptKind] ?? ""
@@ -3025,8 +3051,9 @@ FocusScope {
                     anchors.left: promptLabel.right
                     anchors.leftMargin: 6
                     anchors.right: parent.right
-                    anchors.rightMargin: Roost.theme.panelPadding
+                    anchors.rightMargin: Roost.theme.panelPadding + 12
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: -2
                     clip: true
                     // A TextInput does not inherit the font of the window; the
                     // label beside it does.
@@ -3136,8 +3163,9 @@ FocusScope {
             spacing: 10
 
             Label {
+                objectName: "helpHeading"
                 color: root.textColor
-                font.bold: true
+                font: Roost.theme.groupFont
                 text: "Keyboard shortcuts"
             }
 

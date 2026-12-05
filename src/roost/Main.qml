@@ -121,6 +121,10 @@ ApplicationWindow {
         highlightedText: Roost.theme.textStrong
         placeholderText: Roost.theme.textMuted
         accent: Roost.theme.accent
+        toolTipBase: Roost.theme.surface
+        toolTipText: Roost.theme.text
+        mid: Roost.theme.textMuted
+        dark: Roost.theme.textSecondary
     }
 
     // The keys of the commands as the window's keymap table has them (the
@@ -526,14 +530,14 @@ ApplicationWindow {
                     }
                 }
 
-                Button {
+                FormButton {
                     objectName: "retryButton"
                     visible: root.connection === "refused"
                     text: "Retry"
                     onClicked: root.retryRequested()
                 }
 
-                Button {
+                FormButton {
                     id: bannerRestartButton
 
                     objectName: "restartButton"
@@ -603,8 +607,9 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
 
-                Button {
+                FormButton {
                     objectName: "updateInstallButton"
+                    primary: true
                     visible: Roost.updates.canInstall
                     // Not off while the install runs: a press then asks for
                     // nothing (install), and the button keeps the keyboard
@@ -613,7 +618,7 @@ ApplicationWindow {
                     onClicked: Roost.updates.install()
                 }
 
-                Button {
+                FormButton {
                     objectName: "updateLinkButton"
                     visible: Roost.updates.url !== ""
                     flat: true
@@ -627,7 +632,7 @@ ApplicationWindow {
                     }
                 }
 
-                Button {
+                FormButton {
                     objectName: "updateDismissButton"
                     flat: true
                     enabled: !Roost.updates.installBusy

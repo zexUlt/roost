@@ -89,7 +89,9 @@ Dialog {
 
             objectName: "keyCapture"
             Layout.fillWidth: true
-            implicitHeight: hint.implicitHeight
+            // 12 of the padding of a field of a form on each side; no frame
+            // while the dialog shows the warning.
+            implicitHeight: root.conflict === "" ? hint.implicitHeight + 24 : 0
             focus: true
             activeFocusOnTab: true
             Accessible.role: Accessible.EditableText
@@ -117,11 +119,24 @@ Dialog {
                 }
             }
 
+            // The frame of a field of a form: the hairline of `line`, which
+            // the ring of the focus replaces while the area has the keyboard.
+            Rectangle {
+                objectName: "keyCaptureFrame"
+                anchors.fill: parent
+                visible: root.conflict === ""
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.inputBackground
+                border.width: capture.activeFocus ? Roost.theme.cursorRingWidth : 1
+                border.color: capture.activeFocus ? Roost.theme.focus : Roost.theme.line
+            }
+
             Label {
                 id: hint
 
                 objectName: "keyCaptureHint"
-                width: parent.width
+                anchors.fill: parent
+                anchors.margins: 12
                 wrapMode: Text.Wrap
                 color: Roost.theme.textSecondary
                 text: root.busy ? "Saving the key\u2026" : (root.conflict === "" ? "Press the new key for " + root.commandTitle + ". Tab goes to the buttons, Esc cancels." : "")

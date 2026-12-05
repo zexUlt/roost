@@ -18,6 +18,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -965,6 +966,45 @@ private slots:
         ClickItem(Strip()->findChild<QQuickItem*>("updateLinkButton"));
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, TIMEOUT_MS);
         QCOMPARE(opened.first().at(0).toUrl(), QUrl(RELEASE_PAGE));
+    }
+
+    // The buttons of the strip are FormButton, not the Button of Fusion: the
+    // keyboard (Tab) on the link or on Dismiss draws the ring of `focus`, the
+    // main one is `primary`, and the two quiet ones have no frame of their own.
+    void TheStripButtonsAreFormButtonsWithTheRingOfTheFocus() {
+        Serve(200, Release("v" + Text({Running().Major + 1, 0, 0})));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QVERIFY(InstallButton() != nullptr);
+        QVERIFY2(QByteArray(InstallButton()->metaObject()->className())
+                     .contains("FormButton"),
+                 InstallButton()->metaObject()->className());
+        QVERIFY(InstallButton()->property("primary").toBool());
+        const Theme* theme = Singleton_->theme();
+        for (const char* name : {"updateLinkButton", "updateDismissButton"}) {
+            auto* button = Strip()->findChild<QQuickItem*>(name);
+            QVERIFY(button != nullptr);
+            QVERIFY2(QByteArray(button->metaObject()->className())
+                         .contains("FormButton"),
+                     button->metaObject()->className());
+            QVERIFY(button->property("flat").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
+            for (int step = 0; step < 300 && !button->hasActiveFocus();
+                 ++step) {
+                QTest::keyClick(Window(), Qt::Key_Tab);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+            auto* ring = button->findChild<QQuickItem*>("focusRing");
+            QVERIFY2(ring != nullptr, name);
+            QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+            QCOMPARE(QQmlProperty(ring, "border.width").read().toInt(),
+                     theme->cursorRingWidth());
+            QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
+                     theme->focus());
+        }
     }
 
     void NothingIsOffered_data() {

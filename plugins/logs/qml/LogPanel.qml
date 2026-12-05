@@ -401,8 +401,8 @@ FocusScope {
     // bar of filters is not a form.
     component PanelField: TextField {
         implicitHeight: 28
-        leftPadding: 10
-        rightPadding: 10
+        leftPadding: 12
+        rightPadding: 12
         topPadding: 0
         bottomPadding: 0
         font: Roost.theme.uiFont
@@ -423,7 +423,7 @@ FocusScope {
         id: combo
 
         implicitHeight: 28
-        leftPadding: 10
+        leftPadding: 12
         topPadding: 0
         bottomPadding: 0
         font: Roost.theme.uiFont
@@ -442,8 +442,8 @@ FocusScope {
             required property int index
 
             width: ListView.view ? ListView.view.width : combo.width
-            implicitHeight: Math.max(30, implicitContentHeight + topPadding + bottomPadding)
-            leftPadding: 10
+            implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
+            leftPadding: 12
             highlighted: combo.highlightedIndex === index
             font: Roost.theme.rowFont
             text: combo.textAt(index)
