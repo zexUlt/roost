@@ -30,9 +30,6 @@ QString KeyOf(const QString& id) { return "claude/" + id; }
 // The title of ALPHA in the fixture.
 const QString ALPHA_TITLE = QStringLiteral("Fix the flaky test");
 
-// The width of the list slot before a step (src/roost/Main.qml).
-constexpr int LIST_WIDTH = 320;
-
 }  // namespace
 
 class SessionsPromptTest : public SessionsWindow {
@@ -90,8 +87,6 @@ private:
     }
 
     bool HelpOpen() { return PanelOf(LIST)->property("helpOpen").toBool(); }
-
-    int ListWidth() { return static_cast<int>(Slot(LIST)->width()); }
 
     // Typed text, as the keys of the US layout; no native codes.
     void Type(const QByteArray& text) {
@@ -163,7 +158,7 @@ private slots:
 
     void cleanup() { Teardown(); }
 
-    void SlashFiltersLiveEnterKeepsEscClears() {
+    void TheSearchKeyFiltersLiveEnterKeepsEscClears() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -171,7 +166,7 @@ private slots:
         }
         QVERIFY(!Part("sessionsPrompt")->isVisible());
 
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
 
         // The field of the head, not the prompt of the footer.
         QCOMPARE(PromptKind(), QString());
@@ -213,19 +208,19 @@ private slots:
         QVERIFY(!PressAccepted(Qt::Key_Escape));
     }
 
-    void SlashAgainEditsTheQueryAndEscInTheFieldClearsIt() {
+    void TheSearchKeyAgainEditsTheQueryAndEscInTheFieldClearsIt() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("flaky");
         Press(Qt::Key_Return);
         QCOMPARE(Ids(), (QStringList{ALPHA}));
 
         // The field starts with the query that is.
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         QVERIFY(Search()->hasActiveFocus());
         QCOMPARE(SearchText(), QString("flaky"));
         Press(Qt::Key_Backspace);
@@ -238,52 +233,82 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
     }
 
-    void RussianSlashOpensSearch() {
+    // A symbol key is the key of the US layout at its position once a letter
+    // has told the layout is Russian (16-keymap.md, "Клавиша"): the key that
+    // types "." there is the US slash key, so it opens the search, and Shift+\
+    // (which types "/" there) is the US "|" and opens nothing.
+    // The search key on the Russian layout is the key of the letter F: Cmd+F
+    // on macOS, Ctrl+Shift+F elsewhere; the Cyrillic "а" sits on it.
+    void TheSearchKeyOfTheRussianLayoutOpensSearch() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
 
-        // Shift+\ of the Russian PC layout types "/": kVK_ANSI_Backslash 0x2A,
-        // KEY_BACKSLASH + 8.
-        PressNative(Qt::Key_Slash, QStringLiteral("/"), 0x2A, 51,
-                    Qt::ShiftModifier);
+        // The layout is told by a letter (Meta+о, which the list does not
+        // take). Not ControlModifier: that is Cmd on macOS, and Cmd on the J
+        // key (0x26) is logs.togglePanel, whose status item this window does
+        // not have.
+        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
+        // kVK_ANSI_F 0x03, KEY_F + 8.
+#ifdef Q_OS_MACOS
+        constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+#else
+        constexpr Qt::KeyboardModifiers searchModifiers =
+            Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+        PressNative(0x0410, QStringLiteral("а"), 0x03, 41, searchModifiers);
 
-        QVERIFY(Search()->hasActiveFocus());
+        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
         QCOMPARE(SearchText(), QString());
     }
 
-    void RussianPeriodDoesNotOpenSearch() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-
-        // The "." of the Russian layout sits on the US slash key
-        // (kVK_ANSI_Slash 0x2C, KEY_SLASH + 8) and is not a "/".
-        PressNative(Qt::Key_Period, QStringLiteral("."), 0x2C, 61);
-
-        VerifyPromptClosed();
-    }
-
-    void TypingInTheFieldTriggersNoListKeys() {
+    // The keys of the list (Up, Left, Right, Delete) are text keys in
+    // the search field (Down hands the keyboard to the list, as before): the
+    // cursor does not move, nothing folds, nothing is asked, and Left, Right
+    // and Delete edit the text. The Cyrillic letters stay Cyrillic.
+    void TheKeysOfTheListInTheSearchFieldEditTheText() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
         const QStringList kinds = Kinds();
-        Press(Qt::Key_Slash);
+        const QString cursor = CursorId();
+        PressListCommand(Qt::Key_Slash);
+        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
 
-        // z folds, d deletes, a changes the tab on the list; here they are
-        // text, and so are the Russian letters, which stay Russian.
-        Type("zda");
+        // Down is the field's own: it hands the keyboard to the list.
+        Press(Qt::Key_Up);
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        Press(Qt::Key_Delete);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(Search()->hasActiveFocus());
+        QCOMPARE(CursorId(), cursor);
+        QCOMPARE(Kinds(), kinds);
+        QCOMPARE(SearchText(), QString());
+        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+        QVERIFY(!PanelOf(LIST)
+                     ->findChild<QObject*>("sessionsQuestionDialog")
+                     ->property("visible")
+                     .toBool());
+
+        // "ф", "я" and "x", the caret one to the left, "z" typed, the
+        // character after the caret deleted: "фяzx" becomes "фяz".
         TypeRussianFYa();
-
-        QCOMPARE(SearchText(), QStringLiteral("zdaфя"));
-        QTRY_COMPARE_WITH_TIMEOUT(Query(), QStringLiteral("zdaфя"), TIMEOUT_MS);
+        Type("x");
+        Press(Qt::Key_Left);
+        Type("z");
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяzx"),
+                                  TIMEOUT_MS);
+        Press(Qt::Key_Delete);
+        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяz"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Query(), QStringLiteral("фяz"), TIMEOUT_MS);
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(Title(), QString("Sessions"));
         QVERIFY(Search()->hasActiveFocus());
@@ -297,7 +322,9 @@ private slots:
         QCOMPARE(TabNow(), QString("all"));
     }
 
-    void ListKeysDoNotFireWhileThePromptHasFocus() {
+    // The same in the category prompt: the keys of the list edit its text, and
+    // Enter is the prompt's: it opens nothing on the list.
+    void TheKeysOfTheListInThePromptEditTheText() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -305,41 +332,36 @@ private slots:
         }
         const QStringList kinds = Kinds();
         QCOMPARE(Cursor(), 0);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
-        // The slot changes its width on the next polish, so the signal is the
-        // check, the width only a second one.
-        QSignalSpy widthSteps(PanelOf(LIST), SIGNAL(widthStepRequested(int)));
 
         // The category prompt, so that the typed text is not a query that
         // hides the rows.
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         QCOMPARE(PromptKind(), QString("category"));
+        QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
+        ClearField();
 
-        // j and k move, a changes the tab, v shows the archive, z folds, ?
-        // opens the help and < narrows the list: on the list. Here they are
-        // text.
-        Type("jkavz");
-        PressNative(Qt::Key_Question, QStringLiteral("?"), 0x2C, 61,
-                    Qt::ShiftModifier);
-        PressNative(Qt::Key_Less, QStringLiteral("<"), 0x2B, 59,
-                    Qt::ShiftModifier);
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Up);
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        Press(Qt::Key_Delete);
         TypeRussianFYa();
-        // The Cyrillic letters j and k stand for in the Russian layout: о and
-        // л.
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44);
-        PressNative(0x041B, QStringLiteral("л"), 0x28, 45);
-        const QString expected = QStringLiteral("jkavz?<фяол");
-        QCOMPARE(Typed(), expected);
+        Type("x");
+        Press(Qt::Key_Left);
+        Type("z");
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(Typed(), QStringLiteral("фяzx"), TIMEOUT_MS);
+        Press(Qt::Key_Delete);
+        const QString expected = QStringLiteral("фяz");
+        QTRY_COMPARE_WITH_TIMEOUT(Typed(), expected, TIMEOUT_MS);
 
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Cursor(), 0);
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(Title(), QString("Sessions"));
         QVERIFY(!HelpOpen());
         QCOMPARE(Kinds(), kinds);
-        QCOMPARE(widthSteps.count(), 0);
-        WAIT_FOR_EFFECTS();
-        QCOMPARE(widthSteps.count(), 0);
-        QCOMPARE(ListWidth(), LIST_WIDTH);
         QCOMPARE(PromptKind(), QString("category"));
         QVERIFY(Field()->hasActiveFocus());
 
@@ -366,7 +388,7 @@ private slots:
         }
         QCOMPARE(Role(0, "category").toString(), QString());
 
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         QCOMPARE(PromptKind(), QString("category"));
         QVERIFY(Field()->hasActiveFocus());
         QCOMPARE(Typed(), QString());
@@ -385,7 +407,7 @@ private slots:
 
         // The field starts with the category; emptied, Enter clears it.
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         QCOMPARE(Typed(), QString("Ops"));
         ClearField();
         Press(Qt::Key_Return);
@@ -411,7 +433,7 @@ private slots:
         // ALPHA is the first uncategorized one.
         MoveTo(ALPHA);
 
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         QCOMPARE(PromptKind(), QString("category"));
         QVERIFY(Part("sessionsPromptHint")->isVisible());
         QCOMPARE(Part("sessionsPromptHint")->property("text").toString(),
@@ -437,7 +459,7 @@ private slots:
         MoveTo(ALPHA);
 
         // A digit after a letter is text, so is one that picks nothing.
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         Type("v2");
         QCOMPARE(Typed(), QString("v2"));
         Press(Qt::Key_Return);
@@ -449,7 +471,7 @@ private slots:
         // Three categories are known now (Dev, Ops, v2), so 4 is a digit, not
         // a pick.
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         ClearField();
         Press(Qt::Key_4);
         QCOMPARE(Typed(), QString("4"));
@@ -465,7 +487,7 @@ private slots:
         }
         QCOMPARE(SessionRole(0, "title").toString(), ALPHA_TITLE);
 
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_E);
         QCOMPARE(PromptKind(), QString("rename"));
         QVERIFY(Field()->hasActiveFocus());
         QCOMPARE(Typed(), ALPHA_TITLE);
@@ -482,7 +504,7 @@ private slots:
             QString("Renamed"), TIMEOUT_MS);
 
         // The field starts with the name; an empty one restores the agent's.
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_E);
         QCOMPARE(Typed(), QString("Renamed"));
         ClearField();
         Press(Qt::Key_Return);
@@ -500,19 +522,19 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        // z folds the uncategorized: the cursor is on its header.
-        Press(Qt::Key_Z);
+        // Left folds the uncategorized: the cursor is on its header.
+        Press(Qt::Key_Left);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
 
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         VerifyPromptClosed();
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_E);
         VerifyPromptClosed();
 
         // The keys were taken, not left to a field: the list is as it was and
         // a list key still works.
         QCOMPARE(Kinds(), (QStringList{"header"}));
-        Press(Qt::Key_Z);
+        Press(Qt::Key_Right);
         QTRY_VERIFY_WITH_TIMEOUT(Kinds().size() > 1, TIMEOUT_MS);
         QVERIFY(StoredSection("categories").isEmpty());
         QVERIFY(StoredSection("names").isEmpty());
@@ -526,13 +548,13 @@ private slots:
         }
         const QStringList kinds = Kinds();
 
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         Type("Ops");
         Press(Qt::Key_Escape);
         VerifyPromptClosed();
         QCOMPARE(Kinds(), kinds);
 
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_E);
         ClearField();
         Type("Other");
         Press(Qt::Key_Escape);
@@ -544,7 +566,7 @@ private slots:
         QVERIFY(StoredSection("categories").isEmpty());
         QVERIFY(StoredSection("names").isEmpty());
         // The keyboard is back on the list: j moves.
-        Press(Qt::Key_J);
+        PressListCommand(Qt::Key_J);
         QCOMPARE(Cursor(), 1);
     }
 
@@ -554,7 +576,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         QCOMPARE(CursorId(), ALPHA);
         Type("Ops");
 
@@ -599,31 +621,31 @@ private slots:
         VerifyPromptClosed();
     }
 
-    void TheHelpTakesSlashAndListsThePromptKeys() {
+    void TheHelpTakesTheSearchKeyAndListsThePromptCommands() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        PressNative(Qt::Key_Question, QStringLiteral("?"), 0x2C, 61,
-                    Qt::ShiftModifier);
-        QVERIFY(HelpOpen());
+        PressListCommand(Qt::Key_Question);
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
 
         // The help takes every key: no prompt behind it.
-        Press(Qt::Key_Slash);
-        Press(Qt::Key_C);
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_Slash);
+        PressListCommand(Qt::Key_C);
+        PressListCommand(Qt::Key_E);
         QCOMPARE(PromptKind(), QString());
         QVERIFY(HelpOpen());
 
         QStringList texts;
         Texts(Part("sessionsHelp"), texts);
         const QString help = texts.join('\n');
-        QVERIFY2(help.contains(QRegularExpression("(^|\n)/ {3}search")),
+        QVERIFY2(help.contains(QRegularExpression(
+                     "(^|\n)(Cmd\\+F|Ctrl\\+Shift\\+F) {3}search")),
                  qPrintable(help));
-        QVERIFY2(help.contains(QRegularExpression("\nc {3}category")),
+        QVERIFY2(help.contains(QRegularExpression("\npalette {3}category")),
                  qPrintable(help));
-        QVERIFY2(help.contains(QRegularExpression("\ne {3}rename")),
+        QVERIFY2(help.contains(QRegularExpression("\npalette {3}rename")),
                  qPrintable(help));
     }
 
@@ -633,7 +655,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_C);
+        PressListCommand(Qt::Key_C);
         Type("Ops");
 
         QVERIFY(PressAccepted(Qt::Key_Tab));
@@ -651,33 +673,13 @@ private slots:
             QString("Ops"), TIMEOUT_MS);
     }
 
-    void CAndEOpenOnTheRussianLayout() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-
-        // с and у sit on the C and E keys: mac 0x08 / xkb 54 and 0x0E / 26.
-        PressNative(0x0421, QStringLiteral("с"), 0x08, 54);
-        QCOMPARE(PromptKind(), QString("category"));
-        QVERIFY(Field()->hasActiveFocus());
-        Press(Qt::Key_Escape);
-        VerifyPromptClosed();
-
-        PressNative(0x0423, QStringLiteral("у"), 0x0E, 26);
-        QCOMPARE(PromptKind(), QString("rename"));
-        QVERIFY(Field()->hasActiveFocus());
-        QCOMPARE(Typed(), ALPHA_TITLE);
-    }
-
     void ACyrillicNameStaysCyrillic() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        PressNative(0x0423, QStringLiteral("у"), 0x0E, 26);
+        PressListCommand(Qt::Key_E);
         QCOMPARE(PromptKind(), QString("rename"));
         ClearField();
         TypeRussianFYa();
@@ -711,7 +713,7 @@ private slots:
         };
 
         // A name that is half typed is dropped.
-        Press(Qt::Key_E);
+        PressListCommand(Qt::Key_E);
         ClearField();
         Type("Half");
         tapTab(1);
@@ -722,7 +724,7 @@ private slots:
         QVERIFY(StoredSection("names").isEmpty());
 
         // A search keeps its query.
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("flaky");
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
         tapTab(0);

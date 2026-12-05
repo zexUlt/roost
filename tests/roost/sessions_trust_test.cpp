@@ -700,57 +700,6 @@ private slots:
         QVERIFY(SelectedId().isEmpty());
         QCOMPARE(Runs(), 1);
     }
-
-    void NFromThePromptShowsTheDialog() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Refuse(UNTRUSTED_PROJECT);
-        ArmTrust(Canonical(BinPath("work/alpha")));
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        Type("Ship it");
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Directory:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Category:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-
-        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
-        QVERIFY(DialogText().contains(Canonical(BinPath("work/alpha"))));
-        QCOMPARE(Runs(), 1);
-
-        // Cancel returns the prompt to the task, as typed, with no reason.
-        Click(Part("sessionsTrustCancel"));
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogOpen(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Task:"), TIMEOUT_MS);
-        QCOMPARE(TextOf("sessionsPromptInput"), QString("Ship it"));
-        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
-        QVERIFY(SelectedId().isEmpty());
-
-        // The same start again, trusted this time.
-        Press(Qt::Key_Return);
-        Press(Qt::Key_Return);
-        Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
-        Click(Part("sessionsTrustButton"));
-        WaitForTheQuestion("alpha");
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QVERIFY(PanelOf(LIST)->property("promptKind").toString().isEmpty());
-
-        Answer('y');
-
-        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), TRUSTED, TIMEOUT_MS);
-        QCOMPARE(BgRan().mid(2, 2), BgRan().mid(0, 2));
-    }
 };
 
 QTEST_MAIN(SessionsTrustTest)

@@ -284,7 +284,7 @@ private slots:
             return;
         }
         GiveTheListTheKeyboard();
-        Press(Qt::Key_Question, Qt::ShiftModifier);
+        PressListCommand(Qt::Key_Question, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("helpOpen").toBool(),
                                  TIMEOUT_MS);
         GiveTheTerminalTheKeyboard();
@@ -301,9 +301,11 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // A window that shows no session yet: the key, from the list or from the
-    // terminal that says "No session", does nothing: no dialog, no request, no
-    // line in the strip (roostd would say that the command takes {session}).
+    // A window that shows no session yet: the key from the terminal that says
+    // "No session" does nothing: no dialog, no request, no line in the strip
+    // (roostd would say that the command takes {session}). With the keyboard
+    // in the list the key asks about the row under the cursor
+    // (sessions_list_keys_test).
     void TheKeysDoNothingWithoutASessionInTheTerminal() {
         Boot4();
         if (QTest::currentTestFailed()) {
@@ -311,19 +313,13 @@ private slots:
         }
         QVERIFY(SelectedId().isEmpty());
         const QStringList problems = Problems();
-        for (const bool inTheTerminal : {false, true}) {
-            if (inTheTerminal) {
-                GiveTheTerminalTheKeyboard();
-            } else {
-                GiveTheListTheKeyboard();
-            }
-            Press(Qt::Key_R, RESPAWN_MODIFIERS);
-            Press(REMOVE_KEY, REMOVE_MODIFIERS);
-            Barrier();
-            QVERIFY(!Asking());
-            QCOMPARE(Problems(), problems);
-        }
-        QCOMPARE(Commands(), (QStringList{"stop " + GAMMA, "stop " + GAMMA}));
+        GiveTheTerminalTheKeyboard();
+        Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        Barrier();
+        QVERIFY(!Asking());
+        QCOMPARE(Problems(), problems);
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
     // The terminal that shows a session of another agent is not this agent's:
@@ -454,8 +450,9 @@ private slots:
                                   TIMEOUT_MS);
     }
 
-    // In the list the key opens nothing.
-    void TheRemoveKeyInTheListOpensNoDialog() {
+    // In the list the key asks about the row under the cursor, as d does:
+    // the keyboard on Cancel, Esc sends nothing.
+    void TheRemoveKeyInTheListAsksAboutTheRowUnderTheCursor() {
         Boot4();
         if (QTest::currentTestFailed()) {
             return;
@@ -466,10 +463,16 @@ private slots:
         }
         GiveTheListTheKeyboard();
         Press(REMOVE_KEY, REMOVE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle").startsWith("Delete"),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
         Barrier();
-        QVERIFY(!Asking());
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
-        QVERIFY(ListView()->hasActiveFocus());
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
     }
 };
 

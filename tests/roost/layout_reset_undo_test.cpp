@@ -478,7 +478,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         Focus("list");
-        QTest::keyClick(Window(), Qt::Key_Slash);
+#ifdef Q_OS_MACOS
+        constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+#else
+        constexpr Qt::KeyboardModifiers searchModifiers =
+            Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+        QTest::keyClick(Window(), Qt::Key_F, searchModifiers);
         QQuickItem* search = PanelByInstance("list")->findChild<QQuickItem*>(
             "sessionsSearchInput");
         QVERIFY(search != nullptr);

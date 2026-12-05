@@ -388,14 +388,18 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        const auto step = [this](Qt::Key key) {
+        // The command `sessions.narrower`, as the palette runs it, with the
+        // keyboard in the list.
+        const auto step = [this] {
             ListViewOf("list")->forceActiveFocus();
             QTRY_VERIFY_WITH_TIMEOUT(ListViewOf("list")->hasActiveFocus(),
                                      TIMEOUT_MS);
-            Press(key);
+            const QFuture<rpc::Result> ran =
+                Api_->Commands().RunByPerson("sessions.narrower");
+            QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
         };
         QCOMPARE(SlotByInstance("list")->width(), 320.0);
-        step(Qt::Key_Less);
+        step();
         QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 300.0,
                                   TIMEOUT_MS);
 
@@ -413,7 +417,7 @@ private slots:
         Shell_->SetLayout(wide);
         QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 600.0,
                                   TIMEOUT_MS);
-        step(Qt::Key_Less);
+        step();
         QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 580.0,
                                   TIMEOUT_MS);
     }

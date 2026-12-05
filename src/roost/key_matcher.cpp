@@ -20,6 +20,9 @@ const QString PANEL_SLOT = QStringLiteral("panelSlot");
 // The class of the item that Popup and Dialog live in (Qt Quick Templates);
 // the class is private, so it is found by name.
 const char* const OVERLAY_CLASS = "QQuickOverlay";
+// The class of a ComboBox (Qt Quick Templates), found by name for the same
+// reason: Up and Down choose in it.
+const char* const COMBO_BOX_CLASS = "QQuickComboBox";
 // The property of a window whose own Shortcuts are read before the table (the
 // window of the settings: Cmd+W closes it).
 const char* const SHORTCUTS_FIRST = "shortcutsFirst";
@@ -158,10 +161,24 @@ bool KeyMatcher::InOverlay(const QQuickItem* focus) {
     return false;
 }
 
+bool KeyMatcher::EditsText(const KeyChord& chord, const QQuickItem* focus) {
+    // Backspace and Delete with Cmd alone (erase to the line start) or Alt
+    // alone (erase a word) are the field's own; with Ctrl, or Cmd with Alt,
+    // or Shift they are chords of the table, as everywhere. The terminal is
+    // not a field: it has its own commands on these chords.
+    const bool eraser = chord.Key == QStringLiteral("Backspace") ||
+                        chord.Key == QStringLiteral("Delete");
+    return eraser && !chord.Shift && !chord.Ctrl && !(chord.Cmd && chord.Alt) &&
+           focus != nullptr &&
+           qobject_cast<const TerminalItem*>(focus) == nullptr &&
+           focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod);
+}
+
 bool KeyMatcher::TakesText(const QQuickItem* focus) {
     return focus != nullptr &&
            (qobject_cast<const TerminalItem*>(focus) != nullptr ||
-            focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod));
+            focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod) ||
+            focus->inherits(COMBO_BOX_CLASS));
 }
 
 bool KeyMatcher::eventFilter(QObject* watched, QEvent* event) {
@@ -212,7 +229,7 @@ const api::KeyBinding* KeyMatcher::BindingOf(const QQuickWindow* window,
     if (InOverlay(focus)) {
         return nullptr;
     }
-    if (IsBareKey(*chord) && TakesText(focus)) {
+    if ((IsBareKey(*chord) && TakesText(focus)) || EditsText(*chord, focus)) {
         return nullptr;
     }
     const QString panel = PanelTypeOf(focus);

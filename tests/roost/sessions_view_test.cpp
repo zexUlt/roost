@@ -159,12 +159,6 @@ private:
                 .toPoint());
     }
 
-    // The keys of the symbols: the Qt key and the text of the layout, with the
-    // native codes of the physical key (kVK_ANSI_*, KEY_* + 8).
-    void PressShifted(int key, const QString& text, quint32 mac, quint32 xkb) {
-        PressNative(key, text, mac, xkb, Qt::ShiftModifier);
-    }
-
     // Moves the cursor down to the session.
     void MoveTo(const QString& id) {
         for (int step = 0; step < 8 && CursorId() != id; ++step) {
@@ -282,37 +276,23 @@ private slots:
             return;
         }
 
-        Press(Qt::Key_A);
+        PressListCommand(Qt::Key_A);
         QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("active"), TIMEOUT_MS);
         QCOMPARE(Ids(), (QStringList{ALPHA, BETA, DELTA}));
         QTRY_COMPARE_WITH_TIMEOUT(StoredView().value("tab").toString(),
                                   QString("active"), TIMEOUT_MS);
 
-        Press(Qt::Key_A);
+        PressListCommand(Qt::Key_A);
         QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("unread"), TIMEOUT_MS);
         QCOMPARE(Count(), 0);
 
-        Press(Qt::Key_A);
+        PressListCommand(Qt::Key_A);
         QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("all"), TIMEOUT_MS);
         QCOMPARE(Ids(), ORDER);
         QTRY_COMPARE_WITH_TIMEOUT(StoredView().value("tab").toString(),
                                   QString("all"), TIMEOUT_MS);
         // Nothing was opened on the way.
         QVERIFY(SelectedId().isEmpty());
-    }
-
-    void RussianFCyclesTabs() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-
-        // Cyrillic "ф" sits on the A key: kVK_ANSI_A 0x00 and KEY_A + 8.
-        PressNative(0x0424, QStringLiteral("ф"), 0x00, 38);
-
-        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("active"), TIMEOUT_MS);
-        QCOMPARE(Ids(), (QStringList{ALPHA, BETA, DELTA}));
     }
 
     void VShowsTheArchive() {
@@ -324,14 +304,14 @@ private slots:
         QCOMPARE(Ids(), (QStringList{ALPHA, BETA, DELTA}));
         QCOMPARE(Tabs(), (QStringList{"All 3", "Active 3", "Unread 0"}));
 
-        Press(Qt::Key_V);
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Title(), QString("Archive"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{GAMMA}), TIMEOUT_MS);
         QCOMPARE(Tabs(), (QStringList{"All 1", "Active 0", "Unread 0"}));
         QTRY_VERIFY_WITH_TIMEOUT(StoredView().value("archive").toBool(),
                                  TIMEOUT_MS);
 
-        Press(Qt::Key_V);
+        PressListCommand(Qt::Key_V);
         QTRY_COMPARE_WITH_TIMEOUT(Title(), QString("Sessions"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA, BETA, DELTA}),
                                   TIMEOUT_MS);
@@ -351,7 +331,7 @@ private slots:
                         ->isVisible());
         }
 
-        Press(Qt::Key_M);
+        PressListCommand(Qt::Key_M);
 
         // Only the cursor's row keeps its second line.
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -376,7 +356,7 @@ private slots:
                     ->isVisible(),
             TIMEOUT_MS);
 
-        Press(Qt::Key_M);
+        PressListCommand(Qt::Key_M);
         QTRY_VERIFY_WITH_TIMEOUT(
             RowItem(0)->findChild<QQuickItem*>("sessionDetail")->isVisible() &&
                 RowItem(3)
@@ -400,7 +380,7 @@ private slots:
         QVERIFY(!InRow(0, "pinMark")->isVisible());
         MoveTo(BETA);
 
-        Press(Qt::Key_P);
+        PressListCommand(Qt::Key_P);
 
         QTRY_COMPARE_WITH_TIMEOUT(
             Ids(), (QStringList{BETA, DELTA, ALPHA, GAMMA}), TIMEOUT_MS);
@@ -413,7 +393,7 @@ private slots:
         // The cursor stays on the session.
         QCOMPARE(CursorId(), BETA);
 
-        Press(Qt::Key_P);
+        PressListCommand(Qt::Key_P);
         QTRY_COMPARE_WITH_TIMEOUT(
             Ids(), (QStringList{DELTA, BETA, ALPHA, GAMMA}), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("pinned").toArray(),
@@ -445,7 +425,7 @@ private slots:
         MoveTo(BETA);
 
         // One pinned, the rest not: the line is above the first unpinned.
-        Press(Qt::Key_P);
+        PressListCommand(Qt::Key_P);
         QTRY_VERIFY_WITH_TIMEOUT(ruleShown(DELTA), TIMEOUT_MS);
         QVERIFY(!ruleShown(BETA));
         QVERIFY(!ruleShown(ALPHA));
@@ -458,14 +438,14 @@ private slots:
 
         // Pinning another category moves the line down.
         MoveTo(DELTA);
-        Press(Qt::Key_P);
+        PressListCommand(Qt::Key_P);
         QTRY_VERIFY_WITH_TIMEOUT(ruleShown(ALPHA), TIMEOUT_MS);
         QVERIFY(!ruleShown(BETA));
         QVERIFY(!ruleShown(DELTA));
 
         // The last one pinned: nothing is left below, no line.
         MoveTo(ALPHA);
-        Press(Qt::Key_P);
+        PressListCommand(Qt::Key_P);
         QTRY_VERIFY_WITH_TIMEOUT(Role(ViewRowOf(ALPHA) - 1, "pinned").toBool(),
                                  TIMEOUT_MS);
         for (const QString& id : {BETA, DELTA, ALPHA}) {
@@ -483,7 +463,7 @@ private slots:
         }
         MoveTo(BETA);
 
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
 
         // The category of the cursor is folded and the cursor is on its header.
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -493,21 +473,24 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(CursorRow(), 2, TIMEOUT_MS);
         QCOMPARE(Cursor(), ON_HEADER);
 
-        Press(Qt::Key_Z, Qt::ShiftModifier);
+        PressListCommand(Qt::Key_Z, Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
         QVERIFY(!Role(2, "folded").toBool());
 
-        // Fold, then unfold with Shift+я of the Russian layout: kVK_ANSI_Z 0x06
-        // and KEY_Z + 8.
+        // Left folds the category of the cursor, Right unfolds it (the cursor
+        // is on its header then).
         MoveTo(BETA);
-        Press(Qt::Key_Z);
+        Press(Qt::Key_Left);
         QTRY_COMPARE_WITH_TIMEOUT(Count(), 1, TIMEOUT_MS);
-        PressShifted(0x042F, QStringLiteral("Я"), 0x06, 52);
+        Press(Qt::Key_Left);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(Count(), 1);
+        Press(Qt::Key_Right);
         QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
-        // Without Shift, я folds.
-        MoveTo(BETA);
-        PressNative(0x044F, QStringLiteral("я"), 0x06, 52);
-        QTRY_COMPARE_WITH_TIMEOUT(Count(), 1, TIMEOUT_MS);
+        // Right on an unfolded category does nothing.
+        Press(Qt::Key_Right);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(Count(), 4);
     }
 
     void ZOnAnUncategorizedSessionFoldsUncategorized() {
@@ -518,7 +501,7 @@ private slots:
         }
         QCOMPARE(Role(0, "category").toString(), QString());
 
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
 
         // The category "" is a category: it folds, not nothing.
         QTRY_COMPARE_WITH_TIMEOUT(Kinds(), (QStringList{"header"}), TIMEOUT_MS);
@@ -559,7 +542,9 @@ private slots:
         QCOMPARE(Status(), QString("none"));
     }
 
-    void QuestionMarkOpensHelpOnBothLayouts() {
+    // The help is a command with no key: the palette opens it, the same
+    // command or Esc closes it, and it takes the keys while it is open.
+    void TheHelpOpensFromThePaletteAndTakesTheKeys() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -567,13 +552,13 @@ private slots:
         }
         QVERIFY(!Part("sessionsHelp")->isVisible());
 
-        // US: Shift+/ is "?" (kVK_ANSI_Slash 0x2C, KEY_SLASH + 8).
-        PressShifted(Qt::Key_Question, "?", 0x2C, 61);
-        QVERIFY(HelpOpen());
+        PressListCommand(Qt::Key_Question);
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
         QVERIFY(Part("sessionsHelp")->isVisible());
-        // The help takes the keys: j moves nothing, z folds nothing.
-        Press(Qt::Key_J);
-        Press(Qt::Key_Z);
+        // The help takes the keys: Down moves nothing, Left folds nothing.
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Left);
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Cursor(), 0);
         QCOMPARE(Count(), 4);
         QVERIFY(HelpOpen());
@@ -581,25 +566,17 @@ private slots:
         QVERIFY(!HelpOpen());
         QVERIFY(!Part("sessionsHelp")->isVisible());
         // And it gives them back.
-        Press(Qt::Key_J);
+        Press(Qt::Key_Down);
         QCOMPARE(Cursor(), 1);
 
-        // Russian: a symbol key is the key of the US layout at its position, so
-        // "?" is Shift on the US slash key, which types "," there. The layout
-        // is told by a letter (Ctrl+о, which the list does not take). Not
-        // ControlModifier: that is Cmd on macOS, and Cmd on the J key (0x26)
-        // is logs.togglePanel, whose status item this window does not have.
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
-        PressShifted(Qt::Key_Comma, ",", 0x2C, 61);
-        QVERIFY(HelpOpen());
-        PressShifted(Qt::Key_Comma, ",", 0x2C, 61);
-        QVERIFY(!HelpOpen());
-        // Without Shift the key is a "7": no help.
-        PressNative(Qt::Key_7, "7", 0x1A, 16);
-        QVERIFY(!HelpOpen());
+        // The command again closes it.
+        PressListCommand(Qt::Key_Question);
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
+        PressListCommand(Qt::Key_Question);
+        QTRY_VERIFY_WITH_TIMEOUT(!HelpOpen(), TIMEOUT_MS);
     }
 
-    void AngleBracketsResizeTheList() {
+    void NarrowerAndWiderResizeTheList() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -607,51 +584,30 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
 
-        // US: Shift+, and Shift+. (kVK_ANSI_Comma 0x2B, KEY_COMMA + 8; period
-        // 0x2F, KEY_DOT + 8).
-        PressShifted(Qt::Key_Less, "<", 0x2B, 59);
+        PressListCommand(Qt::Key_Comma);
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
                                   TIMEOUT_MS);
-        PressShifted(Qt::Key_Greater, ">", 0x2F, 60);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
-
-        // Russian: Shift+б and Shift+ю sit on the same keys.
-        PressShifted(0x0411, QStringLiteral("Б"), 0x2B, 59);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                  TIMEOUT_MS);
-        PressShifted(0x042E, QStringLiteral("Ю"), 0x2F, 60);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
-
-        // The keys without Shift do the same: , . б ю.
-        Press(Qt::Key_Comma);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Period);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
-        PressNative(0x0411, QStringLiteral("б"), 0x2B, 59);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                  TIMEOUT_MS);
-        PressNative(0x042E, QStringLiteral("ю"), 0x2F, 60);
+        PressListCommand(Qt::Key_Period);
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
 
         // The bounds.
         for (int i = 0; i < 30; ++i) {
-            Press(Qt::Key_Comma);
+            PressListCommand(Qt::Key_Comma);
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
-        Press(Qt::Key_Comma);
+        PressListCommand(Qt::Key_Comma);
         WAIT_FOR_EFFECTS();
         QCOMPARE(ListWidth(), WIDTH_MIN);
         for (int i = 0; i < 30; ++i) {
-            Press(Qt::Key_Period);
+            PressListCommand(Qt::Key_Period);
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MAX, TIMEOUT_MS);
-        Press(Qt::Key_Period);
+        PressListCommand(Qt::Key_Period);
         WAIT_FOR_EFFECTS();
         QCOMPARE(ListWidth(), WIDTH_MAX);
     }
 
-    void ModifiedLettersAreNotListKeys() {
+    void LettersAreNotListKeys() {
         FailOnWarnings();
         BootWith(
             Document({{"categories", QJsonObject{{KeyOf(DELTA), "Ops"}}}}));
@@ -662,15 +618,20 @@ private slots:
         const QStringList kinds = Kinds();
         const QString cursor = CursorId();
 
-        // The physical Control key (CONTROL_KEY), the other one, and Alt: none
-        // of them is a list key, with Shift or without.
+        // A letter or a symbol is no list key, with Shift or without, and with
+        // the physical Control key (CONTROL_KEY), the other one, or Alt.
         const QList<Qt::KeyboardModifiers> held = {
-            CONTROL_KEY, CONTROL_KEY | Qt::ShiftModifier, Qt::AltModifier,
+            Qt::NoModifier,
+            Qt::ShiftModifier,
+            CONTROL_KEY,
+            CONTROL_KEY | Qt::ShiftModifier,
+            Qt::AltModifier,
             Qt::AltModifier | Qt::ShiftModifier,
             Qt::ControlModifier | Qt::MetaModifier};
         for (const Qt::KeyboardModifiers modifiers : held) {
             for (const Qt::Key key :
                  {Qt::Key_A, Qt::Key_V, Qt::Key_M, Qt::Key_P, Qt::Key_Z,
+                  Qt::Key_J, Qt::Key_K, Qt::Key_X, Qt::Key_D, Qt::Key_R,
                   Qt::Key_Question, Qt::Key_Less, Qt::Key_Greater}) {
                 Press(key, modifiers);
             }
@@ -785,7 +746,7 @@ private slots:
         QVERIFY(!InRow(ops, "headerUnread")->isVisible());
 
         MoveTo(GAMMA);
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
 
         QTRY_VERIFY_WITH_TIMEOUT(Role(ops, "folded").toBool(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(InRow(ops, "headerUnread") != nullptr &&
@@ -821,7 +782,7 @@ private slots:
 
         // Folded, the header is a stop: the cursor goes on it.
         MoveTo(GAMMA);
-        Press(Qt::Key_Z);
+        PressListCommand(Qt::Key_Z);
         QTRY_COMPARE_WITH_TIMEOUT(Cursor(), ON_HEADER, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(InRow(ops, "cursorRing")->isVisible(),
                                  TIMEOUT_MS);
@@ -916,7 +877,7 @@ private slots:
         QVERIFY(
             QFile::setPermissions(config, QFile::ReadOwner | QFile::ExeOwner));
 
-        Press(Qt::Key_M);
+        PressListCommand(Qt::Key_M);
 
         QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible(),
                                  TIMEOUT_MS);
@@ -955,7 +916,7 @@ private slots:
                 ListView()->property("contentHeight").toReal());
 
         for (int i = 0; i < 3; ++i) {
-            Press(Qt::Key_J);
+            PressListCommand(Qt::Key_J);
         }
         QCOMPARE(CursorId(), DELTA);
 
@@ -968,9 +929,9 @@ private slots:
                         ListView()->height(),
             TIMEOUT_MS);
         // And back to the first.
-        Press(Qt::Key_K);
-        Press(Qt::Key_K);
-        Press(Qt::Key_K);
+        PressListCommand(Qt::Key_K);
+        PressListCommand(Qt::Key_K);
+        PressListCommand(Qt::Key_K);
         QTRY_VERIFY_WITH_TIMEOUT(
             ListView()->property("contentY").toReal() <= ViewItem(1)->y(),
             TIMEOUT_MS);
@@ -996,16 +957,20 @@ private slots:
         }
         QSignalSpy activated(PanelOf(LIST), SIGNAL(activated()));
         QSignalSpy selected(PanelOf(LIST), SIGNAL(selectedChanged()));
-        PressShifted(Qt::Key_Question, "?", 0x2C, 61);
-        QVERIFY(HelpOpen());
+        PressListCommand(Qt::Key_Question);
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
 
         // Every key is taken, not only passed over: the event is accepted, so
-        // it does not go on to the focus chain or the shell.
+        // it does not go on to the focus chain or the shell. Down and Left are
+        // keys of commands: the window takes them before the panel sees them,
+        // and the handler does nothing while the help is open (the cursor and
+        // the rows below).
         for (const Qt::Key key :
-             {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Tab, Qt::Key_Backtab,
-              Qt::Key_J, Qt::Key_Z, Qt::Key_Left}) {
+             {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Tab, Qt::Key_Backtab}) {
             QVERIFY2(PressAccepted(key), qPrintable(QString::number(key)));
         }
+        PressListCommand(Qt::Key_J);
+        PressListCommand(Qt::Key_Z);
         Press(Qt::Key_Return);
         Press(Qt::Key_Enter, Qt::KeypadModifier);
         Press(Qt::Key_Tab);
@@ -1019,6 +984,7 @@ private slots:
         QVERIFY(ListView()->hasActiveFocus());
         QVERIFY(!Terminal()->hasActiveFocus());
         QCOMPARE(Cursor(), 0);
+        QCOMPARE(Count(), 4);
 
         // Closed, the same Enter opens the row.
         Press(Qt::Key_Escape);
@@ -1028,59 +994,48 @@ private slots:
         QCOMPARE(activated.count(), 1);
     }
 
-    void AHeldToggleKeyDoesNothing() {
+    // The auto-repeat of a key is swallowed unless the binding repeats: Down
+    // and Up move on, Left, Right and the search key do nothing.
+    void AHeldKeyRepeatsOnlyWhereTheBindingDoes() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        const auto held = [this](Qt::Key key, const QString& text,
-                                 Qt::KeyboardModifiers modifiers =
-                                     Qt::NoModifier) {
-            PressRepeated(key, modifiers, text);
+        const auto held = [this](Qt::Key key, Qt::KeyboardModifiers modifiers =
+                                                  Qt::NoModifier) {
+            PressRepeated(key, modifiers, QString());
         };
+#ifdef Q_OS_MACOS
+        constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+#else
+        constexpr Qt::KeyboardModifiers searchModifiers =
+            Qt::ControlModifier | Qt::ShiftModifier;
+#endif
 
-        held(Qt::Key_A, "a");
-        held(Qt::Key_V, "v");
-        held(Qt::Key_M, "m");
-        held(Qt::Key_P, "p");
-        held(Qt::Key_Z, "z");
-        held(Qt::Key_Question, "?", Qt::ShiftModifier);
+        held(Qt::Key_Left);
+        held(Qt::Key_Right);
+        held(Qt::Key_F, searchModifiers);
         WAIT_FOR_EFFECTS();
-
-        QVERIFY(!HelpOpen());
-        QCOMPARE(TabNow(), QString("all"));
-        QCOMPARE(Title(), QString("Sessions"));
         QCOMPARE(Count(), 4);
-        QVERIFY(!Role(0, "pinned").toBool());
-        QVERIFY(
-            RowItem(3)->findChild<QQuickItem*>("sessionDetail")->isVisible());
+        QVERIFY(!Part("sessionsSearchInput")->hasActiveFocus());
+        QVERIFY(ListView()->hasActiveFocus());
 
-        // A held Shift+z unfolds nothing; a held `?` does not close the help.
-        Press(Qt::Key_Z);
+        // A held Left does not fold, and a held Right does not unfold.
+        Press(Qt::Key_Left);
         QTRY_VERIFY_WITH_TIMEOUT(Role(0, "folded").toBool(), TIMEOUT_MS);
-        held(Qt::Key_Z, "Z", Qt::ShiftModifier);
+        held(Qt::Key_Right);
         WAIT_FOR_EFFECTS();
         QVERIFY(Role(0, "folded").toBool());
-        Press(Qt::Key_Z, Qt::ShiftModifier);
+        Press(Qt::Key_Right);
         QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
-        PressShifted(Qt::Key_Question, "?", 0x2C, 61);
-        QVERIFY(HelpOpen());
-        held(Qt::Key_Question, "?", Qt::ShiftModifier);
-        held(Qt::Key_Escape, QString());
-        WAIT_FOR_EFFECTS();
-        QVERIFY(HelpOpen());
-        Press(Qt::Key_Escape);
-        QVERIFY(!HelpOpen());
 
-        // `<` and `>` keep repeating: a held key resizes step by step.
-        held(Qt::Key_Comma, ",");
-        held(Qt::Key_Comma, ",");
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - 2 * WIDTH_STEP,
-                                  TIMEOUT_MS);
-        held(Qt::Key_Period, ".");
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                  TIMEOUT_MS);
+        // Down keeps repeating: a held key moves the cursor step by step.
+        held(Qt::Key_Down);
+        held(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), 2, TIMEOUT_MS);
+        held(Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), 1, TIMEOUT_MS);
     }
 
     void ShiftedLettersAreNotViewKeys() {
@@ -1158,7 +1113,7 @@ private slots:
             return;
         }
         for (int i = 0; i < 30; ++i) {
-            Press(Qt::Key_Comma);
+            PressListCommand(Qt::Key_Comma);
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -1195,7 +1150,7 @@ private slots:
             return;
         }
         for (int i = 0; i < 30; ++i) {
-            Press(Qt::Key_Comma);
+            PressListCommand(Qt::Key_Comma);
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -1329,7 +1284,7 @@ private slots:
             QCOMPARE(height(session), rowHeight);
         }
 
-        Press(Qt::Key_M);
+        PressListCommand(Qt::Key_M);
         QTRY_VERIFY_WITH_TIMEOUT(
             !InRow(ViewRow(1), "sessionDetail")->isVisible(), TIMEOUT_MS);
         const auto textHeight = [&](int session, bool detail) {
@@ -1365,7 +1320,7 @@ private slots:
                                   TIMEOUT_MS);
 
         // The full view again: every row has the height of the style.
-        Press(Qt::Key_M);
+        PressListCommand(Qt::Key_M);
         for (int session = 0; session < 4; ++session) {
             QTRY_COMPARE_WITH_TIMEOUT(height(session), rowHeight, TIMEOUT_MS);
         }

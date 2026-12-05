@@ -6,10 +6,32 @@
   "native": { "qt": "6.8", "qmlImportPath": "qml" },
   "contributes": {
     "commands": [
-      { "id": "sessions.newSession", "title": "New session" }
+      { "id": "sessions.newSession", "title": "New session" },
+      { "id": "sessions.next", "title": "Move the cursor to the next session" },
+      { "id": "sessions.previous", "title": "Move the cursor to the previous session" },
+      { "id": "sessions.nextTab", "title": "Select the next tab of the list" },
+      { "id": "sessions.toggleArchive", "title": "Show the archive or the sessions" },
+      { "id": "sessions.toggleCompact", "title": "Compact or expand the list" },
+      { "id": "sessions.search", "title": "Search the sessions" },
+      { "id": "sessions.help", "title": "Show the keys of the list" },
+      { "id": "sessions.narrower", "title": "Make the list narrower" },
+      { "id": "sessions.wider", "title": "Make the list wider" },
+      { "id": "sessions.pinCategory", "title": "Pin or unpin the category" },
+      { "id": "sessions.foldCategory", "title": "Fold the category" },
+      { "id": "sessions.unfoldCategory", "title": "Unfold the category" },
+      { "id": "sessions.unfoldAll", "title": "Unfold all categories" },
+      { "id": "sessions.setCategory", "title": "Set the category of the session" },
+      { "id": "sessions.rename", "title": "Rename the session" },
+      { "id": "sessions.archive", "title": "Archive the session" }
     ],
     "keybindings": [
-      { "command": "sessions.newSession", "key": "Ctrl+Shift+N", "mac": "Cmd+N" }
+      { "command": "sessions.newSession", "key": "Ctrl+Shift+N", "mac": "Cmd+N" },
+      { "command": "sessions.next", "key": "Down", "when": "sessions.list", "repeat": true },
+      { "command": "sessions.previous", "key": "Up", "when": "sessions.list", "repeat": true },
+      { "command": "sessions.search", "key": "Ctrl+Shift+F", "mac": "Cmd+F", "when": "sessions.list" },
+      { "command": "sessions.foldCategory", "key": "Left", "when": "sessions.list" },
+      { "command": "sessions.unfoldCategory", "key": "Right", "when": "sessions.list" },
+      { "command": "sessions.archive", "key": "Delete", "mac": "Cmd+Backspace", "when": "sessions.list" }
     ],
     "panels": [
       {

@@ -788,7 +788,7 @@ private slots:
                  QString("Search sessions"));
         QVERIFY(ListView()->hasActiveFocus());
 
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
 
         QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(!ListView()->hasActiveFocus());
@@ -807,7 +807,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("flaky");
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
 
@@ -825,7 +825,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         // Two sessions match, so that a Down that the list took would move
         // the cursor to the second one.
         Type("the");
@@ -849,7 +849,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_Slash);
+        PressListCommand(Qt::Key_Slash);
         Type("fl");
 
         QVERIFY(PressAccepted(Qt::Key_Tab));
@@ -1214,7 +1214,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Press(Qt::Key_N);
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openSessionPrompt",
+                                          Q_ARG(QVariant, "category"),
+                                          Q_ARG(QVariant, QVariant())));
         QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
                                  TIMEOUT_MS);
         Type("half");
@@ -1272,7 +1274,7 @@ private slots:
             Press(Qt::Key_Down);
         }
         QVERIFY(Cursor() >= 0);
-        Press(Qt::Key_D);
+        PressListCommand(Qt::Key_D);
         QTRY_VERIFY_WITH_TIMEOUT(QuestionOpen(), TIMEOUT_MS);
 
         // The dialog is modal: a click does not reach "+ New", and the command
@@ -1993,32 +1995,6 @@ private slots:
         QCOMPARE(Runs(), 1);
     }
 
-    void NStillStartsASessionFromThePrompt() {
-        FailOnWarnings();
-        Start({}, false);
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        ArmStart();
-
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        Type("do it");
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Directory:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Category:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-
-        QTRY_COMPARE_WITH_TIMEOUT(BgRan().value(1),
-                                  QString("[--bg][--][do it]"), TIMEOUT_MS);
-        QVERIFY(!FormOpen());
-        QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
-    }
-
     void TheAgentRowListsTheAgentsThatCanStartInTheOrderOfThePlugins() {
         FailOnWarnings();
         QVERIFY(AddOtherAgent());
@@ -2399,45 +2375,6 @@ private slots:
 
         VerifyFailureKeepsTheDraft("ghost cannot start a session");
         QCOMPARE(Runs(), 0);
-    }
-
-    void TheNPromptKeepsItsDefaultAgentWhateverTheFormChose() {
-        FailOnWarnings();
-        QVERIFY(AddOtherAgent());
-        // No session of claude: the cursor has no session's agent, so `n`
-        // would take the form's last choice if it read it.
-        Start({}, true, 0, FORM_CLAUDE, true);
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        ArmStart();
-        OPEN_FORM();
-        QTRY_COMPARE_WITH_TIMEOUT(AgentChoices().size(), 2, TIMEOUT_MS);
-        Tab();
-        Tab();
-        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
-        PickWithKeys(AgentBox(), 1);
-        QTRY_COMPARE_WITH_TIMEOUT(StoredNewAgent(), QString("other"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Escape);
-        VerifyListShown();
-        QVERIFY(CursorAgent().isEmpty());
-
-        Press(Qt::Key_N);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        Type("do it");
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Directory:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptLabel"),
-                                  QString("Category:"), TIMEOUT_MS);
-        Press(Qt::Key_Return);
-
-        // The first agent (claude), as before the row, not the form's other.
-        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
-        QVERIFY(OtherRuns().isEmpty());
     }
 };
 
