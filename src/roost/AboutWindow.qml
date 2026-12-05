@@ -88,9 +88,12 @@ ApplicationWindow {
         onTriggered: root.notice = ""
     }
 
-    // A window that is shown again starts without the last notice.
+    // A window that is shown again starts without the last notice, and with
+    // the keyboard on the first button, with its ring (design.md §19, "Фокус").
     onVisibleChanged: {
-        if (!visible) {
+        if (visible) {
+            pageButton.forceActiveFocus(Qt.TabFocusReason);
+        } else {
             noticeTimer.stop();
             root.notice = "";
         }
@@ -99,10 +102,9 @@ ApplicationWindow {
     ColumnLayout {
         id: content
 
-        // Escape closes the window, from here or from a button that has the
-        // focus. Not a Shortcut: the window of the shell has none but the two
-        // that stand in for the table (design.md §16).
-        focus: true
+        // Escape closes the window, from a button that has the focus (the key
+        // goes on to its parent). Not a Shortcut: the window of the shell has
+        // none but the two that stand in for the table (design.md §16).
         Keys.onEscapePressed: root.close()
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
@@ -174,6 +176,8 @@ ApplicationWindow {
             spacing: 8
 
             FormButton {
+                id: pageButton
+
                 objectName: "aboutPageButton"
                 text: "Project page"
                 onClicked: root.openProjectPage()

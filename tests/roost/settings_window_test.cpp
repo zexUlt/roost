@@ -4933,6 +4933,36 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(MinimumWidth(*window) > before, TIMEOUT_MS);
     }
 
+    // The capture area has a frame like a field of a form: `line` while the
+    // keyboard is elsewhere, the ring of `focus` (which replaces the frame)
+    // while the area has it.
+    void TheCaptureAreaShowsTheRingWhileItHasTheKeyboard() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(OpenCapture(*window, HELLO));
+        const Theme* theme = window->Singleton->theme();
+        QQuickItem* frame = window->Find("keyCaptureFrame");
+        QVERIFY(frame != nullptr);
+        const auto border = [&](const char* name) {
+            return QQmlProperty(frame, name).read();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(),
+                                  theme->cursorRingWidth(), TIMEOUT_MS);
+        QCOMPARE(border("border.color").value<QColor>(), theme->focus());
+        // Tab leaves the area for a button: the frame is the hairline again.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keyCaptureCancel")->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(border("border.color").value<QColor>(), theme->line());
+    }
+
     // Escape leaves the dialog and writes nothing: the file is as it was and
     // the keys are the same.
     void EscapeCancelsTheCapture() {

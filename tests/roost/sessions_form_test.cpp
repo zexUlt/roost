@@ -18,6 +18,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -33,6 +34,7 @@
 #include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/sessions_model.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -429,6 +431,28 @@ private:
         }
         QTRY_VERIFY_WITH_TIMEOUT(FormOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TaskField()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The link back to the list: the keyboard on it draws the ring of `focus`
+    // outside it with a gap of 2 px, as FormButton does, not a border of the
+    // link itself.
+    void VerifyTheLinkRing() {
+        BackTab();
+        QTRY_VERIFY_WITH_TIMEOUT(BackLink()->hasActiveFocus(), TIMEOUT_MS);
+        const Theme* theme = Singleton_->theme();
+        auto* ring = BackLink()->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QCOMPARE(QQmlProperty(ring, "border.width").read().toInt(),
+                 theme->cursorRingWidth());
+        QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
+                 theme->focus());
+        const QRectF link = BackLink()->mapRectToScene(
+            QRectF(0, 0, BackLink()->width(), BackLink()->height()));
+        const QRectF outer =
+            ring->mapRectToScene(QRectF(0, 0, ring->width(), ring->height()));
+        const qreal grow = 2 + theme->cursorRingWidth();
+        QCOMPARE(outer, link.adjusted(-grow, -grow, grow, grow));
     }
 
     // Moves the keyboard to the name and waits for it.
@@ -1002,6 +1026,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(CreateButton()->hasActiveFocus(), TIMEOUT_MS);
         Press(Qt::Key_Escape);
         VerifyListShown();
+    }
+
+    void TheLinkBackHasTheRingOfTheFocusOutsideIt() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OPEN_FORM();
+        VerifyTheLinkRing();
     }
 
     void TheLinkBackCancelsTheForm() {

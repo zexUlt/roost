@@ -175,6 +175,28 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 2, TIMEOUT_MS);
     }
 
+    // The keyboard starts on the first button, with its ring, not on a layout
+    // that draws nothing: a user who opens the window with the keyboard sees
+    // where the keys go (design.md §19, "Фокус").
+    void TheKeyboardStartsOnTheFirstButtonWithTheRing() {
+        QTest::failOnWarning(testing::WarningFilter());
+        Open();
+        QVERIFY(QTest::qWaitForWindowActive(About_));
+        QQuickItem* button = Item("aboutPageButton");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(About_->activeFocusItem(), button);
+        auto* ring = button->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        // Tab goes on to the next button, Escape still closes the window.
+        QTest::keyClick(About_, Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(Item("aboutCopyButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(About_, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!About_->isVisible(), TIMEOUT_MS);
+    }
+
     // At a large window font the lines wrap inside the window, none is wider.
     void TheLinesWrapAtALargeFont() {
         QTest::failOnWarning(testing::WarningFilter());

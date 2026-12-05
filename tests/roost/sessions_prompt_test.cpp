@@ -8,11 +8,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
 
 #include "helpers/sessions_window.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -320,6 +322,37 @@ private slots:
         VerifyPromptClosed();
         QTRY_COMPARE_WITH_TIMEOUT(Kinds(), kinds, TIMEOUT_MS);
         QCOMPARE(TabNow(), QString("all"));
+    }
+
+    // The field of the prompt is a field of the form: a frame of `line` with
+    // the height of FormField (38), and the ring of `focus` replaces the frame
+    // while it has the keyboard.
+    void ThePromptFieldHasAFrameThatTurnsIntoTheRing() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        PressListCommand(Qt::Key_C);
+        QCOMPARE(PromptKind(), QString("category"));
+        QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
+        const Theme* theme = Singleton_->theme();
+        QQuickItem* frame = Part("sessionsPromptFrame");
+        QVERIFY(frame != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(frame->isVisible(), TIMEOUT_MS);
+        QCOMPARE(frame->height(), 38.0);
+        QCOMPARE(QQmlProperty(frame, "border.width").read().toInt(),
+                 theme->cursorRingWidth());
+        QCOMPARE(QQmlProperty(frame, "border.color").read().value<QColor>(),
+                 theme->focus());
+        // The label starts inside the frame, 12 from its edge, and the input
+        // ends 12 before the other one.
+        QQuickItem* label = Part("sessionsPromptLabel");
+        QVERIFY(label != nullptr);
+        QCOMPARE(label->mapToItem(frame, QPointF(0, 0)).x(), 12.0);
+        QCOMPARE(frame->width() - Field()->mapToItem(frame, QPointF(0, 0)).x() -
+                     Field()->width(),
+                 12.0);
     }
 
     // The same in the category prompt: the keys of the list edit its text, and
