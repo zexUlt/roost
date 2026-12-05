@@ -161,6 +161,17 @@ private:
             QTRY_VERIFY2_WITH_TIMEOUT(Api_->Commands().HasLocal(command),
                                       command, TIMEOUT_MS);
         }
+        // A panel of the first layout may have registered them already; the
+        // last-resort handlers of the window come with their own answer of
+        // `plugins.list`, and a key before it goes to roostd.
+        const QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        for (const char* command :
+             {"claude.stop", "claude.remove", "claude.respawn"}) {
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                view->property("fallbackCommandIds").toMap().contains(command),
+                command, TIMEOUT_MS);
+        }
         // The answers that were on their way, the window's own among them.
         WAIT_FOR_EFFECTS();
     }
@@ -241,7 +252,9 @@ private:
 
     void NothingHappened(const QStringList& problems) {
         QVERIFY(!Asking());
-        QCOMPARE(Problems(), problems);
+        QVERIFY2(Problems() == problems,
+                 qPrintable("now: [" + Problems().join(" | ") + "] before: [" +
+                            problems.join(" | ") + "]"));
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
