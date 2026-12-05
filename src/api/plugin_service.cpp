@@ -1,5 +1,9 @@
 #include "api/plugin_service.hpp"
 
+#include <QPromise>
+
+#include <utility>
+
 #include "api/thread_check.hpp"
 
 namespace roost::api {
@@ -12,16 +16,24 @@ void PluginService::Fetch() {
         return;
     }
     Fetching_ = true;
-    Fetch_ = Io_.Request(QStringLiteral("plugins.list"))
-                 .then(this, [this](rpc::Result answer) {
-                     Fetching_ = false;
-                     if (answer) {
-                         Cache_ = answer->toObject();
-                         Loaded_ = true;
-                         emit Changed();
-                     }
-                     return answer;
-                 });
+    Io_.Request(QStringLiteral("plugins.list"))
+        .then(this, [this](rpc::Result answer) {
+            Fetching_ = false;
+            if (answer) {
+                Cache_ = answer->toObject();
+                Loaded_ = true;
+                emit Changed();
+            }
+            // Each waiting List() has its own future: a future takes one
+            // continuation, and the second `.then` on a shared one drops the
+            // first.
+            std::vector<QPromise<rpc::Result>> waiting = std::move(Waiting_);
+            Waiting_.clear();
+            for (QPromise<rpc::Result>& promise : waiting) {
+                promise.addResult(answer);
+                promise.finish();
+            }
+        });
 }
 
 bool PluginService::IsLoaded() const {
@@ -40,8 +52,12 @@ QFuture<rpc::Result> PluginService::List() {
     if (Loaded_) {
         return rpc::Ready(QJsonValue(Cache_));
     }
+    QPromise<rpc::Result> promise;
+    promise.start();
+    QFuture<rpc::Result> future = promise.future();
+    Waiting_.push_back(std::move(promise));
     Fetch();
-    return Fetch_;
+    return future;
 }
 
 }  // namespace roost::api
