@@ -236,7 +236,8 @@ private slots:
             Focus(instance);
             QTRY_VERIFY_WITH_TIMEOUT(Shown(instance, label), TIMEOUT_MS);
             const QQuickItem* row = LabelOf(instance, label);
-            const QQuickItem* dot = row->childItems().value(0);
+            const QQuickItem* dot =
+                row->findChild<QQuickItem*>("focusLabelDot");
             QVERIFY(dot != nullptr);
             QCOMPARE(dot->property("color").value<QColor>(), other);
             QCOMPARE(dot->width(), 8.0);

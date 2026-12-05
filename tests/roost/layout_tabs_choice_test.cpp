@@ -86,28 +86,9 @@ private:
                                  TIMEOUT_MS);
     }
 
-    static void CollectByClass(QQuickItem* item, const char* name,
-                               QList<QQuickItem*>& out) {
-        for (QQuickItem* child : item->childItems()) {
-            const QString cls = child->metaObject()->className();
-            // "TabBar" must not match "TabButton" and the other way round.
-            const auto len = static_cast<qsizetype>(qstrlen(name));
-            if (cls.startsWith(name) &&
-                (cls.size() == len || cls.at(len) == '_')) {
-                out.append(child);
-            }
-            CollectByClass(child, name, out);
-        }
-    }
-
-    static void CollectButtons(QQuickItem* item, QList<QQuickItem*>& out) {
-        CollectByClass(item, "TabButton", out);
-    }
-
     // The tab buttons of the window, left to right.
     QList<QQuickItem*> TabButtons() {
-        QList<QQuickItem*> buttons;
-        CollectButtons(Window()->contentItem(), buttons);
+        QList<QQuickItem*> buttons = ItemsNamed("layoutTabButton");
         std::sort(buttons.begin(), buttons.end(),
                   [](QQuickItem* a, QQuickItem* b) {
                       return a->mapToScene(QPointF(0, 0)).x() <
@@ -309,8 +290,7 @@ private slots:
         ClickTab(0);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        QList<QQuickItem*> bars;
-        CollectByClass(Window()->contentItem(), "TabBar", bars);
+        const QList<QQuickItem*> bars = ItemsNamed("layoutTabBar");
         QCOMPARE(bars.size(), 1);
         // Neither the bar nor a button can take the keyboard, by a click (on
         // Linux; macOS gives a button the keyboard only by Tab) or by Tab.

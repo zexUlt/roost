@@ -4903,8 +4903,8 @@ private slots:
         QTRY_VERIFY(list->hasActiveFocus());
         auto* background = first->property("background").value<QQuickItem*>();
         QVERIFY(background != nullptr);
-        QVERIFY(!background->childItems().isEmpty());
-        QQuickItem* ringItem = background->childItems().first();
+        QQuickItem* ringItem = background->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ringItem != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(ringItem->isVisible(), TIMEOUT_MS);
         QVERIFY(ringItem->property("border")
                     .value<QObject*>()

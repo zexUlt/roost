@@ -14,6 +14,7 @@
 #include <signal.h>
 
 #include <algorithm>
+#include <functional>
 #include <mutex>
 
 #include "core/rpc_client.hpp"
@@ -389,6 +390,20 @@ QList<QQuickItem*> SessionsWindow::LiveSlots() {
         }
     }
     return live;
+}
+
+QList<QQuickItem*> SessionsWindow::ItemsNamed(const QString& name) {
+    QList<QQuickItem*> found;
+    const std::function<void(QQuickItem*)> collect = [&](QQuickItem* item) {
+        for (QQuickItem* child : item->childItems()) {
+            if (child->objectName() == name) {
+                found.append(child);
+            }
+            collect(child);
+        }
+    };
+    collect(Window()->contentItem());
+    return found;
 }
 
 QQuickItem* SessionsWindow::Slot(const QString& type) {
