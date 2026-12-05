@@ -3011,6 +3011,8 @@ private slots:
             return scroll->mapRectToScene(
                 QRectF(0, 0, scroll->width(), scroll->height()));
         };
+        // The page rebuilds its rows while it scrolls, so an item is found
+        // again each time it is used and never kept across a wait.
         const auto headingOf = [&](const QString& title) -> QQuickItem* {
             for (QQuickItem* item : window->FindAll("keymapCategory")) {
                 if (item->isVisible() &&
@@ -3019,6 +3021,9 @@ private slots:
                 }
             }
             return nullptr;
+        };
+        const auto addNow = [&] {
+            return ButtonOf(*window, "layout.splitRight", "addKeyButton");
         };
         const auto sceneRect = [](QQuickItem* item) {
             return item->mapRectToScene(
@@ -3029,18 +3034,22 @@ private slots:
             "contentY",
             qMax(0.0, flickable->property("contentHeight").toReal() -
                           flickable->height())));
-        QQuickItem* layout = headingOf("Layout");
-        QQuickItem* add =
-            ButtonOf(*window, "layout.splitRight", "addKeyButton");
-        QVERIFY(layout != nullptr && add != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(sceneRect(add).bottom() < view().top(),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            headingOf("Layout") != nullptr && addNow() != nullptr &&
+                sceneRect(addNow()).bottom() < view().top(),
+            TIMEOUT_MS);
         // Shift+Tab from below arrives so.
+        QQuickItem* add = addNow();
+        QVERIFY(add != nullptr);
         add->forceActiveFocus(Qt::BacktabFocusReason);
         QCOMPARE(Focused(*window), add);
-        QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(add)), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(view().contains(sceneRect(layout)),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            addNow() != nullptr && view().contains(sceneRect(addNow())),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            headingOf("Layout") != nullptr &&
+                view().contains(sceneRect(headingOf("Layout"))),
+            TIMEOUT_MS);
     }
 
     // The first row of a category is taller than the view (eight keys, each
@@ -3072,19 +3081,25 @@ private slots:
             return item->mapRectToScene(
                 QRectF(0, 0, item->width(), item->height()));
         };
-        QQuickItem* layout = nullptr;
-        for (QQuickItem* item : window->FindAll("keymapCategory")) {
-            if (item->isVisible() &&
-                item->property("text").toString() == "Layout") {
-                layout = item;
+        // The window is one pixel high, so the page rebuilds its rows while
+        // it settles and when it scrolls: an item is found again each time it
+        // is used and never kept across a wait (a kept one is deleted and
+        // then called).
+        const auto layoutNow = [&]() -> QQuickItem* {
+            QQuickItem* found = nullptr;
+            for (QQuickItem* item : window->FindAll("keymapCategory")) {
+                if (item->isVisible() &&
+                    item->property("text").toString() == "Layout") {
+                    found = item;
+                }
             }
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(ButtonOf(*window, "layout.splitRight",
-                                          "removeKeyButton", 7) != nullptr,
+            return found;
+        };
+        const auto addNow = [&] {
+            return ButtonOf(*window, "layout.splitRight", "removeKeyButton", 7);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(layoutNow() != nullptr && addNow() != nullptr,
                                  TIMEOUT_MS);
-        QQuickItem* add =
-            ButtonOf(*window, "layout.splitRight", "removeKeyButton", 7);
-        QVERIFY(layout != nullptr && add != nullptr);
         // The ring is the space of the control that the page leaves around it.
         const qreal ring = window->Object.get()->property("ringSpace").toReal();
         QVERIFY(ring > 0);
@@ -3092,17 +3107,22 @@ private slots:
             "contentY",
             qMax(0.0, flickable->property("contentHeight").toReal() -
                           flickable->height())));
-        QTRY_VERIFY_WITH_TIMEOUT(sceneRect(add).bottom() < view().top(),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            addNow() != nullptr && sceneRect(addNow()).bottom() < view().top(),
+            TIMEOUT_MS);
         // Both do not fit: the view is lower than the heading's top to the
         // button's bottom with its ring.
+        QQuickItem* layout = layoutNow();
+        QQuickItem* add = addNow();
+        QVERIFY(layout != nullptr && add != nullptr);
         QVERIFY(view().height() <
                 sceneRect(add).bottom() - sceneRect(layout).top() + ring);
         add->forceActiveFocus(Qt::BacktabFocusReason);
         QCOMPARE(Focused(*window), add);
         QTRY_VERIFY_WITH_TIMEOUT(
-            view().top() <= sceneRect(add).top() - ring &&
-                sceneRect(add).bottom() + ring <= view().bottom(),
+            addNow() != nullptr &&
+                view().top() <= sceneRect(addNow()).top() - ring &&
+                sceneRect(addNow()).bottom() + ring <= view().bottom(),
             TIMEOUT_MS);
     }
 
@@ -3149,9 +3169,11 @@ private slots:
                                      .value("changed")
                                      .toBool(),
                                  TIMEOUT_MS);
-        QQuickItem* reset = ButtonOf(*window, command, "resetKeysButton");
-        QVERIFY(reset != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
+        // The button is found again each time: the page may rebuild the row.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ButtonOf(*window, command, "resetKeysButton") != nullptr &&
+                ButtonOf(*window, command, "resetKeysButton")->isVisible(),
+            TIMEOUT_MS);
     }
 
     // A key that a later contribution binds after an earlier one took it, in
