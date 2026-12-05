@@ -1015,6 +1015,31 @@ private slots:
         }
     }
 
+    // A control is named for assistive technology by the label beside it, not
+    // left to a reader to guess.
+    void TheControlsOfThePagesAreNamedByTheirLabels() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        const QList<std::pair<QString, QString>> names = {
+            {"themeBox", "Theme"},
+            {"terminalFamilyBox", "Terminal font"},
+            {"terminalSizeField", "Terminal font size"},
+            {"uiFamilyBox", "Window font"},
+            {"uiSizeField", "Interface font size"},
+            {"focusPresetBox", "Focus ring color"},
+            {"focusCustomField", "Focus ring color (custom)"},
+            {"updatesCheckSwitch", "Check for updates"},
+            {"updatesBetaSwitch", "Beta builds"}};
+        for (const auto& [objectName, name] : names) {
+            QQuickItem* control = window->Find(objectName);
+            QVERIFY2(control != nullptr, qPrintable(objectName));
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(control);
+            QVERIFY2(accessible != nullptr, qPrintable(objectName));
+            QCOMPARE(accessible->text(QAccessible::Name), name);
+        }
+    }
+
     // Up and Down in the list choose a category and the page follows at once;
     // the ends hold.
     void UpAndDownChangeThePage() {

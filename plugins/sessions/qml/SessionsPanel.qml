@@ -890,9 +890,12 @@ FocusScope {
     }
 
     // The outcome of a command: fades after `noticeMs`. Both kinds go to the
-    // log, one line each, so that a faded one can be found there.
+    // log, one line each, so that a faded one can be found there. The screen
+    // reader hears it at each outcome, also one with the words of the one
+    // before: the event is announced here, not the change of the label.
     function showNotice(text) {
         console.info("sessions: " + text);
+        Accessible.announce(text, Accessible.Polite);
         notice = text;
         noticeTimer.restart();
     }
@@ -903,6 +906,7 @@ FocusScope {
     // while it ran ("Deleting…"), goes with it.
     function showError(text, waiting) {
         console.warn("sessions: " + text);
+        Accessible.announce(text, Accessible.Assertive);
         if (waiting !== undefined && notice === waiting) {
             notice = "";
         }
@@ -2213,6 +2217,7 @@ FocusScope {
                     id: searchInput
 
                     objectName: "sessionsSearchInput"
+                    Accessible.name: "Search sessions"
                     x: 39
                     width: parent.width - x - 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -2316,6 +2321,8 @@ FocusScope {
         // The cursor is drawn by the delegate, which combines it with the
         // other signs of its row; the view only keeps the row in sight.
         highlight: null
+        Accessible.role: Accessible.List
+        Accessible.name: "Sessions"
 
         // The model owns the cursor: whatever the view does to its index
         // (rows inserted, removed) is put back.
@@ -2393,6 +2400,12 @@ FocusScope {
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
 
             width: ListView.view.width
+            // What a screen reader says of the row: the words of its lines
+            // and the signs that are drawn, not the picture.
+            Accessible.role: Accessible.ListItem
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.stateWord(model.state), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.selectable: true
+            Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
             // the style (`rowHeight`, a header 34): a large interface font
             // makes the row taller, not the next one overlap. In the compact
@@ -2733,6 +2746,7 @@ FocusScope {
                         id: newTaskField
 
                         objectName: "sessionsNewTask"
+                        Accessible.name: "Task"
                         width: parent.width
                         text: root.draftTask
                         onTextEdited: root.draftTask = text
@@ -2752,6 +2766,7 @@ FocusScope {
                         id: newNameField
 
                         objectName: "sessionsNewName"
+                        Accessible.name: "Name"
                         width: parent.width
                         placeholderText: "Named by the agent"
                         text: root.draftName
@@ -2772,6 +2787,7 @@ FocusScope {
                         id: newAgentBox
 
                         objectName: "sessionsNewAgent"
+                        Accessible.name: "Agent"
                         width: parent.width
                         model: root.agentChoices
                         currentIndex: root.draftAgentIndex()
@@ -2810,6 +2826,7 @@ FocusScope {
                         id: newDirectoryField
 
                         objectName: "sessionsNewDirectory"
+                        Accessible.name: "Directory"
                         width: parent.width
                         text: root.draftDirectory
                         onTextEdited: {
@@ -2832,6 +2849,7 @@ FocusScope {
                         id: newCategoryBox
 
                         objectName: "sessionsNewCategory"
+                        Accessible.name: "Category"
                         width: parent.width
                         model: root.categoryChoices
                         currentIndex: root.draftNewCategory ? root.categoryChoices.length - 1 : Math.max(0, root.categoryChoices.indexOf(root.draftCategory))
@@ -2858,6 +2876,7 @@ FocusScope {
                         id: newCategoryName
 
                         objectName: "sessionsNewCategoryName"
+                        Accessible.name: placeholderText
                         width: parent.width
                         visible: root.draftNewCategory
                         placeholderText: "Name of the category"
@@ -2897,6 +2916,15 @@ FocusScope {
                         font: Roost.theme.metaFont
                         wrapMode: Text.Wrap
                         text: root.agentProblem !== "" ? root.agentProblem : (root.newAgentsProblem !== "" ? root.newAgentsProblem : root.newProblem)
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
+                        // The reason is under Create, off the keyboard: it is
+                        // heard when it comes.
+                        onTextChanged: shown => {
+                            if (shown !== "") {
+                                Accessible.announce(shown, Accessible.Assertive);
+                            }
+                        }
                     }
                 }
             }
@@ -2973,6 +3001,18 @@ FocusScope {
         font: Roost.theme.metaFont
         wrapMode: Text.Wrap
         text: Roost.sessions.unavailable.map(entry => entry.agent + ": " + entry.reason).join("\n")
+        // An agent that went missing is heard when it does; the ones missing
+        // when the panel was made are not news.
+        property bool announcing: false
+
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
+        Component.onCompleted: announcing = true
+        onTextChanged: shown => {
+            if (announcing && shown !== "") {
+                Accessible.announce(shown, Accessible.Assertive);
+            }
+        }
     }
 
     // The footer: one area under the list, lines one over the other, each only
@@ -3001,6 +3041,18 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.storeProblemText(sessionsList.problem, sessionsList.readOnly)
+            // Heard when the problem comes; one the panel was made with is
+            // not news.
+            property bool announcing: false
+
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            Component.onCompleted: announcing = true
+            onTextChanged: shown => {
+                if (announcing && shown !== "") {
+                    Accessible.announce(shown, Accessible.Assertive);
+                }
+            }
         }
 
         // The prompt, one for the whole footer: the category and the name of a
@@ -3048,6 +3100,7 @@ FocusScope {
                     id: promptInput
 
                     objectName: "sessionsPromptInput"
+                    Accessible.name: promptLabel.text
                     anchors.left: promptLabel.right
                     anchors.leftMargin: 6
                     anchors.right: parent.right
@@ -3116,6 +3169,8 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.notice
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
 
         // The failure of a command: stays until the next command or Esc.
@@ -3131,6 +3186,8 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.noticeError
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
     }
 

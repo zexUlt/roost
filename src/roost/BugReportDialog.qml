@@ -116,6 +116,7 @@ Dialog {
                 id: descriptionField
 
                 objectName: "descriptionField"
+                Accessible.name: "What went wrong?"
                 wrapMode: TextEdit.Wrap
                 leftPadding: 12
                 rightPadding: 12

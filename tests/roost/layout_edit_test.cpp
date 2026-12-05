@@ -5,6 +5,7 @@
 // of the type of the input, closing leaves no dangling link and never the last
 // panel, and an edited layout comes back after a restart.
 
+#include <QAccessible>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -1167,6 +1168,28 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
                                  TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
+    }
+
+    // The box of an input is named for assistive technology by the label
+    // beside it: the input and its type.
+    void TheBoxOfAnInputIsNamedByItsLabel() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        QQuickItem* box = Named("linkInput_session");
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(box);
+        QVERIFY(accessible != nullptr);
+        QCOMPARE(accessible->text(QAccessible::Name),
+                 QString("session (SessionRef)"));
     }
 
     void TheLinkEditorKeepsTheKeyboardAfterAChoiceByKeyboard() {

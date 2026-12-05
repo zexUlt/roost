@@ -141,6 +141,7 @@ Dialog {
                     id: box
 
                     objectName: "linkInput_" + row.modelData.input
+                    Accessible.name: row.modelData.input + " (" + row.modelData.type + ")"
                     Layout.fillWidth: true
                     model: row.options
                     textRole: "label"

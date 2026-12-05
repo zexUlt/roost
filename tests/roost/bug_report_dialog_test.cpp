@@ -157,6 +157,20 @@ private slots:
         QCOMPARE(field->property("rightPadding").toInt(), 12);
     }
 
+    // The description is named for assistive technology by the question above
+    // it.
+    void TheDescriptionIsNamedByItsLabel() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* field = Window_->findChild<QQuickItem*>("descriptionField");
+        QVERIFY(field != nullptr);
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(field);
+        QVERIFY(accessible != nullptr);
+        QCOMPARE(accessible->text(QAccessible::Name),
+                 QString("What went wrong?"));
+    }
+
     // The handle of the scroll bar of the description is a token (`textMuted`
     // through the palette of the window), not the `mid` of the default palette
     // of Fusion.

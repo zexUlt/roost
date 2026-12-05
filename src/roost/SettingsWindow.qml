@@ -1967,6 +1967,7 @@ ApplicationWindow {
                             id: themeBox
 
                             objectName: "themeBox"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             model: root.themeIds
                             onActivated: root.patchSettings({
@@ -1989,6 +1990,7 @@ ApplicationWindow {
                             id: terminalFamilyBox
 
                             objectName: "terminalFamilyBox"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             editable: true
                             onActivated: index => root.commitFamily(textAt(index))
@@ -2058,6 +2060,7 @@ ApplicationWindow {
                             }
 
                             objectName: "terminalSizeField"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)
                             onEditingFinished: {
@@ -2101,6 +2104,7 @@ ApplicationWindow {
                             id: uiFamilyBox
 
                             objectName: "uiFamilyBox"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             onActivated: index => root.commitUiFamily(index)
                             Component.onCompleted: root.showUiFamily()
@@ -2159,6 +2163,7 @@ ApplicationWindow {
                             }
 
                             objectName: "uiSizeField"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)
                             onEditingFinished: {
@@ -2205,6 +2210,7 @@ ApplicationWindow {
                             id: focusPresetBox
 
                             objectName: "focusPresetBox"
+                            Accessible.name: parent.label
                             Layout.fillWidth: true
                             model: ["Base", "Contrast", "Custom"]
                             onActivated: index => {
@@ -2241,6 +2247,7 @@ ApplicationWindow {
                             }
 
                             objectName: "focusCustomField"
+                            Accessible.name: parent.label + " (custom)"
                             visible: root.focusColor.preset === "custom"
                             Layout.preferredWidth: 110
                             placeholderText: "#rrggbb"
@@ -2426,6 +2433,7 @@ ApplicationWindow {
                             id: updatesCheckSwitch
 
                             objectName: "updatesCheckSwitch"
+                            Accessible.name: parent.label
                             onToggled: root.patchSettings({
                                 "updates": {
                                     "check": checked
@@ -2447,6 +2455,7 @@ ApplicationWindow {
                             id: updatesBetaSwitch
 
                             objectName: "updatesBetaSwitch"
+                            Accessible.name: parent.label
                             checked: false
                             onToggled: root.patchSettings({
                                 "updates": {

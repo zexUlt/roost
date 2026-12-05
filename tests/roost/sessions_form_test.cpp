@@ -29,6 +29,7 @@
 #include <optional>
 
 #include "api/api.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 #include "helpers/snapshot.hpp"
@@ -1755,6 +1756,57 @@ private slots:
         QVERIFY(problem->property("lineCount").toInt() > 1);
         QVERIFY(problem->property("contentWidth").toReal() <=
                 problem->width() + 1);
+    }
+
+    // Each field of the form is named for assistive technology by the label
+    // above it.
+    void TheFieldsOfTheFormAreNamedByTheirLabels() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OPEN_FORM();
+
+        const QList<std::pair<const char*, QString>> names = {
+            {"sessionsNewTask", "Task"},
+            {"sessionsNewName", "Name"},
+            {"sessionsNewAgent", "Agent"},
+            {"sessionsNewDirectory", "Directory"},
+            {"sessionsNewCategory", "Category"},
+            {"sessionsNewCategoryName", "Name of the category"}};
+        for (const auto& [objectName, name] : names) {
+            QQuickItem* const field = Part(objectName);
+            QVERIFY2(field != nullptr, objectName);
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(field);
+            QVERIFY2(accessible != nullptr, objectName);
+            QCOMPARE(accessible->text(QAccessible::Name), name);
+        }
+    }
+
+    // The reason is under Create, where the keyboard is not: it is announced
+    // assertively when the start fails.
+    void TheReasonOfAFailedStartIsAnnounced() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("bg.exit", "1"));
+        QVERIFY(Put("bg.stderr", "claude is broken: LASTWORD\n"));
+        FillTheDraft();
+
+        Click(CreateButton());
+
+        QTRY_VERIFY_WITH_TIMEOUT(Problem().contains("LASTWORD"), TIMEOUT_MS);
+        const QString reason = Problem();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(reason),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(reason),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announced.CountOf(reason), 1);
     }
 
     // In a low panel the form scrolls; Create from the keyboard moves the

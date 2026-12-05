@@ -22,6 +22,7 @@
 
 #include <functional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/sessions_window.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
@@ -662,6 +663,82 @@ private slots:
         return ViewRow(static_cast<int>(Ids().indexOf(id)));
     }
 
+    // A screen reader gets the list, its rows with the words of their lines
+    // and the signs of the row, and the cursor row as the selected one.
+    void TheListAndItsRowsAreNamedForAssistiveTechnology() {
+        FailOnWarnings();
+        BootWith(
+            Document({{"unread", QJsonArray{KeyOf(GAMMA)}},
+                      {"states", QJsonObject{{KeyOf(ALPHA), "working"},
+                                             {KeyOf(GAMMA), "working"}}}}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Role(ViewRowOf(GAMMA), "unread").toBool(),
+                                 TIMEOUT_MS);
+        const auto interfaceOf = [](QQuickItem* item) {
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(item);
+            return accessible;
+        };
+
+        QAccessibleInterface* list = interfaceOf(ListView());
+        QVERIFY(list != nullptr);
+        QCOMPARE(list->role(), QAccessible::List);
+        QCOMPARE(list->text(QAccessible::Name), QString("Sessions"));
+
+        const auto title = [this](const QString& id) {
+            return InRow(ViewRowOf(id), "sessionTitle")
+                ->property("text")
+                .toString();
+        };
+        // The name is the title, the state word and the folder, with the signs
+        // of an unread session; the cursor row is the selected one.
+        QAccessibleInterface* beta = interfaceOf(ViewItem(ViewRowOf(BETA)));
+        QVERIFY(beta != nullptr);
+        QCOMPARE(beta->role(), QAccessible::ListItem);
+        QCOMPARE(beta->text(QAccessible::Name),
+                 title(BETA) + ", waiting, /work/beta, unread");
+        QCOMPARE(CursorId(), BETA);
+        QVERIFY(beta->state().selected);
+        QAccessibleInterface* gamma = interfaceOf(ViewItem(ViewRowOf(GAMMA)));
+        QVERIFY(gamma != nullptr);
+        QVERIFY(gamma->text(QAccessible::Name).startsWith(title(GAMMA) + ", "));
+        QVERIFY(gamma->text(QAccessible::Name).endsWith(", unread"));
+        QVERIFY(!gamma->state().selected);
+        QAccessibleInterface* alpha = interfaceOf(ViewItem(ViewRowOf(ALPHA)));
+        QCOMPARE(alpha->text(QAccessible::Name),
+                 title(ALPHA) + ", working, /work/alpha");
+
+        // The open session says so.
+        QVERIFY(PanelOf(LIST)->setProperty(
+            "selected", QVariantMap{{"agent", "claude"}, {"id", ALPHA}}));
+        QTRY_COMPARE_WITH_TIMEOUT(alpha->text(QAccessible::Name),
+                                  title(ALPHA) + ", working, /work/alpha, open",
+                                  TIMEOUT_MS);
+
+        // A header is a row too: its category and the number of its sessions.
+        const int header = FirstHeader();
+        QVERIFY(header >= 0);
+        QAccessibleInterface* group = interfaceOf(ViewItem(header));
+        QVERIFY(group != nullptr);
+        QCOMPARE(group->role(), QAccessible::ListItem);
+        // The sessions of this case have no category.
+        QCOMPARE(Role(header, "category").toString(), QString());
+        QCOMPARE(Role(header, "count").toInt(), 4);
+        QCOMPARE(group->text(QAccessible::Name), QString("Uncategorized, 4"));
+        // A folded category says so.
+        Invoke("toggleFold", QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Role(header, "folded").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            interfaceOf(ViewItem(header))->text(QAccessible::Name),
+            QString("Uncategorized, 4, folded"), TIMEOUT_MS);
+
+        QAccessibleInterface* search = interfaceOf(Part("sessionsSearchInput"));
+        QVERIFY(search != nullptr);
+        QCOMPARE(search->text(QAccessible::Name), QString("Search sessions"));
+    }
+
     void RowsShowStateAndUnread() {
         FailOnWarnings();
         // GAMMA finished while the window was closed: it is unread. ALPHA is
@@ -853,6 +930,118 @@ private slots:
                  "Changes to the list are not saved: " + reason +
                      ". They are kept until the window closes or the stored "
                      "list is read again.");
+    }
+
+    // The problem of the store and the agent that did not answer are heard
+    // when they come: they are errors, so assertively.
+    void TheStoreProblemAndTheUnavailableAgentsAreAnnounced() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        QVERIFY(Seed(QJsonObject{{"version", 2}}));
+        Boot(0, BROKEN_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible() &&
+                                     Part("sessionsUnavailable")->isVisible(),
+                                 TIMEOUT_MS);
+
+        for (const char* line : {"sessionsProblem", "sessionsUnavailable"}) {
+            const QString text = Part(line)->property("text").toString();
+            QTRY_VERIFY2_WITH_TIMEOUT(announced.Texts().contains(text), line,
+                                      TIMEOUT_MS);
+            QCOMPARE(announced.PolitenessOf(text),
+                     QAccessible::AnnouncementPoliteness::Assertive);
+            QCOMPARE(announced.CountOf(text), 1);
+        }
+    }
+
+    // What a panel is made with is not news: a second list, made in the window
+    // while an agent is missing, says nothing about it. (The problem of the
+    // store is read by each panel's own list after the panel is made, so it is
+    // news to every panel: there is nothing "made with" to check.)
+    void AnUnavailableAgentThePanelIsMadeWithIsNotAnnounced() {
+        FailOnWarnings();
+        Boot(0, BROKEN_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsUnavailable")->isVisible(),
+                                 TIMEOUT_MS);
+        const QString unavailable =
+            Part("sessionsUnavailable")->property("text").toString();
+        QVERIFY(!unavailable.isEmpty());
+
+        // A second list in the window: the agent is already known.
+        const roost::testing::Announcements announced;
+        Slot(LIST)->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Slot(LIST)->hasActiveFocus(), TIMEOUT_MS);
+        Api_->Commands().Run("layout.splitRight", QJsonObject{{"panel", LIST}});
+        // The window makes its slots again: the new list is found by its
+        // instance id.
+        QQuickItem* second = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* slot : LiveSlots()) {
+                    if (slot->property("instanceId").toString() == "list-2") {
+                        second = slot;
+                    }
+                }
+                return second != nullptr;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(second->property("panelType").toString(), LIST);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            second->property("panel").value<QQuickItem*>() != nullptr,
+            TIMEOUT_MS);
+        auto* panel = second->property("panel").value<QQuickItem*>();
+        auto* shownUnavailable =
+            panel->findChild<QQuickItem*>("sessionsUnavailable");
+        QVERIFY(shownUnavailable != nullptr);
+        // The panel shows the agent, and the barrier lets whatever it would
+        // say come before the check.
+        QTRY_VERIFY_WITH_TIMEOUT(shownUnavailable->isVisible(), TIMEOUT_MS);
+        QCOMPARE(shownUnavailable->property("text").toString(), unavailable);
+        WAIT_FOR_EFFECTS();
+
+        QVERIFY(!announced.Texts().contains(unavailable));
+    }
+
+    // A problem that comes after the panel is made is heard once, assertively:
+    // a write that fails. (The agent that did not answer is the case
+    // TheStoreProblemAndTheUnavailableAgentsAreAnnounced.)
+    void AProblemThatComesLaterIsAnnouncedOnce() {
+        FailOnWarnings();
+        if (geteuid() == 0) {
+            QSKIP("root writes into any directory");
+        }
+        QVERIFY(Seed(Document({})));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!Part("sessionsProblem")->isVisible());
+        const roost::testing::Announcements announced;
+
+        // A write fails.
+        const QString config = Dir_->filePath("config");
+        const QFile::Permissions open = QFile::permissions(config);
+        const auto guard =
+            qScopeGuard([&] { QFile::setPermissions(config, open); });
+        QVERIFY(
+            QFile::setPermissions(config, QFile::ReadOwner | QFile::ExeOwner));
+        PressListCommand(Qt::Key_M);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible(),
+                                 TIMEOUT_MS);
+        const QString problem =
+            Part("sessionsProblem")->property("text").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(problem),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(problem),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(announced.CountOf(problem), 1);
     }
 
     // A write that failed: the line under the list says that the change waits
