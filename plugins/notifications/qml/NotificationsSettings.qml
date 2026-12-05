@@ -1005,6 +1005,11 @@ Item {
                     }
 
                     function runTest() {
+                        // The button stays on while a test runs (it would drop the
+                        // keyboard), so a press then is ignored here.
+                        if (testing) {
+                            return;
+                        }
                         testError = "";
                         testedAfter = root.isObject(result) && typeof result.at === "number" ? result.at : 0;
                         testing = true;
@@ -1198,10 +1203,12 @@ Item {
 
                             PageButton {
                                 objectName: "commandTest"
-                                text: "Test"
+                                // The button stays on while the command runs (it
+                                // would drop the keyboard): the word says it runs.
+                                text: row.testing ? "Testing\u2026" : "Test"
                                 // Not before the command is written: the backend
                                 // runs what it has read.
-                                enabled: !row.testing && root.writing === 0 && row.run !== ""
+                                enabled: root.writing === 0 && row.run !== ""
                                 Accessible.name: "Test " + row.name
                                 onClicked: row.runTest()
                             }

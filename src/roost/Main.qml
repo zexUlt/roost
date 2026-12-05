@@ -611,7 +611,9 @@ ApplicationWindow {
                     objectName: "updateInstallButton"
                     primary: true
                     visible: Roost.updates.canInstall
-                    enabled: !Roost.updates.installBusy
+                    // Not off while the install runs: a press then asks for
+                    // nothing (install), and the button keeps the keyboard
+                    // focus a disabled one would lose.
                     text: "Install and restart"
                     onClicked: Roost.updates.install()
                 }

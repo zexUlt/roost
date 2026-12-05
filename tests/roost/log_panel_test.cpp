@@ -527,6 +527,75 @@ private:
     // The handler that the counting one is under, in the one process.
     static inline QtMessageHandler PREVIOUS_HANDLER = nullptr;
 
+    // The keys of the list, sent with `mods` (the keypad modifier is what
+    // macOS adds to the arrows, Home and End).
+    void ScrollByTheKeys(Qt::KeyboardModifiers mods) {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QVERIFY(Toggle(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        window->Area()->setProperty("draggedHeight", 500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Model() != nullptr &&
+                window->Model()->property("loaded").toBool() &&
+                window->List() != nullptr,
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+
+        const double atTheEnd = ContentY(*window);
+        const double pageHeight = window->List()->height();
+        QTest::keyClick(window->Window(), Qt::Key_PageUp, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) < atTheEnd, TIMEOUT_MS);
+        QVERIFY(!window->Panel()->property("following").toBool());
+        QVERIFY(!AtEnd(*window));
+        QVERIFY(atTheEnd - ContentY(*window) >= window->List()->height() - 1);
+
+        // PageDown from the middle moves by about the height of the list.
+        QTest::keyClick(window->Window(), Qt::Key_PageUp, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ContentY(*window) < atTheEnd - 1.5 * pageHeight, TIMEOUT_MS);
+        const double inTheMiddle = ContentY(*window);
+        QTest::keyClick(window->Window(), Qt::Key_PageDown, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(ContentY(*window) - (inTheMiddle + pageHeight)) <= 1,
+            TIMEOUT_MS);
+
+        const double pagedTo = ContentY(*window);
+        QTest::keyClick(window->Window(), Qt::Key_Down, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) > pagedTo, TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Up, mods);
+        QTRY_COMPARE_WITH_TIMEOUT(ContentY(*window), pagedTo, TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_Home, mods);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ContentY(*window), window->List()->property("originY").toDouble(),
+            TIMEOUT_MS);
+        QVERIFY(!window->Panel()->property("following").toBool());
+
+        QTest::keyClick(window->Window(), Qt::Key_End, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel()->property("following").toBool(), TIMEOUT_MS);
+        // PageDown at the end stays at the end.
+        QTest::keyClick(window->Window(), Qt::Key_PageDown, mods);
+        QVERIFY(Frame(*window));
+        QVERIFY(AtEnd(*window));
+    }
+
 private slots:
     void initTestCase() {
         roost::SelectControlsStyle();
@@ -1249,6 +1318,82 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(terminals["first"]->Presses.Presses, 1,
                                   TIMEOUT_MS);
         QCOMPARE(terminals["second"]->Presses.Presses, 0);
+    }
+
+    // The panel opened by its command takes the keyboard: the first filter
+    // has it, a letter typed lands there and not in the terminal, and Tab
+    // goes on to the list. Where the key is (macOS) it is a real press.
+    void TheCommandGivesTheKeyboardToTheFirstFilter() {
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+
+        QVERIFY(Toggle(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("logLevelFilter") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeyboardIn(*window, window->Find("logLevelFilter")), TIMEOUT_MS);
+        QVERIFY(!terminals["term"]->Item->hasActiveFocus());
+
+        // A letter picks the entry of the level filter that starts with it
+        // ("Debug and up"): it is the filter that has it, and the terminal
+        // got no press.
+        QTest::keyClick(window->Window(), Qt::Key_D);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Model()->property("minLevel").toString(), QString("D"),
+            TIMEOUT_MS);
+        QCOMPARE(terminals["term"]->Presses.Presses, 0);
+
+        // Tab through the other three filters to the list.
+        for (int tab = 0; tab < 4; ++tab) {
+            QTest::keyClick(window->Window(), Qt::Key_Tab);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardIn(*window, window->List()),
+                                 TIMEOUT_MS);
+        QVERIFY(window->Find("logListRing")->isVisible());
+        QCOMPARE(terminals["term"]->Presses.Presses, 0);
+
+        // The toggle again closes the panel and the terminal has the keyboard.
+        QVERIFY(Toggle(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminals["term"]->Item->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    // A click on the item of the status bar opens the panel and leaves the
+    // keyboard where it is: a press of the pointer does not move it.
+    void AClickOnTheStatusItemLeavesTheKeyboardInTheTerminal() {
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QQuickItem* button = window->Find("logStatusButton");
+        QVERIFY(button != nullptr);
+
+        Click(*window, button);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        // The barrier: a frame after the panel is in the area, and the
+        // command that goes after the click.
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("logLevelFilter") != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QVERIFY(terminals["term"]->Item->hasActiveFocus());
+    }
+
+    // The list scrolls by the keys: PageUp stops the follow mode and moves the
+    // view, Down moves it back by a line, End resumes the follow mode, Home
+    // goes to the first line.
+    void TheListScrollsByTheKeys() { ScrollByTheKeys(Qt::NoModifier); }
+
+    // On macOS the arrows, Home and End come with the keypad modifier: the
+    // list scrolls by them all the same, and its own key navigation does not
+    // move the current line to the top.
+    void TheListScrollsByTheKeysWithTheKeypadModifier() {
+        ScrollByTheKeys(Qt::KeypadModifier);
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

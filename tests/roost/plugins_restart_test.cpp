@@ -725,12 +725,15 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
 
         // The button goes with the restart (it is disabled at once), so the
-        // keyboard is on the window, not left where Qt puts it; Space there
-        // does not ask again.
+        // keyboard is on the list of the categories, not left where Qt puts
+        // it (the window itself); Space there does not ask again.
         QVERIFY(!atClose.Item.isNull());
         QVERIFY(atClose.Usable);
         QVERIFY(atClose.Item != RestartButton());
-        QCOMPARE(atClose.Item.data(), SettingsWindow()->contentItem());
+        const QQuickItem* const categories = Find("categoryList");
+        QVERIFY(categories != nullptr);
+        QVERIFY(atClose.Item.data() == categories ||
+                categories->isAncestorOf(atClose.Item.data()));
         QTest::keyClick(SettingsWindow(), Qt::Key_Space);
 
         QTRY_COMPARE_WITH_TIMEOUT(restarts.count(), 1, TIMEOUT_MS);
@@ -743,6 +746,40 @@ private slots:
         QCOMPARE(Starts_, 2);
         QVERIFY(!DialogOpen());
         QVERIFY(SettingsWindow()->activeFocusItem() != nullptr);
+    }
+
+    // The switch of a plugin that the window needs (a hand edit switched it
+    // off) goes off the keyboard when it is switched on: the keyboard goes to
+    // the list of the categories, not to the window.
+    void ASwitchThatTurnsDisabledByAKeyGivesTheKeyboardAway() {
+        Boot();
+        OpenPluginsPage();
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            QStringLiteral("settings"),
+            QJsonObject{
+                {"plugins", QJsonObject{{"disabled", QJsonArray{"shell"}}}}});
+        QVERIFY(
+            QTest::qWaitFor([&] { return patch.isFinished(); }, TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(!SwitchIsOn("shell"), TIMEOUT_MS);
+        QQuickItem* shellSwitch = nullptr;
+        for (QQuickItem* row : Rows()) {
+            if (row->property("modelData").toString() == "shell") {
+                shellSwitch = FindItem(row, "pluginSwitch");
+            }
+        }
+        QVERIFY(shellSwitch != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(shellSwitch->isEnabled(), TIMEOUT_MS);
+        shellSwitch->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(shellSwitch->hasActiveFocus(), TIMEOUT_MS);
+
+        QTest::keyClick(SettingsWindow(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!shellSwitch->isEnabled(), TIMEOUT_MS);
+        QVERIFY(shellSwitch->property("checked").toBool());
+        const QQuickItem* const categories = Find("categoryList");
+        QVERIFY(categories != nullptr);
+        QQuickItem* const held = SettingsWindow()->activeFocusItem();
+        QVERIFY(held != nullptr);
+        QVERIFY(held == categories || categories->isAncestorOf(held));
     }
 
     // --no-spawn: nothing could start the new roostd, so the button is there

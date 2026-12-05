@@ -209,6 +209,32 @@ private slots:
         ExpectSelectable(saved, zip);
     }
 
+    // Create hides when the zip is written. A press of the keyboard on it
+    // leaves the keyboard on Close (the Cancel button in the done state), not
+    // on the window (19-ux.md, "Фокус").
+    void CreateByTheKeyboardLeavesTheKeyboardOnClose() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY_WITH_TIMEOUT(Dialog()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("keyboard"));
+        auto* create = Window_->findChild<QQuickItem*>("createButton");
+        QVERIFY(create != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(create->isVisible() && create->isEnabled(),
+                                 TIMEOUT_MS);
+        create->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(create->hasActiveFocus(), TIMEOUT_MS);
+
+        QTest::keyClick(Window_, Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(Dialog()->property("done").toBool(),
+                                 TIMEOUT_MS);
+        auto* close = Window_->findChild<QQuickItem*>("cancelButton");
+        QVERIFY(close != nullptr);
+        QCOMPARE(close->property("text").toString(), QString("Close"));
+        QVERIFY(!create->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(Window_->activeFocusItem(), close,
+                                  TIMEOUT_MS);
+    }
+
     void TheDialogListsTheFilesAndWritesTheZip() {
         QMetaObject::invokeMethod(Window_, "reportBug");
         QTRY_VERIFY(Dialog()->property("visible").toBool());

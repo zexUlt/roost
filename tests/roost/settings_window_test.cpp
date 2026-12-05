@@ -4676,6 +4676,33 @@ private slots:
                                   TIMEOUT_MS);
     }
 
+    // A required plugin switched on locks its switch. The keyboard goes to the
+    // list of the categories only when the switch had it: a switch that is
+    // toggled while the keyboard is elsewhere leaves it there.
+    void ALockingSwitchTakesTheKeyboardOnlyWhenItHadIt() {
+        QVERIFY(RestartWithPlugins(R"({"plugins": {"disabled": ["shell"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*window, "shell") != nullptr &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                PluginSwitch(*window, "shell")->isEnabled(),
+            TIMEOUT_MS);
+        QQuickItem* shell = PluginSwitch(*window, "shell");
+        QQuickItem* alpha = PluginSwitch(*window, "alpha");
+        alpha->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(Focused(*window), alpha);
+        // The switch is toggled by what is not the keyboard on it.
+        shell->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(shell, "toggled"));
+        QTRY_VERIFY_WITH_TIMEOUT(!shell->isEnabled(), TIMEOUT_MS);
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QCOMPARE(Focused(*window), alpha);
+    }
+
     // The keyboard: the switch of a plugin is reached by Tab, has the ring of
     // the focus around its track, and Space switches it, as the other switch.
     void APluginSwitchWorksFromTheKeyboard() {
@@ -5087,6 +5114,41 @@ Item {
         QVERIFY(EntriesOf(HELLO).contains(OwnEntry(HELLO, "Ctrl+Alt+O")));
         QCOMPARE(UnbindsOf("Ctrl+Alt+O"), 1);
         QVERIFY(EntriesOf(OTHER).isEmpty());
+    }
+
+    // "Move key" is off while the write runs, and a disabled item drops the
+    // keyboard to the window: a press of the keyboard on it gives the
+    // keyboard to Cancel before that (19-ux.md, "Фокус"). The keyboard is
+    // read at the moment the dialog turns busy.
+    void MoveKeyByTheKeyboardGivesTheKeyboardToCancelWhileItWrites() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
+        QVERIFY(OpenCapture(*window, HELLO));
+        PressCtrlAlt(*window, Qt::Key_O);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogText(*window, "keyConflict").isEmpty(),
+                                 TIMEOUT_MS);
+
+        QObject* dialog = CaptureDialog(*window);
+        QVERIFY(dialog != nullptr);
+        QStringList heldWhenBusy;
+        OnSignal record([&] {
+            if (dialog->property("busy").toBool()) {
+                const QQuickItem* held = window->Window()->activeFocusItem();
+                heldWhenBusy.append(held == nullptr ? QString("none")
+                                                    : held->objectName());
+            }
+        });
+        QObject::connect(dialog, SIGNAL(busyChanged()), &record, SLOT(Run()));
+        PressOn(
+            *window, [&] { return window->Find("keyConflictConfirm"); },
+            Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QVERIFY(!heldWhenBusy.isEmpty());
+        QCOMPARE(heldWhenBusy.first(), QString("keyCaptureCancel"));
     }
 
     // The same with a key that the user's file gave to the other command: its
@@ -6923,6 +6985,81 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(!Document("settings").contains("focusColor"),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!reset->isVisible(), TIMEOUT_MS);
+    }
+
+    // Reset hides when the setting is back at its default. A key press on it
+    // leaves the keyboard in the field or the box of its row, not nowhere
+    // (19-ux.md, "Фокус").
+    void ResetByTheKeyboardLeavesTheKeyboardInItsRow_data() {
+        QTest::addColumn<QString>("reset");
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<QJsonObject>("stored");
+        QTest::newRow("terminal family")
+            << "terminalFamilyReset" << "terminalFamilyBox"
+            << QJsonObject{
+                   {"terminalFont", QJsonObject{{"family", "Courier"}}}};
+        QTest::newRow("terminal size")
+            << "terminalSizeReset" << "terminalSizeField"
+            << QJsonObject{{"terminalFont", QJsonObject{{"size", 15}}}};
+        QTest::newRow("interface family") << "uiFamilyReset" << "uiFamilyBox"
+                                          << QJsonObject{{"uiFont", "Courier"}};
+        QTest::newRow("interface size") << "uiSizeReset" << "uiSizeField"
+                                        << QJsonObject{{"uiFontSize", 14}};
+        QTest::newRow("focus color") << "focusColorReset" << "focusPresetBox"
+                                     << QJsonObject{{"focusColor", "red"}};
+    }
+
+    void ResetByTheKeyboardLeavesTheKeyboardInItsRow() {
+        QFETCH(QString, reset);
+        QFETCH(QString, target);
+        QFETCH(QJsonObject, stored);
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(PatchSettings(*window, stored));
+        QQuickItem* button = window->Find(reset);
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
+        PressOn(*window, [&] { return window->Find(reset); }, Qt::Key_Space);
+        // The key is done when the button is gone: the keyboard is where the
+        // row has it, the field itself or its inner text.
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isVisible(), TIMEOUT_MS);
+        const QQuickItem* row = window->Find(target);
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Focused(*window) != nullptr &&
+                                     (Focused(*window) == row ||
+                                      row->isAncestorOf(Focused(*window))),
+                                 TIMEOUT_MS);
+    }
+
+    // A click that gave the button the keyboard (a press focuses it where the
+    // platform says so) leaves it in the row as well: the button hides, and the
+    // keyboard would be nowhere.
+    void ResetByAClickThatFocusedItLeavesTheKeyboardInItsRow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(PatchSettings(*window,
+                              {{"terminalFont", QJsonObject{{"size", 15}}}}));
+        QQuickItem* button = window->Find("terminalSizeReset");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isVisible() && button->width() > 0,
+                                 TIMEOUT_MS);
+        button->forceActiveFocus(Qt::MouseFocusReason);
+        QCOMPARE(Focused(*window), button);
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QTest::mouseClick(
+            window->Window(), Qt::LeftButton, Qt::NoModifier,
+            button
+                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
+                .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isVisible(), TIMEOUT_MS);
+        const QQuickItem* field = window->Find("terminalSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Focused(*window) != nullptr &&
+                                     (Focused(*window) == field ||
+                                      field->isAncestorOf(Focused(*window))),
+                                 TIMEOUT_MS);
     }
 
     // A stored value that is not applied: the font in force is named under

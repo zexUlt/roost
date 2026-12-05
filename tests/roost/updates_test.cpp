@@ -1869,7 +1869,9 @@ private slots:
         // The install ended the window: the row says so, as the strip does.
         QCOMPARE(find("updatesOfferText")->property("text").toString(),
                  QString("Installing roost v9.9.9..."));
-        QVERIFY(!find("updatesInstallButton")->isEnabled());
+        // The button stays on while the install runs (a disabled one would
+        // drop the keyboard); a press is ignored by install().
+        QVERIFY(find("updatesInstallButton")->isEnabled());
     }
 
     // No newer release: the row is not there.
@@ -2798,7 +2800,7 @@ private slots:
         // so the installer has no xattr step (design.md §17).
         QVERIFY(!Attributes(Dir_->filePath("cache/updates"))
                      .contains("com.apple.quarantine"));
-        QVERIFY(!InstallButton()->isEnabled());
+        QVERIFY(InstallButton()->isEnabled());
         // The package is deleted with the window.
         CloseWindow();
         QVERIFY(Attempts().isEmpty());
@@ -2840,7 +2842,9 @@ private slots:
         ClickItem(InstallButton());
         QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
         QVERIFY(StripText().startsWith("Downloading roost v9.9.9"));
-        QVERIFY(!InstallButton()->isEnabled());
+        // On, not off: a disabled button would drop the keyboard. A press is
+        // ignored (below).
+        QVERIFY(InstallButton()->isEnabled());
         QVERIFY(!Root()
                      ->findChild<QQuickItem*>("updateDismissButton")
                      ->isEnabled());
@@ -2854,6 +2858,58 @@ private slots:
         Server_->ReleaseHeld();
         QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, INSTALL_TIMEOUT_MS);
         QCOMPARE(InstalledMarker(), QByteArray("new"));
+    }
+
+    // The button of the strip and the one of the Updates page keep the
+    // keyboard while the install runs: a press on the keyboard starts it, the
+    // button stays on (a disabled one drops the keyboard to the window), and
+    // a second press is ignored.
+    void TheInstallButtonsKeepTheKeyboardWhileTheInstallRuns() {
+        ServeRelease();
+        Server_->Serve(
+            AssetPath("v9.9.9", PackageName()),
+            ReleaseServer::Route::Waiting(PackageFixture(PackageName())));
+        BootToInstall();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+
+        // The strip's button, in the main window: a press of the keyboard
+        // starts the install, and the button stays on with the keyboard.
+        QQuickItem* const stripButton = InstallButton();
+        stripButton->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(stripButton->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Singleton_->updates()->property("installBusy").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(stripButton->isEnabled());
+        QCOMPARE(Window()->activeFocusItem(), stripButton);
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QCOMPARE(Window()->activeFocusItem(), stripButton);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+
+        // The page's button, in the settings window, while it runs: it can
+        // take the keyboard and keeps it after a press, which is ignored.
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        QQuickItem* const pageButton =
+            page->findChild<QQuickItem*>("updatesInstallButton");
+        QVERIFY(pageButton != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(pageButton->isVisible(), TIMEOUT_MS);
+        QQuickWindow* const settings = page->window();
+        pageButton->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(pageButton->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(pageButton->isEnabled());
+        QTest::keyClick(settings, Qt::Key_Space);
+        QCOMPARE(settings->activeFocusItem(), pageButton);
+        QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
+
+        Server_->Hold(false);
+        Server_->ReleaseHeld();
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, INSTALL_TIMEOUT_MS);
     }
 
     // An install that fails says why on the strip, changes nothing, and the
