@@ -28,7 +28,7 @@ if(ROOST_BETA AND ROOST_BUILD_STAMP STREQUAL "")
 endif()
 
 project(roost
-    VERSION 0.8.${ROOST_VERSION_PATCH}
+    VERSION 0.9.${ROOST_VERSION_PATCH}
     DESCRIPTION "A desktop app over background coding-agent sessions"
     LANGUAGES C CXX
 )
