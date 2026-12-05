@@ -708,6 +708,60 @@ Item {
         for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "search", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
+        view.registerAgentFallbacks();
+    }
+
+    Connections {
+        target: Roost
+
+        function onPluginsChanged() {
+            view.registerAgentFallbacks();
+        }
+    }
+
+    // The commands over a session of an agent (`<agent>.stop`, `.remove`,
+    // `.respawn`, `.respawnAll`) without args act where a terminal or a list
+    // takes them. Where none does (the keyboard is in the bottom area, the
+    // layout has no terminal and no list, the lists are hidden) nothing
+    // happens: the key must not go to roostd, which would say that the command
+    // takes a session. This handler is the last resort. A panel that can act
+    // has the keyboard, and CommandService asks the one with the keyboard
+    // first (the one that had it last when none has it), so a handler that
+    // acts is never behind this one; a run with args (the list's own after its
+    // dialog, a palette's with a session) is declined and goes on to roostd.
+    // Registered once for each command that an agent offers, and again when
+    // the plugins change; nothing to unregister.
+    property var fallbackCommandIds: ({})
+
+    readonly property var fallbackVerbs: ["stop", "remove", "respawn", "respawnAll"]
+
+    function registerAgentFallbacks() {
+        if (Roost.commands === null || !Roost.connected) {
+            return;
+        }
+        Roost.call("plugins.list", {}, (error, result) => {
+            if (error) {
+                console.info("shell: cannot list the agents: " + (error.message ?? error));
+                return;
+            }
+            const commands = new Set();
+            for (const plugin of result.plugins) {
+                for (const command of (plugin.contributes ?? {}).commands ?? []) {
+                    commands.add(command.id);
+                }
+            }
+            for (const plugin of result.plugins) {
+                for (const agent of (plugin.contributes ?? {}).agents ?? []) {
+                    for (const verb of view.fallbackVerbs) {
+                        const id = agent.id + "." + verb;
+                        if (commands.has(id) && !view.fallbackCommandIds[id]) {
+                            view.fallbackCommandIds[id] = true;
+                            Roost.commands.registerCommand(id, args => (args !== undefined && args !== null) ? Roost.commands.decline : null);
+                        }
+                    }
+                }
+            }
+        });
     }
 
     LayoutNode {
