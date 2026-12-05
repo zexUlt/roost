@@ -3,6 +3,7 @@
 // the US and the Russian layouts. The window, the daemon and the fake `claude`
 // are helpers/sessions_window.hpp; the panel and the model are the real ones.
 
+#include <QAccessible>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -353,6 +354,26 @@ private slots:
         QCOMPARE(frame->width() - Field()->mapToItem(frame, QPointF(0, 0)).x() -
                      Field()->width(),
                  12.0);
+    }
+
+    // The field of the prompt is named by the label in front of it.
+    void ThePromptFieldIsNamedByItsLabel() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        PressListCommand(Qt::Key_C);
+        QCOMPARE(PromptKind(), QString("category"));
+        QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
+
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(Field());
+        QVERIFY(accessible != nullptr);
+        const QString label =
+            Part("sessionsPromptLabel")->property("text").toString();
+        QVERIFY(!label.isEmpty());
+        QCOMPARE(accessible->text(QAccessible::Name), label);
     }
 
     // The same in the category prompt: the keys of the list edit its text, and

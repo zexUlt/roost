@@ -663,6 +663,74 @@ private slots:
         return ViewRow(static_cast<int>(Ids().indexOf(id)));
     }
 
+    // A screen reader gets the list, its rows with the words of their lines
+    // and the signs of the row, and the cursor row as the selected one.
+    void TheListAndItsRowsAreNamedForAssistiveTechnology() {
+        FailOnWarnings();
+        BootWith(
+            Document({{"unread", QJsonArray{KeyOf(GAMMA)}},
+                      {"states", QJsonObject{{KeyOf(ALPHA), "working"},
+                                             {KeyOf(GAMMA), "working"}}}}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Role(ViewRowOf(GAMMA), "unread").toBool(),
+                                 TIMEOUT_MS);
+        const auto interfaceOf = [](QQuickItem* item) {
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(item);
+            return accessible;
+        };
+
+        QAccessibleInterface* list = interfaceOf(ListView());
+        QVERIFY(list != nullptr);
+        QCOMPARE(list->role(), QAccessible::List);
+        QCOMPARE(list->text(QAccessible::Name), QString("Sessions"));
+
+        const auto title = [this](const QString& id) {
+            return InRow(ViewRowOf(id), "sessionTitle")
+                ->property("text")
+                .toString();
+        };
+        // The name is the title, the state word and the folder, with the signs
+        // of an unread session; the cursor row is the selected one.
+        QAccessibleInterface* beta = interfaceOf(ViewItem(ViewRowOf(BETA)));
+        QVERIFY(beta != nullptr);
+        QCOMPARE(beta->role(), QAccessible::ListItem);
+        QCOMPARE(beta->text(QAccessible::Name),
+                 title(BETA) + ", waiting, /work/beta, unread");
+        QCOMPARE(CursorId(), BETA);
+        QVERIFY(beta->state().selected);
+        QAccessibleInterface* gamma = interfaceOf(ViewItem(ViewRowOf(GAMMA)));
+        QVERIFY(gamma != nullptr);
+        QVERIFY(gamma->text(QAccessible::Name).startsWith(title(GAMMA) + ", "));
+        QVERIFY(gamma->text(QAccessible::Name).endsWith(", unread"));
+        QVERIFY(!gamma->state().selected);
+        QAccessibleInterface* alpha = interfaceOf(ViewItem(ViewRowOf(ALPHA)));
+        QCOMPARE(alpha->text(QAccessible::Name),
+                 title(ALPHA) + ", working, /work/alpha");
+
+        // The open session says so.
+        QVERIFY(PanelOf(LIST)->setProperty(
+            "selected", QVariantMap{{"agent", "claude"}, {"id", ALPHA}}));
+        QTRY_COMPARE_WITH_TIMEOUT(alpha->text(QAccessible::Name),
+                                  title(ALPHA) + ", working, /work/alpha, open",
+                                  TIMEOUT_MS);
+
+        // A header is a row too: its category and the number of its sessions.
+        const int header = FirstHeader();
+        QVERIFY(header >= 0);
+        QAccessibleInterface* group = interfaceOf(ViewItem(header));
+        QVERIFY(group != nullptr);
+        QCOMPARE(group->role(), QAccessible::ListItem);
+        QVERIFY(group->text(QAccessible::Name)
+                    .endsWith(", " + Role(header, "count").toString()));
+
+        QAccessibleInterface* search = interfaceOf(Part("sessionsSearchInput"));
+        QVERIFY(search != nullptr);
+        QCOMPARE(search->text(QAccessible::Name), QString("Search sessions"));
+    }
+
     void RowsShowStateAndUnread() {
         FailOnWarnings();
         // GAMMA finished while the window was closed: it is unread. ALPHA is

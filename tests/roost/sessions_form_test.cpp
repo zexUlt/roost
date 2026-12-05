@@ -1758,6 +1758,33 @@ private slots:
                 problem->width() + 1);
     }
 
+    // Each field of the form is named for assistive technology by the label
+    // above it.
+    void TheFieldsOfTheFormAreNamedByTheirLabels() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OPEN_FORM();
+
+        const QList<std::pair<const char*, QString>> names = {
+            {"sessionsNewTask", "Task"},
+            {"sessionsNewName", "Name"},
+            {"sessionsNewAgent", "Agent"},
+            {"sessionsNewDirectory", "Directory"},
+            {"sessionsNewCategory", "Category"},
+            {"sessionsNewCategoryName", "Name of the category"}};
+        for (const auto& [objectName, name] : names) {
+            QQuickItem* const field = Part(objectName);
+            QVERIFY2(field != nullptr, objectName);
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(field);
+            QVERIFY2(accessible != nullptr, objectName);
+            QCOMPARE(accessible->text(QAccessible::Name), name);
+        }
+    }
+
     // The reason is under Create, where the keyboard is not: it is announced
     // assertively when the start fails.
     void TheReasonOfAFailedStartIsAnnounced() {

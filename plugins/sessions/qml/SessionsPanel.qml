@@ -2217,6 +2217,7 @@ FocusScope {
                     id: searchInput
 
                     objectName: "sessionsSearchInput"
+                    Accessible.name: "Search sessions"
                     x: 39
                     width: parent.width - x - 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -2320,6 +2321,8 @@ FocusScope {
         // The cursor is drawn by the delegate, which combines it with the
         // other signs of its row; the view only keeps the row in sight.
         highlight: null
+        Accessible.role: Accessible.List
+        Accessible.name: "Sessions"
 
         // The model owns the cursor: whatever the view does to its index
         // (rows inserted, removed) is put back.
@@ -2397,6 +2400,12 @@ FocusScope {
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
 
             width: ListView.view.width
+            // What a screen reader says of the row: the words of its lines
+            // and the signs that are drawn, not the picture.
+            Accessible.role: Accessible.ListItem
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.stateWord(model.state), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.selectable: true
+            Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
             // the style (`rowHeight`, a header 34): a large interface font
             // makes the row taller, not the next one overlap. In the compact
@@ -2737,6 +2746,7 @@ FocusScope {
                         id: newTaskField
 
                         objectName: "sessionsNewTask"
+                        Accessible.name: "Task"
                         width: parent.width
                         text: root.draftTask
                         onTextEdited: root.draftTask = text
@@ -2756,6 +2766,7 @@ FocusScope {
                         id: newNameField
 
                         objectName: "sessionsNewName"
+                        Accessible.name: "Name"
                         width: parent.width
                         placeholderText: "Named by the agent"
                         text: root.draftName
@@ -2776,6 +2787,7 @@ FocusScope {
                         id: newAgentBox
 
                         objectName: "sessionsNewAgent"
+                        Accessible.name: "Agent"
                         width: parent.width
                         model: root.agentChoices
                         currentIndex: root.draftAgentIndex()
@@ -2814,6 +2826,7 @@ FocusScope {
                         id: newDirectoryField
 
                         objectName: "sessionsNewDirectory"
+                        Accessible.name: "Directory"
                         width: parent.width
                         text: root.draftDirectory
                         onTextEdited: {
@@ -2836,6 +2849,7 @@ FocusScope {
                         id: newCategoryBox
 
                         objectName: "sessionsNewCategory"
+                        Accessible.name: "Category"
                         width: parent.width
                         model: root.categoryChoices
                         currentIndex: root.draftNewCategory ? root.categoryChoices.length - 1 : Math.max(0, root.categoryChoices.indexOf(root.draftCategory))
@@ -2862,6 +2876,7 @@ FocusScope {
                         id: newCategoryName
 
                         objectName: "sessionsNewCategoryName"
+                        Accessible.name: placeholderText
                         width: parent.width
                         visible: root.draftNewCategory
                         placeholderText: "Name of the category"
@@ -3085,6 +3100,7 @@ FocusScope {
                     id: promptInput
 
                     objectName: "sessionsPromptInput"
+                    Accessible.name: promptLabel.text
                     anchors.left: promptLabel.right
                     anchors.leftMargin: 6
                     anchors.right: parent.right
