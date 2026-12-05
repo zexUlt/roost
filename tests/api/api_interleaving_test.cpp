@@ -46,6 +46,10 @@ api::ApiOptions Quick() {
 
 const QString AGENT = QStringLiteral("scripted-agent");
 
+rpc::Error WrongAnswer() {
+    return rpc::Error{.Code = 0, .Message = QStringLiteral("not answered")};
+}
+
 QJsonObject Row(const QString& id, const QString& state) {
     return {{"agent", AGENT},
             {"id", id},
@@ -157,6 +161,11 @@ public:
     void AnswerPlugins(int index, const QJsonArray& plugins) {
         Reply(Plugins_.at(static_cast<std::size_t>(index)),
               {{"plugins", plugins}, {"problems", QJsonArray{}}});
+    }
+    void FailPlugins(int index, const QString& message) {
+        Send({{"jsonrpc", "2.0"},
+              {"id", Plugins_.at(static_cast<std::size_t>(index))},
+              {"error", QJsonObject{{"code", -32000}, {"message", message}}}});
     }
 
     // When each connection came, and when the last was dropped, in ms since
@@ -481,6 +490,76 @@ private slots:
         QVERIFY(Api_->Plugins().IsLoaded());
         QCOMPARE(QJsonValue(Api_->Plugins().Plugins()), *early.result());
         QCOMPARE(Daemon_->PluginsLists(), 1);
+    }
+
+    // Every plugins.list asked for before the first fetch has answered gets
+    // the answer, each on its own future: a future has one continuation, and
+    // the second `.then` on a shared one would drop the first caller's (and
+    // warn).
+    void EveryPluginsListWaitingForTheFirstFetchGetsTheAnswer() {
+        QTest::failOnWarning();
+        QVERIFY(Dir_->isValid());
+        QVERIFY(Daemon_->Listen(Dir_->filePath("fake.sock")));
+        Api_ = std::make_unique<api::Api>(Quick());
+        Api_->Connect(Dir_->filePath("fake.sock"));
+        QTRY_COMPARE_WITH_TIMEOUT(Daemon_->PluginsLists(), 1, TIMEOUT_MS);
+
+        int firstHeard = 0;
+        int secondHeard = 0;
+        rpc::Result first = std::unexpected(WrongAnswer());
+        rpc::Result second = std::unexpected(WrongAnswer());
+        Api_->Plugins().List().then(this, [&](rpc::Result answer) {
+            ++firstHeard;
+            first = std::move(answer);
+        });
+        Api_->Plugins().List().then(this, [&](rpc::Result answer) {
+            ++secondHeard;
+            second = std::move(answer);
+        });
+        QCOMPARE(firstHeard + secondHeard, 0);
+
+        Daemon_->AnswerPlugins(0, {QJsonObject{{"id", "fixture"}}});
+        QTRY_COMPARE_WITH_TIMEOUT(firstHeard, 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(secondHeard, 1, TIMEOUT_MS);
+        QVERIFY2(first, qPrintable(Why(first)));
+        QVERIFY2(second, qPrintable(Why(second)));
+        QCOMPARE(QJsonValue(Api_->Plugins().Plugins()), *first);
+        QCOMPARE(*second, *first);
+        // The two waited for the one fetch the connection made.
+        QCOMPARE(Daemon_->PluginsLists(), 1);
+    }
+
+    // The fetch fails: every caller that waited hears the error, and the next
+    // call asks again.
+    void AFailedFirstFetchReachesEveryPluginsListThatWaited() {
+        QTest::failOnWarning();
+        QVERIFY(Dir_->isValid());
+        QVERIFY(Daemon_->Listen(Dir_->filePath("fake.sock")));
+        Api_ = std::make_unique<api::Api>(Quick());
+        Api_->Connect(Dir_->filePath("fake.sock"));
+        QTRY_COMPARE_WITH_TIMEOUT(Daemon_->PluginsLists(), 1, TIMEOUT_MS);
+
+        int heard = 0;
+        QStringList messages;
+        for (int i = 0; i < 2; ++i) {
+            Api_->Plugins().List().then(this, [&](rpc::Result answer) {
+                ++heard;
+                messages.append(answer ? QString() : answer.error().Message);
+            });
+        }
+
+        Daemon_->FailPlugins(0, "plugins are not ready");
+        QTRY_COMPARE_WITH_TIMEOUT(heard, 2, TIMEOUT_MS);
+        QCOMPARE(messages, (QStringList{"plugins are not ready",
+                                        "plugins are not ready"}));
+        QVERIFY(!Api_->Plugins().IsLoaded());
+
+        // The failure is not kept: the next call asks roostd again.
+        QFuture<rpc::Result> retry = Api_->Plugins().List();
+        QTRY_COMPARE_WITH_TIMEOUT(Daemon_->PluginsLists(), 2, TIMEOUT_MS);
+        Daemon_->AnswerPlugins(1, {QJsonObject{{"id", "fixture"}}});
+        QVERIFY(WaitFor(retry));
+        QVERIFY2(retry.result(), qPrintable(Why(retry.result())));
     }
 
     // Failed attempts grow the wait to its cap. A hello that is answered

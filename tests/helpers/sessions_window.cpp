@@ -9,6 +9,7 @@
 #include <QProcessEnvironment>
 #include <QQmlEngine>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QTest>
 
 #include <signal.h>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <functional>
 #include <mutex>
+#include <optional>
 
 #include "core/rpc_client.hpp"
 #include "helpers/warning_filter.hpp"
@@ -317,11 +319,21 @@ void SessionsWindow::OpenWindow() {
     Singleton_->setApi(*Api_);
     KeyMatcher_ =
         std::make_unique<KeyMatcher>(Api_->Keymap(), Api_->Commands());
+    std::optional<QSignalBlocker> unheard;
+    if (ConnectedAfterPlugins_) {
+        unheard.emplace(Api_.get());
+    }
     Api_->Connect(SocketPath());
     Engine_->loadFromModule("Roost.Shell", "Main");
     QVERIFY(!Engine_->rootObjects().isEmpty());
-    if (PluginsFirst_) {
+    if (PluginsFirst_ || ConnectedAfterPlugins_) {
         QTRY_VERIFY_WITH_TIMEOUT(Api_->Plugins().IsLoaded(), TIMEOUT_MS);
+    }
+    if (unheard) {
+        QVERIFY(Api_->IsConnected());
+        QVERIFY(!Singleton_->connected());
+        unheard.reset();
+        emit Api_->Connected();
     }
     Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
     Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),

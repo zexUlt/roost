@@ -3,6 +3,9 @@
 #include <QFuture>
 #include <QJsonObject>
 #include <QObject>
+#include <QPromise>
+
+#include <vector>
 
 #include "core/rpc.hpp"
 #include "terminal/io_thread.hpp"
@@ -28,9 +31,9 @@ public:
     // has finished.
     const QJsonObject& Plugins() const;
 
-    // The cached answer. Before the first fetch has finished, the answer of
-    // that fetch (started here if none is running), so a failed fetch is
-    // retried by the next call.
+    // The cached answer. Before the first fetch has finished, a future of its
+    // own for each call, finished with the answer of that fetch (started here
+    // if none is running), so a failed fetch is retried by the next call.
     QFuture<rpc::Result> List();
 
 signals:
@@ -41,7 +44,8 @@ private:
     QJsonObject Cache_;
     bool Loaded_ = false;
     bool Fetching_ = false;
-    QFuture<rpc::Result> Fetch_;
+    // The List() calls that wait for the fetch in flight, one promise each.
+    std::vector<QPromise<rpc::Result>> Waiting_;
 };
 
 }  // namespace roost::api
