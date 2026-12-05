@@ -959,21 +959,10 @@ FocusScope {
                 console.info("sessions: cannot list the agents: " + (error.message ?? error));
                 return;
             }
-            const commands = new Set();
-            for (const plugin of result.plugins) {
-                for (const command of (plugin.contributes ?? {}).commands ?? []) {
-                    commands.add(command.id);
-                }
-            }
-            for (const plugin of result.plugins) {
-                for (const agent of (plugin.contributes ?? {}).agents ?? []) {
-                    for (const verb of agentVerbs) {
-                        const id = agent.id + "." + verb;
-                        if (commands.has(id) && !agentCommandIds[id]) {
-                            agentCommandIds[id] = true;
-                            Roost.commands.registerCommand(id, args => agentCommand(verb, args));
-                        }
-                    }
+            for (const entry of Roost.agentCommandIds(result, agentVerbs)) {
+                if (!agentCommandIds[entry.id]) {
+                    agentCommandIds[entry.id] = true;
+                    Roost.commands.registerCommand(entry.id, args => agentCommand(entry.verb, args));
                 }
             }
         });

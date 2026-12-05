@@ -744,21 +744,10 @@ Item {
                 console.info("shell: cannot list the agents: " + (error.message ?? error));
                 return;
             }
-            const commands = new Set();
-            for (const plugin of result.plugins) {
-                for (const command of (plugin.contributes ?? {}).commands ?? []) {
-                    commands.add(command.id);
-                }
-            }
-            for (const plugin of result.plugins) {
-                for (const agent of (plugin.contributes ?? {}).agents ?? []) {
-                    for (const verb of view.fallbackVerbs) {
-                        const id = agent.id + "." + verb;
-                        if (commands.has(id) && !view.fallbackCommandIds[id]) {
-                            view.fallbackCommandIds[id] = true;
-                            Roost.commands.registerCommand(id, args => (args !== undefined && args !== null) ? Roost.commands.decline : null);
-                        }
-                    }
+            for (const entry of Roost.agentCommandIds(result, view.fallbackVerbs)) {
+                if (!view.fallbackCommandIds[entry.id]) {
+                    view.fallbackCommandIds[entry.id] = true;
+                    Roost.commands.registerCommand(entry.id, args => (args !== undefined && args !== null) ? Roost.commands.decline : null);
                 }
             }
         });

@@ -115,6 +115,8 @@ roost_add_qt_test(terminal_item_layout_test qml_api/terminal_item_layout_test.cp
 roost_add_qt_test(terminal_item_remainder_test qml_api/terminal_item_remainder_test.cpp roost_qml_api)
 roost_add_qt_test(roost_binding_key_test qml_api/roost_binding_key_test.cpp
     roost_qml_api roost_qml_apiplugin Qt6::Qml)
+roost_add_qt_test(roost_agent_commands_test qml_api/roost_agent_commands_test.cpp
+    roost_qml_api roost_qml_apiplugin Qt6::Qml)
 roost_add_qt_test(terminal_item_mouse_test qml_api/terminal_item_mouse_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_selection_test qml_api/terminal_item_selection_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_link_test qml_api/terminal_item_link_test.cpp roost_qml_api)
