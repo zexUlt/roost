@@ -139,6 +139,10 @@ public:
 
     bool WriteFakeClaude(const char* script) const;
 
+    // The script of the fake claude replaced whole, for a case that changes
+    // what the agent does while the window is up (the next daemon runs it).
+    bool ReplaceClaude(const char* script) const;
+
     // `claude agents` lists the sessions of the fixture but those in `gone`;
     // the file is replaced whole, so that no run reads half of it.
     bool ListWithout(const QStringList& gone) const;
