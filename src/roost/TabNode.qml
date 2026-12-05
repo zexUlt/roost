@@ -37,6 +37,7 @@ PanelCard {
     TabBar {
         id: bar
 
+        objectName: "layoutTabBar"
         // The bar is square: off the rounded corners of the card, if there is one.
         anchors.top: parent.top
         anchors.left: parent.left
@@ -57,6 +58,7 @@ PanelCard {
             delegate: TabButton {
                 id: tab
 
+                objectName: "layoutTabButton"
                 required property var modelData
                 required property int index
                 // The tab the bar is on (the same index the pages follow).

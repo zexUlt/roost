@@ -202,6 +202,11 @@ public:
     // layout has too is freed at the next event a test waits for.
     QList<QQuickItem*> LiveSlots();
 
+    // The items of the window with the object name, by the visual tree: the
+    // ones that a Repeater makes are not objects of the tree that
+    // findChildren walks.
+    QList<QQuickItem*> ItemsNamed(const QString& name);
+
     QQuickItem* Slot(const QString& type);
 
     QQuickItem* PanelOf(const QString& type);
