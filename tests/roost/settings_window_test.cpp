@@ -4676,6 +4676,33 @@ private slots:
                                   TIMEOUT_MS);
     }
 
+    // A required plugin switched on locks its switch. The keyboard goes to the
+    // list of the categories only when the switch had it: a switch that is
+    // toggled while the keyboard is elsewhere leaves it there.
+    void ALockingSwitchTakesTheKeyboardOnlyWhenItHadIt() {
+        QVERIFY(RestartWithPlugins(R"({"plugins": {"disabled": ["shell"]}})"));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*window, "shell") != nullptr &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                PluginSwitch(*window, "shell")->isEnabled(),
+            TIMEOUT_MS);
+        QQuickItem* shell = PluginSwitch(*window, "shell");
+        QQuickItem* alpha = PluginSwitch(*window, "alpha");
+        alpha->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(Focused(*window), alpha);
+        // The switch is toggled by what is not the keyboard on it.
+        shell->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(shell, "toggled"));
+        QTRY_VERIFY_WITH_TIMEOUT(!shell->isEnabled(), TIMEOUT_MS);
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QCOMPARE(Focused(*window), alpha);
+    }
+
     // The keyboard: the switch of a plugin is reached by Tab, has the ring of
     // the focus around its track, and Space switches it, as the other switch.
     void APluginSwitchWorksFromTheKeyboard() {
@@ -6928,6 +6955,37 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(Focused(*window) != nullptr &&
                                      (Focused(*window) == row ||
                                       row->isAncestorOf(Focused(*window))),
+                                 TIMEOUT_MS);
+    }
+
+    // A click that gave the button the keyboard (a press focuses it where the
+    // platform says so) leaves it in the row as well: the button hides, and the
+    // keyboard would be nowhere.
+    void ResetByAClickThatFocusedItLeavesTheKeyboardInItsRow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(PatchSettings(*window,
+                              {{"terminalFont", QJsonObject{{"size", 15}}}}));
+        QQuickItem* button = window->Find("terminalSizeReset");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isVisible() && button->width() > 0,
+                                 TIMEOUT_MS);
+        button->forceActiveFocus(Qt::MouseFocusReason);
+        QCOMPARE(Focused(*window), button);
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QTest::mouseClick(
+            window->Window(), Qt::LeftButton, Qt::NoModifier,
+            button
+                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
+                .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isVisible(), TIMEOUT_MS);
+        const QQuickItem* field = window->Find("terminalSizeField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Focused(*window) != nullptr &&
+                                     (Focused(*window) == field ||
+                                      field->isAncestorOf(Focused(*window))),
                                  TIMEOUT_MS);
     }
 

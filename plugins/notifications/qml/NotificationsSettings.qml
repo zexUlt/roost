@@ -1193,7 +1193,9 @@ Item {
 
                             PageButton {
                                 objectName: "commandTest"
-                                text: "Test"
+                                // The button stays on while the command runs (it
+                                // would drop the keyboard): the word says it runs.
+                                text: row.testing ? "Testing\u2026" : "Test"
                                 // Not before the command is written: the backend
                                 // runs what it has read.
                                 enabled: root.writing === 0 && row.run !== ""

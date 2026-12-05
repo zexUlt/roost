@@ -525,6 +525,75 @@ private:
     // The handler that the counting one is under, in the one process.
     static inline QtMessageHandler PREVIOUS_HANDLER = nullptr;
 
+    // The keys of the list, sent with `mods` (the keypad modifier is what
+    // macOS adds to the arrows, Home and End).
+    void ScrollByTheKeys(Qt::KeyboardModifiers mods) {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QVERIFY(Toggle(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        window->Area()->setProperty("draggedHeight", 500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Model() != nullptr &&
+                window->Model()->property("loaded").toBool() &&
+                window->List() != nullptr,
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+
+        const double atTheEnd = ContentY(*window);
+        const double pageHeight = window->List()->height();
+        QTest::keyClick(window->Window(), Qt::Key_PageUp, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) < atTheEnd, TIMEOUT_MS);
+        QVERIFY(!window->Panel()->property("following").toBool());
+        QVERIFY(!AtEnd(*window));
+        QVERIFY(atTheEnd - ContentY(*window) >= window->List()->height() - 1);
+
+        // PageDown from the middle moves by about the height of the list.
+        QTest::keyClick(window->Window(), Qt::Key_PageUp, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ContentY(*window) < atTheEnd - 1.5 * pageHeight, TIMEOUT_MS);
+        const double inTheMiddle = ContentY(*window);
+        QTest::keyClick(window->Window(), Qt::Key_PageDown, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(ContentY(*window) - (inTheMiddle + pageHeight)) <= 1,
+            TIMEOUT_MS);
+
+        const double pagedTo = ContentY(*window);
+        QTest::keyClick(window->Window(), Qt::Key_Down, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) > pagedTo, TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Up, mods);
+        QTRY_COMPARE_WITH_TIMEOUT(ContentY(*window), pagedTo, TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_Home, mods);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ContentY(*window), window->List()->property("originY").toDouble(),
+            TIMEOUT_MS);
+        QVERIFY(!window->Panel()->property("following").toBool());
+
+        QTest::keyClick(window->Window(), Qt::Key_End, mods);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel()->property("following").toBool(), TIMEOUT_MS);
+        // PageDown at the end stays at the end.
+        QTest::keyClick(window->Window(), Qt::Key_PageDown, mods);
+        QVERIFY(Frame(*window));
+        QVERIFY(AtEnd(*window));
+    }
+
 private slots:
     void initTestCase() {
         roost::SelectControlsStyle();
@@ -1255,60 +1324,13 @@ private slots:
     // The list scrolls by the keys: PageUp stops the follow mode and moves the
     // view, Down moves it back by a line, End resumes the follow mode, Home
     // goes to the first line.
-    void TheListScrollsByTheKeys() {
-        QByteArray lines;
-        for (int n = 0; n < 400; ++n) {
-            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
-        }
-        QVERIFY(Append(RoostLog(), lines));
-        LayoutTerminals terminals;
-        auto window = OpenWindow();
-        QVERIFY(window != nullptr);
-        QVERIFY(ShowLayout(*window, terminals, {"term"}));
-        QVERIFY(GiveKeyboard(*window, terminals, "term"));
-        QVERIFY(Toggle(*window));
-        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
-        window->Area()->setProperty("draggedHeight", 500);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            window->Model() != nullptr &&
-                window->Model()->property("loaded").toBool() &&
-                window->List() != nullptr,
-            TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
-                                 TIMEOUT_MS);
+    void TheListScrollsByTheKeys() { ScrollByTheKeys(Qt::NoModifier); }
 
-        window->List()->forceActiveFocus();
-        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
-        QVERIFY(window->Panel()->property("following").toBool());
-
-        const double atTheEnd = ContentY(*window);
-        QTest::keyClick(window->Window(), Qt::Key_PageUp);
-        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) < atTheEnd, TIMEOUT_MS);
-        QVERIFY(!window->Panel()->property("following").toBool());
-        QVERIFY(!AtEnd(*window));
-        QVERIFY(atTheEnd - ContentY(*window) >= window->List()->height() - 1);
-
-        const double pagedTo = ContentY(*window);
-        QTest::keyClick(window->Window(), Qt::Key_Down);
-        QTRY_VERIFY_WITH_TIMEOUT(ContentY(*window) > pagedTo, TIMEOUT_MS);
-        QTest::keyClick(window->Window(), Qt::Key_Up);
-        QTRY_COMPARE_WITH_TIMEOUT(ContentY(*window), pagedTo, TIMEOUT_MS);
-
-        QTest::keyClick(window->Window(), Qt::Key_Home);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            ContentY(*window), window->List()->property("originY").toDouble(),
-            TIMEOUT_MS);
-        QVERIFY(!window->Panel()->property("following").toBool());
-
-        QTest::keyClick(window->Window(), Qt::Key_End);
-        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            window->Panel()->property("following").toBool(), TIMEOUT_MS);
-        // PageDown at the end stays at the end.
-        QTest::keyClick(window->Window(), Qt::Key_PageDown);
-        QVERIFY(Frame(*window));
-        QVERIFY(AtEnd(*window));
+    // On macOS the arrows, Home and End come with the keypad modifier: the
+    // list scrolls by them all the same, and its own key navigation does not
+    // move the current line to the top.
+    void TheListScrollsByTheKeysWithTheKeypadModifier() {
+        ScrollByTheKeys(Qt::KeypadModifier);
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

@@ -724,10 +724,17 @@ ApplicationWindow {
         }
     }
 
+    // A Reset took the keyboard to the field of its row: the document that
+    // its write makes is shown in the fields as it is, also in the one that has
+    // the keyboard (it keeps what it shows otherwise).
+    property bool resetShowsNext: false
+
     function applyDocument(document) {
         settingsDocument = document;
         documentKnown = true;
-        showDocument(false);
+        const force = resetShowsNext;
+        resetShowsNext = false;
+        showDocument(force);
     }
 
     function applyKeymap(bindings) {
@@ -1615,24 +1622,19 @@ ApplicationWindow {
 
     // Puts a stored setting back to its default: shown only while one is
     // stored. It hides when the setting is back at its default, and a hidden
-    // item drops the keyboard to the window: `returnTo`, the field or the box
-    // of its row, takes it first (`released` comes before `clicked`).
+    // item drops the keyboard to the window: when the button has the keyboard
+    // (a key, or a click where a press gives the focus), `returnTo`, the field
+    // or the box of its row, takes it first (`released` comes before
+    // `clicked`). A click that left the keyboard elsewhere leaves it there.
     component ResetButton: FormButton {
-        // Set by a key press, read by the release it ends: a click of the
-        // mouse leaves the keyboard where it was, as before.
-        property bool byKey: false
         property Item returnTo: null
 
         text: "Reset"
-        Keys.onPressed: event => {
-            byKey = event.key === Qt.Key_Space;
-        }
         onReleased: {
-            const moved = byKey && activeFocus && returnTo !== null;
-            byKey = false;
-            if (moved) {
+            if (activeFocus && returnTo !== null) {
                 returnTo.forceActiveFocus(Qt.TabFocusReason);
                 // A field with the keyboard keeps what it shows: show the reset.
+                root.resetShowsNext = true;
                 Qt.callLater(root.showDocument, true);
             }
         }
@@ -2724,7 +2726,11 @@ ApplicationWindow {
                                     onToggled: {
                                         root.setPluginOn(pluginRow.modelData, checked);
                                         if (root.requiredPlugins.includes(pluginRow.modelData) && checked) {
-                                            categoryList.forceActiveFocus(Qt.TabFocusReason);
+                                            // The switch goes off (locked) and takes the
+                                            // keyboard with it, when it has it.
+                                            if (pluginSwitch.activeFocus) {
+                                                categoryList.forceActiveFocus(Qt.TabFocusReason);
+                                            }
                                             pluginRow.locked = true;
                                         }
                                     }

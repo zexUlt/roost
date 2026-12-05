@@ -227,6 +227,7 @@ FocusScope {
         reuseItems: true
         model: logModel
         activeFocusOnTab: true
+        keyNavigationEnabled: false
         Accessible.role: Accessible.List
         Accessible.name: "Log lines"
 
@@ -242,7 +243,8 @@ FocusScope {
         }
 
         Keys.onPressed: event => {
-            if (event.modifiers !== Qt.NoModifier) {
+            // macOS adds the keypad modifier to the arrows, Home and End.
+            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) {
                 return;
             }
             switch (event.key) {

@@ -845,6 +845,9 @@ private slots:
         // The command is running: it has written its first line.
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(runs + ".started"), TIMEOUT_MS);
         QVERIFY(test->isEnabled());
+        // The button says that the test runs, and keeps the keyboard.
+        QTRY_COMPARE_WITH_TIMEOUT(test->property("text").toString(),
+                                  QString("Testing\u2026"), TIMEOUT_MS);
         QCOMPARE(window->Window()->activeFocusItem(), test);
         QTest::keyClick(window->Window(), Qt::Key_Space);
         QCOMPARE(window->Window()->activeFocusItem(), test);
@@ -856,6 +859,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             TextIn(*window, 0, "commandResult").startsWith("exit 0"),
             TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(test->property("text").toString(),
+                                  QString("Test"), TIMEOUT_MS);
         QFile made(runs);
         QVERIFY(made.open(QIODevice::ReadOnly));
         QCOMPARE(made.readAll(), QByteArray("x\n"));
