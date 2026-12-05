@@ -717,6 +717,13 @@ Item {
         function onPluginsChanged() {
             view.registerAgentFallbacks();
         }
+
+        // The answer of plugins.list can come inside the hello, before the
+        // window says it is connected: pluginsChanged then finds the window
+        // not connected, and no other comes.
+        function onConnectedChanged() {
+            view.registerAgentFallbacks();
+        }
     }
 
     // The commands over a session of an agent (`<agent>.stop`, `.remove`,
@@ -730,7 +737,7 @@ Item {
     // acts is never behind this one; a run with args (the list's own after its
     // dialog, a palette's with a session) is declined and goes on to roostd.
     // Registered once for each command that an agent offers, and again when
-    // the plugins change; nothing to unregister.
+    // the plugins change and when the window connects; nothing to unregister.
     property var fallbackCommandIds: ({})
 
     readonly property var fallbackVerbs: ["stop", "remove", "respawn", "respawnAll"]

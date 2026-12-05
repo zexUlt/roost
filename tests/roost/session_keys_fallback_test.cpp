@@ -260,6 +260,7 @@ private:
 
 private slots:
     void init() {
+        ConnectedAfterPlugins_ = false;
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
         Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
@@ -298,6 +299,28 @@ private slots:
     // No terminal and no list in the layout: nobody has a handler, and the
     // keyboard is in the bottom area.
     void TheKeyboardInTheBottomAreaWithoutAListAndATerminalActsOnNothing() {
+        BootWithoutPanels();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenBottomAreaWithTheKeyboard();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QStringList problems = Problems();
+        RunTheCommandsWithoutArgs();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        NothingHappened(problems);
+    }
+
+    // The answer of `plugins.list` comes before the window hears that it is
+    // connected, so pluginsChanged finds it not connected and no other comes:
+    // the window still has its last-resort handlers, and the keys act on
+    // nothing.
+    void TheHandlersComeWhenTheAnswerOfThePluginsIsBeforeConnected() {
+        ConnectedAfterPlugins_ = true;
         BootWithoutPanels();
         if (QTest::currentTestFailed()) {
             return;

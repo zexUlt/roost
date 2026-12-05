@@ -364,6 +364,12 @@ protected:
     // OpenWindow makes the loader and the shell only after roostd has told
     // the plugins, as a window does whose QML took long to load.
     bool PluginsFirst_ = false;
+    // The window hears that the Api is connected only after the answer of
+    // `plugins.list`, as when roostd answers it before the hello's
+    // continuation is attached (PluginService::Fetch) and pluginsChanged comes
+    // inside the hello, before Connected. Nobody hears the first Connected;
+    // it is said once more after the plugins.
+    bool ConnectedAfterPlugins_ = false;
     // The type of the list panel OpenWindow waits for.
     QString ListType_ = LIST;
     bool SpySelected_ = false;
