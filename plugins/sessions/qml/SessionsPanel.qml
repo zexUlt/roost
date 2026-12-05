@@ -2117,6 +2117,7 @@ FocusScope {
                     spacing: 6
 
                     Rectangle {
+                        objectName: "focusLabelDot"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 8
                         height: 8

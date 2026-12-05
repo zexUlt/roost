@@ -1830,6 +1830,7 @@ ApplicationWindow {
 
                     // The ring of the keyboard, inside the row: the list clips.
                     Rectangle {
+                        objectName: "focusRing"
                         anchors.fill: parent
                         visible: category.highlighted && (category.activeFocus || categoryList.activeFocus)
                         radius: Roost.theme.radiusControl

@@ -316,8 +316,7 @@ private:
 
     // The tab buttons that are shown, left to right.
     QList<QQuickItem*> ShownTabButtons() {
-        QList<QQuickItem*> buttons;
-        CollectByClass(Window()->contentItem(), "TabButton", buttons);
+        QList<QQuickItem*> buttons = ItemsNamed("layoutTabButton");
         buttons.removeIf([](const QQuickItem* tab) {
             return !tab->isVisible() || tab->width() < 1;
         });
@@ -325,19 +324,6 @@ private:
             return tab->mapToScene(QPointF(0, 0)).x();
         });
         return buttons;
-    }
-
-    static void CollectByClass(QQuickItem* item, const char* name,
-                               QList<QQuickItem*>& out) {
-        for (QQuickItem* child : item->childItems()) {
-            const QString cls = child->metaObject()->className();
-            const auto length = static_cast<qsizetype>(qstrlen(name));
-            if (cls.startsWith(name) &&
-                (cls.size() == length || cls.at(length) == '_')) {
-                out.append(child);
-            }
-            CollectByClass(child, name, out);
-        }
     }
 
     // Saves a picture of the window as <case>-<step>.png when asked to.
