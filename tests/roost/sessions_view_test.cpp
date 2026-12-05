@@ -723,8 +723,16 @@ private slots:
         QAccessibleInterface* group = interfaceOf(ViewItem(header));
         QVERIFY(group != nullptr);
         QCOMPARE(group->role(), QAccessible::ListItem);
-        QVERIFY(group->text(QAccessible::Name)
-                    .endsWith(", " + Role(header, "count").toString()));
+        // The sessions of this case have no category.
+        QCOMPARE(Role(header, "category").toString(), QString());
+        QCOMPARE(Role(header, "count").toInt(), 4);
+        QCOMPARE(group->text(QAccessible::Name), QString("Uncategorized, 4"));
+        // A folded category says so.
+        Invoke("toggleFold", QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Role(header, "folded").toBool(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            interfaceOf(ViewItem(header))->text(QAccessible::Name),
+            QString("Uncategorized, 4, folded"), TIMEOUT_MS);
 
         QAccessibleInterface* search = interfaceOf(Part("sessionsSearchInput"));
         QVERIFY(search != nullptr);
@@ -946,6 +954,94 @@ private slots:
                      QAccessible::AnnouncementPoliteness::Assertive);
             QCOMPARE(announced.CountOf(text), 1);
         }
+    }
+
+    // What a panel is made with is not news: a second list, made in the window
+    // while an agent is missing, says nothing about it. (The problem of the
+    // store is read by each panel's own list after the panel is made, so it is
+    // news to every panel: there is nothing "made with" to check.)
+    void AnUnavailableAgentThePanelIsMadeWithIsNotAnnounced() {
+        FailOnWarnings();
+        Boot(0, BROKEN_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsUnavailable")->isVisible(),
+                                 TIMEOUT_MS);
+        const QString unavailable =
+            Part("sessionsUnavailable")->property("text").toString();
+        QVERIFY(!unavailable.isEmpty());
+
+        // A second list in the window: the agent is already known.
+        const roost::testing::Announcements announced;
+        Slot(LIST)->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Slot(LIST)->hasActiveFocus(), TIMEOUT_MS);
+        Api_->Commands().Run("layout.splitRight", QJsonObject{{"panel", LIST}});
+        // The window makes its slots again: the new list is found by its
+        // instance id.
+        QQuickItem* second = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* slot : LiveSlots()) {
+                    if (slot->property("instanceId").toString() == "list-2") {
+                        second = slot;
+                    }
+                }
+                return second != nullptr;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(second->property("panelType").toString(), LIST);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            second->property("panel").value<QQuickItem*>() != nullptr,
+            TIMEOUT_MS);
+        auto* panel = second->property("panel").value<QQuickItem*>();
+        auto* shownUnavailable =
+            panel->findChild<QQuickItem*>("sessionsUnavailable");
+        QVERIFY(shownUnavailable != nullptr);
+        // The panel shows the agent, and the barrier lets whatever it would
+        // say come before the check.
+        QTRY_VERIFY_WITH_TIMEOUT(shownUnavailable->isVisible(), TIMEOUT_MS);
+        QCOMPARE(shownUnavailable->property("text").toString(), unavailable);
+        WAIT_FOR_EFFECTS();
+
+        QVERIFY(!announced.Texts().contains(unavailable));
+    }
+
+    // A problem that comes after the panel is made is heard once, assertively:
+    // a write that fails. (The agent that did not answer is the case
+    // TheStoreProblemAndTheUnavailableAgentsAreAnnounced.)
+    void AProblemThatComesLaterIsAnnouncedOnce() {
+        FailOnWarnings();
+        if (geteuid() == 0) {
+            QSKIP("root writes into any directory");
+        }
+        QVERIFY(Seed(Document({})));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!Part("sessionsProblem")->isVisible());
+        const roost::testing::Announcements announced;
+
+        // A write fails.
+        const QString config = Dir_->filePath("config");
+        const QFile::Permissions open = QFile::permissions(config);
+        const auto guard =
+            qScopeGuard([&] { QFile::setPermissions(config, open); });
+        QVERIFY(
+            QFile::setPermissions(config, QFile::ReadOwner | QFile::ExeOwner));
+        PressListCommand(Qt::Key_M);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible(),
+                                 TIMEOUT_MS);
+        const QString problem =
+            Part("sessionsProblem")->property("text").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(problem),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(problem),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(announced.CountOf(problem), 1);
     }
 
     // A write that failed: the line under the list says that the change waits
