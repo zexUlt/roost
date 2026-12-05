@@ -25,8 +25,16 @@ import RoostLogs
 // Opening the panel marks what the status bar counts as seen
 // (Roost.logs.markSeen(), design.md §5); the lines that come while it
 // is open are counted again from zero.
-Item {
+//
+// Keyboard: the panel is a focus scope that holds the first filter, so that
+// takeKeyboard() (the command logs.togglePanel calls it when it opens the
+// panel) and the focus commands of the layout land in the filter. Tab goes on
+// through the filters to the list, which scrolls by Up, Down, PageUp,
+// PageDown, Home and End and has the focus ring.
+FocusScope {
     id: root
+
+    objectName: "logPanel"
 
     // Set by the window before Component.onCompleted.
     property string pluginId
@@ -36,6 +44,11 @@ Item {
     property bool following: true
 
     readonly property alias logModel: logModel
+
+    // Gives the keyboard to the panel: its first filter.
+    function takeKeyboard() {
+        forceActiveFocus();
+    }
 
     onShownChanged: {
         if (shown) {
@@ -156,6 +169,7 @@ Item {
 
         PanelComboBox {
             objectName: "logLevelFilter"
+            focus: true
             Layout.preferredWidth: 150
             textRole: "text"
             valueRole: "value"
@@ -212,6 +226,55 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
         model: logModel
+        activeFocusOnTab: true
+        Accessible.role: Accessible.List
+        Accessible.name: "Log lines"
+
+        // The keys move the view by hand, so the movement is not one that the
+        // list reports (`onMovementEnded`): follow mode is worked out here. A
+        // key that is not a scroll key (or has a modifier: Cmd+J is the
+        // window's) goes on.
+        function scrollBy(dy) {
+            const top = originY;
+            const bottom = Math.max(top, originY + contentHeight - height);
+            contentY = Math.max(top, Math.min(bottom, contentY + dy));
+            root.following = isAtEnd();
+        }
+
+        Keys.onPressed: event => {
+            if (event.modifiers !== Qt.NoModifier) {
+                return;
+            }
+            switch (event.key) {
+            case Qt.Key_Up:
+                scrollBy(-lineMetrics.lineSpacing);
+                break;
+            case Qt.Key_Down:
+                scrollBy(lineMetrics.lineSpacing);
+                break;
+            case Qt.Key_PageUp:
+                scrollBy(-height);
+                break;
+            case Qt.Key_PageDown:
+                scrollBy(height);
+                break;
+            case Qt.Key_Home:
+                scrollBy(-contentHeight);
+                break;
+            case Qt.Key_End:
+                scrollBy(contentHeight);
+                break;
+            default:
+                return;
+            }
+            event.accepted = true;
+        }
+
+        FontMetrics {
+            id: lineMetrics
+
+            font: Roost.theme.terminalFont
+        }
 
         // Follow mode is the user's: it ends or resumes when a movement of the
         // user (the wheel, a drag, a flick, the scroll bar) comes to rest, and
@@ -307,6 +370,18 @@ Item {
                 text: (row.time ? Qt.formatDateTime(row.time, "MM-dd HH:mm:ss.zzz") + " " : "") + (row.level !== "" ? row.level + " " : "") + row.source + " " + (row.category !== "" ? row.category + ": " : "") + root.shownText(row.text)
             }
         }
+    }
+
+    // The ring of the list that has the keyboard, inside its edge (it does not
+    // move the lines): `focus`, `cursorRingWidth`, as the ring of a row.
+    Rectangle {
+        objectName: "logListRing"
+        anchors.fill: list
+        visible: list.activeFocus
+        radius: Roost.theme.radiusControl
+        color: "transparent"
+        border.width: Roost.theme.cursorRingWidth
+        border.color: Roost.theme.focus
     }
 
     Label {

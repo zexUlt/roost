@@ -29,11 +29,44 @@ Item {
         Roost.bottomPanel.toggle(panelId);
     }
 
+    // The command: opens the panel and gives it the keyboard, or closes it (the
+    // layout takes the keyboard back, Main.qml). A click on the item does not
+    // move the keyboard: a press of the pointer leaves it where it is.
+    function toggleByCommand() {
+        const opening = !panelOpen;
+        toggle();
+        if (opening && panelOpen) {
+            Qt.callLater(takeKeyboard);
+        }
+    }
+
+    // The panel is made by the window and put into the bottom area, which this
+    // item does not own: it is found in the tree of the window by its name.
+    function takeKeyboard() {
+        const panel = find(root.Window.contentItem);
+        if (panel !== null) {
+            panel.takeKeyboard();
+        }
+    }
+
+    function find(item) {
+        if (item.objectName === "logPanel") {
+            return item;
+        }
+        for (const child of item.children) {
+            const found = find(child);
+            if (found !== null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
     implicitWidth: button.implicitWidth
 
     Component.onCompleted: {
         if (Roost.commands !== null) {
-            Roost.commands.registerCommand("logs.togglePanel", () => root.toggle());
+            Roost.commands.registerCommand("logs.togglePanel", () => root.toggleByCommand());
         }
     }
 
