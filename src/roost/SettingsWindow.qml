@@ -1418,6 +1418,10 @@ ApplicationWindow {
         highlightedText: Roost.theme.textStrong
         placeholderText: Roost.theme.textMuted
         accent: Roost.theme.accent
+        toolTipBase: Roost.theme.surface
+        toolTipText: Roost.theme.text
+        mid: Roost.theme.textMuted
+        dark: Roost.theme.textSecondary
     }
 
     // The first show loads the document and the table: a window that is

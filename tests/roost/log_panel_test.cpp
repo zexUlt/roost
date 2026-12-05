@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -841,6 +842,30 @@ private slots:
             QCOMPARE(row->height(), 34.0);
             QCOMPARE(row->property("leftPadding").toInt(), 12);
         }
+    }
+
+    // The handle of the scroll bar of the list is a token (`textMuted`), not
+    // the `mid` of the default palette of Fusion.
+    void TheScrollBarHandleIsAToken() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "alpha", "a line")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QQuickItem* list = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((list = window->Find("logList")) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : list->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
+                 window->Singleton->theme()->textMuted());
     }
 
     // The list stays at its end while lines come, stops when the user scrolls

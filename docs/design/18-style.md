@@ -127,10 +127,11 @@
 
 | компонент | что это | токены и размеры |
 |---|---|---|
-| `FormButton` | кнопка диалога и формы; `primary` — главная | высота 34, отступы 12, `rowFont`, `radiusControl`; тихая: `surface`, рамка `line`, под мышью `hoverBackground`; главная: `primary`, под мышью `primaryHover`, текст `primaryText`; недоступная: фон `controlBackground`, текст `textMuted`, без прозрачности |
+| `FormButton` | кнопка диалога и формы; `primary` — главная; `flat` — без заливки и рамки, пока курсор не над ней (баннер соединения, полоса обновления) | высота 34, отступы 12, `rowFont`, `radiusControl`; тихая: `surface`, рамка `line`, под мышью `hoverBackground`; главная: `primary`, под мышью `primaryHover`, текст `primaryText`; недоступная: фон `controlBackground`, текст `textMuted`, без прозрачности |
 | `IconButton` (окно настроек, «Add key» и «Reset» страницы Keys) | `FormButton` без слова: квадрат 28×28, рисунок Tabler Icons 16×16 (обводка 2), подсказка через 600 мс | как у `FormButton`; цвет рисунка — цвет текста `FormButton`: `textSecondary`, под мышью `text`, недоступная `textMuted`; SVG собирается в QML с этим цветом (`QtQuick.Effects` и `QtQuick.Shapes` в пакет Linux не входят); имя для читателя экрана задаёт строка |
 | клавиша-кепка (`keycap`, строка страницы Keys) | одна клавиша сочетания в рамке, между кепками «+» | `controlBackground`, рамка 1 `line`, `radiusSmall`, отступы 6 по горизонтали и 3 по вертикали, текст шрифтом окна; «+» — `textMuted`, зазор 4 с обеих сторон |
 | пояснение строки формы (`SettingHelp`, окно настроек) | одна строка под строкой формы: что настройка делает и допустимые значения | `Label`, `textMuted`, шрифт окна, перенос по словам, отступ слева на ширину подписи и зазор (172), как у проблем настройки; цвет подсказки в поле («default: 13 pt») — `placeholderText` палитры, то есть `textMuted` |
+| `CheckBox` отчёта об ошибке (и `PageCheckBox` плагина уведомлений) | флажок формы | квадрат 20, `radiusSmall`, рамка 1 `textMuted`, отмеченный — заливка `primary` и «✓» цвета `primaryText`; кольцо фокуса снаружи с зазором 2 |
 | `FormField` | поле ввода формы | высота 38, отступы 12, `inputBackground`, рамка `line`, с фокусом рамку заменяет кольцо `focus` |
 | `FormComboBox` | выпадающий список формы | высота 38, левый отступ 12, кольцо снаружи с зазором 2; список — карточка `surface` с линией `line`, строки высотой 34 с `hoverBackground` под курсором, текст строки берёт `textAt`, как делает Qt |
 | `RoostMenu` | меню в светлом стиле | карточка `surface`, `radiusControl`, линия `line`, отступ 4, ширина не меньше 180 и по самой широкой строке |
@@ -161,7 +162,7 @@
 | заглушка панели, пустое состояние | `textMuted`, `metaFont` |
 | подсказка ссылки терминала (`linkTip` в `TerminalPanel.qml`, 03-terminal.md, «Ссылки») | фон `surface`, рамка `line` 1, радиус `radiusSmall`, текст `text` шрифтом `metaFont`, длинный адрес переносится по символам; не шире терминала; в левом нижнем углу терминала, в левом верхнем, если закрыла бы ячейку под указателем |
 
-Подсказки кнопок (`HeadButton` в `TerminalPanel.qml`, `IconButton` в `SettingsWindow.qml`) — `ToolTip` стиля Controls без своих цветов.
+Подсказки кнопок (`ToolbarButton`, `HeadButton` в `TerminalPanel.qml`, `IconButton` в `SettingsWindow.qml`) — `ToolTip` Fusion, один на все окна: цвета он берёт из палитры окна (`palette` в `Main.qml`, `AboutWindow.qml`, `SettingsWindow.qml`): `toolTipBase` — `surface`, `toolTipText` — `text` (им же Fusion рисует рамку). Ручка полосы прокрутки Fusion — `mid`, нажатая — `dark`: в палитре окна это `textMuted` и `textSecondary`.
 
 ## Кольцо фокуса
 
