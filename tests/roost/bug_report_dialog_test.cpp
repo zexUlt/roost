@@ -143,6 +143,18 @@ private slots:
 #endif
     }
 
+    // The width of the dialog and the side padding of its text field are the
+    // values of the table of design.md §18 (520, 12).
+    void TheDialogAndTheFieldHaveTheSizesOfTheStyle() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        QCOMPARE(Dialog()->property("width").toInt(), 520);
+        auto* field = Window_->findChild<QQuickItem*>("descriptionField");
+        QVERIFY(field != nullptr);
+        QCOMPARE(field->property("leftPadding").toInt(), 12);
+        QCOMPARE(field->property("rightPadding").toInt(), 12);
+    }
+
     // The texts of the dialog can be selected and copied: read-only text
     // with the mouse selection, not Labels.
     void TheShownTextsAreSelectable() {

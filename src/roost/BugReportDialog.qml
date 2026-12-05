@@ -110,8 +110,8 @@ Dialog {
 
                 objectName: "descriptionField"
                 wrapMode: TextEdit.Wrap
-                leftPadding: 10
-                rightPadding: 10
+                leftPadding: 12
+                rightPadding: 12
                 selectionColor: Roost.theme.selection
                 selectedTextColor: Roost.theme.textStrong
                 background: null

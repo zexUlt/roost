@@ -3135,8 +3135,9 @@ FocusScope {
             spacing: 10
 
             Label {
+                objectName: "helpHeading"
                 color: root.textColor
-                font.bold: true
+                font: Roost.theme.groupFont
                 text: "Keyboard shortcuts"
             }
 
