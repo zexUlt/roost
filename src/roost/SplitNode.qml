@@ -260,6 +260,7 @@ SplitView {
         onObjectAdded: split.recount()
 
         delegate: LayoutNode {
+            objectName: "layoutNode"
             required property int index
             required property var modelData
 

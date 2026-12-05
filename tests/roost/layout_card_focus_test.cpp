@@ -14,7 +14,6 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <algorithm>
-#include <functional>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -167,16 +166,11 @@ private:
     // The button of the tab of the window with the number, left to right.
     QQuickItem* TabButton(int index) {
         QList<QQuickItem*> buttons;
-        const std::function<void(QQuickItem*)> collect = [&](QQuickItem* item) {
-            for (QQuickItem* child : item->childItems()) {
-                const QString cls = child->metaObject()->className();
-                if (cls.startsWith("TabButton") && child->isVisible()) {
-                    buttons.append(child);
-                }
-                collect(child);
+        for (QQuickItem* item : ItemsNamed("layoutTabButton")) {
+            if (item->isVisible()) {
+                buttons.append(item);
             }
-        };
-        collect(Window()->contentItem());
+        }
         std::sort(buttons.begin(), buttons.end(),
                   [](QQuickItem* a, QQuickItem* b) {
                       return a->mapToScene(QPointF(0, 0)).x() <

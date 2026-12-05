@@ -53,12 +53,7 @@ private:
     }
 
     QQuickItem* TabBarOf() {
-        for (auto* item : Root()->findChildren<QQuickItem*>()) {
-            if (item->inherits("QQuickTabBar")) {
-                return item;
-            }
-        }
-        return nullptr;
+        return Root()->findChild<QQuickItem*>("layoutTabBar");
     }
 
     // A session of the list other than `id`.
@@ -303,12 +298,8 @@ private slots:
         // Before the old nodes are deleted: the nodes of the new tree are the
         // ones shown, two pairs of two and the two that hold them.
         int shown = 0;
-        for (auto* item : Root()->findChildren<QQuickItem*>("SplitNode")) {
-            if (item->inherits("QQuickContentItem")) {
-                for (auto* node : item->childItems()) {
-                    shown += node->isVisible();
-                }
-            }
+        for (auto* node : ItemsNamed("layoutNode")) {
+            shown += node->isVisible();
         }
         QCOMPARE(shown, 6);
         WaitForLayout({{"list", "terminal"}, {"list2", "terminal2"}});
