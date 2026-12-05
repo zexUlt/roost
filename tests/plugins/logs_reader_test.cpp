@@ -6,7 +6,6 @@
 // reader: it reads the files the test writes.
 
 #include <QRegularExpression>
-#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -81,11 +80,14 @@ class LogReaderTest : public QObject {
         return texts;
     }
 
-    // Two polls that ended after this call: the first may have started before
-    // the files changed, the second did not.
-    static void AfterTwoPolls(QSignalSpy& polled) {
-        polled.clear();
-        QTRY_VERIFY_WITH_TIMEOUT(polled.count() >= 2, TIMEOUT_MS);
+    // A poll that started after this call, so after the files changed, has
+    // ended: Polls counts a poll when it starts, and the reader's thread starts
+    // the next one only when the last has ended. The count is an atomic of the
+    // reader: a QSignalSpy on the reader would be filled in its thread while
+    // the test reads it in this one.
+    static void AfterTwoPolls(RunningReader& reader) {
+        const quint64 polls = reader->Polls();
+        QTRY_VERIFY_WITH_TIMEOUT(reader->Polls() >= polls + 2, TIMEOUT_MS);
     }
 
     // A reader with the default options that is shown after the files gained
@@ -427,7 +429,6 @@ private slots:
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         RunningReader reader(Options());
         Collector collector(&*reader, true);
-        QSignalSpy polled(&*reader, &LogReader::Polled);
         Start(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
@@ -439,7 +440,7 @@ private slots:
         // Half of a line: not a line yet.
         const QByteArray last = Numbered("a", 13, 1);
         QVERIFY(AppendFile(Path(), last.left(30)));
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QCOMPARE(collector.Batches().size(), 2);
         QVERIFY(AppendFile(Path(), last.mid(30)));
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 3, TIMEOUT_MS);
@@ -510,12 +511,11 @@ private slots:
         // nowhere, so it is the file at `.1` that tells.
         QVERIFY(roost::RotateLog(Path()).has_value());
         const qsizetype seen = collector.Batches().size();
-        QSignalSpy polled(&*reader, &LogReader::Polled);
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QCOMPARE(window.write(Numbered("a", 13, 1)),
                  qint64(Numbered("a", 13, 1).size()));
         QVERIFY(window.flush());
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QCOMPARE(collector.Batches().size(), seen);
         QVERIFY(WriteFile(Path(), Numbered("c", 0, 1)));
         QTRY_COMPARE_WITH_TIMEOUT(LinesFrom(collector, seen), Texts("c", 0, 1),
@@ -570,7 +570,6 @@ private slots:
         options.PollMs = 3600 * 1000;
         RunningReader reader(options);
         Collector collector(&*reader, true);
-        QSignalSpy polled(&*reader, &LogReader::Polled);
         Start(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
@@ -730,7 +729,6 @@ private slots:
         RunningReader reader(options);
         // The first batch is not acknowledged: what follows waits and joins.
         Collector collector(&*reader, false);
-        QSignalSpy polled(&*reader, &LogReader::Polled);
         Start(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
@@ -742,13 +740,15 @@ private slots:
         QVERIFY(window.flush());
         SetShown(reader, false);
         SetShown(reader, true);
-        QTRY_COMPARE_WITH_TIMEOUT(polled.count(), 1, TIMEOUT_MS);
+        reader.Sync();
+        QCOMPARE(reader->Polls(), quint64(1));
 
         // The new file gets shorter, by a poll of its own.
         QVERIFY(WriteFile(Path(), Numbered("c", 40, 1)));
         SetShown(reader, false);
         SetShown(reader, true);
-        QTRY_COMPARE_WITH_TIMEOUT(polled.count(), 2, TIMEOUT_MS);
+        reader.Sync();
+        QCOMPARE(reader->Polls(), quint64(2));
 
         collector.Acknowledge();
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
@@ -762,7 +762,6 @@ private slots:
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         RunningReader reader(Options());
         Collector collector(&*reader, true);
-        QSignalSpy polled(&*reader, &LogReader::Polled);
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
@@ -770,7 +769,6 @@ private slots:
         reader.Sync();
         QCOMPARE(reader->Polls(), quint64(0));
         QVERIFY(!reader->Polling());
-        QCOMPARE(polled.count(), 0);
         QCOMPARE(collector.Batches().size(), 1);
         const quint64 read = reader->BytesRead();
 
@@ -804,15 +802,14 @@ private slots:
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         RunningReader reader(Options());
         Collector collector(&*reader, false);
-        QSignalSpy polled(&*reader, &LogReader::Polled);
         Start(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
         // The first batch is not acknowledged: nothing else is sent.
         QVERIFY(AppendFile(Path(), Numbered("a", 10, 1)));
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QVERIFY(AppendFile(Path(), Numbered("a", 11, 1)));
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QCOMPARE(collector.Batches().size(), 1);
 
         collector.Acknowledge();
@@ -820,7 +817,7 @@ private slots:
         QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 10, 2));
         // And again one in flight.
         QVERIFY(AppendFile(Path(), Numbered("a", 12, 1)));
-        AfterTwoPolls(polled);
+        AfterTwoPolls(reader);
         QCOMPARE(collector.Batches().size(), 2);
     }
 
