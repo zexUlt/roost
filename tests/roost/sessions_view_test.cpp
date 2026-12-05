@@ -22,6 +22,7 @@
 
 #include <functional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/sessions_window.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
@@ -853,6 +854,30 @@ private slots:
                  "Changes to the list are not saved: " + reason +
                      ". They are kept until the window closes or the stored "
                      "list is read again.");
+    }
+
+    // The problem of the store and the agent that did not answer are heard
+    // when they come: they are errors, so assertively.
+    void TheStoreProblemAndTheUnavailableAgentsAreAnnounced() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        QVERIFY(Seed(QJsonObject{{"version", 2}}));
+        Boot(0, BROKEN_CLAUDE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible() &&
+                                     Part("sessionsUnavailable")->isVisible(),
+                                 TIMEOUT_MS);
+
+        for (const char* line : {"sessionsProblem", "sessionsUnavailable"}) {
+            const QString text = Part(line)->property("text").toString();
+            QTRY_VERIFY2_WITH_TIMEOUT(announced.Texts().contains(text), line,
+                                      TIMEOUT_MS);
+            QCOMPARE(announced.PolitenessOf(text),
+                     QAccessible::AnnouncementPoliteness::Assertive);
+            QCOMPARE(announced.CountOf(text), 1);
+        }
     }
 
     // A write that failed: the line under the list says that the change waits

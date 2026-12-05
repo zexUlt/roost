@@ -890,9 +890,12 @@ FocusScope {
     }
 
     // The outcome of a command: fades after `noticeMs`. Both kinds go to the
-    // log, one line each, so that a faded one can be found there.
+    // log, one line each, so that a faded one can be found there. The screen
+    // reader hears it at each outcome, also one with the words of the one
+    // before: the event is announced here, not the change of the label.
     function showNotice(text) {
         console.info("sessions: " + text);
+        Accessible.announce(text, Accessible.Polite);
         notice = text;
         noticeTimer.restart();
     }
@@ -903,6 +906,7 @@ FocusScope {
     // while it ran ("Deleting…"), goes with it.
     function showError(text, waiting) {
         console.warn("sessions: " + text);
+        Accessible.announce(text, Accessible.Assertive);
         if (waiting !== undefined && notice === waiting) {
             notice = "";
         }
@@ -2897,6 +2901,15 @@ FocusScope {
                         font: Roost.theme.metaFont
                         wrapMode: Text.Wrap
                         text: root.agentProblem !== "" ? root.agentProblem : (root.newAgentsProblem !== "" ? root.newAgentsProblem : root.newProblem)
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
+                        // The reason is under Create, off the keyboard: it is
+                        // heard when it comes.
+                        onTextChanged: shown => {
+                            if (shown !== "") {
+                                Accessible.announce(shown, Accessible.Assertive);
+                            }
+                        }
                     }
                 }
             }
@@ -2973,6 +2986,18 @@ FocusScope {
         font: Roost.theme.metaFont
         wrapMode: Text.Wrap
         text: Roost.sessions.unavailable.map(entry => entry.agent + ": " + entry.reason).join("\n")
+        // An agent that went missing is heard when it does; the ones missing
+        // when the panel was made are not news.
+        property bool announcing: false
+
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
+        Component.onCompleted: announcing = true
+        onTextChanged: shown => {
+            if (announcing && shown !== "") {
+                Accessible.announce(shown, Accessible.Assertive);
+            }
+        }
     }
 
     // The footer: one area under the list, lines one over the other, each only
@@ -3001,6 +3026,18 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.storeProblemText(sessionsList.problem, sessionsList.readOnly)
+            // Heard when the problem comes; one the panel was made with is
+            // not news.
+            property bool announcing: false
+
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+            Component.onCompleted: announcing = true
+            onTextChanged: shown => {
+                if (announcing && shown !== "") {
+                    Accessible.announce(shown, Accessible.Assertive);
+                }
+            }
         }
 
         // The prompt, one for the whole footer: the category and the name of a
@@ -3116,6 +3153,8 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.notice
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
 
         // The failure of a command: stays until the next command or Esc.
@@ -3131,6 +3170,8 @@ FocusScope {
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
             text: root.noticeError
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
     }
 

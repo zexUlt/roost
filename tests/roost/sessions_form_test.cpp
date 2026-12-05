@@ -29,6 +29,7 @@
 #include <optional>
 
 #include "api/api.hpp"
+#include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 #include "helpers/snapshot.hpp"
@@ -1755,6 +1756,30 @@ private slots:
         QVERIFY(problem->property("lineCount").toInt() > 1);
         QVERIFY(problem->property("contentWidth").toReal() <=
                 problem->width() + 1);
+    }
+
+    // The reason is under Create, where the keyboard is not: it is announced
+    // assertively when the start fails.
+    void TheReasonOfAFailedStartIsAnnounced() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Put("bg.exit", "1"));
+        QVERIFY(Put("bg.stderr", "claude is broken: LASTWORD\n"));
+        FillTheDraft();
+
+        Click(CreateButton());
+
+        QTRY_VERIFY_WITH_TIMEOUT(Problem().contains("LASTWORD"), TIMEOUT_MS);
+        const QString reason = Problem();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(reason),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(reason),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announced.CountOf(reason), 1);
     }
 
     // In a low panel the form scrolls; Create from the keyboard moves the

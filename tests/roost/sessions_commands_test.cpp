@@ -21,6 +21,7 @@
 
 #include <optional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 
@@ -1469,6 +1470,50 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("respawned"), TIMEOUT_MS);
 
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("sessionsNotice"), TIMEOUT_MS);
+    }
+
+    // The screen reader hears the outcome of a command once, politely; the
+    // faded line is gone from the window, the announcement was made.
+    void TheOutcomeOfACommandIsAnnouncedPolitely() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::ignoreMessage(
+            QtInfoMsg, QRegularExpression("^sessions: \".*\" respawned$"));
+
+        AskAndConfirm(Qt::Key_R);
+
+        QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("respawned"), TIMEOUT_MS);
+        const QString outcome = Notice();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(outcome),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(outcome),
+                 QAccessible::AnnouncementPoliteness::Polite);
+        QCOMPARE(announced.CountOf(outcome), 1);
+    }
+
+    // A failure interrupts: it is announced assertively, with its own words.
+    void TheFailureOfACommandIsAnnouncedAssertively() {
+        FailOnWarnings();
+        const roost::testing::Announcements announced;
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FailADelete();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        const QString failure = Failure();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(failure),
+                                 TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(failure),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announced.CountOf(failure), 1);
     }
 
     // The failure of a command is not an outcome: the later outcome fades
