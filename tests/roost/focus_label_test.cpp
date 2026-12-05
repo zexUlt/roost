@@ -371,14 +371,15 @@ private slots:
                                      Shown("terminal", "listsButton") &&
                                      Shown("terminal", "commandsButton"),
                                  TIMEOUT_MS);
-        // The two buttons and the room the head keeps for the title (80),
-        // the margins and the padding: the width at which the buttons still
-        // fit, with a little to spare. It is too narrow for the label, which
-        // needs its own width and a gap of 28 more.
-        const qreal buttons = LabelOf("terminal", "listsButton")->width() + 8 +
-                              LabelOf("terminal", "commandsButton")->width();
-        const int narrow = static_cast<int>(20 + 2 * Theme::panelPadding() +
-                                            80 + buttons + 24);
+        // The button of the lists (before the title), the button "Commands"
+        // and the room the head keeps for the title (80), with the padding:
+        // the width at which the button still fits, with a little to spare.
+        // It is too narrow for the label, which needs its own width and a gap
+        // of 28 more.
+        const qreal lead = LabelOf("terminal", "terminalHeading")->x();
+        const int narrow = static_cast<int>(
+            lead + Theme::panelPadding() + 80 +
+            LabelOf("terminal", "commandsButton")->width() + 24);
         NarrowTerminalTo(narrow);
         Focus("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("terminal", "terminalFocusLabel"),
@@ -393,6 +394,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("terminal", "commandsButton"),
                                  TIMEOUT_MS);
         QVERIFY(!Shown("terminal", "terminalFocusLabel"));
+        QVERIFY(Shown("terminal", "listsButton"));
         QVERIFY(LabelOf("terminal", "terminalTitle")->width() >= 80);
 
         // Wide: all of them.

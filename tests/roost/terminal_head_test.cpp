@@ -1,5 +1,6 @@
 // The head of the terminal panel (plugin `terminal`): the title and the meta
-// line of the shown session, and the buttons "Lists" and "Commands". Real
+// line of the shown session, the icon button of the lists and the button
+// "Commands". Real
 // roostd with the real Claude plugin behind a fake `claude`, the real window;
 // the buttons are clicked with the mouse through the window. The sessions
 // change as the fake `claude` lists them anew (the file next to it, polled by
@@ -533,9 +534,10 @@ private slots:
     }
 
     // In a narrow panel the title keeps 80 px or more and is cut with an
-    // ellipsis; "Commands" goes first and then "Lists"; the meta is cut in
-    // the middle.
-    void ANarrowPanelKeepsTheTitleAndDropsTheButtonsOneByOne() {
+    // ellipsis; "Commands" goes, the button of the lists stays (it is the
+    // visible way back for the lists), at the left of the title; the meta is
+    // cut in the middle.
+    void ANarrowPanelKeepsTheTitleAndTheListsButtonAndDropsCommands() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
@@ -551,7 +553,7 @@ private slots:
         QVERIFY(Visible("terminal", "listsButton"));
         QVERIFY(Visible("terminal", "commandsButton"));
 
-        NarrowTo(260);
+        NarrowTo(220);
         QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton") &&
                                      !Visible("terminal", "commandsButton"),
                                  TIMEOUT_MS);
@@ -563,15 +565,22 @@ private slots:
         QCOMPARE(
             HeadItem("terminal", "terminalMeta")->property("elide").toInt(),
             static_cast<int>(Qt::ElideMiddle));
-        QVERIFY(SaveSnapshot(Window(), "narrow-260"));
+        QVERIFY(SaveSnapshot(Window(), "narrow-220"));
 
-        NarrowTo(160);
-        QTRY_VERIFY_WITH_TIMEOUT(!Visible("terminal", "listsButton") &&
-                                     !Visible("terminal", "commandsButton"),
+        NarrowTo(180);
+        QTRY_VERIFY_WITH_TIMEOUT(!Visible("terminal", "commandsButton"),
                                  TIMEOUT_MS);
+        QVERIFY(Visible("terminal", "listsButton"));
         QVERIFY2(title->width() >= 80,
                  qPrintable(QString::number(title->width())));
-        QVERIFY(SaveSnapshot(Window(), "narrow-160"));
+        const QQuickItem* lists = HeadItem("terminal", "listsButton");
+        // A picture, not the word.
+        const QQuickItem* const icon =
+            lists->findChild<QQuickItem*>("buttonIcon");
+        QVERIFY(icon != nullptr && icon->isVisible());
+        QVERIFY(lists->x() + lists->width() <=
+                HeadItem("terminal", "terminalHeading")->x());
+        QVERIFY(SaveSnapshot(Window(), "narrow-180"));
 
         // Wide again: they come back.
         NarrowTo(640);

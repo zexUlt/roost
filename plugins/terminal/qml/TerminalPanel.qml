@@ -4,7 +4,8 @@ import Roost.Api
 
 // The panel terminal.view: the session chosen in the list, shown in a
 // TerminalItem under a head (76 high at least) with the session's title and meta line
-// and the buttons "Lists" and "Commands". The shell writes `session`; the item
+// the icon button of the lists on the left and the button "Commands" on the
+// right. The shell writes `session`; the item
 // opens it and reports how it stands. Enter reopens a session that ended or
 // failed to open.
 FocusScope {
@@ -264,8 +265,8 @@ FocusScope {
     signal removeRequested(var ref)
     signal respawnRequested(var ref)
 
-    // The head, on the card: title and meta on the left, the quiet buttons on
-    // the right. It has no fill: the card paints `surface` under it, and a
+    // The head, on the card: the icon button of the lists, then title and meta
+    // on the left, the quiet button "Commands" on the right. It has no fill: the card paints `surface` under it, and a
     // square of its own would stick out of the arc of the card's corners. The
     // buttons take no focus, so a click leaves the keyboard in the terminal
     // (as the buttons of the tab bar, TabNode.qml). It is 76 high, or as high
@@ -279,6 +280,25 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
+        // Where the title starts: after the button of the lists.
+        readonly property real headingX: listsButton.x + listsButton.width + 8
+
+        // Hides or shows the session lists of the window. At the left, as an
+        // icon, so that it stays in a narrow head: it is the visible way back
+        // for the lists (19-ux.md, "Скрытое возвращается несколькими
+        // путями"). Tabler Icons, icons/outline/layout-sidebar.svg.
+        HeadButton {
+            id: listsButton
+
+            objectName: "listsButton"
+            anchors.left: parent.left
+            anchors.leftMargin: Roost.theme.panelPadding
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Lists"
+            tip: "Show or hide the session lists"
+            paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
+            onClicked: root.runCommand("layout.toggleLists")
+        }
 
         Column {
             id: heading
@@ -286,7 +306,7 @@ FocusScope {
             objectName: "terminalHeading"
 
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: head.headingX
             anchors.right: inputLabel.visible ? inputLabel.left : buttons.left
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
@@ -329,7 +349,7 @@ FocusScope {
             anchors.right: buttons.left
             anchors.rightMargin: gap
             anchors.verticalCenter: parent.verticalCenter
-            visible: root.activeFocus && implicitWidth + gap <= head.width - 20 - 2 * Roost.theme.panelPadding - buttons.width - buttons.titleMin
+            visible: root.activeFocus && implicitWidth + gap <= head.width - head.headingX - Roost.theme.panelPadding - buttons.width - buttons.titleMin
             spacing: 6
 
             Rectangle {
@@ -350,12 +370,13 @@ FocusScope {
         }
 
         // The title keeps at least `titleMin`: when the head is too narrow
-        // for it and both buttons, "Commands" goes first, then "Lists".
+        // for it and the button, "Commands" goes; the button of the lists
+        // stays.
         Row {
             id: buttons
 
             readonly property real titleMin: 80
-            readonly property real room: head.width - 20 - 2 * Roost.theme.panelPadding - titleMin
+            readonly property real room: head.width - head.headingX - Roost.theme.panelPadding - titleMin
 
             anchors.right: parent.right
             anchors.rightMargin: Roost.theme.panelPadding
@@ -363,18 +384,8 @@ FocusScope {
             spacing: 8
 
             HeadButton {
-                id: listsButton
-
-                objectName: "listsButton"
-                visible: implicitWidth <= buttons.room
-                text: "Lists"
-                tip: "Show or hide the session lists"
-                onClicked: root.runCommand("layout.toggleLists")
-            }
-
-            HeadButton {
                 objectName: "commandsButton"
-                visible: listsButton.implicitWidth + buttons.spacing + implicitWidth <= buttons.room
+                visible: implicitWidth <= buttons.room
                 text: "Commands"
                 tip: "Open the command palette"
                 onClicked: root.runCommand("shell.palette")
@@ -390,32 +401,61 @@ FocusScope {
 
     // A quiet button of the head: no fill, `hoverBackground` under the mouse,
     // 34 high, `radiusControl`. Not FormButton of the shell: a plugin does not
-    // import it, and it takes the focus.
+    // import it, and it takes the focus. With `paths` it is a square with a
+    // picture of Tabler Icons (THIRD_PARTY_LICENSES) instead of the word; the
+    // word is still its name for the reader of the screen. The picture is an
+    // SVG of strokes made here with the colour of the text, as the IconButton
+    // of the settings window (QtQuick.Effects and QtQuick.Shapes, which would
+    // tint a file, are not in the Linux package); `paths` is the inside of the
+    // icon's 24 by 24 <svg>.
     component HeadButton: Button {
         id: control
 
         property string tip: ""
+        property string paths: ""
+        readonly property bool pictured: paths !== ""
+        readonly property color textColor: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(textColor.r * 255) + "," + Math.round(textColor.g * 255) + "," + Math.round(textColor.b * 255) + ')" stroke-opacity="' + textColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
 
         implicitHeight: 34
-        leftPadding: 12
-        rightPadding: 12
+        leftPadding: pictured ? 0 : 12
+        rightPadding: pictured ? 0 : 12
+        Accessible.name: text
         focusPolicy: Qt.NoFocus
         font: Roost.theme.rowFont
         ToolTip.visible: hovered && tip !== ""
         ToolTip.text: tip
         ToolTip.delay: 600
 
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        contentItem: Item {
+            implicitWidth: control.pictured ? 16 : label.implicitWidth
+            implicitHeight: control.pictured ? 16 : label.implicitHeight
+
+            Text {
+                id: label
+
+                anchors.fill: parent
+                visible: !control.pictured
+                text: control.text
+                font: control.font
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                color: control.textColor
+            }
+
+            Image {
+                objectName: "buttonIcon"
+                anchors.fill: parent
+                visible: control.pictured
+                source: control.pictured ? "data:image/svg+xml;utf8," + encodeURIComponent(control.svg) : ""
+                sourceSize: Qt.size(16, 16)
+                fillMode: Image.PreserveAspectFit
+            }
         }
 
         background: Rectangle {
-            implicitWidth: 64
+            implicitWidth: control.pictured ? 34 : 64
             radius: Roost.theme.radiusControl
             color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
         }
