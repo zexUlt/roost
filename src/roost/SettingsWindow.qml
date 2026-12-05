@@ -1614,9 +1614,28 @@ ApplicationWindow {
     }
 
     // Puts a stored setting back to its default: shown only while one is
-    // stored.
+    // stored. It hides when the setting is back at its default, and a hidden
+    // item drops the keyboard to the window: `returnTo`, the field or the box
+    // of its row, takes it first (`released` comes before `clicked`).
     component ResetButton: FormButton {
+        // Set by a key press, read by the release it ends: a click of the
+        // mouse leaves the keyboard where it was, as before.
+        property bool byKey: false
+        property Item returnTo: null
+
         text: "Reset"
+        Keys.onPressed: event => {
+            byKey = event.key === Qt.Key_Space;
+        }
+        onReleased: {
+            const moved = byKey && activeFocus && returnTo !== null;
+            byKey = false;
+            if (moved) {
+                returnTo.forceActiveFocus(Qt.TabFocusReason);
+                // A field with the keyboard keeps what it shows: show the reset.
+                Qt.callLater(root.showDocument, true);
+            }
+        }
     }
 
     // A square button with a picture of Tabler Icons (THIRD_PARTY_LICENSES)
@@ -1694,6 +1713,9 @@ ApplicationWindow {
         // The condition that shows and enables the button of the callout.
         needed: root.turningOff.length + root.turningOn.length > 0 && root.restartable && !root.restarting && root.pendingDisabled === null
         onRestartConfirmed: root.restartRequested()
+        // The button that asked goes off while roostd restarts: the keyboard
+        // is the list of categories', as for a page that goes.
+        onKeyboardLost: categoryList.forceActiveFocus(Qt.TabFocusReason)
     }
 
     // Every close (Escape, Cmd+W, the close button) ends the edit first, so a
@@ -2007,6 +2029,7 @@ ApplicationWindow {
 
                         ResetButton {
                             objectName: "terminalFamilyReset"
+                            returnTo: terminalFamilyBox
                             visible: root.terminalFont.family !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
                             onClicked: root.patchTerminalFont("family", null)
                         }
@@ -2041,6 +2064,7 @@ ApplicationWindow {
 
                         ResetButton {
                             objectName: "terminalSizeReset"
+                            returnTo: terminalSizeField
                             visible: root.terminalFont.size !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
                             onClicked: root.patchTerminalFont("size", null)
                         }
@@ -2093,6 +2117,7 @@ ApplicationWindow {
 
                         ResetButton {
                             objectName: "uiFamilyReset"
+                            returnTo: uiFamilyBox
                             visible: root.settingsDocument.uiFont !== undefined
                             onClicked: root.patchSettings({
                                 "uiFont": null
@@ -2142,6 +2167,7 @@ ApplicationWindow {
 
                         ResetButton {
                             objectName: "uiSizeReset"
+                            returnTo: uiSizeField
                             visible: root.settingsDocument.uiFontSize !== undefined
                             onClicked: root.patchSettings({
                                 "uiFontSize": null
@@ -2220,6 +2246,7 @@ ApplicationWindow {
 
                         ResetButton {
                             objectName: "focusColorReset"
+                            returnTo: focusPresetBox
                             visible: root.isStored(root.settingsDocument.focusColor)
                             onClicked: root.patchSettings({
                                 "focusColor": null
@@ -2484,7 +2511,9 @@ ApplicationWindow {
                         FormButton {
                             objectName: "updatesInstallButton"
                             visible: Roost.updates.canInstall
-                            enabled: !Roost.updates.installBusy
+                            // Not off while the install runs: a press then asks
+                            // for nothing (install), and the button keeps the
+                            // keyboard focus a disabled one would lose.
                             primary: true
                             text: "Install and restart"
                             onClicked: Roost.updates.install()
@@ -2642,8 +2671,14 @@ ApplicationWindow {
 
                             required property string modelData
 
+                            // The plugin is on and the window needs it: the switch is off
+                            // (disabled). Worked out by `sync` and by a switch on, after
+                            // the keyboard has left the switch (a disabled item drops it).
+                            property bool locked: false
+
                             function sync() {
                                 pluginSwitch.checked = root.pluginOn(modelData);
+                                locked = root.requiredPlugins.includes(modelData) && pluginSwitch.checked;
                             }
 
                             objectName: "pluginRow"
@@ -2683,10 +2718,16 @@ ApplicationWindow {
                                     // A plugin that the window needs cannot be switched
                                     // off; one that a hand edit already switched off can
                                     // be switched on.
-                                    enabled: !(root.requiredPlugins.includes(pluginRow.modelData) && checked)
+                                    enabled: !pluginRow.locked
                                     Accessible.name: root.pluginName(pluginRow.modelData)
                                     Accessible.description: root.pluginNote(pluginRow.modelData)
-                                    onToggled: root.setPluginOn(pluginRow.modelData, checked)
+                                    onToggled: {
+                                        root.setPluginOn(pluginRow.modelData, checked);
+                                        if (root.requiredPlugins.includes(pluginRow.modelData) && checked) {
+                                            categoryList.forceActiveFocus(Qt.TabFocusReason);
+                                            pluginRow.locked = true;
+                                        }
+                                    }
                                 }
                             }
 

@@ -821,6 +821,49 @@ private slots:
         QVERIFY(TextIn(*window, 0, "commandResult").startsWith("exit 0"));
     }
 
+    // Test stays on while the command runs (a disabled button drops the
+    // keyboard to the window): the press of the keyboard that starts it
+    // leaves the keyboard on the button, and a second press runs nothing.
+    void TestKeepsTheKeyboardWhileTheCommandRuns() {
+        const QString go = Path("go");
+        const QString runs = Path("runs");
+        auto window = OpenWithCommands({QJsonObject{
+            {"name", "slow"},
+            {"run", QStringLiteral("echo started >> '%1.started'; "
+                                   "while [ ! -e '%2' ]; do sleep 0.05; done; "
+                                   "echo x >> '%3'")
+                        .arg(runs, go, runs)}}});
+        QVERIFY(window);
+        QQuickItem* const test = InRow(*window, 0, "commandTest");
+        QVERIFY(test != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(test->isVisible() && test->isEnabled(),
+                                 TIMEOUT_MS);
+        test->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(test->hasActiveFocus(), TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        // The command is running: it has written its first line.
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(runs + ".started"), TIMEOUT_MS);
+        QVERIFY(test->isEnabled());
+        QCOMPARE(window->Window()->activeFocusItem(), test);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QCOMPARE(window->Window()->activeFocusItem(), test);
+
+        // Let it end: one run, one line, and the result is on the row.
+        QFile release(go);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextIn(*window, 0, "commandResult").startsWith("exit 0"),
+            TIMEOUT_MS);
+        QFile made(runs);
+        QVERIFY(made.open(QIODevice::ReadOnly));
+        QCOMPARE(made.readAll(), QByteArray("x\n"));
+        QFile started(runs + ".started");
+        QVERIFY(started.open(QIODevice::ReadOnly));
+        QCOMPARE(started.readAll(), QByteArray("started\n"));
+    }
+
     // A command that a signal killed shows how it ended: no exit code.
     void ACommandKilledBySignalShowsAsCrashed() {
         auto window = OpenWithCommands(

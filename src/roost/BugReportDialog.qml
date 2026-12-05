@@ -31,7 +31,13 @@ Dialog {
 
     // Writes the zip with the form as it is.
     function create() {
+        // Create hides when the zip is written, and a hidden item drops the
+        // keyboard to the window: Close takes it.
+        const hadKeyboard = createButton.activeFocus;
         done = bugReport.create(descriptionField.text, settingsBox.checked);
+        if (done && hadKeyboard) {
+            cancelButton.forceActiveFocus(Qt.TabFocusReason);
+        }
         // Each failure is heard, also one with the words of the one before: a
         // second press that fails the same way is not silent.
         if (!done) {
@@ -217,6 +223,8 @@ Dialog {
         background: null
 
         FormButton {
+            id: createButton
+
             objectName: "createButton"
             text: "Create"
             primary: true
@@ -226,6 +234,8 @@ Dialog {
         }
 
         FormButton {
+            id: cancelButton
+
             objectName: "cancelButton"
             text: root.done ? "Close" : "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole

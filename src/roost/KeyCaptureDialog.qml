@@ -180,7 +180,14 @@ Dialog {
             // Not AcceptRole, which closes the dialog: the window closes it
             // when the write has ended, or says in it why it failed.
             DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-            onClicked: root.confirmed()
+            onClicked: {
+                // The button goes off while the write runs, and a disabled
+                // item drops the keyboard to the window: Cancel takes it first.
+                if (activeFocus) {
+                    cancelButton.forceActiveFocus(Qt.TabFocusReason);
+                }
+                root.confirmed();
+            }
         }
 
         FormButton {
