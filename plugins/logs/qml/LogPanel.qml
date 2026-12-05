@@ -297,8 +297,9 @@ FocusScope {
 
         function pin() {
             pinQueued = false;
-            // The user is moving the view: it is not taken from them.
-            if (!moving && !ScrollBar.vertical.pressed) {
+            // The user is moving the view, or has left the end (a key scroll
+            // after the pin was queued): it is not taken from them.
+            if (root.following && !moving && !ScrollBar.vertical.pressed) {
                 positionViewAtEnd();
             }
         }

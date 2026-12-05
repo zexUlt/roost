@@ -1407,6 +1407,54 @@ private slots:
         ScrollByTheKeys(Qt::KeypadModifier);
     }
 
+    // A scroll to the end that is queued while following (the list got
+    // shorter, lines came in) does not undo a key scroll that comes before it
+    // runs: PageUp ends the follow mode, and the queued pin leaves the view.
+    void AQueuedPinDoesNotUndoAKeyScroll() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        LayoutTerminals terminals;
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(ShowLayout(*window, terminals, {"term"}));
+        QVERIFY(GiveKeyboard(*window, terminals, "term"));
+        QVERIFY(Toggle(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
+        window->Area()->setProperty("draggedHeight", 500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Model() != nullptr &&
+                window->Model()->property("loaded").toBool() &&
+                window->List() != nullptr,
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->List()->property("pinQueued").toBool(), TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("following").toBool());
+
+        // The pin is queued, and the key comes before the event loop runs it
+        // (no event is processed between the two calls).
+        const double atTheEnd = ContentY(*window);
+        QVERIFY(QMetaObject::invokeMethod(window->List(), "queuePin"));
+        QVERIFY(window->List()->property("pinQueued").toBool());
+        QTest::keyClick(window->Window(), Qt::Key_PageUp, Qt::NoModifier);
+        QVERIFY(!window->Panel()->property("following").toBool());
+
+        // The pin runs: the view stays where the key put it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->List()->property("pinQueued").toBool(), TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QVERIFY(!window->Panel()->property("following").toBool());
+        QVERIFY(ContentY(*window) < atTheEnd);
+        QVERIFY(!AtEnd(*window));
+    }
+
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open
     // with lines of every level, and the item with counts.
     void ThePanelAndTheItemOnScreen() {
