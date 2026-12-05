@@ -1430,12 +1430,17 @@ private slots:
                 window->List() != nullptr,
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
-                                 TIMEOUT_MS);
+        // The end is measured once the area has its height: a list that grows
+        // after the key moves its end up to where the key put the view.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Area()->height(),
+            window->Area()->property("wantedHeight").toDouble(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AtEnd(*window) && ContentY(*window) > 0 &&
+                !window->List()->property("pinQueued").toBool(),
+            TIMEOUT_MS);
         window->List()->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            !window->List()->property("pinQueued").toBool(), TIMEOUT_MS);
         QVERIFY(window->Panel()->property("following").toBool());
 
         // The pin is queued, and the key comes before the event loop runs it
