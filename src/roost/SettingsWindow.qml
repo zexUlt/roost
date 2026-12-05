@@ -2515,6 +2515,8 @@ ApplicationWindow {
                     // was dismissed or not (design.md §17). An install in
                     // work keeps the row, as it keeps the strip.
                     FieldRow {
+                        id: updatesOfferRow
+
                         objectName: "updatesOfferRow"
                         visible: Roost.updates.newest !== "" || Roost.updates.installBusy
                         label: "Update"
@@ -2522,6 +2524,20 @@ ApplicationWindow {
                         UpdateStatus {
                             objectName: "updatesOfferText"
 
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    // The buttons of the offer, under its text and at the
+                    // right edge, as the button of the check above: with the
+                    // text in the same row they left it a few letters wide.
+                    RowLayout {
+                        objectName: "updatesOfferButtons"
+                        Layout.fillWidth: true
+                        visible: updatesOfferRow.visible && (Roost.updates.canInstall || Roost.updates.url !== "")
+                        spacing: 8
+
+                        Item {
                             Layout.fillWidth: true
                         }
 

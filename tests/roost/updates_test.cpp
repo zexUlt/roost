@@ -1874,6 +1874,66 @@ private slots:
         QVERIFY(find("updatesInstallButton")->isEnabled());
     }
 
+    // The text of the offer has the width of its column to itself: the buttons
+    // are under it, so it is one line, not elided, and nothing covers it, at
+    // the size the window opens with and at the least width it allows.
+    void TheOfferTextIsNotSqueezedByItsButtons() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        const auto find = [page](const char* name) {
+            return page->findChild<QQuickItem*>(name);
+        };
+        QQuickItem* const text = find("updatesOfferText");
+        QQuickItem* const install = find("updatesInstallButton");
+        QQuickItem* const release = find("updatesReleaseButton");
+        QVERIFY(text != nullptr);
+        QVERIFY(install != nullptr);
+        QVERIFY(release != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(text->isVisible(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(install->isVisible(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(release->isVisible(), TIMEOUT_MS);
+        QQuickWindow* const window = page->window();
+        QVERIFY(window != nullptr);
+
+        QQuickItem* const row = find("updatesOfferRow");
+        QVERIFY(row != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(window->isExposed(), TIMEOUT_MS);
+
+        const auto check = [&](const char* where) {
+            // The layout has caught up with the window: the row has the
+            // width of the page.
+            QTRY_VERIFY2_WITH_TIMEOUT(row->width() == page->width() &&
+                                          text->width() > 0 &&
+                                          install->width() > 0,
+                                      where, TIMEOUT_MS);
+            QCOMPARE(text->property("lineCount").toInt(), 1);
+            QVERIFY2(!text->property("truncated").toBool(), where);
+            // Wide enough for the one line it has.
+            QVERIFY2(text->width() >= text->implicitWidth(), where);
+            const auto box = [](QQuickItem* item) {
+                return QRectF(item->mapToScene(QPointF(0, 0)),
+                              QSizeF(item->width(), item->height()));
+            };
+            QVERIFY2(!box(text).intersects(box(install)), where);
+            QVERIFY2(!box(text).intersects(box(release)), where);
+            QVERIFY2(!box(install).intersects(box(release)), where);
+        };
+        check("default size");
+        QVERIFY(testing::SaveSnapshot(window, "default"));
+        // The least width: the window can be no narrower.
+        window->setWidth(window->minimumWidth());
+        QTRY_COMPARE_WITH_TIMEOUT(window->width(), window->minimumWidth(),
+                                  TIMEOUT_MS);
+        check("least width");
+        QVERIFY(testing::SaveSnapshot(window, "least"));
+    }
+
     // No newer release: the row is not there.
     void TheUpdatesPageHasNoOfferWithoutANewerRelease() {
         Serve(200, Release("v0.0.1"));
