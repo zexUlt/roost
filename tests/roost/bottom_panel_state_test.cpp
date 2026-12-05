@@ -344,6 +344,16 @@ private:
         return documents;
     }
 
+    // The documents as text, for the message of a failed check on their count.
+    static QByteArray WrittenDocuments(const QList<QJsonObject>& documents) {
+        QByteArray text = QByteArray::number(documents.size()) + " written:";
+        for (const QJsonObject& document : documents) {
+            text +=
+                '\n' + QJsonDocument(document).toJson(QJsonDocument::Compact);
+        }
+        return text;
+    }
+
     // roostd goes and comes back, as a restart of roost and roostd.
     bool RestartDaemon() {
         return Daemon_->Stop() && Daemon_->Start(ROOSTD_PATH);
@@ -1081,6 +1091,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredState(),
             (QJsonObject{{"open", true}, {"panel", "tools.log"}}), TIMEOUT_MS);
+        // roostd writes the file before it sends the change: the barrier takes
+        // the change of the open in, so that it is not counted below.
+        QVERIFY(Barrier(*window));
         QCOMPARE(window->Dragged(), -1.0);
         QSignalSpy changed(&window->Api->Store(), &api::StoreService::Changed);
 
@@ -1096,7 +1109,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window->Area()->height(), normal, TIMEOUT_MS);
         QVERIFY(Barrier(*window));
         // The barrier's own write is the only one.
-        QCOMPARE(Documents(changed).size(), 1);
+        const QList<QJsonObject> documents = Documents(changed);
+        QVERIFY2(documents.size() == 1, WrittenDocuments(documents));
 
         // The user's next choice writes no height.
         QVERIFY(window->Call("open", "tools.out"));
