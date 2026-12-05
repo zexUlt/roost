@@ -549,8 +549,19 @@ private:
                 window->List() != nullptr,
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window) && ContentY(*window) > 0,
-                                 TIMEOUT_MS);
+        // The area gets its height from the layout after the panel is loaded,
+        // and the list is as tall as the area: the end of the list and a page
+        // are measured once that has settled, not while the list is short.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Area()->height(),
+            window->Area()->property("wantedHeight").toDouble(), TIMEOUT_MS);
+        // The list that is following the end scrolls to it after a change of
+        // its height; that scroll is queued, and a key that comes before it is
+        // undone by it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AtEnd(*window) && ContentY(*window) > 0 &&
+                !window->List()->property("pinQueued").toBool(),
+            TIMEOUT_MS);
 
         window->List()->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
