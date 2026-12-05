@@ -30,9 +30,6 @@ QString KeyOf(const QString& id) { return "claude/" + id; }
 // The title of ALPHA in the fixture.
 const QString ALPHA_TITLE = QStringLiteral("Fix the flaky test");
 
-// The width of the list slot before a step (src/roost/Main.qml).
-constexpr int LIST_WIDTH = 320;
-
 }  // namespace
 
 class SessionsPromptTest : public SessionsWindow {
@@ -90,8 +87,6 @@ private:
     }
 
     bool HelpOpen() { return PanelOf(LIST)->property("helpOpen").toBool(); }
-
-    int ListWidth() { return static_cast<int>(Slot(LIST)->width()); }
 
     // Typed text, as the keys of the US layout; no native codes.
     void Type(const QByteArray& text) {
@@ -269,22 +264,51 @@ private slots:
         QCOMPARE(SearchText(), QString());
     }
 
-    void TypingInTheFieldTriggersNoListKeys() {
+    // The keys of the list (Up, Left, Right, Delete) are text keys in
+    // the search field (Down hands the keyboard to the list, as before): the
+    // cursor does not move, nothing folds, nothing is asked, and Left, Right
+    // and Delete edit the text. The Cyrillic letters stay Cyrillic.
+    void TheKeysOfTheListInTheSearchFieldEditTheText() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
         const QStringList kinds = Kinds();
+        const QString cursor = CursorId();
         PressListCommand(Qt::Key_Slash);
+        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
 
-        // z folds, d deletes, a changes the tab on the list; here they are
-        // text, and so are the Russian letters, which stay Russian.
-        Type("zda");
+        // Down is the field's own: it hands the keyboard to the list.
+        Press(Qt::Key_Up);
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        Press(Qt::Key_Delete);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(Search()->hasActiveFocus());
+        QCOMPARE(CursorId(), cursor);
+        QCOMPARE(Kinds(), kinds);
+        QCOMPARE(SearchText(), QString());
+        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+        QVERIFY(!PanelOf(LIST)
+                     ->findChild<QObject*>("sessionsQuestionDialog")
+                     ->property("visible")
+                     .toBool());
+
+        // "ф", "я" and "x", the caret one to the left, "z" typed, the
+        // character after the caret deleted: "фяzx" becomes "фяz".
         TypeRussianFYa();
-
-        QCOMPARE(SearchText(), QStringLiteral("zdaфя"));
-        QTRY_COMPARE_WITH_TIMEOUT(Query(), QStringLiteral("zdaфя"), TIMEOUT_MS);
+        Type("x");
+        Press(Qt::Key_Left);
+        Type("z");
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяzx"),
+                                  TIMEOUT_MS);
+        Press(Qt::Key_Delete);
+        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяz"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Query(), QStringLiteral("фяz"), TIMEOUT_MS);
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(Title(), QString("Sessions"));
         QVERIFY(Search()->hasActiveFocus());
@@ -298,7 +322,9 @@ private slots:
         QCOMPARE(TabNow(), QString("all"));
     }
 
-    void ListKeysDoNotFireWhileThePromptHasFocus() {
+    // The same in the category prompt: the keys of the list edit its text, and
+    // Enter is the prompt's: it opens nothing on the list.
+    void TheKeysOfTheListInThePromptEditTheText() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -306,41 +332,36 @@ private slots:
         }
         const QStringList kinds = Kinds();
         QCOMPARE(Cursor(), 0);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
-        // The slot changes its width on the next polish, so the signal is the
-        // check, the width only a second one.
-        QSignalSpy widthSteps(PanelOf(LIST), SIGNAL(widthStepRequested(int)));
 
         // The category prompt, so that the typed text is not a query that
         // hides the rows.
         PressListCommand(Qt::Key_C);
         QCOMPARE(PromptKind(), QString("category"));
+        QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
+        ClearField();
 
-        // j and k move, a changes the tab, v shows the archive, z folds, ?
-        // opens the help and < narrows the list: on the list. Here they are
-        // text.
-        Type("jkavz");
-        PressNative(Qt::Key_Question, QStringLiteral("?"), 0x2C, 61,
-                    Qt::ShiftModifier);
-        PressNative(Qt::Key_Less, QStringLiteral("<"), 0x2B, 59,
-                    Qt::ShiftModifier);
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Up);
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        Press(Qt::Key_Delete);
         TypeRussianFYa();
-        // The Cyrillic letters j and k stand for in the Russian layout: о and
-        // л.
-        PressNative(0x041E, QStringLiteral("о"), 0x26, 44);
-        PressNative(0x041B, QStringLiteral("л"), 0x28, 45);
-        const QString expected = QStringLiteral("jkavz?<фяол");
-        QCOMPARE(Typed(), expected);
+        Type("x");
+        Press(Qt::Key_Left);
+        Type("z");
+        Press(Qt::Key_Left);
+        Press(Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(Typed(), QStringLiteral("фяzx"), TIMEOUT_MS);
+        Press(Qt::Key_Delete);
+        const QString expected = QStringLiteral("фяz");
+        QTRY_COMPARE_WITH_TIMEOUT(Typed(), expected, TIMEOUT_MS);
 
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Cursor(), 0);
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(Title(), QString("Sessions"));
         QVERIFY(!HelpOpen());
         QCOMPARE(Kinds(), kinds);
-        QCOMPARE(widthSteps.count(), 0);
-        WAIT_FOR_EFFECTS();
-        QCOMPARE(widthSteps.count(), 0);
-        QCOMPARE(ListWidth(), LIST_WIDTH);
         QCOMPARE(PromptKind(), QString("category"));
         QVERIFY(Field()->hasActiveFocus());
 

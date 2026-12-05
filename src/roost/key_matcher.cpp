@@ -161,6 +161,19 @@ bool KeyMatcher::InOverlay(const QQuickItem* focus) {
     return false;
 }
 
+bool KeyMatcher::EditsText(const KeyChord& chord, const QQuickItem* focus) {
+    // Backspace and Delete with Cmd alone (erase to the line start) or Alt
+    // alone (erase a word) are the field's own; with Ctrl, or Cmd with Alt,
+    // or Shift they are chords of the table, as everywhere. The terminal is
+    // not a field: it has its own commands on these chords.
+    const bool eraser = chord.Key == QStringLiteral("Backspace") ||
+                        chord.Key == QStringLiteral("Delete");
+    return eraser && !chord.Shift && !chord.Ctrl && !(chord.Cmd && chord.Alt) &&
+           focus != nullptr &&
+           qobject_cast<const TerminalItem*>(focus) == nullptr &&
+           focus->flags().testFlag(QQuickItem::ItemAcceptsInputMethod);
+}
+
 bool KeyMatcher::TakesText(const QQuickItem* focus) {
     return focus != nullptr &&
            (qobject_cast<const TerminalItem*>(focus) != nullptr ||
@@ -216,7 +229,7 @@ const api::KeyBinding* KeyMatcher::BindingOf(const QQuickWindow* window,
     if (InOverlay(focus)) {
         return nullptr;
     }
-    if (IsBareKey(*chord) && TakesText(focus)) {
+    if ((IsBareKey(*chord) && TakesText(focus)) || EditsText(*chord, focus)) {
         return nullptr;
     }
     const QString panel = PanelTypeOf(focus);

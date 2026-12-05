@@ -39,6 +39,10 @@ namespace roost {
 //     in the terminal, in an item that takes text (it has the flag
 //     ItemAcceptsInputMethod) or in a ComboBox (Up and Down choose in it):
 //     such a key is the item's own there;
+//   - Backspace or Delete with Cmd alone or Alt alone while the focus is in a
+//     field of text (not the terminal): the chords that erase to the start of
+//     the line and a word stay with the field, whatever the table binds to
+//     them (Cmd+Backspace is the archive key of the list on macOS);
 //   - the repeat of a key that was caught, which is eaten without running the
 //     command again unless the binding has `repeat` (a held cursor key), and
 //     the release of a caught key, which is eaten so that
@@ -93,6 +97,11 @@ public:
     // item that has an input method (a TextInput, a TextEdit), or a ComboBox
     // (its choice moves with Up and Down).
     static bool TakesText(const QQuickItem* focus);
+
+    // Whether the chord is one that a field of text at `focus` edits with
+    // (Backspace or Delete with Cmd alone or Alt alone; the bare ones are
+    // IsBareKey's); false for the terminal and for no focus.
+    static bool EditsText(const KeyChord& chord, const QQuickItem* focus);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

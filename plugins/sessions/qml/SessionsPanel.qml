@@ -59,13 +59,31 @@ FocusScope {
     // nothing.
     signal widthStepRequested(int step)
 
-    // The agent respawned a session that is open here (r, R): the shell may
+    // The agent respawned a session that is open here (respawn, respawn all): the shell may
     // reopen it in the terminal once its old attach has ended. `session` is
     // {agent, id}.
     signal respawned(var session)
 
-    // The help overlay is open: it takes every key until `?` or Esc closes it.
+    // The help overlay is open: it takes every key until Esc closes it (the
+    // key of `sessions.help` closes it too). Opening it moves the keyboard to
+    // the list, as search moves it to its field; closing it gives the keyboard
+    // back to where it was (`helpKeyboardBefore`).
     property bool helpOpen: false
+    property Item helpKeyboardBefore: null
+
+    onHelpOpenChanged: {
+        if (helpOpen) {
+            loadHelpKeys();
+            helpKeyboardBefore = root.Window.window ? root.Window.window.activeFocusItem : null;
+            list.forceActiveFocus();
+            return;
+        }
+        const before = helpKeyboardBefore;
+        helpKeyboardBefore = null;
+        if (before !== null && before !== list && before.visible && before.enabled && !root.newOpen && root.promptKind === "") {
+            before.forceActiveFocus();
+        }
+    }
 
     // The question of a command that cannot be taken back, while the dialog
     // asks: null or {action, ref, title, stop, agents, heading, text, button}.
@@ -782,7 +800,7 @@ FocusScope {
     // taken and does nothing, as it was before the keys were commands).
     function listCommand(name, session) {
         if (name === "help" && helpOpen) {
-            // The help takes every key, `?` closes it.
+            // The help takes every key; the key of the command closes it.
             helpOpen = false;
             return "";
         }
@@ -840,12 +858,7 @@ FocusScope {
             openSessionPrompt("rename", session);
             break;
         case "archive":
-            // Cmd+Backspace, the archive key on macOS, is the key that erases
-            // to the start of the line in a text field: with the keyboard in
-            // the search field it does not ask about the session.
-            if (!searchInput.activeFocus) {
-                askArchive(session);
-            }
+            askArchive(session);
             break;
         default:
             return "the list has no command " + name;
@@ -1010,12 +1023,6 @@ FocusScope {
             }
             helpKeys = keys;
         });
-    }
-
-    onHelpOpenChanged: {
-        if (helpOpen) {
-            loadHelpKeys();
-        }
     }
 
     // The lines of the help by group: `commands` are the ids whose keys are
@@ -2307,7 +2314,7 @@ FocusScope {
         // The keys of the list are commands of the plugin (`sessions.next` on
         // Down and the rest, design.md §16): the window runs them before the key
         // gets here, and `listCommand` is their handler. What is left here: Esc. With the help open every key is taken, and
-        // Esc closes it (`?` is the command `sessions.help`, which closes it
+        // Esc closes it (the key of the command `sessions.help` closes it
         // too). A new session is `sessions.newSession` (the form), not a key
         // of the list.
         Keys.onPressed: event => {
@@ -3109,7 +3116,7 @@ FocusScope {
         text: root.helpText(group)
     }
 
-    // The keys that work, over the list: `?` or Esc closes it.
+    // The keys that work, over the list: Esc closes it.
     Rectangle {
         objectName: "sessionsHelp"
         anchors.fill: parent

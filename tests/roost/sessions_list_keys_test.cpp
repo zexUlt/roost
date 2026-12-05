@@ -821,6 +821,75 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
+    // The commands over a row or a category (archive, rename, set category,
+    // fold, pin) do nothing when the keyboard is in no list and in no terminal
+    // a list feeds (a dialog or the bottom area has it), as the agent's
+    // commands do; the view commands act on the first list.
+    void RowCommandsOfThePaletteDoNothingWhenTheKeyboardIsOutsideTheLists() {
+        Start(true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int all = Count();
+        const QString cursor = CursorId();
+        GiveTheTerminalTheKeyboard();
+        GiveTheListTheKeyboard();
+        // An item of no panel takes the keyboard, as a dialog does.
+        QQuickItem outside;
+        outside.setParentItem(Window()->contentItem());
+        outside.forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(outside.hasActiveFocus(), TIMEOUT_MS);
+        for (const QString& command :
+             {"sessions.archive", "sessions.rename", "sessions.setCategory",
+              "sessions.foldCategory", "sessions.unfoldCategory",
+              "sessions.pinCategory"}) {
+            RunFromThePalette(command);
+            WAIT_FOR_EFFECTS();
+            QVERIFY2(!Asking(), qPrintable(command));
+            QVERIFY2(PromptKind().isEmpty(), qPrintable(command));
+            QVERIFY2(!StripHas("failed"), qPrintable(command));
+        }
+        Barrier();
+        QCOMPARE(Count(), all);
+        QCOMPARE(CursorId(), cursor);
+        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+        QVERIFY(StoredDocument().value("pinned").toArray().isEmpty());
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+
+        // A view command still acts on the first list.
+        RunFromThePalette("sessions.next");
+        QTRY_VERIFY_WITH_TIMEOUT(CursorId() != cursor, TIMEOUT_MS);
+    }
+
+    // The help from the palette takes the keyboard into the list, so that Esc
+    // closes it; Esc gives the keyboard back to where it was (the terminal, or
+    // the list when it started there).
+    void TheHelpTakesTheKeyboardAndEscGivesItBack() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ShowAlphaWithTheCursorOnBeta();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        RunFromThePalette("sessions.help");
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!HelpOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+
+        // From the list: the list has the keyboard after Esc too.
+        GiveTheListTheKeyboard();
+        RunFromThePalette("sessions.help");
+        QTRY_VERIFY_WITH_TIMEOUT(HelpOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!HelpOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
     // A window with no list: the palette's command says why nothing happened,
     // in the strip, and sends nothing to the agent.
     void WithoutAListACommandSaysWhyInTheStrip() {
@@ -935,6 +1004,78 @@ private slots:
 
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(TextOf("sessionsTitle"), QString("Sessions"));
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // Cmd+Backspace (macOS) and Alt+Backspace edit the text of the search
+    // field and of the name and category prompts: the first erases to the start
+    // of the line, the second a word, and the archive key asks about nothing
+    // (the window does not take the chord from the field). On other platforms
+    // the archive key is Delete, a key without a modifier, which deletes the
+    // character after the caret.
+    void TheEraseChordsOfTheFieldsEditTheTextAndAskNothing() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        const auto typeWord = [&](const QString& field, const char* word) {
+            const QString before = TextOf(field);
+            for (const char* letter = word; *letter != '\0'; ++letter) {
+                QTest::keyClick(Window(), *letter);
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf(field), before + word, TIMEOUT_MS);
+        };
+        const auto eraseAndAskNothing = [&](const QString& field) {
+            typeWord(field, " xy");
+            const QString withWord = TextOf(field);
+#ifdef Q_OS_MACOS
+            // The word before the caret goes.
+            Press(Qt::Key_Backspace, Qt::AltModifier);
+            QTRY_VERIFY_WITH_TIMEOUT(!TextOf(field).contains("xy"), TIMEOUT_MS);
+            QVERIFY(TextOf(field).size() < withWord.size());
+            typeWord(field, "ab");
+#endif
+            // The archive key, with the rows shown or not: no question; on
+            // macOS the field erases text (as far back as Qt takes the chord).
+            [[maybe_unused]] const QString beforeArchiveKey = TextOf(field);
+            Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
+            WAIT_FOR_EFFECTS();
+#ifdef Q_OS_MACOS
+            QTRY_VERIFY_WITH_TIMEOUT(
+                TextOf(field).size() < beforeArchiveKey.size(), TIMEOUT_MS);
+#else
+            QCOMPARE(TextOf(field), withWord);
+#endif
+            QVERIFY(!Asking());
+            QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
+        };
+
+        RunFromThePalette("sessions.rename");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+                                 TIMEOUT_MS);
+        eraseAndAskNothing("sessionsPromptInput");
+        Press(Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+
+        RunFromThePalette("sessions.setCategory");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("category"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+                                 TIMEOUT_MS);
+        eraseAndAskNothing("sessionsPromptInput");
+        Press(Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+
+        Press(Qt::Key_F, SEARCH_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+                                 TIMEOUT_MS);
+        typeWord("sessionsSearchInput", "zz");
+        eraseAndAskNothing("sessionsSearchInput");
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }

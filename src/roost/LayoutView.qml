@@ -378,12 +378,14 @@ Item {
         return null;
     }
 
-    // The list the keyboard belongs to: the list that has it, the list that
-    // feeds the panel that has it, or the first list of the layout. A linked
-    // list on a tab that is not shown is skipped (the keyboard cannot land in
-    // it), as is a link from a panel that is not a list. null when there is no
-    // list.
-    function listOfKeyboard() {
+    // The list the keyboard belongs to: the list that has it, or the list that
+    // feeds the panel that has it. A linked list on a tab that is not shown is
+    // skipped (the keyboard cannot land in it), as is a link from a panel that
+    // is not a list. With `fallback` (the default) the first list of the layout
+    // when the keyboard is in neither; null when there is no list (with no
+    // `fallback`: when the keyboard is not in a list or a terminal linked to
+    // one).
+    function listOfKeyboard(fallback = true) {
         for (const id of Object.keys(view.slots)) {
             const slot = view.slots[id];
             if (!slot.activeFocus) {
@@ -398,6 +400,9 @@ Item {
                     return source;
                 }
             }
+        }
+        if (!fallback) {
+            return null;
         }
         const leaf = view.firstLeaf(view.tree, view.listTypes);
         return leaf === null ? null : view.slotOf(leaf.instance);
@@ -558,21 +563,29 @@ Item {
     }
 
     // The commands of the list (the plugin `sessions`, design.md §16) run in the
-    // list of the keyboard, the one `newSession` takes: the list that has the
-    // keyboard, the list that feeds the panel that has it, or the first list.
-    // The list does the command (`listCommand` of its panel). With the keyboard
-    // in a list the command is for the row under its cursor; in another panel
-    // that the list feeds (a terminal) it is for the session that panel shows,
-    // and the keyboard stays there, but for the commands that open a field of
-    // the list (search, category, rename), which take it. No list (hidden, or
-    // none in the layout) or no session where one is needed: the command is
-    // refused by a thrown error: the handler answers InternalError, which the
-    // window shows in the strip when a person ran the command (`<title> failed:
-    // the handler of <command> threw: Error: <reason>`).
+    // list of the keyboard: the list that has the keyboard, or the list that
+    // feeds the panel that has it. The list does the command (`listCommand` of
+    // its panel). The commands that act on a row or a category (`rowCommands`)
+    // need the keyboard in a list or in a terminal that a list feeds: with the
+    // keyboard in a list the command is for the row under its cursor, in the
+    // terminal for the session it shows (the keyboard stays there, but for the
+    // commands that open a field of the list: category, rename, which take it);
+    // with the keyboard elsewhere (the bottom area, a dialog) they do nothing,
+    // as `claude.remove` and `claude.respawn` do. The view commands (the rest)
+    // fall back to the first list of the layout. No list (hidden, or none in
+    // the layout) or no session where one is needed: the command is refused by
+    // a thrown error: the handler answers InternalError, which the window shows
+    // in the strip when a person ran the command (`<title> failed: the handler
+    // of <command> threw: Error: <reason>`).
+    readonly property var rowCommands: ["archive", "rename", "setCategory", "foldCategory", "unfoldCategory", "pinCategory"]
+
     function listCommand(name) {
         const list = view.listsHidden ? null : view.listOfKeyboard();
         if (list === null || list.panel === null || typeof list.panel.listCommand !== "function") {
             throw new Error("no list of sessions is shown: show the lists first");
+        }
+        if (view.rowCommands.includes(name) && view.listOfKeyboard(false) === null) {
+            return null;
         }
         const holder = view.slotWithKeyboard();
         let session;

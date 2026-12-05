@@ -102,8 +102,8 @@ ApplicationWindow {
     // until the table that follows it has arrived (the first one after the
     // answer; roostd writes the file, and its watcher publishes the table 100 ms
     // after), or the call fails, or `keysWriteTimeout` passes. The controls of
-    // the keys wait for it (as the prompt of the sessions panel waits for the
-    // start, `promptStarting`), so that no second write is made from a table
+    // the keys wait for it (as the form of a new session in the sessions panel waits for the
+    // start, `newStarting`), so that no second write is made from a table
     // that does not have the first yet. A write that changes nothing is
     // answered and has no table after it: the timeout ends it.
     property bool keysWriting: false

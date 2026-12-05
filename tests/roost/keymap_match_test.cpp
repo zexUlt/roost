@@ -25,6 +25,7 @@
 #include <QTest>
 
 #include <memory>
+#include <utility>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -507,6 +508,86 @@ private slots:
         Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
         QTRY_VERIFY_WITH_TIMEOUT(Ran("k1"), TIMEOUT_MS);
         QCOMPARE(Counter_.Presses, 0);
+    }
+
+    // Backspace with Alt (erase a word) and, on macOS, with Cmd (erase to the
+    // line start) edit the text of a field: the chord is not accepted as a
+    // shortcut override and its press goes to the field, even when the table
+    // binds it (Cmd+Backspace is the archive key of the list; its own entry
+    // is in the table already, so Cmd+Delete stands for it here). The same
+    // chord over an item with no text is the table's, and in the terminal too
+    // (it has its own commands on it); Ctrl+Backspace is the table's in a
+    // field.
+    void TheEraseChordsOfAFieldAreTheFieldsOwn() {
+        QJsonArray entries{Entry("Alt+Backspace", "alist", "sessions.list"),
+                           Entry("Alt+Backspace", "aterm", "terminal.view"),
+                           Entry("Ctrl+Backspace", "ctrl", "sessions.list")};
+#ifdef Q_OS_MACOS
+        for (const auto& [id, when] : {std::pair{"clist", "sessions.list"},
+                                       std::pair{"cterm", "terminal.view"}}) {
+            QJsonObject entry = Entry("Ctrl+Shift+Y", id, when);
+            entry.insert("mac", "Cmd+Delete");
+            entries.append(entry);
+        }
+#endif
+        QVERIFY(Boot(entries));
+        const auto altBackspace = [&] {
+            Press(Qt::Key_Backspace, Qt::AltModifier, 0, 0, QString());
+        };
+        // A TextInput accepts the override of its editing keys itself, so the
+        // override is tried on a bare item that takes text and nothing more.
+        QQuickItem* const slot =
+            Root_->findChild<QQuickItem*>("listItem")->parentItem();
+        QQuickItem textItem(slot);
+        textItem.setObjectName("textItem");
+        textItem.setParent(Root_.get());
+        textItem.setFlag(QQuickItem::ItemAcceptsInputMethod);
+        QVERIFY(Focus("textItem"));
+        QVERIFY(!Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                          QString()));
+#ifdef Q_OS_MACOS
+        QVERIFY(!Override(Qt::Key_Delete, Qt::ControlModifier, false, 0, 0,
+                          QString()));
+#endif
+        QVERIFY(Focus("listField"));
+        altBackspace();
+        QCOMPARE(Counter_.Presses, 1);
+#ifdef Q_OS_MACOS
+        Press(Qt::Key_Delete, Qt::ControlModifier, 0, 0, QString());
+        QCOMPARE(Counter_.Presses, 2);
+#endif
+        // Ctrl is not an editing chord: the table's.
+        Press(Qt::Key_Backspace, CONTROL_KEY, 0, 0, QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("ctrl"), TIMEOUT_MS);
+        QVERIFY(Flush());
+        QVERIFY(!Ran("alist"));
+        QVERIFY(!Ran("clist"));
+
+        // An item with no text: the chord is the table's.
+        QVERIFY(Focus("listItem"));
+        QVERIFY(Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                         QString()));
+        altBackspace();
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("alist"), TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+#ifdef Q_OS_MACOS
+        Press(Qt::Key_Delete, Qt::ControlModifier, 0, 0, QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("clist"), TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+#endif
+
+        // The terminal is not a field: its commands on the chord run.
+        QVERIFY(Focus("terminal"));
+        QVERIFY(Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                         QString()));
+        altBackspace();
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("aterm"), TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+#ifdef Q_OS_MACOS
+        Press(Qt::Key_Delete, Qt::ControlModifier, 0, 0, QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("cterm"), TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+#endif
     }
 
     // The pair (key, when) of the panel in focus first, then (key, no when).
