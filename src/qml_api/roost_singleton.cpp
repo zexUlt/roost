@@ -9,6 +9,7 @@
 
 #include "api/dispatcher.hpp"
 #include "core/protocol.hpp"
+#include "qml_api/agent_commands.hpp"
 #include "qml_api/js_callback.hpp"
 #include "terminal/physical_keys.hpp"
 #include "terminal/qt_key_mapping.hpp"
@@ -170,6 +171,11 @@ void RoostSingleton::call(const QString& method, const QJSValue& params,
         *Api_, Engine_, context, method, toJson(Engine_, params), callback, {},
         api::Dispatcher::JudgesPlugin(method) ? Owners_.callingPlugin(Engine_)
                                               : QString());
+}
+
+QVariantList RoostSingleton::agentCommandIds(const QVariantMap& list,
+                                             const QStringList& verbs) const {
+    return AgentCommandIds(list, verbs);
 }
 
 QString RoostSingleton::callerPlugin() const {

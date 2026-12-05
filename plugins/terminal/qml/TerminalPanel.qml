@@ -197,24 +197,10 @@ FocusScope {
                 console.info("terminal: cannot list the agents: " + (error.message ?? error));
                 return;
             }
-            const agents = new Set();
-            const commands = new Set();
-            for (const plugin of result.plugins) {
-                const contributes = plugin.contributes ?? {};
-                for (const agent of contributes.agents ?? []) {
-                    agents.add(agent.id);
-                }
-                for (const command of contributes.commands ?? []) {
-                    commands.add(command.id);
-                }
-            }
-            for (const agent of agents) {
-                for (const verb of sessionVerbs) {
-                    const id = agent + "." + verb;
-                    if (commands.has(id) && !sessionCommandIds[id]) {
-                        sessionCommandIds[id] = true;
-                        Roost.commands.registerCommand(id, args => sessionCommand(agent, verb, args));
-                    }
+            for (const entry of Roost.agentCommandIds(result, sessionVerbs)) {
+                if (!sessionCommandIds[entry.id]) {
+                    sessionCommandIds[entry.id] = true;
+                    Roost.commands.registerCommand(entry.id, args => sessionCommand(entry.agent, entry.verb, args));
                 }
             }
         });

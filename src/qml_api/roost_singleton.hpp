@@ -8,6 +8,8 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 #include <Qt>
 
 #include "api/api.hpp"
@@ -125,6 +127,13 @@ public:
     Q_INVOKABLE void call(const QString& method,
                           const QJSValue& params = QJSValue(),
                           const QJSValue& callback = QJSValue());
+
+    // The session commands of the agents in the answer of
+    // Roost.call("plugins.list"): [{agent, verb, id}] for each agent and each
+    // of `verbs` whose "<agent>.<verb>" some plugin declares (AgentCommandIds).
+    // A window-local helper: it has no twin in host->call.
+    Q_INVOKABLE QVariantList agentCommandIds(const QVariantMap& list,
+                                             const QStringList& verbs) const;
 
     // The id of the plugin whose code is calling, "" for the window's own: the
     // plugin that has a frame among the JS frames that are running. A window
