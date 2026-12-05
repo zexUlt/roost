@@ -5,7 +5,7 @@
 // The keyboard is in the bottom area, the layout has no terminal, no list, or
 // the lists are hidden. A run with args, which is the list's own after its
 // dialog, still reaches roostd. The window, the daemon and the fake `claude`
-// are helpers/sessions_window.hpp, with a fake `claude` that records what it
+// are helpers/layout_window.hpp, with a fake `claude` that records what it
 // is asked to do; the keys are real presses of the window through the keymap
 // table of roostd. HOME is a temporary directory, and no real `claude` runs.
 
