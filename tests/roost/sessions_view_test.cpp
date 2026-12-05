@@ -933,27 +933,49 @@ private slots:
     }
 
     // The problem of the store and the agent that did not answer are heard
-    // when they come: they are errors, so assertively.
+    // when they come: they are errors, so assertively. The agent goes missing
+    // after the panel is made (a roostd that starts again with a claude that
+    // cannot list): one that is missing before it is not news, and a window
+    // may know it by the time the panel is made.
     void TheStoreProblemAndTheUnavailableAgentsAreAnnounced() {
         FailOnWarnings();
         const roost::testing::Announcements announced;
         QVERIFY(Seed(QJsonObject{{"version", 2}}));
-        Boot(0, BROKEN_CLAUDE);
+        Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible() &&
-                                     Part("sessionsUnavailable")->isVisible(),
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsProblem")->isVisible(),
                                  TIMEOUT_MS);
+        const QString problem =
+            Part("sessionsProblem")->property("text").toString();
+        QTRY_VERIFY2_WITH_TIMEOUT(announced.Texts().contains(problem),
+                                  "sessionsProblem", TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(problem),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announced.CountOf(problem), 1);
 
-        for (const char* line : {"sessionsProblem", "sessionsUnavailable"}) {
-            const QString text = Part(line)->property("text").toString();
-            QTRY_VERIFY2_WITH_TIMEOUT(announced.Texts().contains(text), line,
-                                      TIMEOUT_MS);
-            QCOMPARE(announced.PolitenessOf(text),
-                     QAccessible::AnnouncementPoliteness::Assertive);
-            QCOMPARE(announced.CountOf(text), 1);
-        }
+        StopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("disconnected"), TIMEOUT_MS);
+        QVERIFY(ReplaceClaude(BROKEN_CLAUDE));
+        QVERIFY(StartDaemon());
+        // The claude is named in the line; there may be other agents in it
+        // (a codex that is not installed is one), so the line is read when it
+        // names the claude.
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsUnavailable")
+                                     ->property("text")
+                                     .toString()
+                                     .contains("claude: "),
+                                 30000);
+
+        const QString unavailable =
+            Part("sessionsUnavailable")->property("text").toString();
+        QTRY_VERIFY2_WITH_TIMEOUT(announced.Texts().contains(unavailable),
+                                  "sessionsUnavailable", TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(unavailable),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announced.CountOf(unavailable), 1);
     }
 
     // What a panel is made with is not news: a second list, made in the window

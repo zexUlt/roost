@@ -92,6 +92,16 @@ bool SessionsWindow::WriteFakeClaude(const char* script) const {
            QFile::link(FAKE_TUI_PATH, bin.filePath("fake_tui"));
 }
 
+bool SessionsWindow::ReplaceClaude(const char* script) const {
+    QSaveFile file(Dir_->filePath("bin/claude"));
+    if (!file.open(QIODevice::WriteOnly) || file.write(script) < 0 ||
+        !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                             QFile::ExeOwner)) {
+        return false;
+    }
+    return file.commit();
+}
+
 // `claude agents` lists the sessions of the fixture but those in `gone`;
 // the file is replaced whole, so that no run reads half of it.
 bool SessionsWindow::ListWithout(const QStringList& gone) const {
