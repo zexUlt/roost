@@ -4963,6 +4963,49 @@ Item {
         QCOMPARE(border("border.color").value<QColor>(), theme->line());
     }
 
+    // The handle of the scroll bar of the page is a token (`textMuted`
+    // through the palette of the window), not the `mid` of the default
+    // palette of Fusion.
+    void TheScrollBarHandleOfThePageIsAToken() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* scroll = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (scroll = window->Find("settingsScroll")) != nullptr, TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : scroll->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+    }
+
+    // The width of the capture dialog and the column of the labels of a form
+    // row are the values of the table of sizes (design.md §18, "Радиусы и
+    // размеры").
+    void TheDialogAndTheLabelColumnTakeTheSizesOfTheTable() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"category", "appearance"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("fieldLabel") != nullptr &&
+                                     window->Find("fieldLabel")->width() > 0,
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Find("fieldLabel")->width(), 160.0);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
+        QVERIFY(OpenCapture(*window, HELLO));
+        QCOMPARE(CaptureDialog(*window)->property("width").toInt(), 420);
+    }
+
     // Escape leaves the dialog and writes nothing: the file is as it was and
     // the keys are the same.
     void EscapeCancelsTheCapture() {

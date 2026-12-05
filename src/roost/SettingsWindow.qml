@@ -1664,6 +1664,7 @@ ApplicationWindow {
         Label {
             id: title
 
+            objectName: "fieldLabel"
             Layout.preferredWidth: 160
         }
     }

@@ -157,6 +157,31 @@ private slots:
         QCOMPARE(field->property("rightPadding").toInt(), 12);
     }
 
+    // The handle of the scroll bar of the description is a token (`textMuted`
+    // through the palette of the window), not the `mid` of the default palette
+    // of Fusion.
+    void TheScrollBarHandleOfTheDescriptionIsAToken() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* scroll = Window_->findChild<QQuickItem*>("descriptionScroll");
+        QVERIFY(scroll != nullptr);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : scroll->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        auto* handle = bar->property("contentItem").value<QObject*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(
+            QQmlProperty(handle, "color").read().value<QColor>(),
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost")
+                ->theme()
+                ->textMuted());
+    }
+
     // The texts of the dialog can be selected and copied: read-only text
     // with the mouse selection, not Labels.
     void TheShownTextsAreSelectable() {

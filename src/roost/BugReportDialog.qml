@@ -94,6 +94,7 @@ Dialog {
         }
 
         ScrollView {
+            objectName: "descriptionScroll"
             Layout.fillWidth: true
             Layout.preferredHeight: 140
             visible: !root.done
