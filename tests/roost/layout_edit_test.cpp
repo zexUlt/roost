@@ -1095,6 +1095,27 @@ private slots:
         QVERIFY(Problems().isEmpty());
     }
 
+    // The width of the dialog and the column of the labels are the values of
+    // the table of sizes (design.md §18, "Радиусы и размеры").
+    void TheLinkEditorTakesTheSizesOfTheTable() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        Focus("terminal");
+        Api_->Commands().Run("layout.editLinks");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Popup("linkEditor") != nullptr &&
+                Popup("linkEditor")->property("visible").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(Popup("linkEditor")->property("width").toInt(), 480);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("linkInputLabel") != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(Named("linkInputLabel")->width(), 140.0);
+    }
+
     void TheLinkEditorKeepsTheKeyboardAfterAChoice() {
         FailOnWarnings();
         Boot();

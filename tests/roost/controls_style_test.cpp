@@ -1,9 +1,9 @@
 // The Qt Quick Controls style of the window is Fusion, and the palette of the
-// window comes from Roost.theme: a Button of the connection banner (Main.qml)
-// and the Report a Bug dialog take their colours from the tokens, and a token
-// that changes recolours them, painted. The window is the real Main.qml,
-// offscreen; no roostd is started (ROOST_SOCKET and ROOST_CONFIG are
-// temporary).
+// window comes from Roost.theme: a Button, the buttons of the connection
+// banner (FormButton, Main.qml), the tooltips and the scroll bars take their
+// colours from the tokens, and a token that changes recolours them, painted.
+// The window is the real Main.qml, offscreen; no roostd is started
+// (ROOST_SOCKET and ROOST_CONFIG are temporary).
 
 #include <QColor>
 #include <QDir>
@@ -12,6 +12,8 @@
 #include <QJsonObject>
 #include <QPalette>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlExtensionPlugin>
 #include <QQmlProperty>
 #include <QQuickItem>
@@ -56,6 +58,45 @@ private:
 
     QQuickItem* Item(const char* name) {
         return Window_->findChild<QQuickItem*>(name);
+    }
+
+    // A plain Button of Qt Quick Controls in the window: no control of the
+    // shell is one any more (they are FormButton), so the style and the
+    // palette are read on this one.
+    QQuickItem* PlainButton() {
+        QQmlComponent component(Engine_.get());
+        component.setData(
+            "import QtQuick\nimport QtQuick.Controls\n"
+            "Button { objectName: \"plainButton\"; text: \"Plain\" }",
+            QUrl());
+        auto* button =
+            qobject_cast<QQuickItem*>(component.create(Engine_->rootContext()));
+        if (button != nullptr) {
+            button->setParentItem(Window_->contentItem());
+        }
+        return button;
+    }
+
+    // Tab with the real key until the keyboard is on `target`; bounded.
+    void TabTo(QQuickItem* target) {
+        QVERIFY(target != nullptr);
+        for (int step = 0; step < 300 && !target->hasActiveFocus(); ++step) {
+            QTest::keyClick(Window_, Qt::Key_Tab);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(target->hasActiveFocus(), 10000);
+    }
+
+    // The ring of the focus of `control` is drawn: visible, `cursorRingWidth`
+    // wide, in the colour of `focus`.
+    void VerifyRing(QQuickItem* control) {
+        QVERIFY(control != nullptr);
+        auto* ring = control->findChild<QQuickItem*>("focusRing");
+        QVERIFY2(ring != nullptr, qPrintable(control->objectName()));
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), 10000);
+        QCOMPARE(QQmlProperty(ring, "border.width").read().toInt(),
+                 Theme_->cursorRingWidth());
+        QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
+                 Theme_->focus());
     }
 
     QTemporaryDir Dir_;
@@ -110,7 +151,7 @@ private slots:
         QCOMPARE(QQuickStyle::name(), QStringLiteral("Fusion"));
         // The Button really is the Fusion one: its background is the
         // ButtonPanel of QtQuick.Controls.Fusion.impl, which Basic has not.
-        QQuickItem* button = Item("retryButton");
+        QQuickItem* button = PlainButton();
         QVERIFY(button != nullptr);
         const auto* background =
             button->property("background").value<QObject*>();
@@ -133,6 +174,83 @@ private slots:
         QCOMPARE(PaletteOf(Window_, QPalette::Highlight), Theme_->selection());
         QCOMPARE(PaletteOf(Window_, QPalette::HighlightedText),
                  Theme_->textStrong());
+    }
+
+    // The parts that Fusion paints from roles that no token was set for (the
+    // tooltip, the handle of a scroll bar) take their colours from tokens, in
+    // the palette of each window.
+    void TheWindowPaletteHasTheTooltipAndTheScrollBarRoles() {
+        QQuickWindow* windows[] = {
+            Window_, Window_->findChild<QQuickWindow*>("aboutWindow"),
+            Window_->findChild<QQuickWindow*>("settingsWindow")};
+        for (QQuickWindow* window : windows) {
+            QVERIFY(window != nullptr);
+            const auto role = [&](const char* name) {
+                return QQmlProperty(window, QStringLiteral("palette.") +
+                                                QLatin1String(name))
+                    .read()
+                    .value<QColor>();
+            };
+            QCOMPARE(role("toolTipBase"), Theme_->surface());
+            QCOMPARE(role("toolTipText"), Theme_->text());
+            QCOMPARE(role("mid"), Theme_->textMuted());
+            QCOMPARE(role("dark"), Theme_->textSecondary());
+        }
+    }
+
+    // The buttons of the banner are FormButton: the keyboard on one draws the
+    // ring of `focus` outside it, not the outline of the palette.
+    void TheBannerButtonsHaveTheRingOfTheFocus() {
+        Window_->setProperty("restartOffered", true);
+        for (const char* name : {"retryButton", "restartButton"}) {
+            QQuickItem* button = Item(name);
+            QVERIFY(button != nullptr);
+            QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), 10000);
+            QVERIFY2(QByteArray(button->metaObject()->className())
+                         .contains("FormButton"),
+                     button->metaObject()->className());
+            TabTo(button);
+            VerifyRing(button);
+        }
+    }
+
+    // A tooltip is drawn from the tokens of the window: `surface` and `text`.
+    void ATooltipIsPaintedWithTheTokens() {
+        QQuickItem* bar = Item("toolBar");
+        QVERIFY(bar != nullptr);
+        bar->setVisible(true);
+        QQuickItem* button = Item("paletteButton");
+        QVERIFY(button != nullptr);
+        QVERIFY(button->setProperty("key", "Ctrl+K"));
+        // The offscreen platform does not ask for hover effects.
+        QVERIFY(button->setProperty("hoverEnabled", true));
+        QObject* tip = nullptr;
+        QPoint last(-1, -1);
+        // The bar is laid out by the next frames: the pointer follows the
+        // button until the tooltip comes (it has a delay).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPoint at =
+                    button
+                        ->mapToScene(
+                            QPointF(button->width() / 2, button->height() / 2))
+                        .toPoint();
+                if (button->width() > 0 && button->isVisible() && at != last) {
+                    last = at;
+                    QTest::mouseMove(Window_, at + QPoint(-5, 0));
+                    QTest::mouseMove(Window_, at);
+                }
+                tip =
+                    QQmlProperty(button, "ToolTip.toolTip", qmlContext(button))
+                        .read()
+                        .value<QObject*>();
+                return tip != nullptr && tip->property("visible").toBool();
+            }(),
+            10000);
+        QCOMPARE(QQmlProperty(tip, "background.color").read().value<QColor>(),
+                 Theme_->surface());
+        QCOMPARE(QQmlProperty(tip, "contentItem.color").read().value<QColor>(),
+                 Theme_->text());
     }
 
     // The Retry button, the dialog and the dialog's own button inherit the
@@ -169,7 +287,7 @@ private slots:
     // colour of the token, whichever the token is (the native style of macOS
     // would draw nothing there).
     void TheButtonIsPaintedWithTheToken() {
-        QQuickItem* button = Item("retryButton");
+        QQuickItem* button = PlainButton();
         QVERIFY(button != nullptr);
         const auto middleOfButton = [&] {
             const QPointF at = button->mapToScene(

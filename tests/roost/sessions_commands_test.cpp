@@ -579,6 +579,22 @@ private slots:
                                   TIMEOUT_MS);
     }
 
+    // The heading of the help is in a font of the scale (design.md §18,
+    // "Шрифт"), not the font of the window made bold.
+    void TheHelpHeadingIsInTheGroupFont() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(PanelOf(LIST)->setProperty("helpOpen", true));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Part("helpHeading") != nullptr && Part("helpHeading")->isVisible(),
+            TIMEOUT_MS);
+        QCOMPARE(Part("helpHeading")->property("font").value<QFont>(),
+                 Singleton_->theme()->groupFont());
+    }
+
     // The answer of the plugin list comes after the key: the help opened in
     // between is not covered by the dialog.
     void AQuestionDoesNotOpenOverTheHelp() {
