@@ -582,6 +582,29 @@ Chords ChordsOfTarget(const Resolver& resolve,
     return chords;
 }
 
+// The pairs (chord, when) of the table for the entries of the file that a
+// binding other than the target's holds, by platform.
+std::array<std::set<QString>, 2> PairsOfOthers(const Resolver& resolve,
+                                               const QJsonArray& entries,
+                                               const Target& target) {
+    std::array<std::set<QString>, 2> pairs;
+    for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+        for (const QJsonValue& value : resolve(PLATFORMS[index], entries)) {
+            const QJsonObject binding = value.toObject();
+            if (IsOfTarget(binding, target)) {
+                continue;
+            }
+            if (const auto chord = ParseKeyChord(
+                    binding.value(QStringLiteral("key")).toString(),
+                    PLATFORMS[index])) {
+                pairs[index].insert(KeyOf(
+                    *chord, binding.value(QStringLiteral("when")).toString()));
+            }
+        }
+    }
+    return pairs;
+}
+
 // The bindings of each platform's table that the plugins give alone.
 using Contributions = std::array<QJsonArray, 2>;
 
@@ -811,11 +834,19 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             written.append(item.Entry);
         }
     }
-    // The keys that the plugins give and the command must not have.
+    // The keys that the plugins give and the command must not have. A key that
+    // an entry of the file gives to another command is not the command's now:
+    // the full set that the caller sees lacks it, but it takes nothing away,
+    // so no removal is written for it (it would keep the key from the command
+    // after that entry goes).
+    const std::array<std::set<QString>, 2> heldByOthers =
+        PairsOfOthers(resolve, *current, *target);
     Chords removed;
     for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
         for (const KeyChord& chord : contributed[index]) {
-            if (!wantedPairs[index].contains(KeyOf(chord, target->When))) {
+            const QString pair = KeyOf(chord, target->When);
+            if (!wantedPairs[index].contains(pair) &&
+                !heldByOthers[index].contains(pair)) {
                 removed[index].push_back(chord);
             }
         }
