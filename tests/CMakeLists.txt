@@ -1755,6 +1755,20 @@ target_compile_definitions(layout_check_test PRIVATE
 add_dependencies(layout_check_test roostd fake_tui claude-adapter sessions_qml
     logs_qml)
 
+# The same check on the About window, the dialogs, the popups, the palette, the
+# lists of the combo boxes and the page of a plugin in the settings window.
+roost_add_qt_test(layout_check_dialogs_test roost/layout_check_dialogs_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_layout_check roost_test_helpers
+    Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_check_dialogs_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_check_dialogs_test roostd fake_tui claude-adapter
+    sessions_qml logs_qml)
+
 # The plugin logs: the reader of roost.log and roostd.log and the model over it,
 # on real files in temporary directories. The fixture is the lines of the log
 # format, the files and the reader in its thread.

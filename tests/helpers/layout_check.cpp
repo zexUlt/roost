@@ -387,9 +387,10 @@ QString Geometry(QQuickWindow* window) {
 }  // namespace
 
 QList<LayoutProblem> LayoutProblems(QQuickWindow* window,
-                                    const QStringList& allow) {
+                                    const QStringList& allow,
+                                    QQuickItem* scope) {
     Checker checker(window, allow);
-    checker.Check(window->contentItem(), {});
+    checker.Check(scope != nullptr ? scope : window->contentItem(), {});
     return checker.Problems();
 }
 
@@ -434,10 +435,13 @@ QList<int> SweepWidths(const QQuickWindow* window) {
 
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow,
-                                   const QList<int>& widths) {
-    const QString name = window->objectName().isEmpty()
-                             ? QStringLiteral("window")
-                             : window->objectName();
+                                   const QList<int>& widths,
+                                   QQuickItem* scope) {
+    QString name = window->objectName().isEmpty() ? QStringLiteral("window")
+                                                  : window->objectName();
+    if (scope != nullptr && !scope->objectName().isEmpty()) {
+        name += u'+' + scope->objectName();
+    }
     const int original = window->width();
     QList<int> sizes = widths.isEmpty() ? SweepWidths(window) : widths;
     std::ranges::sort(sizes);
@@ -465,7 +469,7 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
             fail(width, QStringLiteral("the layout did not settle"));
             continue;
         }
-        const QList<LayoutProblem> found = LayoutProblems(window, allow);
+        const QList<LayoutProblem> found = LayoutProblems(window, allow, scope);
         for (LayoutProblem problem : found) {
             problem.Window = name;
             problem.Width = width;
@@ -486,6 +490,37 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
              QStringLiteral("the window did not take its width back"));
     }
     return all;
+}
+
+QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
+                               const QList<Known>& known, int width) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        const bool isKnown = std::ranges::any_of(known, [&](const Known& k) {
+            return it->Width == width && it->Kind == k.Kind &&
+                   it->Concerns(k.Name);
+        });
+        if (isKnown) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
+}
+
+QList<LayoutProblem> TakeSweepFailures(QList<LayoutProblem>& problems) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        if (it->Kind == QLatin1String("sweep")) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
 }
 
 QString Lines(const QList<LayoutProblem>& problems) {

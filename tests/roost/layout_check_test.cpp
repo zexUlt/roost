@@ -60,13 +60,6 @@ QByteArray OfferedRelease() {
 const QStringList ALLOWED{"keymapTitle", "keymapCommand",
                           "sessionsUnavailable"};
 
-// A defect that is known and is tracked: the kind of the problem and the
-// objectName of the item, or of an ancestor of it, compared as a whole.
-struct Known {
-    QString Kind;
-    QString Name;
-};
-
 // #682: at the least width the status text of the update strip gets no width
 // next to its buttons, and the last of them is out of the window.
 const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
@@ -76,41 +69,6 @@ const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
 // negative width, and its status text is a few letters wide.
 const QList<Known> TERMINAL_PANEL{{"zero-size", "terminalTitle"},
                                   {"squeezed", "terminalStatus"}};
-
-// The problems that are one of the known ones, at the width, taken out of the
-// list and returned.
-QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
-                               const QList<Known>& known, int width) {
-    QList<LayoutProblem> taken;
-    for (auto it = problems.begin(); it != problems.end();) {
-        const bool isKnown = std::ranges::any_of(known, [&](const Known& k) {
-            return it->Width == width && it->Kind == k.Kind &&
-                   it->Concerns(k.Name);
-        });
-        if (isKnown) {
-            taken.append(*it);
-            it = problems.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    return taken;
-}
-
-// The problems of a width that was not reached or a layout that did not settle:
-// the check did not look, so it says nothing, and the case fails.
-QList<LayoutProblem> TakeSweepFailures(QList<LayoutProblem>& problems) {
-    QList<LayoutProblem> taken;
-    for (auto it = problems.begin(); it != problems.end();) {
-        if (it->Kind == QLatin1String("sweep")) {
-            taken.append(*it);
-            it = problems.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    return taken;
-}
 
 // The problems of a scene written in QML, in a window of 300x200 that is not
 // shown: what the rules of the check say of it.
