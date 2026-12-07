@@ -206,14 +206,14 @@ int QtKeyOf(const QString& name) {
 // of the sequence that Qt makes the key equivalent of the native item from
 // (QCocoaMenuItem::mergeAccel reads the text after a tab as NativeText), with
 // the glyphs of macOS there ("⇧⌘D"). Qt's Control is Command on macOS and
-// its Meta the Control key. "" for a key Qt has no key for, and for Delete
-// (the forward delete): Qt gives its item the delete character
+// its Meta the Control key. "" for a key Qt has no key for, and on macOS for
+// Delete (the forward delete): Qt gives its item the delete character
 // (QCocoaMenuItem::sync), which AppKit matches with the Backspace key, so the
 // item would run on another key than the table's. The palette and the page
-// Keys show it.
+// Keys show it; the menus of Linux, drawn by Qt, show it too.
 QString MenuKeyOf(const KeyChord& chord, EPlatform platform) {
     const int key = QtKeyOf(chord.Key);
-    if (key == 0 || key == Qt::Key_Delete) {
+    if (key == 0 || (platform == EPlatform::Mac && key == Qt::Key_Delete)) {
         return {};
     }
     Qt::KeyboardModifiers modifiers;

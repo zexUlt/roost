@@ -309,6 +309,18 @@ private slots:
                  Column("Cmd+Alt+J", EPlatform::Mac));
     }
 
+    // On Linux Qt draws the menus itself: Delete has nothing to be confused
+    // with, and the column shows it.
+    void DeleteIsInTheColumnOfLinux() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.delete"})}),
+            Table({Row("Ctrl+Shift+Delete", "pa.delete", "pa")}),
+            EPlatform::Linux);
+        QVERIFY(!Find(entries, "pa.delete")->MenuKey.isEmpty());
+        QCOMPARE(Find(entries, "pa.delete")->MenuKey,
+                 Column("Ctrl+Shift+Delete", EPlatform::Linux));
+    }
+
     // On macOS the key column has the glyphs of the menus of macOS, Command
     // and Control in their places.
     void TheKeyColumnOfMacOSHasItsGlyphs() {
