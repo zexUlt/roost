@@ -5,7 +5,7 @@
   "contributes": {
     "settings": { "qml": "qml/NotificationsSettings.qml", "title": "Notifications" },
     "commands": [
-      { "id": "notifications.test", "title": "Send a test notification" }
+      { "id": "notifications.test", "title": "Send a test notification", "menu": "none" }
     ]
   }
 }

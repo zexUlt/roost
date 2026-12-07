@@ -806,8 +806,13 @@ void Shell::SetLayout(const Layout& layout) {
     if (!LayoutMode_) {
         return;
     }
+    // Another layout, no edit of the shown one: an undo or a redo would bring
+    // back a layout of before it.
+    History_.clear();
+    Future_.clear();
     ApplyLayout(layout);
     SaveLayout();
+    PublishCanUndo();
 }
 
 void Shell::ApplyLayout(Layout layout) {
@@ -952,23 +957,30 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         UpdateProblems();
         return;
     }
-    // These two act on the whole layout, not on a panel.
-    if (action == QLatin1String("reset") || action == QLatin1String("undo")) {
+    // These three act on the whole layout, not on a panel.
+    const bool undo = action == QLatin1String("undo");
+    const bool redo = action == QLatin1String("redo");
+    if (action == QLatin1String("reset") || undo || redo) {
         LayoutEdit whole;
-        if (action == QLatin1String("reset")) {
+        if (!undo && !redo) {
             whole = ResetLayout(Layout_, Loader_.PanelTypes(), KnownPanels());
-        } else if (std::optional<Layout> before = PopLayoutHistory(History_)) {
-            whole = {.Tree = std::move(*before),
+        } else if (std::optional<Layout> other =
+                       PopLayoutHistory(undo ? History_ : Future_)) {
+            whole = {.Tree = std::move(*other),
                      .Refused = {},
                      .Focus = {},
                      .Changed = true};
         } else {
-            whole.Refused = QStringLiteral("there is nothing to undo");
+            whole.Refused = undo ? QStringLiteral("there is nothing to undo")
+                                 : QStringLiteral("there is nothing to redo");
         }
         EditProblem_ = whole.Refused;
         if (whole.Refused.isEmpty() && whole.Changed) {
-            if (action == QLatin1String("reset")) {
-                PushLayoutHistory(History_, Layout_);
+            // The layout that is left goes to the other history: an undo can
+            // be redone and a redo undone; a reset is an edit like any other.
+            PushLayoutHistory(undo ? Future_ : History_, Layout_);
+            if (!undo && !redo) {
+                Future_.clear();
             }
             ApplyLayout(std::move(whole.Tree));
             SaveLayout();
@@ -1046,6 +1058,7 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     EditProblem_ = edit.Refused;
     if (edit.Refused.isEmpty() && edit.Changed) {
         PushLayoutHistory(History_, Layout_);
+        Future_.clear();
         ApplyLayout(edit.Tree);
         SaveLayout();
         PublishCanUndo();
@@ -1108,6 +1121,10 @@ void Shell::PublishCanUndo() {
     const bool canUndo = !History_.empty();
     if (Root_.property("canUndo").toBool() != canUndo) {
         Root_.setProperty("canUndo", canUndo);
+    }
+    const bool canRedo = !Future_.empty();
+    if (Root_.property("canRedo").toBool() != canRedo) {
+        Root_.setProperty("canRedo", canRedo);
     }
 }
 

@@ -23,6 +23,7 @@
 #include "roost/controls_style.hpp"
 #include "roost/daemon_launcher.hpp"
 #include "roost/key_matcher.hpp"
+#include "roost/native_menu_bar.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/plugin_watcher.hpp"
 #include "roost/settings_pages.hpp"
@@ -271,6 +272,9 @@ int main(int argc, char* argv[]) {
     // The key presses of the window against the keymap table (design.md §16);
     // it uses the services of `api`, which outlives it.
     std::optional<roost::KeyMatcher> keyMatcher;
+    // On macOS the keys of the table before the key equivalents of the menu
+    // bar (native_menu_bar.hpp); the same services.
+    std::optional<roost::MenuKeyFilter> menuKeys;
     // The window's own methods of the dispatcher (window.get, ...). It takes
     // them out of the dispatcher when it goes, so a plugin that calls them
     // while the engine is torn down gets "method not found", whatever the
@@ -289,6 +293,7 @@ int main(int argc, char* argv[]) {
         }
         roostSingleton->setApi(*api);
         keyMatcher.emplace(api->Keymap(), api->Commands());
+        menuKeys.emplace(api->Keymap());
         api->Connect(roost::protocol::SocketPath());
     }
     engine.loadFromModule("Roost.Shell", sessionMode ? "SessionMain" : "Main");

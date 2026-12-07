@@ -67,6 +67,16 @@ target_compile_definitions(roost_test_sessions_window PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 
+# A key-down of AppKit and the decision of the shell's MenuKeyFilter on it:
+# Objective-C++ with ARC, as the AppKit side of the shell.
+if(APPLE)
+    add_library(roost_test_key_down STATIC helpers/key_down_macos.mm)
+    set_source_files_properties(helpers/key_down_macos.mm PROPERTIES
+        COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(roost_test_key_down PUBLIC
+        roost_test_helpers roost_shell "-framework AppKit")
+endif()
+
 # One executable per test file, so a crash in one does not hide the others.
 function(roost_add_qt_test name source)
     # test_environment.cpp is a source, not a library member: the linker may drop
@@ -936,6 +946,40 @@ target_compile_definitions(menu_bar_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(menu_bar_test roostd fake_tui claude-adapter sessions_qml)
+if(APPLE)
+    target_link_libraries(menu_bar_test PRIVATE roost_test_key_down)
+endif()
+
+# The keys that the shell's MenuKeyFilter hands to the window before AppKit
+# looks at the menu bar, decided on key-downs of AppKit (macOS only).
+if(APPLE)
+    roost_add_qt_test(menu_key_filter_test roost/menu_key_filter_test.cpp
+        roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+        roost_test_sessions_window roost_test_key_down roost_test_helpers
+        Qt6::Qml Qt6::Quick)
+    target_compile_definitions(menu_key_filter_test PRIVATE
+        ROOSTD_PATH="$<TARGET_FILE:roostd>"
+        FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+    add_dependencies(menu_key_filter_test roostd fake_tui claude-adapter
+        sessions_qml)
+    set_tests_properties(menu_key_filter_test PROPERTIES LABELS "threads")
+
+    # The state of the items of the bar: enabled, the titles of toggles, the
+    # key window of Full Screen, the key of "Settings…".
+    roost_add_qt_test(menu_items_test roost/menu_items_test.cpp
+        roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+        roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+    target_compile_definitions(menu_items_test PRIVATE
+        ROOSTD_PATH="$<TARGET_FILE:roostd>"
+        FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+    add_dependencies(menu_items_test roostd fake_tui claude-adapter sessions_qml
+        logs_qml)
+    set_tests_properties(menu_items_test PROPERTIES LABELS "threads")
+endif()
 
 # The paste key of the terminal panel in the shell's window: terminal.paste from
 # the table of the plugin `shell`, the clipboard of the system, and the bytes
@@ -1097,6 +1141,17 @@ target_compile_definitions(layout_reset_undo_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(layout_reset_undo_test roostd fake_tui claude-adapter sessions_qml)
+
+# Redo an undone layout edit: the command, the history it keeps and its key.
+roost_add_qt_test(layout_redo_test roost/layout_redo_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_redo_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_redo_test roostd fake_tui claude-adapter sessions_qml)
 
 # Swap a panel with another one and move a tab: the pure edits on trees, the
 # menu items and commands in the window, and the layout after a restart.

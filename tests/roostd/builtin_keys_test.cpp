@@ -20,7 +20,8 @@ PluginManifest Plugin(const QString& id, const QString& command,
     PluginManifest manifest;
     manifest.Id = id;
     manifest.Directory = "/plugins/" + id;
-    manifest.Commands.append({.Id = command, .Title = command});
+    manifest.Commands.append(
+        {.Id = command, .Title = command, .MenuProblem = {}});
     manifest.Keybindings.append(
         {.Command = command, .Key = key, .Mac = {}, .When = when});
     return manifest;

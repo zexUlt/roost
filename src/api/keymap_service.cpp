@@ -120,6 +120,11 @@ const KeyBinding* KeymapService::Find(const KeyChord& chord,
     return found == Index_.cend() ? nullptr : &*found;
 }
 
+bool KeymapService::Binds(const KeyChord& chord) const {
+    return CheckThread(*this, "KeymapService::Binds") &&
+           Chords_.contains(WriteKeyChord(chord));
+}
+
 void KeymapService::Subscribe() {
     if (Subscription_ != 0) {
         return;
@@ -182,7 +187,12 @@ void KeymapService::Load(const QJsonObject& table) {
     }
     Table_ = QJsonObject{{BINDINGS, table.value(BINDINGS)},
                          {PROBLEMS, table.value(PROBLEMS)}};
+    QSet<QString> chords;
+    for (const KeyBinding& binding : std::as_const(index)) {
+        chords.insert(WriteKeyChord(binding.Chord));
+    }
     Index_ = std::move(index);
+    Chords_ = std::move(chords);
     Loaded_ = true;
     emit Changed();
 }
@@ -202,6 +212,7 @@ void KeymapService::OnDisconnected() {
     const bool wasLoaded = std::exchange(Loaded_, false);
     Table_ = {};
     Index_.clear();
+    Chords_.clear();
     if (wasLoaded) {
         emit Changed();
     }

@@ -99,6 +99,26 @@ bool IsValidCommandId(const QJsonValue& value) {
     return value.isString() && EventBus::IsValidName(value.toString());
 }
 
+// The `menu` of a command: a menu of the macOS bar or "none". Another value
+// does not refuse the plugin (the window puts the command in Session); it is
+// why, for the registry to report. Empty for a good one or none.
+QString MenuProblemOf(const QJsonValue& value) {
+    static const QStringList MENUS{
+        QStringLiteral("Edit"),    QStringLiteral("View"),
+        QStringLiteral("Session"), QStringLiteral("Window"),
+        QStringLiteral("Help"),    QStringLiteral("none")};
+    if (value.isUndefined() ||
+        (value.isString() && MENUS.contains(value.toString()))) {
+        return {};
+    }
+    return QStringLiteral(
+               "\"menu\" must be one of %1, not %2; the command is in "
+               "Session")
+        .arg(MENUS.join(QStringLiteral(", ")),
+             value.isString() ? u'"' + value.toString() + u'"'
+                              : QStringLiteral("a value that is no string"));
+}
+
 // The path a manifest names, resolved, if it stays inside the plugin
 // directory. The check is on the text: a symlink is not followed, as the
 // plugin's own code runs as the user anyway.
@@ -297,7 +317,9 @@ Checked ParseCommands(const QJsonValue& value, PluginManifest& manifest) {
                 "title"));
         }
         manifest.Commands.append(
-            {.Id = id.toString(), .Title = title.toString()});
+            {.Id = id.toString(),
+             .Title = title.toString(),
+             .MenuProblem = MenuProblemOf(command.value("menu"))});
     }
     return {};
 }
@@ -722,6 +744,11 @@ bool PluginRegistry::Add(PluginManifest manifest) {
         }
         Commands_.insert(command.Id, index);
         kept.Commands[position] = true;
+        if (!command.MenuProblem.isEmpty()) {
+            Problems_.append(
+                QStringLiteral("menu of command %1 of plugin %2 is ignored: %3")
+                    .arg(command.Id, manifest.Id, command.MenuProblem));
+        }
     }
     for (qsizetype position = 0; position < manifest.Keybindings.size();
          ++position) {

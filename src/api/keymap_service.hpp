@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <cstdint>
@@ -106,6 +107,10 @@ public:
     // pair without one. The pointer is good until the next signal Changed.
     const KeyBinding* Find(const KeyChord& chord, const QString& when) const;
 
+    // Whether some pair of the table has the chord (in MatchForm), whatever
+    // its panel type.
+    bool Binds(const KeyChord& chord) const;
+
     // The platform's name in the protocol: "mac" or "linux".
     static QString PlatformName();
     // The name of the other one.
@@ -129,6 +134,8 @@ private:
     bool Loaded_ = false;
     // By (chord in MatchForm, when).
     QHash<QString, KeyBinding> Index_;
+    // The chords of Index_ in their normal text, without the panel types.
+    QSet<QString> Chords_;
     bool Started_ = false;
     // Counts the connections lost; an answer of an older one is not ours.
     std::uint64_t Epoch_ = 0;
