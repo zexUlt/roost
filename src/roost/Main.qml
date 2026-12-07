@@ -762,7 +762,7 @@ ApplicationWindow {
     // `Roost.commands` is null in a window that has no API (some tests).
     Component.onCompleted: {
         if (Roost.commands !== null) {
-            Roost.commands.registerCommand("shell.focusList", () => layoutView.focusList());
+            Roost.commands.registerCommand("shell.focusList", layoutView.guarded(() => layoutView.focusList()));
             Roost.commands.registerCommand("shell.reportBug", () => root.reportBug());
             Roost.commands.registerCommand("shell.palette", () => root.openPalette());
             Roost.commands.registerCommand("shell.settings", args => root.openSettings(args));

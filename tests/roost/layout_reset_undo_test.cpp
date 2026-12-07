@@ -895,9 +895,10 @@ private slots:
             QVERIFY(answer.isFinished());
             const rpc::Result result = answer.result();
             QVERIFY2(!result.has_value(), qPrintable(command));
-            QVERIFY2(result.error().Message.contains(
-                         "a dialog is open: close it first"),
-                     qPrintable(result.error().Message));
+            QCOMPARE(result.error().Message,
+                     QStringLiteral("the handler of %1 threw: Error: a dialog "
+                                    "or menu is open: close it first")
+                         .arg(command));
         }
         QTest::qWait(300);
         QCOMPARE(Writes(spy), 0);
