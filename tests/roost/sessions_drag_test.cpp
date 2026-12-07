@@ -195,6 +195,21 @@ private:
         QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, Pointer_);
     }
 
+    // The footer has no rows (the closed prompt, the notice that is gone) and
+    // the list has the room back, not scrolled. The footer keeps its height
+    // until the column lays out again, a frame after the prompt is closed, and
+    // the list, anchored above it, keeps its short height with a scroll: the
+    // cards are not where CenterOfSession finds them until then.
+    void WaitForTheFooterToEmpty() {
+        auto* footer = Panel()->findChild<QQuickItem*>("footer");
+        QVERIFY(footer != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            footer->height() == 0 &&
+                ListView()->property("contentY").toDouble() ==
+                    ListView()->property("originY").toDouble(),
+            TIMEOUT_MS);
+    }
+
     // The button down on the card of the session and the pointer moved over
     // the point; the drag is on when this returns.
     void DragOver(const QString& id, const QPoint& to) {
@@ -874,6 +889,10 @@ private slots:
              }}};
         for (const Opening& opening : openings) {
             WaitUntilSettled();
+            WaitForTheFooterToEmpty();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
             QTest::keyClick(Window(), Qt::Key_Down);
             DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
             QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"),
