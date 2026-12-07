@@ -3,13 +3,26 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The command palette (design.md §16, "Палитра"): every command that the
-// plugin manifests declare, with its key and the marks of the keymap. Typing
-// filters, Up and Down move, Enter runs the command, Escape closes. The
+// The command palette (design.md §16, "Палитра"), the popup of the field in the
+// top strip of the window (CommandCenter.qml) and of the key of shell.palette.
+// Plain text searches the sessions of the sessions list that the keyboard
+// belongs to (LayoutView.listForSearch), as that list shows them and as its
+// search does (the name the user gave, the state word, every word of the text
+// is in the title, the state or the category; the sessions of its archive
+// view); a text that starts with ">" lists the commands that the plugin
+// manifests declare, with their keys and the marks of the keymap, and filters
+// them by the rest. Where no list can open a session (the window has none, or
+// the lists are hidden) the palette lists the commands only, whatever the
+// text. The key opens it with ">" typed, the field with nothing. Up and Down
+// move, Enter runs the command or opens the session, Escape or a press outside
+// the card closes. The
 // command runs through Roost.commands.runByPerson (a failure is shown in the
 // strip) after the palette has closed, so that a command that opens a dialog
 // or moves the focus (shell.reportBug, shell.focusList) does not start while
-// the modal popup is still there.
+// the modal popup is still there; a session is opened by that list
+// (SessionsPanel.openSession, what the command sessions.open runs) the same
+// way: the command goes to the list that has the keyboard or that was the
+// last, which with two lists is not the one of the terminal the person was in.
 Popup {
     id: root
 
@@ -17,10 +30,39 @@ Popup {
     readonly property alias commands: paletteModel
     // The row that Enter would run.
     readonly property alias currentRow: list.currentIndex
-    // The command that runs when the popup has closed.
+    // The LayoutView of the window: the palette asks it for the list to search
+    // and to open sessions in. Null: no list, the commands only.
+    property var lists: null
+    // The panel of that list, found when the popup opens (the keyboard is
+    // still where the person had it) and found again when the layout changes
+    // while it is open (`offeredPanel`), and null when no list can open a
+    // session: the palette is then for the commands only.
+    property var sessionPanel: null
+    // The panel of the list that the layout offers now, read while the popup
+    // is open: the lists may be hidden or replaced under it.
+    readonly property var offeredPanel: {
+        if (!visible || lists === null) {
+            return null;
+        }
+        const list = lists.listForSearch();
+        return list !== null ? list.panel : null;
+    }
+    // The command that runs when the popup has closed, with its args.
     property string pendingCommand: ""
-    // The command of the chosen row: a rebuild of the rows chooses it again.
+    property var pendingArgs: undefined
+    // What the field holds when the popup opens: ">" for the commands, "" for
+    // the sessions.
+    property string initialText: ""
+    // The command of the chosen row (the key "agent/id" of a session): a
+    // rebuild of the rows chooses it again.
     property string chosenCommand: ""
+    // The rows are commands, not sessions: the text starts with ">", or there
+    // is no list to open a session in.
+    readonly property bool commandMode: sessionPanel === null || filterField.text.startsWith(">")
+    // The sessions of the list, whatever the text.
+    property int sessionsTotal: 0
+    // The {agent, id} of each row of sessionModel.
+    property var sessionRefs: []
     // The height of a palette row (design.md §18): the least the list may have.
     readonly property int rowHeight: 47
     // The card never gets higher than this: half of the window, but not below
@@ -43,13 +85,123 @@ Popup {
         return font;
     }
 
-    // Runs the command of the current row and closes the palette.
-    function accept() {
-        const command = paletteModel.commandAt(list.currentIndex);
-        if (command === "") {
+    // The key of the row: the id of a command, "agent/id" of a session.
+    function rowKey(row) {
+        if (row < 0) {
+            return "";
+        }
+        if (commandMode) {
+            return paletteModel.commandAt(row);
+        }
+        return row < sessionRefs.length ? sessionRefs[row].agent + "/" + sessionRefs[row].id : "";
+    }
+
+    // The rows for the text: the commands are the model's, with the filter set
+    // to the text after ">" (all of it with no list); the sessions are rebuilt
+    // here.
+    function refilter() {
+        // From the text, not from `commandMode`: a handler of the text may run
+        // before the binding of the mode has.
+        if (filterField.text.startsWith(">")) {
+            paletteModel.filter = filterField.text.substring(1).replace(/^\s+/, "");
+        } else if (sessionPanel === null) {
+            paletteModel.filter = filterField.text.replace(/^\s+/, "");
+        } else {
+            paletteModel.filter = "";
+            rebuildSessions();
+        }
+    }
+
+    // The rows of the sessions that the list has for the text, as it shows
+    // them (SessionsPanel.searchSessions): its title, its state word, its
+    // search, its archive view. A session with no title shows its id. The
+    // chosen session stays chosen when it is still there.
+    // `keepView`: the rows are rebuilt because the sessions changed, not
+    // because the text did, so the view stays where the person had put it.
+    function rebuildSessions(keepView) {
+        const scrolled = list.contentY;
+        rebuilding = keepView === true;
+        sessionModel.clear();
+        sessionRefs = [];
+        let total = 0;
+        if (sessionPanel !== null) {
+            const found = sessionPanel.searchSessions(filterField.text);
+            const words = filterField.text.trim();
+            total = words === "" ? found.length : sessionPanel.searchSessions("").length;
+            for (const session of found) {
+                // The roles of the rows are those of PaletteModel: the list
+                // has one delegate. A session has its agent where a command
+                // has its plugin, its folder where it has its id, its state
+                // where it has its key.
+                sessionRefs.push({
+                    "agent": session.agent,
+                    "id": session.id
+                });
+                sessionModel.append({
+                    "commandId": session.cwd,
+                    "title": session.title || session.id,
+                    "plugin": session.agent,
+                    "key": session.state,
+                    "conflict": "",
+                    "overridden": false,
+                    "capturesInput": false,
+                    "shadowed": ""
+                });
+            }
+        }
+        sessionsTotal = total;
+        chooseRow();
+        if (rebuilding) {
+            // The same place, as far as the new rows reach.
+            list.forceLayout();
+            list.contentY = Math.max(list.originY, Math.min(scrolled, list.originY + list.contentHeight - list.height));
+            rebuilding = false;
+        }
+    }
+
+    // The rows of the sessions are being rebuilt with the view kept: the
+    // chosen row is chosen again but is not scrolled to.
+    property bool rebuilding: false
+
+    // The layout changed while the popup is open: the list to search and to
+    // open sessions in is found again. Where none can open a session now the
+    // palette is for the commands, and Enter never goes to a list that is
+    // hidden or gone.
+    function followLayout() {
+        const panel = offeredPanel;
+        if (panel === sessionPanel) {
             return;
         }
-        pendingCommand = command;
+        sessionPanel = panel;
+        refilter();
+    }
+
+    // Chooses the row of the chosen key again, else the first.
+    function chooseRow() {
+        let row = -1;
+        for (let i = 0; i < list.count; ++i) {
+            if (rowKey(i) === chosenCommand) {
+                row = i;
+                break;
+            }
+        }
+        list.currentIndex = row >= 0 ? row : (list.count > 0 ? 0 : -1);
+    }
+
+    // Runs the command of the current row, or opens the session of it, and
+    // closes the palette.
+    function accept() {
+        const key = rowKey(list.currentIndex);
+        if (key === "" || (!commandMode && sessionPanel === null)) {
+            return;
+        }
+        if (commandMode) {
+            pendingCommand = key;
+            pendingArgs = undefined;
+        } else {
+            pendingCommand = "sessions.open";
+            pendingArgs = sessionRefs[list.currentIndex];
+        }
         close();
     }
 
@@ -66,8 +218,11 @@ Popup {
     x: Math.round((parent.width - width) / 2)
     y: Math.round((parent.height - maxHeight) / 2)
     padding: 0
+    // Modal, as a quick open: a press outside the card closes it, like Escape
+    // (the keyboard goes back where it was), and the modal overlay takes that
+    // press, so it does not act on what lies under it.
     modal: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     // A card: the surface, the hairline, and a soft shadow made of a few
     // translucent rounded rectangles behind it (no effect, no dependency).
@@ -98,17 +253,62 @@ Popup {
     }
 
     onAboutToShow: {
+        // Before anything is asked of the list: the keyboard is still where
+        // the person had it.
+        const list = lists !== null ? lists.listForSearch() : null;
+        sessionPanel = list !== null ? list.panel : null;
         pendingCommand = "";
-        filterField.text = "";
-        list.currentIndex = paletteModel.rowCount() > 0 ? 0 : -1;
+        pendingArgs = undefined;
+        chosenCommand = "";
+        filterField.text = initialText;
+        filterField.cursorPosition = filterField.text.length;
+        refilter();
+    }
+    onOfferedPanelChanged: {
+        if (visible) {
+            followLayout();
+        }
+    }
+    onCommandModeChanged: {
+        if (visible) {
+            refilter();
+        }
     }
     onOpened: filterField.forceActiveFocus()
     onClosed: {
         const command = pendingCommand;
+        const args = pendingArgs;
         pendingCommand = "";
-        if (command !== "" && Roost.commands !== null) {
-            Roost.commands.runByPerson(command);
+        pendingArgs = undefined;
+        const list = sessionPanel;
+        if (command === "sessions.open" && list !== null) {
+            list.openSession(args);
+        } else if (command !== "" && Roost.commands !== null) {
+            Roost.commands.runByPerson(command, args);
         }
+    }
+
+    // The sessions come and go, and are renamed, while the palette is open:
+    // the rows follow.
+    Connections {
+        function onSearchChanged() {
+            root.sessionsChanged();
+        }
+
+        target: root.sessionPanel
+    }
+
+    function sessionsChanged() {
+        if (visible && !commandMode) {
+            rebuildSessions(true);
+        }
+    }
+
+    // The rows of the sessions, with the roles of PaletteModel.
+    ListModel {
+        id: sessionModel
+
+        objectName: "paletteSessions"
     }
 
     PaletteModel {
@@ -117,8 +317,10 @@ Popup {
         objectName: "paletteModel"
         onFilterChanged: list.currentIndex = rowCount() > 0 ? 0 : -1
         onRebuilt: {
-            const row = rowOf(root.chosenCommand);
-            list.currentIndex = row >= 0 ? row : (rowCount() > 0 ? 0 : -1);
+            if (root.commandMode) {
+                const row = rowOf(root.chosenCommand);
+                list.currentIndex = row >= 0 ? row : (rowCount() > 0 ? 0 : -1);
+            }
         }
     }
 
@@ -142,7 +344,7 @@ Popup {
                 elide: Text.ElideRight
                 font: Roost.theme.titleFont
                 color: Roost.theme.text
-                text: "Commands"
+                text: root.commandMode ? "Commands" : "Sessions"
             }
 
             RowLayout {
@@ -162,7 +364,7 @@ Popup {
                     elide: Text.ElideRight
                     font: root.demiBold(Roost.theme.metaFont)
                     color: Roost.theme.focus
-                    text: "Input in commands · Esc to close"
+                    text: (root.commandMode ? "Input in commands" : "Input in sessions") + " · Esc to close"
                 }
             }
         }
@@ -180,10 +382,14 @@ Popup {
             Layout.preferredHeight: 40
             leftPadding: 39
             rightPadding: 12
-            placeholderText: "Action or session"
+            placeholderText: root.sessionPanel === null ? "Commands" : "Sessions, or > for commands"
             placeholderTextColor: Roost.theme.textMuted
             color: Roost.theme.text
-            onTextChanged: paletteModel.filter = text
+            onTextChanged: {
+                if (root.visible) {
+                    root.refilter();
+                }
+            }
             Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
             Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
             Keys.onReturnPressed: root.accept()
@@ -223,7 +429,7 @@ Popup {
             Layout.leftMargin: Roost.theme.panelPadding
             Layout.rightMargin: Roost.theme.panelPadding
             clip: true
-            model: paletteModel
+            model: root.commandMode ? paletteModel : sessionModel
             currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
             // No delegates are made ahead of the view: one that is still being
@@ -237,11 +443,16 @@ Popup {
             }
             onCurrentIndexChanged: {
                 if (currentIndex >= 0) {
-                    // Keep the row that Enter would run on the screen.
-                    positionViewAtIndex(currentIndex, ListView.Contain);
-                    root.chosenCommand = paletteModel.commandAt(currentIndex);
+                    // Keep the row that Enter would run on the screen, unless
+                    // the rows were rebuilt under a view the person scrolled.
+                    if (!root.rebuilding) {
+                        positionViewAtIndex(currentIndex, ListView.Contain);
+                    }
+                    root.chosenCommand = root.rowKey(currentIndex);
                 }
             }
+            // The other kind of rows: the first one is chosen.
+            onModelChanged: currentIndex = count > 0 ? 0 : -1
 
             // The model has no groups (a command belongs to a plugin, and the
             // palette lists them in one run), so there are no group headings.
@@ -289,6 +500,7 @@ Popup {
                             elide: Text.ElideRight
                             font: root.demiBold(Roost.theme.rowFont)
                             color: Roost.theme.text
+                            textFormat: Text.PlainText
                             text: row.title
                         }
 
@@ -300,6 +512,7 @@ Popup {
                             elide: Text.ElideRight
                             font: Roost.theme.smallFont
                             color: Roost.theme.textSecondary
+                            textFormat: Text.PlainText
                             text: row.key
                         }
                     }
@@ -310,11 +523,17 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 8
 
+                        // As the meta line of the head of the terminal ("state ·
+                        // cwd", 06-panels.md): a folder is cut in the middle,
+                        // for the end of a path says more; a command's id,
+                        // on the right.
                         Label {
+                            objectName: "paletteSource"
                             Layout.fillWidth: true
-                            elide: Text.ElideRight
+                            elide: root.commandMode ? Text.ElideRight : Text.ElideMiddle
                             font: Roost.theme.smallFont
                             color: Roost.theme.textMuted
+                            textFormat: Text.PlainText
                             text: row.plugin + " · " + row.commandId
                         }
 
@@ -373,7 +592,7 @@ Popup {
             visible: list.count === 0
             font: Roost.theme.metaFont
             color: Roost.theme.textMuted
-            text: paletteModel.total === 0 ? "No commands." : "No command matches."
+            text: root.commandMode ? (paletteModel.total === 0 ? "No commands." : "No command matches.") : (root.sessionsTotal === 0 ? "No sessions." : "No session matches.")
         }
 
         // The footer: a hairline, and what the keys do.
@@ -403,7 +622,7 @@ Popup {
                 objectName: "paletteFooterKeys"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
-                text: "↑↓ select · Enter run"
+                text: root.commandMode ? "↑↓ select · Enter run" : "↑↓ select · Enter open"
             }
 
             Label {

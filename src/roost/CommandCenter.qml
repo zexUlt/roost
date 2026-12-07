@@ -1,0 +1,89 @@
+import QtQuick
+import QtQuick.Controls
+import Roost.Api
+
+// The field in the middle of the top strip of the window (design.md §16, "Поле
+// палитры"), in the spirit of the Command Center of VS Code: it reads "Search
+// sessions" (the list has no search of its own), and a click or Enter on it opens the palette
+// (CommandPalette.qml), where plain text searches the sessions and ">" lists
+// the commands; where no list can open a session it reads "Search commands",
+// for that is all the palette has then. It is a button that looks like a field, not a text input: the
+// text is typed in the palette. As high as its text and the step of
+// the rows (`rowGap` above and below), so the strip is thin.
+// Light style as ToolbarButton, derived with no mockup (design.md §18): the
+// `inputBackground` of the fields under a hairline of `line`, `radiusControl`,
+// `hoverBackground` under the mouse, the ring of the focus outside with a gap
+// of 2 px.
+Button {
+    id: control
+
+    // The key of the command shell.palette in the window's keymap table, "" if
+    // it has none on this platform; the tooltip shows it (design.md §19, "Где
+    // искать команду"). The key opens the palette with ">" typed: the tooltip
+    // says it is for the commands.
+    property string key: ""
+    // A sessions list can open a session: the palette searches them too.
+    property bool sessions: true
+
+    objectName: "commandCenter"
+    text: sessions ? "Search sessions" : "Search commands"
+    // The reader of the screen hears what the field does, not only its hint.
+    Accessible.name: sessions ? "Search sessions and commands" : "Search commands"
+    Accessible.description: sessions ? "Opens the command palette. Type > for commands" : "Opens the command palette"
+    // A click leaves the keyboard where it was (the palette gives it back
+    // there when it closes); Tab reaches the field. Space opens it as for any
+    // button, and Enter too, for it looks like a field.
+    focusPolicy: Qt.TabFocus
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
+    implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
+    implicitWidth: 440
+    topPadding: Roost.theme.rowGap
+    bottomPadding: Roost.theme.rowGap
+    leftPadding: 12
+    rightPadding: 12
+    font: Roost.theme.rowFont
+    ToolTip.visible: hovered
+    ToolTip.delay: 600
+    ToolTip.text: key === "" ? text : text + " · " + key + (sessions ? " commands" : "")
+
+    contentItem: Row {
+        spacing: 8
+
+        Text {
+            objectName: "commandCenterIcon"
+            anchors.verticalCenter: parent.verticalCenter
+            text: "⌕"
+            font: Roost.theme.headingFont
+            color: control.hovered ? Roost.theme.textSecondary : Roost.theme.textMuted
+        }
+
+        Text {
+            objectName: "commandCenterText"
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, control.availableWidth - x)
+            text: control.text
+            font: control.font
+            elide: Text.ElideRight
+            color: control.hovered ? Roost.theme.textSecondary : Roost.theme.textMuted
+        }
+    }
+
+    background: Rectangle {
+        radius: Roost.theme.radiusControl
+        color: control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.inputBackground
+        border.width: 1
+        border.color: Roost.theme.line
+
+        Rectangle {
+            objectName: "focusRing"
+            anchors.fill: parent
+            anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+            visible: control.visualFocus
+            radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
+            color: "transparent"
+            border.width: Roost.theme.cursorRingWidth
+            border.color: Roost.theme.focus
+        }
+    }
+}

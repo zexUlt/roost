@@ -222,6 +222,19 @@ public:
 
     QQuickItem* ListView();
 
+    // The command palette of the window (the search of the sessions is its
+    // sessions mode: the list has no search field), whether it is open, and
+    // its field of text.
+    QObject* ThePalette() {
+        return Root()->findChild<QObject*>("commandPalette");
+    }
+    bool ThePaletteIsOpen() {
+        return ThePalette()->property("visible").toBool();
+    }
+    QQuickItem* ThePaletteField() {
+        return ThePalette()->findChild<QQuickItem*>("paletteField");
+    }
+
     // The model of the list: its rows are headers and sessions.
     QAbstractItemModel* List();
 

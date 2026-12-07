@@ -433,7 +433,7 @@ private slots:
 
     // The window does not take Cmd+Left (Ctrl+Left) from a field of text: the
     // caret moves and the keyboard stays in the field.
-    void TheKeysOfTheFieldStayTheFieldsInTheSearch() {
+    void TheKeysOfTheFieldStayTheFieldsInTheNewSessionForm() {
         Boot(ListTwoTerminalsAndOneBelow(),
              {"list", "top-left", "top-right", "bottom"});
         if (QTest::currentTestFailed()) {
@@ -444,15 +444,17 @@ private slots:
         Focus("bottom");
         Focus("top-left");
         Focus("list");
+        // A field of text of the list: the task of the new session (the list
+        // has no search field).
 #ifdef Q_OS_MACOS
-        constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+        constexpr Qt::KeyboardModifiers newModifiers = Qt::ControlModifier;
 #else
-        constexpr Qt::KeyboardModifiers searchModifiers =
+        constexpr Qt::KeyboardModifiers newModifiers =
             Qt::ControlModifier | Qt::ShiftModifier;
 #endif
-        QTest::keyClick(Window(), Qt::Key_F, searchModifiers);
-        QQuickItem* search = PanelByInstance("list")->findChild<QQuickItem*>(
-            "sessionsSearchInput");
+        QTest::keyClick(Window(), Qt::Key_N, newModifiers);
+        QQuickItem* search =
+            PanelByInstance("list")->findChild<QQuickItem*>("sessionsNewTask");
         QVERIFY(search != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(search->hasActiveFocus(), TIMEOUT_MS);
         for (const char letter : QByteArrayView("one two")) {

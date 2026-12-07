@@ -219,7 +219,7 @@ private slots:
         QQuickItem* bar = Item("toolBar");
         QVERIFY(bar != nullptr);
         bar->setVisible(true);
-        QQuickItem* button = Item("paletteButton");
+        QQuickItem* button = Item("commandCenter");
         QVERIFY(button != nullptr);
         QVERIFY(button->setProperty("key", "Ctrl+K"));
         // The offscreen platform does not ask for hover effects.

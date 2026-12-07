@@ -619,32 +619,6 @@ private slots:
         QVERIFY(Commands().isEmpty());
     }
 
-    // The keyboard goes back to where it was, not to the list: a question
-    // asked while the search field has it (the key and the answer of the
-    // plugin list are apart) leaves it there.
-    void TheKeyboardReturnsToTheSearchFieldAQuestionCameFrom() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        PressListCommand(Qt::Key_Slash);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "askRespawnAll"));
-        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
-
-        Press(Qt::Key_Escape);
-
-        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        QVERIFY(!ListHasTheKeyboard());
-        WAIT_FOR_EFFECTS();
-        QVERIFY(Commands().isEmpty());
-    }
-
     // The row the question was about is gone when it is answered: the keyboard
     // is still in the panel's list.
     void TheKeyboardStaysInTheListWhenTheRowAskedAboutIsGone() {
@@ -1173,7 +1147,7 @@ private slots:
         QVERIFY(ListView()->hasActiveFocus());
     }
 
-    // The search prompt opened before the new session appears: the session
+    // The name prompt opened before the new session appears: the session
     // shows up while the prompt is open, the prompt keeps its text and the
     // keyboard, and nothing is opened.
     void ASessionThatAppearsUnderAnOpenPromptDoesNotTakeItOrOpen() {
@@ -1189,19 +1163,22 @@ private slots:
         StartNewSession("do it");
         QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Notice().contains("Do it"), TIMEOUT_MS);
-        PressListCommand(Qt::Key_Slash);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsSearchInput")->hasActiveFocus(),
+        PressListCommand(Qt::Key_E);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PanelOf(LIST)->property("promptKind").toString(), QString("rename"),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        // A text the new session matches, so that the panel's list has it.
         Type("do");
-        QCOMPARE(TextOf("sessionsSearchInput"), QString("do"));
+        const QString typed = TextOf("sessionsPromptInput");
+        QVERIFY(typed.endsWith("do"));
 
         QVERIFY(Put("agents.json", AgentsWithStarted()));
         QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
 
-        QCOMPARE(TextOf("sessionsSearchInput"), QString("do"));
-        QVERIFY(Part("sessionsSearchInput")->hasActiveFocus());
+        QCOMPARE(TextOf("sessionsPromptInput"), typed);
+        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
         QVERIFY(SelectedId().isEmpty());
         QVERIFY(Calls().isEmpty());
         QCOMPARE(activated.count(), 0);
@@ -1428,12 +1405,12 @@ private slots:
 #ifdef Q_OS_MACOS
         const QStringList lines = {
             "Cmd+Shift+Backspace   delete", "Cmd+Backspace   archive",
-            "Cmd+R   respawn it",           "Cmd+F   search field",
+            "Cmd+R   respawn it",           "Cmd+F   search the sessions",
             "Left   fold the category",     "Right   unfold the category"};
 #else
         const QStringList lines = {
             "Ctrl+Shift+Delete   delete", "Delete   archive",
-            "Ctrl+Shift+R   respawn it",  "Ctrl+Shift+F   search field",
+            "Ctrl+Shift+R   respawn it",  "Ctrl+Shift+F   search the sessions",
             "Left   fold the category",   "Right   unfold the category"};
 #endif
         for (const QString& line : lines) {

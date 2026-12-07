@@ -23,8 +23,9 @@ import RoostSessions
 // (`<agent>.remove`, `.respawn`, `.respawnAll`: agentCommand) for a key of the
 // list or the palette. The help overlay (the command `sessions.help`) reads the
 // keys from the table. Only Enter and Esc are the panel's own keys. The
-// command `sessions.search` moves the keyboard to the search field (Esc clears
-// the query, Enter or Down keeps it and returns to the list). "+ New" opens the form of a new
+// command `sessions.search` is run by the window too (LayoutView.qml): it opens
+// the command palette on the sessions, which is the search of the list (the list
+// has no search field of its own). "+ New" opens the form of a new
 // session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The commands of the agent of the session (`<agent>.<verb>`,
 // Roost.commands) that cannot be taken back (remove, respawn, respawn all and
@@ -63,6 +64,10 @@ FocusScope {
     // reopen it in the terminal once its old attach has ended. `session` is
     // {agent, id}.
     signal respawned(var session)
+
+    // What `searchSessions` answers may have changed (a name, a state, a
+    // category, the archive view, the sessions).
+    signal searchChanged
 
     // The help overlay is open: it takes every key until Esc closes it (the
     // key of `sessions.help` closes it too). Opening it moves the keyboard to
@@ -361,6 +366,11 @@ FocusScope {
             return;
         }
         restored = true;
+        // The list has no search field: a query that an older window stored
+        // would hide rows with no way to see why.
+        if (sessionsList.query !== "") {
+            sessionsList.query = "";
+        }
         const ref = sessionsList.opened;
         if (ref !== null && selected === null && listed(ref)) {
             selected = ref;
@@ -419,6 +429,22 @@ FocusScope {
             selected = ref;
         }
         activated();
+    }
+
+    // The sessions of this list that have every word of `text` (as the search
+    // of the list does), for the palette of the window: [{agent, id, title,
+    // cwd, state}] as a row of the list shows them (the name the user gave,
+    // else the agent's; the state word of the second line; one line each),
+    // in the order of the list's source, of the archive view the list is in.
+    // The palette opens one through `openSession`.
+    function searchSessions(text) {
+        return sessionsList.search(text).map(found => ({
+                    "agent": found.agent,
+                    "id": found.id,
+                    "title": oneLine(found.title),
+                    "cwd": oneLine(found.cwd),
+                    "state": stateWord(found.state)
+                }));
     }
 
     // The ListView follows the cursor of the model, whatever it did itself; its
@@ -717,18 +743,6 @@ FocusScope {
         return ["Uncategorized"].concat(known, kept, ["New category…"]);
     }
 
-    // The keyboard goes to the search field, with its query to edit.
-    function focusSearch() {
-        searchInput.forceActiveFocus();
-        searchInput.cursorPosition = searchInput.text.length;
-    }
-
-    // Esc in the field: the query goes, the list has the keyboard.
-    function clearSearch() {
-        sessionsList.query = "";
-        list.forceActiveFocus();
-    }
-
     function openNewForm() {
         if (!newOpen) {
             // A question or a prompt of the list is dropped, not left for the
@@ -975,9 +989,6 @@ FocusScope {
         case "toggleCompact":
             sessionsList.compact = !sessionsList.compact;
             break;
-        case "search":
-            focusSearch();
-            break;
         case "help":
             helpOpen = true;
             break;
@@ -1217,7 +1228,7 @@ FocusScope {
                 },
                 {
                     "commands": ["sessions.search"],
-                    "text": "search field, live (Enter or Down keeps the query, Esc clears it)"
+                    "text": "search the sessions: opens the command palette"
                 },
                 {
                     "commands": ["sessions.setCategory"],
@@ -1767,6 +1778,7 @@ FocusScope {
         onReadyChanged: root.restoreOpened()
         onSourceLoadedChanged: root.restoreOpened()
         onCursorChanged: root.syncCursor()
+        onEntriesChanged: root.searchChanged()
     }
 
     Timer {
@@ -2209,8 +2221,8 @@ FocusScope {
         }
     }
 
-    // The head: the title and "+ New", the search field, and the filter chips
-    // with the counts of the view.
+    // The head: the title and "+ New", and the filter chips with the counts of
+    // the view.
     Column {
         id: head
 
@@ -2295,88 +2307,6 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "+ New"
                 onClicked: root.openNewForm()
-            }
-        }
-
-        // The search field: a hairline of `line`, which the ring of the focus
-        // replaces while the field has the keyboard.
-        Item {
-            width: parent.width
-            height: 62
-
-            Rectangle {
-                objectName: "sessionsSearch"
-                x: Roost.theme.panelPadding
-                y: 4
-                width: parent.width - 2 * Roost.theme.panelPadding
-                height: 40
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.controlBackground
-                border.width: searchInput.activeFocus ? Roost.theme.cursorRingWidth : 1
-                border.color: searchInput.activeFocus ? Roost.theme.focus : Roost.theme.line
-
-                // A tap anywhere on the frame, the icon and the margins
-                // included, gives the keyboard to the field. It lies under the
-                // field, whose own line of text takes its taps itself (the
-                // cursor goes where the tap is).
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.IBeamCursor
-                    onClicked: root.focusSearch()
-                }
-
-                Label {
-                    objectName: "sessionsSearchIcon"
-                    x: 13
-                    anchors.verticalCenter: parent.verticalCenter
-                    font: Roost.theme.headingFont
-                    color: Roost.theme.textMuted
-                    text: "⌕"
-                }
-
-                Label {
-                    objectName: "sessionsSearchPlaceholder"
-                    x: 39
-                    width: parent.width - x - 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: searchInput.text === "" && searchInput.preeditText === ""
-                    elide: Text.ElideRight
-                    color: Roost.theme.textMuted
-                    font: Roost.theme.uiFont
-                    text: "Search sessions"
-                }
-
-                // The query is the model's: the field shows it and every edit
-                // sets it, so that the list follows at once. The text is typed
-                // as it is, not through bindingKey, so that any layout types
-                // its letters.
-                TextInput {
-                    id: searchInput
-
-                    objectName: "sessionsSearchInput"
-                    Accessible.name: "Search sessions"
-                    x: 39
-                    width: parent.width - x - 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    clip: true
-                    // A TextInput does not inherit the font of the window.
-                    font: Roost.theme.uiFont
-                    color: root.textColor
-                    selectionColor: Roost.theme.selection
-                    selectedTextColor: Roost.theme.textStrong
-                    selectByMouse: true
-                    text: sessionsList.query
-
-                    onTextEdited: sessionsList.query = text
-                    // Enter and Down keep the query and give the list the
-                    // keyboard; Esc drops the query first.
-                    onAccepted: list.forceActiveFocus()
-                    Keys.onDownPressed: list.forceActiveFocus()
-                    Keys.onEscapePressed: root.clearSearch()
-                    // Tab does not leave the field.
-                    Keys.onTabPressed: event => event.accepted = true
-                    Keys.onBacktabPressed: event => event.accepted = true
-                }
             }
         }
 

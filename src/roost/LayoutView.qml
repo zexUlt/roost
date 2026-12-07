@@ -32,6 +32,9 @@ Item {
     // The user finished resizing a split: `path` is the child indices from the
     // root to the split, `sizes` one number per child, 0 for the rest.
     signal splitResized(var path, var sizes)
+    // The command sessions.search ran: the window opens the palette on the
+    // sessions.
+    signal sessionSearchRequested
     // The user chose a tab of a stack: `path` is the child indices from the
     // root to the stack, `index` the tab.
     signal tabChosen(var path, int index)
@@ -414,27 +417,37 @@ Item {
         return null;
     }
 
+    // The list that `slot` is, or the list that feeds it (the link of any of
+    // its inputs): a linked list on a tab that is not shown is skipped (the
+    // keyboard cannot land in it), as is a link from a panel that is not a
+    // list. Null when the slot has none.
+    function listOfSlot(slot) {
+        if (view.listTypes.includes(slot.panelType)) {
+            return slot;
+        }
+        for (const link of slot.links) {
+            const source = view.slotOf(link.from);
+            if (source !== null && source.panel !== null && source.visible && view.listTypes.includes(source.panelType)) {
+                return source;
+            }
+        }
+        return null;
+    }
+
     // The list the keyboard belongs to: the list that has it, or the list that
-    // feeds the panel that has it. A linked list on a tab that is not shown is
-    // skipped (the keyboard cannot land in it), as is a link from a panel that
-    // is not a list. With `fallback` (the default) the first list of the layout
-    // when the keyboard is in neither; null when there is no list (with no
-    // `fallback`: when the keyboard is not in a list or a terminal linked to
-    // one).
+    // feeds the panel that has it (`listOfSlot`). With `fallback` (the default)
+    // the first list of the layout when the keyboard is in neither; null when
+    // there is no list (with no `fallback`: when the keyboard is not in a list
+    // or a terminal linked to one).
     function listOfKeyboard(fallback = true) {
         for (const id of Object.keys(view.slots)) {
             const slot = view.slots[id];
             if (!slot.activeFocus) {
                 continue;
             }
-            if (view.listTypes.includes(slot.panelType)) {
-                return slot;
-            }
-            for (const link of slot.links) {
-                const source = view.slotOf(link.from);
-                if (source !== null && source.panel !== null && source.visible && view.listTypes.includes(source.panelType)) {
-                    return source;
-                }
+            const list = view.listOfSlot(slot);
+            if (list !== null) {
+                return list;
             }
         }
         if (!fallback) {
@@ -442,6 +455,26 @@ Item {
         }
         const leaf = view.firstLeaf(view.tree, view.listTypes);
         return leaf === null ? null : view.slotOf(leaf.instance);
+    }
+
+    // The list whose sessions the palette of the window searches and opens: the
+    // list of the keyboard; when the keyboard is in no panel (the field of the
+    // top strip has it), the list of the panel that had it last; else the
+    // first list of the layout. Null when the lists are hidden or none is
+    // loaded: the sessions have no list to open in.
+    function listForSearch() {
+        if (view.listsHidden) {
+            return null;
+        }
+        let list = view.listOfKeyboard(false);
+        if (list === null && view.lastFocused !== "") {
+            const last = view.slotOf(view.lastFocused);
+            list = last === null ? null : view.listOfSlot(last);
+        }
+        if (list === null) {
+            list = view.listOfKeyboard();
+        }
+        return list !== null && list.panel !== null && typeof list.panel.searchSessions === "function" ? list : null;
     }
 
     // Moves the keyboard to the list: the list that feeds the panel that has
@@ -615,6 +648,17 @@ Item {
     // of <command> threw: Error: <reason>`).
     readonly property var rowCommands: ["archive", "rename", "setCategory", "foldCategory", "unfoldCategory", "pinCategory"]
 
+    // The command sessions.search: the window opens its palette on the
+    // sessions (Main.qml, openSessionSearch); a refusal as the other commands
+    // of the list give it, when no list can be searched.
+    function searchSessions() {
+        if (view.listForSearch() === null) {
+            throw new Error("no list of sessions is shown: show the lists first");
+        }
+        view.sessionSearchRequested();
+        return null;
+    }
+
     function listCommand(name) {
         const list = view.listsHidden ? null : view.listOfKeyboard();
         if (list === null || list.panel === null || typeof list.panel.listCommand !== "function") {
@@ -742,9 +786,12 @@ Item {
         // the list it names depends on the links of the panel that has the keyboard.
         Roost.commands.registerCommand("sessions.newSession", () => view.newSession());
         // The rest of the commands of the list, the same way.
-        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "search", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
+        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
+        // The search of the sessions is the palette of the window: it opens on
+        // the sessions of the list the keyboard is in.
+        Roost.commands.registerCommand("sessions.search", () => view.searchSessions());
         view.registerAgentFallbacks();
     }
 

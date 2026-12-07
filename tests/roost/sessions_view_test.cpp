@@ -242,9 +242,9 @@ private slots:
         QCOMPARE(Title(), QString("Sessions"));
         // Only GAMMA is done.
         QCOMPARE(Tabs(), (QStringList{"All 4", "Active 3", "Unread 0"}));
-        QCOMPARE(Part("sessionsSearchInput")->property("text").toString(),
-                 QString());
-        QVERIFY(Part("sessionsSearchPlaceholder")->isVisible());
+        // The list has no search field: the field of the window is the search.
+        QVERIFY(Part("sessionsSearch") == nullptr);
+        QVERIFY(Part("sessionsSearchInput") == nullptr);
         QVERIFY(!Part("sessionsProblem")->isVisible());
         QVERIFY(!HelpOpen());
     }
@@ -733,10 +733,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             interfaceOf(ViewItem(header))->text(QAccessible::Name),
             QString("Uncategorized, 4, folded"), TIMEOUT_MS);
-
-        QAccessibleInterface* search = interfaceOf(Part("sessionsSearchInput"));
-        QVERIFY(search != nullptr);
-        QCOMPARE(search->text(QAccessible::Name), QString("Search sessions"));
     }
 
     void RowsShowStateAndUnread() {
@@ -1229,7 +1225,7 @@ private slots:
         held(Qt::Key_F, searchModifiers);
         WAIT_FOR_EFFECTS();
         QCOMPARE(Count(), 4);
-        QVERIFY(!Part("sessionsSearchInput")->hasActiveFocus());
+        QVERIFY(!ThePaletteIsOpen());
         QVERIFY(ListView()->hasActiveFocus());
 
         // A held Left does not fold, and a held Right does not unfold.
@@ -1354,9 +1350,7 @@ private slots:
 
     void TheHeadFitsTheNarrowestPanel() {
         FailOnWarnings();
-        const QString query =
-            QString("a long query that cannot fit ").repeated(4);
-        BootWith(Document({{"view", QJsonObject{{"query", query}}}}), 0);
+        BootWith(Document({}), 0);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1364,20 +1358,15 @@ private slots:
             PressListCommand(Qt::Key_Comma);
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            !Part("sessionsSearchPlaceholder")->isVisible(), TIMEOUT_MS);
 
-        // Whatever is drawn in the head stays inside the panel: the query is
-        // clipped by its field and the tabs fit.
+        // Whatever is drawn in the head stays inside the panel: the button
+        // and the tabs fit.
         const qreal panel = PanelOf(LIST)->width();
         QCOMPARE(panel, static_cast<qreal>(WIDTH_MIN));
         const auto right = [&](QQuickItem* item) {
             return item->mapToItem(PanelOf(LIST), QPointF(item->width(), 0))
                 .x();
         };
-        QVERIFY(right(Part("sessionsSearch")) <= panel);
-        QVERIFY(right(Part("sessionsSearchInput")) <=
-                right(Part("sessionsSearch")));
         QVERIFY(right(Part("sessionsNewButton")) <= panel);
         QVERIFY(Part("sessionsHead")->clip());
         QVERIFY(right(Part("sessionsTitle")) <= panel);

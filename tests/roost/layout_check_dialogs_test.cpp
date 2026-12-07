@@ -370,7 +370,7 @@ private:
     // is let through, that line of that row only, `truncated` only.
     static Defect LongKey(const QStringList& texts) {
         const auto source = [line = texts[2]](const LayoutProblem& problem) {
-            return problem.Kind == "truncated" && problem.Own.isEmpty() &&
+            return problem.Kind == "truncated" && problem.Is("paletteSource") &&
                    problem.Text == line;
         };
         return {.Matches =
@@ -959,7 +959,7 @@ private slots:
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
         QQuickItem* const field = Named(Window(), "paletteField");
         QVERIFY(field != nullptr);
-        QVERIFY(field->setProperty("text", "no command has these words"));
+        QVERIFY(field->setProperty("text", ">no command has these words"));
         QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
         Judge(problems, {LongKey(longKey), FixedSize(Window(), dialog)});
@@ -1012,6 +1012,16 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+#ifdef Q_OS_MACOS
+        // Offscreen the menu bar of macOS is a row of the window, and the
+        // strip of the field takes a row too: the form is as high as it is on
+        // Linux, where the strip is the only row, so the boxes are in view.
+        if (auto* const bar =
+                Window()->findChild<QQuickItem*>("menuBarLoader")) {
+            Window()->resize(Window()->width(),
+                             Window()->height() + qRound(bar->height()));
+        }
+#endif
         Click(Window(),
               PanelOf(LIST)->findChild<QQuickItem*>("sessionsNewButton"));
         QTRY_VERIFY_WITH_TIMEOUT(PanelOf(LIST)->property("newOpen").toBool(),

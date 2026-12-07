@@ -4,8 +4,7 @@ import Roost.Api
 
 // The panel terminal.view: the session chosen in the list, shown in a
 // TerminalItem under a head (76 high at least) with the session's title and meta line
-// the icon button of the lists on the left and the button "Commands" on the
-// right. The shell writes `session`; the item
+// the icon button of the lists on the left. The shell writes `session`; the item
 // opens it and reports how it stands. Enter reopens a session that ended or
 // failed to open.
 FocusScope {
@@ -252,7 +251,7 @@ FocusScope {
     signal respawnRequested(var ref)
 
     // The head, on the card: the icon button of the lists, then title and meta
-    // on the left, the quiet button "Commands" on the right. It has no fill: the card paints `surface` under it, and a
+    // on the left. It has no fill: the card paints `surface` under it, and a
     // square of its own would stick out of the arc of the card's corners. The
     // buttons take no focus, so a click leaves the keyboard in the terminal
     // (as the buttons of the tab bar, TabNode.qml). It is 76 high, or as high
@@ -293,7 +292,7 @@ FocusScope {
 
             anchors.left: parent.left
             anchors.leftMargin: head.headingX
-            anchors.right: inputLabel.visible ? inputLabel.left : buttons.left
+            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
 
@@ -320,8 +319,8 @@ FocusScope {
             }
         }
 
-        // "Input in terminal": a dot of `focus` and the words, 11 semibold, left
-        // of the buttons, only while the panel has the keyboard (its active
+        // "Input in terminal": a dot of `focus` and the words, 11 semibold, at the
+        // right end of the head, only while the panel has the keyboard (its active
         // focus: where the keys go now; the ring of the card follows
         // `lastFocused` of the layout and stays while a popup has the
         // keyboard). It goes first when the head is too narrow: the title keeps
@@ -330,12 +329,12 @@ FocusScope {
             id: inputLabel
 
             objectName: "terminalFocusLabel"
-            readonly property real gap: 28
+            readonly property real titleMin: 80
 
-            anchors.right: buttons.left
-            anchors.rightMargin: gap
+            anchors.right: parent.right
+            anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
-            visible: root.activeFocus && implicitWidth + gap <= head.width - head.headingX - Roost.theme.panelPadding - buttons.width - buttons.titleMin
+            visible: root.activeFocus && implicitWidth + 2 * Roost.theme.panelPadding <= head.width - head.headingX - titleMin
             spacing: 6
 
             Rectangle {
@@ -353,29 +352,6 @@ FocusScope {
                 font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                 color: Roost.theme.focus
                 text: "Input in terminal"
-            }
-        }
-
-        // The title keeps at least `titleMin`: when the head is too narrow
-        // for it and the button, "Commands" goes; the button of the lists
-        // stays.
-        Row {
-            id: buttons
-
-            readonly property real titleMin: 80
-            readonly property real room: head.width - head.headingX - Roost.theme.panelPadding - titleMin
-
-            anchors.right: parent.right
-            anchors.rightMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
-
-            HeadButton {
-                objectName: "commandsButton"
-                visible: implicitWidth <= buttons.room
-                text: "Commands"
-                tip: "Open the command palette"
-                onClicked: root.runCommand("shell.palette")
             }
         }
     }

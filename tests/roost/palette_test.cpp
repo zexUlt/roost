@@ -421,11 +421,15 @@ private:
         QVERIFY(result->saveToFile(QDir(directory).filePath(name)));
     }
 
+    // The key opens the palette with ">" in the field (the commands), so what
+    // is typed follows it.
     void Type(const QString& text) {
+        const QString before = Field()->property("text").toString();
+        QCOMPARE(before, QStringLiteral(">"));
         for (const QChar letter : text) {
             QTest::keyClick(Window(), letter.toLatin1());
         }
-        QCOMPARE(Field()->property("text").toString(), text);
+        QCOMPARE(Field()->property("text").toString(), before + text);
     }
 
     std::optional<ScopedEnv> Home_;
@@ -473,7 +477,7 @@ private slots:
         const QStringList patterns = {"bta",   "BTA",  "cmd",  "pb.g", "a",
                                       "fcrsh", "zzzz", "p.al", "cmmnd"};
         for (const QString& pattern : patterns) {
-            Field()->setProperty("text", pattern);
+            Field()->setProperty("text", ">" + pattern);
             QStringList expected;
             for (const QString& command : declared) {
                 // The title of a command is the one its manifest gave.
@@ -503,13 +507,13 @@ private slots:
             QCOMPARE(Shown(), expected);
         }
         // Spot checks, so that the reference above is not the only witness.
-        Field()->setProperty("text", "BTA");
+        Field()->setProperty("text", ">" + QStringLiteral("BTA"));
         QCOMPARE(Shown(), QStringList{"pa.beta"});
-        Field()->setProperty("text", "pb.g");
+        Field()->setProperty("text", ">" + QStringLiteral("pb.g"));
         QCOMPARE(Shown(), QStringList{"pb.gamma"});
-        Field()->setProperty("text", "zzzz");
+        Field()->setProperty("text", ">" + QStringLiteral("zzzz"));
         QCOMPARE(Shown(), QStringList{});
-        Field()->setProperty("text", "");
+        Field()->setProperty("text", ">");
         QCOMPARE(Shown(), declared);
     }
 
@@ -659,7 +663,7 @@ private slots:
         const QString expected = "Ctrl+Alt+M (sessions.list), Ctrl+Alt+M";
         QTRY_COMPARE_WITH_TIMEOUT(ShownKeyLabel("pa.epsilon"), expected,
                                   TIMEOUT_MS);
-        Field()->setProperty("text", "pa.del");
+        Field()->setProperty("text", ">" + QStringLiteral("pa.del"));
         QTRY_COMPARE_WITH_TIMEOUT(ShownKeyLabel("pa.delta"),
                                   QString("Ctrl+Alt+L (sessions.list)"),
                                   TIMEOUT_MS);
@@ -796,7 +800,7 @@ private slots:
         QVERIFY(!Terminal()->hasActiveFocus());
         // The palette is reopened clean.
         OpenByKey();
-        QCOMPARE(Field()->property("text").toString(), "");
+        QCOMPARE(Field()->property("text").toString(), ">");
         QCOMPARE(Shown(), DeclaredCommands());
     }
 
@@ -1133,7 +1137,7 @@ private slots:
         for (int step = 0; step < 5; ++step) {
             Press(Qt::Key_Backspace);
         }
-        QCOMPARE(Field()->property("text").toString(), QString());
+        QCOMPARE(Field()->property("text").toString(), QString(">"));
         QCOMPARE(Model()->rowCount(), rows);
         QCOMPARE(Palette()->property("currentRow").toInt(), 0);
         QTRY_VERIFY_WITH_TIMEOUT(CurrentRowProblem().isEmpty(), TIMEOUT_MS);
@@ -1400,26 +1404,6 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(CurrentRowProblem().isEmpty(),
                                   qPrintable(CurrentRowProblem()), TIMEOUT_MS);
     }
-
-#ifndef Q_OS_MACOS
-    // The toolbar button of Linux opens the palette too.
-    void TheToolbarButtonOpensThePalette() {
-        FailOnWarnings();
-        BootWithPlugins();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        auto* const button = Root()->findChild<QQuickItem*>("paletteButton");
-        QVERIFY(button != nullptr);
-        QVERIFY(button->isVisible());
-        QTest::mouseClick(
-            Window(), Qt::LeftButton, Qt::NoModifier,
-            button
-                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
-                .toPoint());
-        QTRY_VERIFY_WITH_TIMEOUT(IsOpen(), TIMEOUT_MS);
-    }
-#endif
 };
 
 QTEST_MAIN(PaletteTest)

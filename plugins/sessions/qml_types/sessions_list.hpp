@@ -141,6 +141,16 @@ public:
     // the one the row shows: the name the user gave, else the agent's.
     Q_INVOKABLE QVariant sessionOf(const QVariant& ref) const;
 
+    // The sessions the list would show for the search text, whatever its own
+    // query, tab and folds: those of the archive view it is in (the archived
+    // ones in the archive view, the others outside it) that have every word
+    // of the text in "title state category", as its own search has. Each is
+    // {agent, id, title, cwd, state, category}, the title the one a row shows,
+    // in the order of the source. None while the list shows nothing (the
+    // document is not read, the source is not loaded). entriesChanged says
+    // that the answer for some text may have changed.
+    Q_INVOKABLE QVariantList search(const QString& text) const;
+
     // Folds, pins, tabs. A category is its name, "" the uncategorized.
     Q_INVOKABLE void toggleFold(const QString& category);
     // Folds or unfolds the category; nothing when it is so already.
@@ -209,6 +219,9 @@ signals:
     void countsChanged();
     void knownCategoriesChanged();
     void cursorChanged();
+    // The sessions or their names, categories or archive view changed: the
+    // rows were published again.
+    void entriesChanged();
     // The merge patch (RFC 7386) that takes the last document of the store to
     // ours; one in flight, the next after saveFinished.
     void saveRequested(const QVariantMap& patch);
