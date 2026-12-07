@@ -326,8 +326,9 @@ private:
 private slots:
     void init() {
         // The layout is a state of the process: each test starts on a Latin
-        // one and tells its own.
+        // one, with no answer of the OS, and tells its own.
         SetNonLatinLayout(false);
+        SetOsLayout(ELayoutScript::Unknown);
         Daemon_ = std::make_unique<roost::testing::RoostdProcess>();
     }
 
@@ -434,6 +435,37 @@ private slots:
         Press(Qt::Key_Period, CONTROL_KEY, XKB_SLASH, MAC_SLASH,
               QStringLiteral("."));
         QTRY_VERIFY_WITH_TIMEOUT(Ran("sslash"), TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 1);
+    }
+
+    // The OS says the layout is Russian: Ctrl+/ fires on the US slash key
+    // before any letter was typed.
+    void CtrlSlashFiresOnTheRussianLayoutOfTheOsBeforeAnyLetter() {
+        QVERIFY(Boot({Entry("Ctrl+/", "sslash"), Entry("Ctrl+.", "speriod")}));
+        QVERIFY(Focus("otherItem"));
+        SetOsLayout(ELayoutScript::NonLatin);
+        Press(Qt::Key_Period, CONTROL_KEY, XKB_SLASH, MAC_SLASH,
+              QStringLiteral("."));
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("sslash"), TIMEOUT_MS);
+        QVERIFY(Flush());
+        QVERIFY(!Ran("speriod"));
+        QCOMPARE(Counter_.Presses, 0);
+    }
+
+    // After Russian text the OS reports a switch to QWERTZ, and no letter is
+    // typed: its "-" at the US slash key is Ctrl+-, not Ctrl+/.
+    void ASwitchOfTheOsToALatinLayoutCountsBeforeALetter() {
+        QVERIFY(Boot({Entry("Ctrl+/", "sslash"), Entry("Ctrl+-", "sminus")}));
+        QVERIFY(Focus("otherItem"));
+        SetOsLayout(ELayoutScript::NonLatin);
+        Press(CYR_O, Qt::NoModifier, XKB_J, MAC_J, QStringLiteral("о"));
+        QCOMPARE(Counter_.Presses, 1);
+        SetOsLayout(ELayoutScript::Latin);
+        Press(Qt::Key_Minus, CONTROL_KEY, XKB_SLASH, MAC_SLASH,
+              QStringLiteral("-"));
+        QTRY_VERIFY_WITH_TIMEOUT(Ran("sminus"), TIMEOUT_MS);
+        QVERIFY(Flush());
+        QVERIFY(!Ran("sslash"));
         QCOMPARE(Counter_.Presses, 1);
     }
 

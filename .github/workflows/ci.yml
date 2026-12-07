@@ -113,7 +113,9 @@ jobs:
       # OpenGL headers) and to run under the offscreen platform, and a
       # monospace font: without one a test that draws the cursor fails. gdb:
       # a test that crashes or runs out of time prints the stacks of all its
-      # threads (QtTest runs the gdb it finds in PATH).
+      # threads (QtTest runs the gdb it finds in PATH). pkgconf and
+      # libxkbcommon-x11-dev: roost_terminal reads the keyboard layout of X11
+      # (src/terminal/CMakeLists.txt).
       - name: Install build tools (Linux)
         if: env.NEEDED == 'true' && runner.os == 'Linux'
         run: |
@@ -121,7 +123,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build clang-20 libclang-rt-20-dev ccache \
             libgl-dev libegl1 libxkbcommon0 libfontconfig1 libglib2.0-0t64 \
-            libdbus-1-3 dbus-daemon fonts-dejavu-mono gdb
+            libdbus-1-3 dbus-daemon fonts-dejavu-mono gdb \
+            pkgconf libxkbcommon-x11-dev
           sudo ln -sf "$(command -v clang-20)" /usr/local/bin/clang
           sudo ln -sf "$(command -v clang++-20)" /usr/local/bin/clang++
 
@@ -514,8 +517,9 @@ jobs:
   # tests/qml_api/terminal_item_input_test.cpp,
   # tests/bench/frame_budget_test.cpp), nor tests/bench/terminal_memory.cpp,
   # src/qml_api/update_install_macos.cpp,
-  # plugins/notifications/window/desktop_notifier_macos.mm (Objective-C++, not
-  # for tidy at all), plugins/notifications/window/desktop_notifier_make_macos.cpp,
+  # plugins/notifications/window/desktop_notifier_macos.mm and
+  # src/terminal/keyboard_layout_macos.mm (Objective-C++, not for tidy at
+  # all), plugins/notifications/window/desktop_notifier_make_macos.cpp,
   # tests/plugins/mac_notifier_test.cpp
   # and tests/qml_api/terminal_grid_tree_test.cpp (it needs Qt6::QuickPrivate,
   # which the Linux images lack), which are built on macOS only: nothing in
@@ -565,7 +569,7 @@ jobs:
             -o Dir::Cache::Archives="$HOME/apt-archives" \
             ninja-build clang-20 \
             libgl-dev libegl1 libxkbcommon0 libfontconfig1 libglib2.0-0t64 \
-            libdbus-1-3
+            libdbus-1-3 pkgconf libxkbcommon-x11-dev
           sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-archives"
           sudo ln -sf "$(command -v clang-20)" /usr/local/bin/clang
           sudo ln -sf "$(command -v clang++-20)" /usr/local/bin/clang++

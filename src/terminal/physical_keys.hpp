@@ -58,12 +58,35 @@ bool IsNonLatinLetter(int qtKey);
 // before BindingKey; it is a state of the process, as the layout is.
 void ObserveLayout(int qtKey, Qt::KeyboardModifiers modifiers, EKey physical);
 
-// Whether the layout the last ObserveLayout judged is not Latin. Latin until a
-// letter key has been seen.
+// What the OS says about the current keyboard layout: whether its letters are
+// Latin, or that it does not say.
+enum class ELayoutScript {
+    Unknown,
+    Latin,
+    NonLatin,
+};
+
+// The script of a layout from the characters its US letter keys A to Z type
+// with no modifier (0 for a key that types nothing): non-Latin when one of
+// them types a letter of another script than Latin, as ObserveLayout judges a
+// press; Latin when none does and one types a Latin letter; Unknown when none
+// types a letter.
+ELayoutScript ScriptOfLetters(std::span<const char32_t> typed);
+
+// The answer of the OS, which OsLayoutWatch (terminal/keyboard_layout.hpp)
+// sets when it starts and at every layout switch, and Unknown where the OS
+// does not tell. A state of the process, as the layout is.
+void SetOsLayout(ELayoutScript script);
+ELayoutScript OsLayout();
+
+// Whether the layout is not Latin: the answer of the OS when it has one, so
+// that a symbol key is right before the first letter and right after a
+// switch; otherwise what the last ObserveLayout judged, Latin until a letter
+// key has been seen.
 bool NonLatinLayout();
 
-// Sets the judgement without a key: for a test that must not depend on what
-// an earlier one pressed.
+// Sets the judgement of ObserveLayout without a key: for a test that must not
+// depend on what an earlier one pressed.
 void SetNonLatinLayout(bool nonLatin);
 
 // The Qt key a binding matches: qtKey on a Latin layout, else the key the US
