@@ -102,11 +102,31 @@ bool IsNonLatinLetter(int qtKey) {
     }
 }
 
+ELayoutScript ScriptOfLetters(std::span<const char32_t> typed) {
+    ELayoutScript script = ELayoutScript::Unknown;
+    for (const char32_t codePoint : typed) {
+        const auto qtKey = static_cast<int>(codePoint);
+        if (IsNonLatinLetter(qtKey)) {
+            return ELayoutScript::NonLatin;
+        }
+        if (codePoint > 0 && codePoint <= QChar::LastValidCodePoint &&
+            QChar::isLetter(codePoint)) {
+            script = ELayoutScript::Latin;
+        }
+    }
+    return script;
+}
+
 namespace {
 
 bool NON_LATIN_LAYOUT = false;
+ELayoutScript OS_LAYOUT = ELayoutScript::Unknown;
 
 }  // namespace
+
+void SetOsLayout(ELayoutScript script) { OS_LAYOUT = script; }
+
+ELayoutScript OsLayout() { return OS_LAYOUT; }
 
 void ObserveLayout(int qtKey, Qt::KeyboardModifiers modifiers, EKey physical) {
     if (physical < EKey::A || physical > EKey::Z) {
@@ -125,7 +145,17 @@ void ObserveLayout(int qtKey, Qt::KeyboardModifiers modifiers, EKey physical) {
     }
 }
 
-bool NonLatinLayout() { return NON_LATIN_LAYOUT; }
+bool NonLatinLayout() {
+    switch (OS_LAYOUT) {
+        case ELayoutScript::Latin:
+            return false;
+        case ELayoutScript::NonLatin:
+            return true;
+        case ELayoutScript::Unknown:
+            break;
+    }
+    return NON_LATIN_LAYOUT;
+}
 
 void SetNonLatinLayout(bool nonLatin) { NON_LATIN_LAYOUT = nonLatin; }
 

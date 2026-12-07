@@ -5,17 +5,22 @@
 
 #include "terminal/physical_keys.hpp"
 
+#include <QList>
+#include <QString>
 #include <QTest>
 
 #include <optional>
+#include <vector>
 
 using roost::BindingKey;
 using roost::EKey;
+using roost::ELayoutScript;
 using roost::ENativeKeyCodes;
 using roost::IsNonLatinLetter;
 using roost::PhysicalKey;
 
 Q_DECLARE_METATYPE(roost::EKey)
+Q_DECLARE_METATYPE(roost::ELayoutScript)
 
 namespace {
 
@@ -372,6 +377,70 @@ private slots:
         roost::ObserveLayout(0xE9, none, EKey::J);
         QVERIFY(!roost::NonLatinLayout());
         roost::SetNonLatinLayout(false);
+    }
+
+    // The answer of the OS wins over the letters: before the first letter and
+    // right after a switch, with no letter between. Unknown leaves the
+    // judgement to the letters.
+    void TheOsLayoutWinsOverTheLetters() {
+        const auto none = Qt::NoModifier;
+        roost::SetNonLatinLayout(false);
+        // No letter yet: the OS says the layout is Russian.
+        roost::SetOsLayout(ELayoutScript::NonLatin);
+        QVERIFY(roost::NonLatinLayout());
+        // A letter does not overrule the OS.
+        roost::ObserveLayout(Qt::Key_J, none, EKey::J);
+        QVERIFY(roost::NonLatinLayout());
+        // A switch to a Latin layout after Cyrillic letters, and no letter
+        // typed after it.
+        roost::ObserveLayout(0x41E, none, EKey::J);
+        roost::SetOsLayout(ELayoutScript::Latin);
+        QVERIFY(!roost::NonLatinLayout());
+        // And back.
+        roost::SetOsLayout(ELayoutScript::NonLatin);
+        QVERIFY(roost::NonLatinLayout());
+        // The OS does not tell: the last letter does.
+        roost::SetOsLayout(ELayoutScript::Unknown);
+        QVERIFY(roost::NonLatinLayout());
+        roost::ObserveLayout(Qt::Key_J, none, EKey::J);
+        QVERIFY(!roost::NonLatinLayout());
+        roost::SetNonLatinLayout(false);
+    }
+
+    // What the US letter keys A to Z of a layout type, as the OS reports it,
+    // says whether the layout is Latin.
+    void ScriptOfLetters_data() {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<ELayoutScript>("expected");
+        QTest::newRow("us") << QStringLiteral("abcdefghijklmnopqrstuvwxyz")
+                            << ELayoutScript::Latin;
+        // Dvorak types symbols at the US Q, W, E and Z keys.
+        QTest::newRow("dvorak") << QStringLiteral("axje.uidchtnmbrl'poygk,qf;")
+                                << ELayoutScript::Latin;
+        QTest::newRow("qwertz") << QStringLiteral("abcdefghijklmnopqrstuvwxzy")
+                                << ELayoutScript::Latin;
+        QTest::newRow("russian") << QStringLiteral("фисвуапршолдьтщзйкыегмцчня")
+                                 << ELayoutScript::NonLatin;
+        QTest::newRow("greek") << QStringLiteral("αβψδεφγηιξκλμνοπ;ρστθωςχυζ")
+                               << ELayoutScript::NonLatin;
+        // One letter of another script is enough, as one press is for
+        // ObserveLayout.
+        QTest::newRow("one_cyrillic")
+            << QStringLiteral("abcdefghijklmnopqrstuvwxyф")
+            << ELayoutScript::NonLatin;
+        QTest::newRow("nothing") << QString() << ELayoutScript::Unknown;
+        QTest::newRow("symbols_only")
+            << QStringLiteral(";,.'") << ELayoutScript::Unknown;
+    }
+
+    void ScriptOfLetters() {
+        QFETCH(QString, typed);
+        QFETCH(ELayoutScript, expected);
+        const QList<uint> codePoints = typed.toUcs4();
+        std::vector<char32_t> letters(codePoints.begin(), codePoints.end());
+        // A key that types nothing.
+        letters.push_back(0);
+        QCOMPARE(roost::ScriptOfLetters(letters), expected);
     }
 
     void IsNonLatinLetter_data() {

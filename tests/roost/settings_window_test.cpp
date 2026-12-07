@@ -36,6 +36,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -2529,6 +2530,125 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
                                   ButtonOf(*window, HELLO, "addKeyButton"),
                                   TIMEOUT_MS);
+    }
+
+    // Reset of a command and Undo write the entries of the file back with the
+    // `repeat` they had, though the plugin's key of the command repeats: an
+    // entry with `repeat: false` and one with no field alike, for the keys of
+    // this platform and for those of the other (a host has one of a pair
+    // `{mac}` and `{key, mac: null}` as the other's), and for a key that both
+    // platforms have with a different `repeat`. The file is written anew: what
+    // is back is the entries, not their order. `after` is the file after Undo
+    // on a Mac and on another host; empty is the file as it was.
+    void UndoOfResetWritesBackTheRepeatOfTheEntries_data() {
+        QTest::addColumn<QJsonArray>("before");
+        QTest::addColumn<QString>("pluginKey");
+        QTest::addColumn<qsizetype>("keys");
+        QTest::addColumn<QJsonArray>("after");
+        const auto entry = [](QJsonObject keys, std::optional<bool> repeat) {
+            keys.insert("command", "repeater.run");
+            if (repeat) {
+                keys.insert("repeat", *repeat);
+            }
+            return keys;
+        };
+        const QString plugin = "Ctrl+Alt+R";
+        QTest::newRow("false")
+            << QJsonArray{entry({{"key", "Ctrl+Alt+A"}}, false)} << plugin
+            << qsizetype{2} << QJsonArray{};
+        QTest::newRow("no field")
+            << QJsonArray{entry({{"key", "Ctrl+Alt+A"}}, std::nullopt)}
+            << plugin << qsizetype{2} << QJsonArray{};
+        QTest::newRow("true")
+            << QJsonArray{entry({{"key", "Ctrl+Alt+A"}}, true)} << plugin
+            << qsizetype{2} << QJsonArray{};
+        QTest::newRow("keys of both platforms, false")
+            << QJsonArray{entry({{"mac", "Ctrl+Alt+A"}}, false),
+                          entry({{"key", "Ctrl+Alt+B"}, {"mac", QJsonValue()}},
+                                false)}
+            << plugin << qsizetype{2} << QJsonArray{};
+        QTest::newRow("key of the other platform has no field")
+            << QJsonArray{entry({{"mac", "Ctrl+Alt+A"}}, false),
+                          entry({{"key", "Ctrl+Alt+B"}, {"mac", QJsonValue()}},
+                                std::nullopt)}
+            << plugin << qsizetype{2} << QJsonArray{};
+        QTest::newRow("one key, the platforms differ in repeat")
+            << QJsonArray{entry({{"mac", "Ctrl+Alt+A"}}, true),
+                          entry({{"key", "Ctrl+Alt+A"}, {"mac", QJsonValue()}},
+                                std::nullopt)}
+            << plugin << qsizetype{2} << QJsonArray{};
+        // The entry is of this host's platform alone: one of the other platform
+        // would not change the row here, and Reset would not be offered.
+#ifdef Q_OS_MACOS
+        const QJsonObject hostOnly{{"mac", "Ctrl+Alt+R"}};
+#else
+        const QJsonObject hostOnly{{"key", "Ctrl+Alt+R"},
+                                   {"mac", QJsonValue()}};
+#endif
+        QTest::newRow("one key of the plugin, the platforms differ in repeat")
+            << QJsonArray{entry(hostOnly, false)} << plugin << qsizetype{1}
+            << QJsonArray{};
+        QTest::newRow("a key of the plugin and of the user, spelled apart")
+            << QJsonArray{entry({{"key", "Ctrl+Shift+="}}, false)} << "Ctrl++"
+            << qsizetype{2}  // The two spellings are one key, whose `repeat` is
+                             // the user's: both are written with it.
+            << QJsonArray{entry({{"key", "Ctrl++"}}, false),
+                          entry({{"key", "Ctrl+Shift+="}}, false)};
+    }
+
+    static QStringList Normalized(const QJsonArray& file) {
+        QStringList entries;
+        for (const QJsonValue& value : file) {
+            entries.append(
+                QString::fromUtf8(QJsonDocument(value.toObject())
+                                      .toJson(QJsonDocument::Compact)));
+        }
+        entries.sort();
+        return entries;
+    }
+
+    void UndoOfResetWritesBackTheRepeatOfTheEntries() {
+        QFETCH(QJsonArray, before);
+        QFETCH(QString, pluginKey);
+        QFETCH(qsizetype, keys);
+        QFETCH(QJsonArray, after);
+        const QString repeater = "repeater.run";
+        KeymapEdited_ = true;
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QJsonDocument(before).toJson(QJsonDocument::Compact) + "\n"));
+        QVERIFY(
+            WriteFile(Daemon_->PluginsPath() + "/repeater/plugin.json",
+                      QStringLiteral(R"({"id": "repeater", "version": "0.1.0",
+                "api": "0",
+                "contributes": {
+                  "commands": [{"id": "repeater.run", "title": "Run"}],
+                  "keybindings": [
+                    {"command": "repeater.run", "key": "%1",
+                     "repeat": true}]}})")
+                          .arg(pluginKey)
+                          .toUtf8()));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater).size(), keys,
+                                  TIMEOUT_MS);
+
+        ClickInRow(*window, repeater, "resetKeysButton");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater),
+                                  QStringList{pluginKey}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile().size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+
+        Click(*window, [&] { return window->Find("keysUndoButton"); });
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater).size(), keys,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(Normalized(KeymapFile()),
+                 Normalized(after.isEmpty() ? before : after));
     }
 
     // The line does not fade and the next change of the keys ends it.
@@ -5132,8 +5252,8 @@ Item {
         NothingBeforeTheBarrierWasWritten(*window);
     }
 
-    // Confirm: the command has the key and the other gives it up, in the
-    // table and in the file; the key is on one command only.
+    // Confirm: the command has the key and the other gives it up in the table;
+    // the key is on one command only.
     void ConfirmingTheWarningMovesAKeyOfAPlugin() {
         KeymapEdited_ = true;
         auto window = OpenWindow();
@@ -5155,12 +5275,39 @@ Item {
         QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER), QStringList{},
                                   TIMEOUT_MS);
         QCOMPARE(HoldersOf(*window, "Ctrl+Alt+O"), 1);
-        // The file says it as well: this command has the key, the other has
-        // a record that takes it off, so that resetting this command does not
-        // give the key back to it.
+        // The file says it as well: this command has the entry of the key. The
+        // other has no record that takes it off: by then an entry of this
+        // command holds the key, and roostd does not write a removal for a key
+        // that another command's entry holds (it cannot tell the loser from a
+        // command whose key is only shadowed).
         QVERIFY(EntriesOf(HELLO).contains(OwnEntry(HELLO, "Ctrl+Alt+O")));
-        QCOMPARE(UnbindsOf("Ctrl+Alt+O"), 1);
+        QCOMPARE(UnbindsOf("Ctrl+Alt+O"), 0);
         QVERIFY(EntriesOf(OTHER).isEmpty());
+    }
+
+    // The second call of the move (the key of a plugin the other gave up)
+    // changes no file: roostd answers {changed: false}, no table follows, and
+    // the window does not wait for one. The timeout is far above the test's
+    // wait, so only that answer can close the dialog in time.
+    void ConfirmingTheMoveOfAPluginKeyDoesNotWaitForATableThatDoesNotCome() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
+        QVERIFY(
+            window->Object->setProperty("keysWriteTimeout", 10 * TIMEOUT_MS));
+        QVERIFY(OpenCapture(*window, HELLO));
+        PressCtrlAlt(*window, Qt::Key_O);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogText(*window, "keyConflict").isEmpty(),
+                                 TIMEOUT_MS);
+        ClickInDialog(*window, "keyConflictConfirm");
+
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QVERIFY(!KeysWriting(*window));
+        QVERIFY(window->Object->property("keysError").toString().isEmpty());
+        QCOMPARE(HoldersOf(*window, "Ctrl+Alt+O"), 1);
     }
 
     // "Move key" is off while the write runs, and a disabled item drops the
@@ -5536,6 +5683,46 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
         NothingBeforeTheBarrierWasWritten(
             *window, QJsonDocument::fromJson(edited).array());
+    }
+
+    // The plugin gives J to Hello, a line of the file gives it to Other. The
+    // user adds K to Hello and has not touched J: the window sends the set it
+    // sees, [K], and roostd does not unbind J for Hello (a `command: null`
+    // entry would keep J from Hello for good). J stays on Other; when the line
+    // of Other goes, J is Hello's again.
+    void AKeyOfThePluginThatAnEntryOfAnotherCommandHoldsIsNotUnbound() {
+        KeymapEdited_ = true;
+        const QByteArray edited =
+            R"([{"key": "Ctrl+Alt+J", "command": "settings-fixture.other"}])";
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
+        QVERIFY(WriteFile(KeymapPath(), edited));
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  (QStringList{"Ctrl+Alt+J", "Ctrl+Alt+O"}),
+                                  TIMEOUT_MS);
+        QVERIFY(!KeysOf(*window, HELLO).contains("Ctrl+Alt+J"));
+
+        QVERIFY(OpenCapture(*window, HELLO));
+        PressCtrlAlt(*window, Qt::Key_K);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeysOf(*window, HELLO).contains("Ctrl+Alt+K") &&
+                !KeysWriting(*window),
+            TIMEOUT_MS);
+        QCOMPARE(UnbindsOf("Ctrl+Alt+J"), 0);
+        // J is still Other's: the user did not take it.
+        QVERIFY(!KeysOf(*window, HELLO).contains("Ctrl+Alt+J"));
+        QVERIFY(KeysOf(*window, OTHER).contains("Ctrl+Alt+J"));
+
+        // The line of Other goes: J comes back to Hello.
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            R"([{"key": "Ctrl+Alt+K", "command": "settings-fixture.hello"}])"));
+        QTRY_VERIFY_WITH_TIMEOUT(KeysOf(*window, HELLO).contains("Ctrl+Alt+J"),
+                                 TIMEOUT_MS);
+        QVERIFY(!KeysOf(*window, OTHER).contains("Ctrl+Alt+J"));
     }
 
     // A write that changes nothing is answered and has no table after it:

@@ -1,22 +1,29 @@
 // The menus of the macOS bar and the tooltips of the toolbar (Main.qml,
 // PaletteModel, ToolbarButton.qml) in the shell's window, against the real
-// roostd with the built-in plugins: every command of plugins.list has an item
-// with the key that the window's keymap table gives it (a change of
-// keymap.json changes the text), an item runs the command the way a person
-// does, the keys are text only, the matcher takes the press of a key of the
-// table before a key equivalent of the system or a Shortcut (the shortcut
-// override: Cmd+, runs the command that the table gives it, whatever it is),
-// and a toolbar button carries the key in its tooltip. The expected text is
-// written here from the manifests and the table, not read from the model. HOME,
-// ROOST_SOCKET and ROOST_CONFIG are temporary.
+// roostd with the built-in plugins: every command of plugins.list that has a
+// menu has an item there, under the menu, group and short title that its
+// manifest declares, with the key that the window's keymap table gives it in
+// the key column (after a tab: Qt makes it the key equivalent of the native
+// item), a change of keymap.json changes the text, an item runs the command
+// the way a person does. The press of a key that a native item has is decided
+// as Cocoa gets it (MenuPress): MenuKeyFilter's decision on the key-down of
+// AppKit, then the window or the item; a key that keymap.json moved to one
+// panel, a key that a dialog holds and the Cmd+W of the settings window do
+// not run the item. A toolbar button carries the key in its tooltip. The
+// expected text is written here from the manifests and the table, not read
+// from the model. HOME, ROOST_SOCKET and ROOST_CONFIG are temporary.
 
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlExtensionPlugin>
+#include <QQmlListReference>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -29,8 +36,13 @@
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 
+#ifdef Q_OS_MACOS
+#include "helpers/key_down_macos.hpp"
+#endif
+
 using namespace roost;
 using namespace roost::testing;
+using namespace Qt::StringLiterals;
 
 // The static plugins of the modules Roost.Api and Roost.Shell, linked into this
 // executable.
@@ -39,24 +51,76 @@ Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
 
 namespace {
 
-// The menus of the bar, in the order of the bar.
-const QStringList MENUS{"roost", "Session", "View", "Window", "Help"};
+#ifdef Q_OS_MACOS
+// Virtual key codes of the keyboard (kVK_ANSI_* of Carbon's Events.h).
+constexpr quint16 MAC_COMMA = 0x2B;
+constexpr quint16 MAC_D = 0x02;
+constexpr quint16 MAC_E = 0x0E;
+constexpr quint16 MAC_W = 0x0D;
+#endif
 
-// The window's own four commands have a text of their own in the bar.
+// The menus of the bar, in the order of the bar, and the `menu` of a command
+// that has no item.
+const QStringList MENUS{"roost", "Session", "Edit", "View", "Window", "Help"};
+const QString NO_MENU = "none";
+
+#ifdef Q_OS_MACOS
+// The title of the item of a toggle in a window as it opens (the log hidden,
+// the lists shown, the list neither compact nor on its archive): what the
+// item will do, in place of the declared title.
+QString ToggleTitle(const QString& command) {
+    static const QHash<QString, QString> TITLES{
+        {"logs.togglePanel", "Show Log"},
+        {"layout.toggleLists", "Hide Lists"},
+        {"sessions.toggleCompact", "Compact List"},
+        {"sessions.toggleArchive", "Show Archive"},
+    };
+    return TITLES.value(command);
+}
+#endif
+
+// The window's own commands have a menu and a text of their own in the bar.
 QString FixedTitle(const QString& command) {
-    if (command == "shell.about") {
-        return "About roost";
+    static const QHash<QString, QString> TITLES{
+        {"shell.about", "About roost"},
+        {"shell.settings", "Settings…"},
+        {"shell.palette", "Command Palette…"},
+        {"shell.reportBug", "Report a Bug…"},
+        {"terminal.copy", "Copy"},
+        {"terminal.paste", "Paste"},
+    };
+    return TITLES.value(command);
+}
+
+QString FixedMenu(const QString& command) {
+    static const QHash<QString, QString> FIXED_MENUS{
+        {"shell.about", "roost"},  {"shell.settings", "roost"},
+        {"shell.palette", "View"}, {"shell.reportBug", "Help"},
+        {"terminal.copy", "Edit"}, {"terminal.paste", "Edit"},
+    };
+    return FIXED_MENUS.value(command);
+}
+
+// A key of the table as the key column of the menu shows it: QKeySequence's
+// own parse of the text, with the names of macOS's modifiers made Qt's there
+// (Qt's Control is Command, its Meta the Control key), and the table's names
+// of the page keys made Qt's (PgUp, PgDown). "" for a key the column cannot
+// show: one Qt does not parse, and on macOS Delete, whose native key
+// equivalent would be Backspace's.
+QString Column(QString key) {
+    key.replace("PageUp", "PgUp").replace("PageDown", "PgDown");
+#ifdef Q_OS_MACOS
+    if (key.endsWith("+Delete") || key == "Delete") {
+        return {};
     }
-    if (command == "shell.settings") {
-        return "Settings…";
+    key.replace("Ctrl", "Meta").replace("Cmd", "Ctrl");
+#endif
+    const QKeySequence sequence =
+        QKeySequence::fromString(key, QKeySequence::PortableText);
+    if (sequence.isEmpty() || sequence[0].key() == Qt::Key_unknown) {
+        return {};
     }
-    if (command == "shell.palette") {
-        return "Command Palette…";
-    }
-    if (command == "shell.reportBug") {
-        return "Report a Bug…";
-    }
-    return {};
+    return sequence.toString(QKeySequence::NativeText);
 }
 
 }  // namespace
@@ -79,20 +143,37 @@ private:
     struct Declared {
         QString Id;
         QString Title;
+        QString Menu;
     };
 
-    // The commands of the manifests in the window's copy of plugins.list.
+    // The commands of the manifests in the window's copy of plugins.list,
+    // with the title and the menu of their item: the fixed ones', else the
+    // declared ones, Session where none or another is declared.
     QList<Declared> Commands() {
         QList<Declared> found;
         for (const QJsonValue& plugin :
              Api_->Plugins().Plugins().value("plugins").toArray()) {
-            for (const QJsonValue& command : plugin.toObject()
-                                                 .value("contributes")
-                                                 .toObject()
-                                                 .value("commands")
-                                                 .toArray()) {
-                found.append({command.toObject().value("id").toString(),
-                              command.toObject().value("title").toString()});
+            for (const QJsonValue& value : plugin.toObject()
+                                               .value("contributes")
+                                               .toObject()
+                                               .value("commands")
+                                               .toArray()) {
+                const QJsonObject command = value.toObject();
+                const QString id = command.value("id").toString();
+                QString title = FixedTitle(id);
+                if (title.isEmpty()) {
+                    title = command.value("menuTitle")
+                                .toString(command.value("title").toString());
+                }
+                QString menu = FixedMenu(id);
+                if (menu.isEmpty()) {
+                    menu = command.value("menu").toString();
+                    if (menu != NO_MENU &&
+                        (!MENUS.contains(menu) || menu == "roost")) {
+                        menu = "Session";
+                    }
+                }
+                found.append({.Id = id, .Title = title, .Menu = menu});
             }
         }
         return found;
@@ -117,47 +198,40 @@ private:
         return keys.join(", ");
     }
 
-    // The keys that the table gives a command, as the menu shows them: the
-    // texts of the keys, without a panel type, each once.
-    QString PlainKeysOf(const QString& command) {
-        QStringList keys;
+    // The key of the key column of a command, of the keys the column can
+    // show: its first such key in the table without a panel type, else its
+    // first such key; "" for none.
+    QString ColumnOf(const QString& command) {
+        QString first;
         for (const QJsonValue& value :
              Api_->Keymap().Table().value("bindings").toArray()) {
             const QJsonObject binding = value.toObject();
-            const QString key = binding.value("key").toString();
-            if (binding.value("command").toString() == command &&
-                !keys.contains(key)) {
-                keys.append(key);
+            if (binding.value("command").toString() != command) {
+                continue;
+            }
+            const QString column = Column(binding.value("key").toString());
+            if (column.isEmpty()) {
+                continue;
+            }
+            if (binding.value("when").toString().isEmpty()) {
+                return column;
+            }
+            if (first.isEmpty()) {
+                first = column;
             }
         }
-        return keys.join(", ");
+        return first;
     }
 
-    // Whether keymap.json gave the command a key (the palette marks the row).
-    bool IsOverridden(const QString& command) {
-        for (const QJsonValue& value :
-             Api_->Keymap().Table().value("bindings").toArray()) {
-            const QJsonObject binding = value.toObject();
-            if (binding.value("command").toString() == command &&
-                binding.value("source").toString() == "user") {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // The text of the item of a command: the title, after two spaces the keys
-    // if it has any, and the mark of a key of keymap.json.
+    // The text of the item of a command: the title, and after a tab the key
+    // of the key column if it has one. No mark of the palette's (a key of
+    // keymap.json, a conflict): the title of a native item is no place for
+    // it.
     QString TextOf(const Declared& command) {
-        QString text = FixedTitle(command.Id).isEmpty()
-                           ? command.Title
-                           : FixedTitle(command.Id);
-        const QString keys = PlainKeysOf(command.Id);
-        if (!keys.isEmpty()) {
-            text += "  " + keys;
-        }
-        if (IsOverridden(command.Id)) {
-            text += "  (keymap.json)";
+        QString text = command.Title;
+        const QString column = ColumnOf(command.Id);
+        if (!column.isEmpty()) {
+            text += "\t" + column;
         }
         return text;
     }
@@ -180,31 +254,136 @@ private:
         return {};
     }
 
-    // The items of the bar by command: the fixed ones and those that the
-    // models of the menus made.
-    QHash<QString, QObject*> Items() {
-        QHash<QString, QObject*> found;
-        QList<QObject*> items = Root()->findChildren<QObject*>();
-        // The items that a Repeater made are not in the tree of objects.
-        for (QObject* repeater : Root()->findChildren<QObject*>("menuItems")) {
-            for (int i = 0; i < repeater->property("count").toInt(); ++i) {
-                QQuickItem* item = nullptr;
-                QMetaObject::invokeMethod(repeater, "itemAt",
-                                          Q_RETURN_ARG(QQuickItem*, item),
-                                          Q_ARG(int, i));
-                items.append(item);
+    // The menus of the bar, in its order.
+    QList<QObject*> Menus() {
+        QList<QObject*> menus;
+        auto* const loader = Root()->findChild<QObject*>("menuBarLoader");
+        QObject* const bar = loader == nullptr
+                                 ? nullptr
+                                 : loader->property("item").value<QObject*>();
+        if (bar == nullptr) {
+            return menus;
+        }
+        const QQmlListReference list(bar, "menus");
+        for (qsizetype i = 0; i < list.count(); ++i) {
+            menus.append(list.at(i));
+        }
+        return menus;
+    }
+
+    // The items of a menu in its order.
+    static QList<QQuickItem*> ItemsOf(QObject* menu) {
+        QList<QQuickItem*> items;
+        for (int i = 0; i < menu->property("count").toInt(); ++i) {
+            QQuickItem* item = nullptr;
+            QMetaObject::invokeMethod(
+                menu, "itemAt", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, i));
+            items.append(item);
+        }
+        return items;
+    }
+
+    // A menu as text: an item by its command, a fixed item without one by
+    // its objectName, a separator as "-".
+    static QStringList Layout(QObject* menu) {
+        QStringList layout;
+        for (QQuickItem* item : ItemsOf(menu)) {
+            if (item == nullptr) {
+                layout.append("null");
+            } else if (item->inherits("QQuickMenuSeparator")) {
+                layout.append("-");
+            } else if (const QString command =
+                           item->property("commandId").toString();
+                       !command.isEmpty()) {
+                layout.append(command);
+            } else {
+                layout.append(item->objectName());
             }
         }
-        for (QObject* object : items) {
-            if (object == nullptr || !object->inherits("QQuickMenuItem")) {
-                continue;
-            }
-            const QString command = object->property("commandId").toString();
-            if (!command.isEmpty()) {
-                found.insert(command, object);
+        return layout;
+    }
+
+    // The items of the bar by command, with the menu each is in.
+    QHash<QString, QPair<QString, QObject*>> Items() {
+        QHash<QString, QPair<QString, QObject*>> found;
+        for (QObject* menu : Menus()) {
+            for (QQuickItem* item : ItemsOf(menu)) {
+                const QString command =
+                    item == nullptr ? QString()
+                                    : item->property("commandId").toString();
+                if (!command.isEmpty()) {
+                    found.insert(command,
+                                 {menu->property("title").toString(), item});
+                }
             }
         }
         return found;
+    }
+
+    QObject* ItemOf(const QString& command) {
+        return Items().value(command).second;
+    }
+
+#ifdef Q_OS_MACOS
+    // How the press of a key that a native item has went.
+    enum class EMenuPress {
+        // No enabled item has the key: Cocoa leaves the press to the window.
+        NoItem,
+        // MenuKeyFilter held the press: it went to the window, as any other.
+        Window,
+        // The item ran.
+        Item,
+    };
+
+    // A Cmd+letter press with the native menu bar of macOS, which the
+    // offscreen platform has not got: the shell's own decision of
+    // MenuKeyFilter on the key-down that AppKit makes of it
+    // (native_menu::HoldsKeyDown, before AppKit looks at the menu); held, the
+    // key window gets the press (QTest's click stands for [NSWindow
+    // sendEvent:], which needs a window server); otherwise the enabled item
+    // whose key equivalent is the key (the text after the tab) runs.
+    EMenuPress MenuPress(Qt::Key key, Qt::KeyboardModifiers modifiers,
+                         quint16 keyCode) {
+        const QString character =
+            QString(QChar(static_cast<char16_t>(key))).toLower();
+        if (HeldByTheMenuKeyFilter({.KeyCode = keyCode,
+                                    .Characters = character,
+                                    .Ignoring = character,
+                                    .Modifiers = modifiers},
+                                   Api_->Keymap())) {
+            QTest::keyClick(QGuiApplication::focusWindow(), key, modifiers);
+            return EMenuPress::Window;
+        }
+        const QString column = QKeySequence(QKeyCombination(modifiers, key))
+                                   .toString(QKeySequence::NativeText);
+        QObject* found = nullptr;
+        for (QObject* menu : Menus()) {
+            for (QQuickItem* item : ItemsOf(menu)) {
+                const QString text = item == nullptr
+                                         ? QString()
+                                         : item->property("text").toString();
+                if (item != nullptr && item->isEnabled() &&
+                    text.section('\t', 1) == column) {
+                    found = item;
+                }
+            }
+        }
+        if (found == nullptr) {
+            return EMenuPress::NoItem;
+        }
+        QMetaObject::invokeMethod(found, "triggered");
+        return EMenuPress::Item;
+    }
+#endif
+
+    // Counts the runs of a command in the window (a handler of the test in
+    // place of the window's).
+    bool Count(const QString& command, QObject& owner, int& runs) {
+        return Api_->Commands().Register(
+            command, &owner, [&runs](const QJsonValue&) {
+                ++runs;
+                return rpc::Result(QJsonValue::Null);
+            });
     }
 
     std::optional<ScopedEnv> Home_;
@@ -227,9 +406,9 @@ private slots:
         Home_.reset();
     }
 
-    // Every command of plugins.list has a menu of the bar and the text of its
-    // item with the keys of the table; a command without a key has the title
-    // alone.
+    // Every command of plugins.list has the menu it declares and the text of
+    // its item with the key of the table in the key column; a command
+    // without a key has the title alone.
     void EveryCommandHasAMenuAndTheKeysOfTheTable() {
         FailOnWarnings();
         Boot();
@@ -241,70 +420,170 @@ private slots:
         QVERIFY(Model() != nullptr);
         bool withKey = false;
         bool withoutKey = false;
+        bool hidden = false;
         for (const Declared& command : commands) {
-            QVERIFY2(MENUS.contains(Cell(command.Id, "menu").toString()),
-                     qPrintable(command.Id));
+            QCOMPARE(Cell(command.Id, "menu").toString(), command.Menu);
             QCOMPARE(Cell(command.Id, "menuText").toString(), TextOf(command));
             (KeysOf(command.Id).isEmpty() ? withoutKey : withKey) = true;
+            hidden = hidden || command.Menu == NO_MENU;
         }
         // The case would pass on a table that is empty.
         QVERIFY(withKey);
         QVERIFY(withoutKey);
+        QVERIFY(hidden);
     }
 
 #ifdef Q_OS_MACOS
-    // The menu bar has an item for every command, and the item's text is the
-    // one above; no item has a key equivalent (the key is text only), and the
-    // bar has no Shortcut but the two that Main.qml holds for a window without
-    // a table.
+    // The menu bar has an item for every command that has a menu, in that
+    // menu, and the item's text is the one above; a command of no menu (the
+    // cursor of the terminal and of the list) has no item. No item has an
+    // Action, whose shortcut would be a Shortcut of Qt before the table.
     void TheBarHasAnItemForEveryCommand() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        const QHash<QString, QObject*> items = Items();
+        const auto items = Items();
         for (const Declared& command : Commands()) {
-            QObject* const item = items.value(command.Id);
-            QVERIFY2(item != nullptr, qPrintable(command.Id));
-            QCOMPARE(item->property("text").toString(), TextOf(command));
+            const auto item = items.value(command.Id);
+            if (command.Menu == NO_MENU) {
+                QVERIFY2(item.second == nullptr, qPrintable(command.Id));
+                continue;
+            }
+            QVERIFY2(item.second != nullptr, qPrintable(command.Id));
+            QCOMPARE(item.first, command.Menu);
+            // A toggle has the title of what it will do.
+            Declared shown = command;
+            if (const QString toggle = ToggleTitle(command.Id);
+                !toggle.isEmpty()) {
+                shown.Title = toggle;
+            }
+            QCOMPARE(item.second->property("text").toString(), TextOf(shown));
         }
-        for (QObject* item : items) {
+        for (const auto& [menu, item] : items) {
             QVERIFY2(item->property("action").value<QObject*>() == nullptr,
                      qPrintable(item->property("text").toString()));
         }
+        for (const QString absent :
+             {"terminal.lineStart", "terminal.wordLeft", "sessions.next",
+              "sessions.foldCategory"}) {
+            QVERIFY2(!items.contains(absent), qPrintable(absent));
+        }
     }
 
-    // In a menu the window's fixed items come first and the items of
-    // plugins.list after them (View: the palette, then the rest).
-    void TheFixedItemsComeBeforeTheItemsOfPlugins() {
+    // The key is in the key column, not in the title: Qt reads the text
+    // after the tab as the key equivalent of the native item.
+    void TheKeyIsInTheKeyColumn() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QObject* view = nullptr;
-        for (QObject* menu : Root()->findChildren<QObject*>()) {
-            if (menu->inherits("QQuickMenu") &&
-                menu->property("title").toString() == "View") {
-                view = menu;
-            }
-        }
-        QVERIFY(view != nullptr);
-        QStringList order;
-        for (int i = 0; i < view->property("count").toInt(); ++i) {
-            QQuickItem* item = nullptr;
-            QMetaObject::invokeMethod(
-                view, "itemAt", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, i));
-            QVERIFY(item != nullptr);
-            order.append(item->property("commandId").toString());
-        }
-        QVERIFY(order.size() > 1);
-        QCOMPARE(order.first(), "shell.palette");
-        QVERIFY(order.contains("layout.toggleLists"));
+        QCOMPARE(ItemOf("layout.splitRight")->property("text").toString(),
+                 u"Split Right\t⌘D"_s);
+        QCOMPARE(ItemOf("layout.nextTab")->property("text").toString(),
+                 u"Show Next Tab\t⇧⌘]"_s);
+        QCOMPARE(ItemOf("shell.focusList")->property("text").toString(),
+                 u"Focus Session List\t⌃\\"_s);
+        QCOMPARE(ItemOf("shell.settings")->property("text").toString(),
+                 u"Settings…\t⌘,"_s);
+        // Copy and Paste are the window's own items, with the terminal's key.
+        QCOMPARE(ItemOf("terminal.copy")->property("text").toString(),
+                 u"Copy\t⌘C"_s);
+        // A command without a key has no column.
+        QCOMPARE(ItemOf("layout.rotate")->property("text").toString(),
+                 "Rotate Split");
     }
 
-    // A change of keymap.json changes the text of the item, at once.
+    // The menus in the order of the bar, their items in the order of the
+    // groups that the manifests declare, a separator between two groups and
+    // between the items of plugins.list and the window's own.
+    void TheMenusOfTheBar() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QStringList titles;
+        QHash<QString, QStringList> layouts;
+        for (QObject* menu : Menus()) {
+            QVERIFY(menu != nullptr);
+            titles.append(menu->property("title").toString());
+            layouts.insert(titles.back(), Layout(menu));
+        }
+        QCOMPARE(titles, MENUS);
+        QCOMPARE(layouts.value("roost"),
+                 QStringList({"shell.about", "shell.settings"}));
+        QCOMPARE(layouts.value("Edit"),
+                 QStringList({"layout.undo", "layout.redo", "-", "cutMenuItem",
+                              "terminal.copy", "terminal.paste",
+                              "deleteMenuItem", "selectAllMenuItem"}));
+        QCOMPARE(layouts.value("View"),
+                 QStringList({"shell.palette", "-", "logs.togglePanel",
+                              "layout.toggleLists", "-", "terminal.fontBigger",
+                              "terminal.fontSmaller", "terminal.fontDefault",
+                              "-", "fullScreenMenuItem"}));
+        QCOMPARE(layouts.value("Session"),
+                 QStringList({"claude.newSession",
+                              "sessions.newSession",
+                              "-",
+                              "claude.stop",
+                              "claude.remove",
+                              "claude.respawn",
+                              "claude.respawnAll",
+                              "sessions.pinCategory",
+                              "sessions.setCategory",
+                              "sessions.rename",
+                              "sessions.archive",
+                              "-",
+                              "sessions.nextTab",
+                              "sessions.toggleArchive",
+                              "sessions.toggleCompact",
+                              "sessions.search",
+                              "sessions.unfoldAll",
+                              "-",
+                              "sessions.narrower",
+                              "sessions.wider"}));
+        QCOMPARE(layouts.value("Window"),
+                 QStringList({"minimizeMenuItem",
+                              "zoomMenuItem",
+                              "-",
+                              "shell.focusList",
+                              "layout.focusLeft",
+                              "layout.focusRight",
+                              "layout.focusUp",
+                              "layout.focusDown",
+                              "layout.focusNext",
+                              "layout.focusPrevious",
+                              "-",
+                              "layout.splitRight",
+                              "layout.splitDown",
+                              "layout.rotate",
+                              "layout.swap",
+                              "layout.close",
+                              "layout.editLinks",
+                              "layout.reset",
+                              "-",
+                              "layout.intoTabs",
+                              "layout.outOfTabs",
+                              "layout.tabLeft",
+                              "layout.tabRight",
+                              "layout.nextTab",
+                              "layout.previousTab",
+                              "-",
+                              "layout.moveLeft",
+                              "layout.moveRight",
+                              "layout.moveUp",
+                              "layout.moveDown",
+                              "-",
+                              "bringAllToFrontMenuItem"}));
+        QCOMPARE(layouts.value("Help"),
+                 QStringList({"shell.reportBug", "-", "sessions.help"}));
+    }
+
+    // A change of keymap.json changes the text of the item, at once, with no
+    // mark of keymap.json in it.
     void AChangeOfKeymapJsonChangesTheText() {
         FailOnWarnings();
         Boot();
@@ -312,27 +591,25 @@ private slots:
             return;
         }
         const QString command = "layout.rotate";
-        QObject* item = Items().value(command);
-        QVERIFY(item != nullptr);
+        QVERIFY(ItemOf(command) != nullptr);
         QVERIFY(KeysOf(command).isEmpty());
-        const QString title = item->property("text").toString();
         QVERIFY(WriteKeymap(
             R"([{"key": "Ctrl+Alt+F9", "command": "layout.rotate"}])"));
         QTRY_COMPARE_WITH_TIMEOUT(KeysOf(command), "Ctrl+Alt+F9", TIMEOUT_MS);
         // The model rebuilt, the repeaters made the items again.
         QTRY_VERIFY_WITH_TIMEOUT(
-            Items().value(command) != nullptr &&
-                Items().value(command)->property("text").toString() ==
-                    title + "  Ctrl+Alt+F9  (keymap.json)",
+            ItemOf(command) != nullptr &&
+                ItemOf(command)->property("text").toString() ==
+                    u"Rotate Split\t⌃⌥F9"_s,
             TIMEOUT_MS);
         // A fixed item follows too.
         QVERIFY(WriteKeymap(
-            R"([{"key": "Ctrl+Alt+F8", "command": "shell.settings"}])"));
+            R"([{"mac": "Cmd+,", "command": null},
+                {"mac": "Cmd+.", "command": "shell.settings"}])"));
         QTRY_VERIFY_WITH_TIMEOUT(
-            KeysOf("shell.settings").contains("Ctrl+Alt+F8") &&
-                Items().value("shell.settings")->property("text").toString() ==
-                    "Settings…  " + PlainKeysOf("shell.settings") +
-                        "  (keymap.json)",
+            KeysOf("shell.settings") == "Cmd+." &&
+                ItemOf("shell.settings")->property("text").toString() ==
+                    u"Settings…\t⌘."_s,
             TIMEOUT_MS);
     }
 
@@ -346,13 +623,9 @@ private slots:
         }
         QObject owner;
         int runs = 0;
-        QVERIFY(Api_->Commands().Register(
-            "layout.rotate", &owner, [&runs](const QJsonValue&) {
-                ++runs;
-                return rpc::Result(QJsonValue::Null);
-            }));
+        QVERIFY(Count("layout.rotate", owner, runs));
         QSignalSpy started(&Api_->Commands(), SIGNAL(Started(QString)));
-        QObject* const item = Items().value("layout.rotate");
+        QObject* const item = ItemOf("layout.rotate");
         QVERIFY(item != nullptr);
         QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
         WAIT_FOR_EFFECTS();
@@ -361,10 +634,9 @@ private slots:
         QCOMPARE(started.first().first().toString(), "layout.rotate");
     }
 
-    // A Shortcut of Ctrl+, (Qt's Ctrl is Command on macOS): what the offscreen
-    // platform has in place of the key equivalent that the native menu gives
-    // the item "Settings…", and the reviewer's mutation of Main.qml. Qt asks
-    // the focus object with a shortcut override before it tries one.
+    // A Shortcut of Ctrl+, (Qt's Ctrl is Command on macOS): a Shortcut of Qt
+    // on a key of the table. Qt asks the focus object with a shortcut
+    // override before it tries one.
     QObject* StandInForTheKeyEquivalent() {
         QQmlComponent component(Engine_.get());
         component.setData(
@@ -381,8 +653,8 @@ private slots:
         return shortcut;
     }
 
-    // Cmd+, is a key of the table: the matcher runs the command once, the
-    // Shortcut that stands for the key equivalent does not fire.
+    // Cmd+, is a key of the table and of the item "Settings…": the matcher
+    // runs the command once, neither the item nor a Shortcut does.
     void CmdCommaWithTheMenuRunsTheSettingsOnce() {
         FailOnWarnings();
         Boot();
@@ -391,17 +663,13 @@ private slots:
         }
         QObject owner;
         int runs = 0;
-        QVERIFY(Api_->Commands().Register(
-            "shell.settings", &owner, [&runs](const QJsonValue&) {
-                ++runs;
-                return rpc::Result(QJsonValue::Null);
-            }));
-        QVERIFY(Items().value("shell.settings") != nullptr);
+        QVERIFY(Count("shell.settings", owner, runs));
         QObject* const standIn = StandInForTheKeyEquivalent();
         QVERIFY(standIn != nullptr);
         OpenRow(1);
         QVERIFY(Terminal()->hasActiveFocus());
-        Press(Qt::Key_Comma, Qt::ControlModifier);
+        QCOMPARE(MenuPress(Qt::Key_Comma, Qt::ControlModifier, MAC_COMMA),
+                 EMenuPress::Window);
         QTRY_COMPARE_WITH_TIMEOUT(runs, 1, TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
         QCOMPARE(runs, 1);
@@ -409,8 +677,7 @@ private slots:
     }
 
     // The key moved to another command in keymap.json: Cmd+, runs that
-    // command and not the settings, though the item "Settings…" and a Shortcut
-    // would take it.
+    // command and not the settings, though a Shortcut would take it.
     void CmdCommaRebuiltInKeymapJsonRunsTheOtherCommand() {
         FailOnWarnings();
         Boot();
@@ -420,16 +687,8 @@ private slots:
         QObject owner;
         int settings = 0;
         int rotates = 0;
-        QVERIFY(Api_->Commands().Register(
-            "shell.settings", &owner, [&settings](const QJsonValue&) {
-                ++settings;
-                return rpc::Result(QJsonValue::Null);
-            }));
-        QVERIFY(Api_->Commands().Register(
-            "layout.rotate", &owner, [&rotates](const QJsonValue&) {
-                ++rotates;
-                return rpc::Result(QJsonValue::Null);
-            }));
+        QVERIFY(Count("shell.settings", owner, settings));
+        QVERIFY(Count("layout.rotate", owner, rotates));
         QObject* const standIn = StandInForTheKeyEquivalent();
         QVERIFY(standIn != nullptr);
         QVERIFY(
@@ -440,12 +699,105 @@ private slots:
             TIMEOUT_MS);
         OpenRow(1);
         QVERIFY(Terminal()->hasActiveFocus());
-        Press(Qt::Key_Comma, Qt::ControlModifier);
+        QCOMPARE(MenuPress(Qt::Key_Comma, Qt::ControlModifier, MAC_COMMA),
+                 EMenuPress::Window);
         QTRY_COMPARE_WITH_TIMEOUT(rotates, 1, TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
         QCOMPARE(rotates, 1);
         QCOMPARE(settings, 0);
         QCOMPARE(standIn->property("fired").toInt(), 0);
+    }
+
+    // keymap.json moved the key of a split to the terminal alone: the item
+    // shows that key, and the key runs the split in the terminal, through the
+    // table; in the list, where the table has nothing on it, the item does
+    // not run either.
+    void AKeyMovedToAPanelIsNotRunByTheItemElsewhere() {
+        FailOnWarnings();
+        QVERIFY(WriteKeymap(
+            R"([{"mac": "Cmd+D", "command": null},
+                {"mac": "Cmd+E", "command": "layout.splitRight",
+                 "when": "terminal.view"}])"));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf("layout.splitRight"),
+                                  "Cmd+E (terminal.view)", TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ItemOf("layout.splitRight")->property("text").toString(),
+            u"Split Right\t⌘E"_s, TIMEOUT_MS);
+        QObject owner;
+        int splits = 0;
+        QVERIFY(Count("layout.splitRight", owner, splits));
+        OpenRow(1);
+        QVERIFY(Terminal()->hasActiveFocus());
+        QCOMPARE(MenuPress(Qt::Key_E, Qt::ControlModifier, MAC_E),
+                 EMenuPress::Window);
+        QTRY_COMPARE_WITH_TIMEOUT(splits, 1, TIMEOUT_MS);
+        BackToList();
+        QCOMPARE(MenuPress(Qt::Key_E, Qt::ControlModifier, MAC_E),
+                 EMenuPress::Window);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(splits, 1);
+    }
+
+    // A dialog holds the keys of the table while it is open: Cmd+D there
+    // neither splits through the table nor through the item.
+    void AKeyThatADialogHoldsIsNotRunByTheItem() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject owner;
+        int splits = 0;
+        QVERIFY(Count("layout.splitRight", owner, splits));
+        OpenRow(1);
+        QVERIFY(Terminal()->hasActiveFocus());
+        QCOMPARE(MenuPress(Qt::Key_D, Qt::ControlModifier, MAC_D),
+                 EMenuPress::Window);
+        QTRY_COMPARE_WITH_TIMEOUT(splits, 1, TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Root(), "reportBug"));
+        QObject* const dialog = Root()->findChild<QObject*>("bugReportDialog");
+        QVERIFY(dialog != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("opened").toBool() &&
+                                     !Terminal()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QCOMPARE(MenuPress(Qt::Key_D, Qt::ControlModifier, MAC_D),
+                 EMenuPress::Window);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(splits, 1);
+        QVERIFY(dialog->property("visible").toBool());
+    }
+
+    // Cmd+W in the settings window closes it (its Shortcut, before the
+    // table), and the item "Close Panel", whose key it is, does not close a
+    // panel of the main window.
+    void CmdWInTheSettingsWindowClosesItNotAPanel() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject owner;
+        int closes = 0;
+        QVERIFY(Count("layout.close", owner, closes));
+        QVERIFY(QMetaObject::invokeMethod(Root(), "openSettings",
+                                          Q_ARG(QVariant, QVariant())));
+        auto* const settings =
+            Root()->findChild<QQuickWindow*>("settingsWindow");
+        QVERIFY(settings != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(settings->isVisible(), TIMEOUT_MS);
+        settings->requestActivate();
+        QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::focusWindow() == settings &&
+                                     QGuiApplication::focusObject() != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(MenuPress(Qt::Key_W, Qt::ControlModifier, MAC_W),
+                 EMenuPress::Window);
+        QTRY_VERIFY_WITH_TIMEOUT(!settings->isVisible(), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(closes, 0);
     }
 #endif
 

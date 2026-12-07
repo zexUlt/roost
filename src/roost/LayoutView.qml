@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Roost.Api
 
 // The layout of the window (design.md §6): builds the tree that roost::Shell
@@ -244,6 +245,41 @@ Item {
         view.layoutEdit(action, Object.assign({}, args, {
             instance: target !== "" ? target : view.targetInstance()
         }));
+    }
+
+    // Whether a popup of this window is open and takes the keyboard: a dialog,
+    // the palette, a menu. Tested by what is on screen, not by where the focus
+    // is: a window that is not active (the usual case of a run from outside,
+    // or the Settings window in front) has no active focus item, and the
+    // dialog is open all the same. A popup in the overlay is a child of
+    // `Overlay.overlay` while it is visible; the ones that take the keyboard
+    // have `focus` (a Dialog, the palette, a Menu: the PanelMenu is no modal
+    // popup, `modal` is false, but it is the one that edits the panel it was
+    // opened on); the dimmer and a ToolTip have none. Not the notion of the
+    // key block (KeyMatcher::InOverlay tests the item with the keyboard).
+    function popupOpen() {
+        const overlay = Overlay.overlay;
+        if (overlay === null || overlay === undefined) {
+            return false;
+        }
+        return overlay.children.some(child => child.visible && child.focus);
+    }
+
+    // A command that edits the layout or moves the keyboard, the one place
+    // that refuses it while a popup is open: a dialog does not see an edit
+    // made under it (the link editor shows the panel it was opened for), a
+    // command that moves the keyboard takes it out of the dialog, and the keys
+    // that run the commands are blocked there, so the runs from outside
+    // (roostd, a plugin) must be too. The refusal is a thrown error, as that
+    // of the commands of the list (`listCommand`). The menu of a panel and the
+    // dialogs edit with `edit`: they are not commands.
+    function guarded(run) {
+        return args => {
+            if (view.popupOpen()) {
+                throw new Error("a dialog or menu is open: close it first");
+            }
+            return run(args);
+        };
     }
 
     // The keyboard goes to the panel as soon as its slot is there: an edit
@@ -725,25 +761,27 @@ Item {
             "layout.close": "close",
             "layout.toggleLists": "toggleLists",
             "layout.editLinks": "editLinks",
-            "layout.undo": "undo"
+            "layout.undo": "undo",
+            "layout.redo": "redo"
         };
         for (const id of Object.keys(actions)) {
-            Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));
+            Roost.commands.registerCommand(id, view.guarded(args => view.edit(actions[id], args ?? {}, "")));
         }
-        // The focus commands move the keyboard, they edit nothing.
-        Roost.commands.registerCommand("layout.focusLeft", () => view.focusDirection(-1, 0));
-        Roost.commands.registerCommand("layout.focusRight", () => view.focusDirection(1, 0));
-        Roost.commands.registerCommand("layout.focusUp", () => view.focusDirection(0, -1));
-        Roost.commands.registerCommand("layout.focusDown", () => view.focusDirection(0, 1));
-        Roost.commands.registerCommand("layout.focusNext", () => view.focusStep(1));
-        Roost.commands.registerCommand("layout.focusPrevious", () => view.focusStep(-1));
+        // The focus commands move the keyboard, they edit nothing; a popup that
+        // is open keeps it (`guarded`).
+        Roost.commands.registerCommand("layout.focusLeft", view.guarded(() => view.focusDirection(-1, 0)));
+        Roost.commands.registerCommand("layout.focusRight", view.guarded(() => view.focusDirection(1, 0)));
+        Roost.commands.registerCommand("layout.focusUp", view.guarded(() => view.focusDirection(0, -1)));
+        Roost.commands.registerCommand("layout.focusDown", view.guarded(() => view.focusDirection(0, 1)));
+        Roost.commands.registerCommand("layout.focusNext", view.guarded(() => view.focusStep(1)));
+        Roost.commands.registerCommand("layout.focusPrevious", view.guarded(() => view.focusStep(-1)));
         // Choosing a tab is no edit of the layout (nothing to undo): the stack
         // takes the tab as it takes a click.
-        Roost.commands.registerCommand("layout.nextTab", () => view.stepTab(1));
-        Roost.commands.registerCommand("layout.previousTab", () => view.stepTab(-1));
+        Roost.commands.registerCommand("layout.nextTab", view.guarded(() => view.stepTab(1)));
+        Roost.commands.registerCommand("layout.previousTab", view.guarded(() => view.stepTab(-1)));
         // The reset asks nothing: the old layout is in the history, `layout.undo`
         // brings it back.
-        Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));
+        Roost.commands.registerCommand("layout.reset", view.guarded(() => view.edit("reset", {}, "")));
         // sessions.newSession is declared by the manifest of the plugin
         // `sessions`; the window runs it, as it runs the layout commands, because
         // the list it names depends on the links of the panel that has the keyboard.

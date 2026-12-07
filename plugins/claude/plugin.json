@@ -7,11 +7,11 @@
   "contributes": {
     "agents": [{ "id": "claude", "capabilities": ["backgroundDaemon", "nativeTuiAttach"] }],
     "commands": [
-      { "id": "claude.newSession", "title": "New Claude session" },
-      { "id": "claude.stop", "title": "Stop Claude session" },
-      { "id": "claude.remove", "title": "Remove Claude session" },
-      { "id": "claude.respawn", "title": "Respawn Claude session" },
-      { "id": "claude.respawnAll", "title": "Respawn all Claude sessions" }
+      { "id": "claude.newSession", "title": "New Claude session", "menu": "Session", "menuGroup": "new", "menuTitle": "New Claude Session" },
+      { "id": "claude.stop", "title": "Stop Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Stop Claude Session" },
+      { "id": "claude.remove", "title": "Remove Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Remove Claude Session" },
+      { "id": "claude.respawn", "title": "Respawn Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn Claude Session" },
+      { "id": "claude.respawnAll", "title": "Respawn all Claude sessions", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn All Claude Sessions" }
     ],
     "keybindings": [
       { "command": "claude.respawn", "key": "Ctrl+Shift+R", "mac": "Cmd+R" },

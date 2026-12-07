@@ -57,6 +57,11 @@ namespace roost {
 // Qt key and modifiers. A window with the property `shortcutsFirst` true (the
 // settings window, whose Cmd+W is a Shortcut) is left out: its Shortcuts win.
 //
+// On macOS a key of the table that is the key equivalent of an item of the
+// menu bar does not come to Cocoa's override: MenuKeyFilter
+// (native_menu_bar.hpp) hands the press to the key window before AppKit
+// looks at the menu, and it comes here as any other.
+//
 // The command goes through CommandService::RunByPerson, as a click in the
 // palette does; a refusal reaches the window's strip through the service's
 // `Failed` (design.md §19, "Сообщения"), and the log keeps a debug line.

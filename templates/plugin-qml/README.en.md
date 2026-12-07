@@ -23,6 +23,12 @@ The panel's root is an `Item`; the optional `pluginId` property receives the plu
    The path is inside the plugin directory; the backend runs in it.
 3. Declare the commands in `contributes`:
    `"commands": [{ "id": "<id>.doThing", "title": "Do the thing" }]`
+   On macOS every command has an item in the menu bar. Three optional fields place it:
+   - `menu` — the menu: `Edit`, `View`, `Session`, `Window` or `Help`; `"none"` — no item, the command is in the palette only. Without the field — `Session`. Another value also gives `Session`, and the window's problems strip names the plugin and the value.
+   - `menuGroup` — a group inside the menu, any string; a separator stands between groups.
+   - `menuTitle` — the short title of the item ("Do Thing"); without it — `title`.
+
+   Example: `{ "id": "<id>.doThing", "title": "Do the thing", "menu": "View", "menuGroup": "<id>", "menuTitle": "Do Thing" }`.
 4. The backend answers the `commands.run` request with params `{command, args}`: it puts the answer into `result` and rejects an unknown command with error `-32602`. A closed stdin means "exit". While the backend is not running, or if it exited without answering, `commands.run` returns error `-32003`, and the QML callback receives it.
 5. From QML, call the command with `Roost.commands.run("<id>.doThing", args, function (error, result) { ... })`.
 
