@@ -78,15 +78,6 @@ bg)
 esac
 )sh";
 
-// Whether the claude.remove row of the palette has a key that is too long for
-// the card: Cmd+Shift+Backspace on macOS is, Ctrl+Shift+Delete elsewhere is not
-// (plugins/claude/plugin.json).
-#ifdef Q_OS_MACOS
-constexpr bool LONG_KEY = true;
-#else
-constexpr bool LONG_KEY = false;
-#endif
-
 // A title that no row of a list is wide enough for: the heading of the question
 // of the sessions panel has it.
 const QString LONG_TITLE = QString(
@@ -148,10 +139,11 @@ class LayoutCheckDialogsTest : public SessionsWindow {
 private:
     // The window against the real daemon, with the plugins; the logs and the
     // settings of the case are in its directory, never the user's.
-    void BootWindow(const char* claude = FAKE_CLAUDE) {
+    void BootWindow(const char* claude = FAKE_CLAUDE,
+                    const std::function<bool()>& beforeStart = {}) {
         Socket_.emplace("ROOST_SOCKET", SocketPath().toUtf8());
         Config_.emplace("ROOST_CONFIG", Dir_->filePath("config").toUtf8());
-        Boot(4, claude);
+        Boot(4, claude, false, beforeStart);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -327,11 +319,12 @@ private:
     }
 
     // #691: the row of a command with a long key (the title and the key of the
-    // row are elided). Given only on macOS, where the key of claude.remove is
-    // too long (see LONG_KEY). A problem is the defect when it is `truncated`,
-    // of the title or of the key of that row (paletteTitle or paletteKey, with
-    // the text of that row); a row of another command, or another item of the
-    // row, is not and fails the case.
+    // row are elided). The key of claude.remove is too long for the card on
+    // every platform (Cmd+Shift+Backspace on macOS, Ctrl+Shift+Delete
+    // elsewhere, plugins/claude/plugin.json). A problem is the defect when it
+    // is `truncated`, of the title or of the key of that row (paletteTitle or
+    // paletteKey, with the text of that row); a row of another command, or
+    // another item of the row, is not and fails the case.
     //
     // The source line of that row ("claude · claude.remove") is elided by
     // design when the card is narrow ("the id elides", CommandPalette.qml): it
@@ -341,9 +334,6 @@ private:
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
                    problem.Text == line;
         };
-        if (!LONG_KEY) {
-            return {.ByDesign = source};
-        }
         return {.Matches =
                     [texts](const LayoutProblem& problem) {
                         return problem.Kind == "truncated" &&
@@ -658,7 +648,17 @@ private slots:
             dialog->property("title").toString().contains("second-project"),
             TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, FixedWidth(Window(), dialog));
+        // The header elides the title of the panel, by design
+        // (`elide: Text.ElideRight` in LinkEditor.qml): it is let through,
+        // that header with that text only, `truncated` only. The labels of the
+        // inputs are not.
+        Defect defect = FixedWidth(Window(), dialog);
+        defect.ByDesign = [title = dialog->property("title").toString()](
+                              const LayoutProblem& problem) {
+            return problem.Kind == "truncated" && problem.Own.isEmpty() &&
+                   problem.Text == title;
+        };
+        Judge(problems, defect);
     }
 
     // The dialog that a refused start opens (sessions_trust_test: the form,
@@ -713,11 +713,15 @@ private slots:
     }
 
     void TheQuestionWithALongTitleFitsAtEveryWidthOfTheMainWindow() {
-        BootWindow();
+        // The title is in the file before the daemon starts, so that it is in
+        // the first list: a rename alone is not told by the adapter
+        // (adapter.cpp OnPolled tells a new session, a changed state and a
+        // removed one), so a list that is already read never shows it.
+        BootWindow(FAKE_CLAUDE,
+                   [this] { return RenameFirstSession(LONG_TITLE); });
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(RenameFirstSession(LONG_TITLE));
         QTRY_COMPARE_WITH_TIMEOUT(Role(ViewRow(0), "title").toString(),
                                   LONG_TITLE, TIMEOUT_MS);
         QObject* const dialog = AskToDelete();

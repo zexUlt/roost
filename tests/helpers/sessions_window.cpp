@@ -274,10 +274,14 @@ void SessionsWindow::StopDaemon() {
 // loaded; waits until both slots hold theirs and the list has its rows
 // (`rows`, none when the sessions cannot be listed or `empty` says the
 // list starts without any).
-void SessionsWindow::Boot(int rows, const char* claude, bool empty) {
+void SessionsWindow::Boot(int rows, const char* claude, bool empty,
+                          const std::function<bool()>& beforeStart) {
     QVERIFY(WriteFakeClaude(claude));
     if (empty) {
         QVERIFY(ListWithout(ORDER));
+    }
+    if (beforeStart) {
+        QVERIFY(beforeStart());
     }
     QVERIFY(StartDaemon());
     OpenWindow();
