@@ -103,13 +103,24 @@ QString FixedMenu(const QString& command) {
 
 // A key of the table as the key column of the menu shows it: QKeySequence's
 // own parse of the text, with the names of macOS's modifiers made Qt's there
-// (Qt's Control is Command, its Meta the Control key).
+// (Qt's Control is Command, its Meta the Control key), and the table's names
+// of the page keys made Qt's (PgUp, PgDown). "" for a key the column cannot
+// show: one Qt does not parse, and on macOS Delete, whose native key
+// equivalent would be Backspace's.
 QString Column(QString key) {
+    key.replace("PageUp", "PgUp").replace("PageDown", "PgDown");
 #ifdef Q_OS_MACOS
+    if (key.endsWith("+Delete") || key == "Delete") {
+        return {};
+    }
     key.replace("Ctrl", "Meta").replace("Cmd", "Ctrl");
 #endif
-    return QKeySequence::fromString(key, QKeySequence::PortableText)
-        .toString(QKeySequence::NativeText);
+    const QKeySequence sequence =
+        QKeySequence::fromString(key, QKeySequence::PortableText);
+    if (sequence.isEmpty() || sequence[0].key() == Qt::Key_unknown) {
+        return {};
+    }
+    return sequence.toString(QKeySequence::NativeText);
 }
 
 }  // namespace
@@ -187,8 +198,9 @@ private:
         return keys.join(", ");
     }
 
-    // The key of the key column of a command: its first key in the table
-    // without a panel type, else its first key; "" for none.
+    // The key of the key column of a command, of the keys the column can
+    // show: its first such key in the table without a panel type, else its
+    // first such key; "" for none.
     QString ColumnOf(const QString& command) {
         QString first;
         for (const QJsonValue& value :
@@ -197,12 +209,15 @@ private:
             if (binding.value("command").toString() != command) {
                 continue;
             }
-            const QString key = binding.value("key").toString();
+            const QString column = Column(binding.value("key").toString());
+            if (column.isEmpty()) {
+                continue;
+            }
             if (binding.value("when").toString().isEmpty()) {
-                return Column(key);
+                return column;
             }
             if (first.isEmpty()) {
-                first = Column(key);
+                first = column;
             }
         }
         return first;
