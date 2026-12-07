@@ -68,6 +68,7 @@ struct NativeWindowState {
     bool TitleHidden = false;
     // The number of the window on the window server, 0 without one.
     std::int64_t Number = 0;
+    std::uint64_t StyleMask = 0;
 };
 // GUI thread only; a default state when the window has no NSWindow.
 NativeWindowState NativeStateOf(QWindow* window);

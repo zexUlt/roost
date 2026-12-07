@@ -60,6 +60,7 @@ NativeWindowState NativeStateOf(QWindow* window) {
     state.FullScreen = (native.styleMask & NSWindowStyleMaskFullScreen) != 0;
     state.TitleHidden = native.titleVisibility == NSWindowTitleHidden;
     state.Number = native.windowNumber;
+    state.StyleMask = native.styleMask;
     return state;
 }
 

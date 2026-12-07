@@ -12,7 +12,9 @@
 // pictures of the window there.
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QLoggingCategory>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QTest>
@@ -377,6 +379,114 @@ private slots:
             qPrintable(Describe(qtStart)),
             qPrintable(Describe(Window()->geometry())));
         QTRY_COMPARE_WITH_TIMEOUT(State().Frame, start, TIMEOUT_MS);
+    }
+
+private:
+    // PROBE, not for merge: the frames of a window through full screen and
+    // out, logged each time they change.
+    static void Watch(QWindow* window, const char* tag, int ms) {
+        QString last;
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < ms) {
+            const NativeWindowState s = NativeStateOf(window);
+            const QString line =
+                QStringLiteral("frame %1 qt %2 qtframe %3 fs %4 vis %5 mask %6")
+                    .arg(Describe(s.Frame), Describe(window->geometry()),
+                         Describe(window->frameGeometry()))
+                    .arg(s.FullScreen)
+                    .arg(int(window->visibility()))
+                    .arg(s.StyleMask, 0, 16);
+            if (line != last) {
+                qInfo("PROBE %s +%lldms %s", tag, timer.elapsed(),
+                      qPrintable(line));
+                last = line;
+            }
+            QTest::qWait(10);
+        }
+    }
+
+    void ProbeFullScreen(QQuickWindow* window, SystemMouse& mouse,
+                         const QString& how) {
+        const QByteArray tag = QTest::currentDataTag();
+        window->setFramePosition(PLACE.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Near(NativeStateOf(window).Frame.topLeft(), PLACE), TIMEOUT_MS);
+        window->requestActivate();
+        QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(window).Key, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !ScreenRectOf(window, EWindowButton::Zoom).isEmpty(), TIMEOUT_MS);
+        const QRectF start = NativeStateOf(window).Frame;
+        const QRect qtStart = window->geometry();
+        Watch(window, (tag + " before").constData(), 300);
+        QVERIFY(
+            mouse.Click(ScreenRectOf(window, EWindowButton::Zoom).center()));
+        QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(window).FullScreen, TIMEOUT_MS);
+        Watch(window, (tag + " enter").constData(), 2000);
+        QLoggingCategory::setFilterRules(
+            QStringLiteral("qt.qpa.window.debug=true"));
+        if (how == "toggle") {
+            ToggleFullScreen(window);
+        } else {
+            window->showNormal();
+        }
+        Watch(window, (tag + " exit").constData(), 4000);
+        QLoggingCategory::setFilterRules(
+            QStringLiteral("qt.qpa.window.debug=false"));
+        qInfo(
+            "PROBE RESULT %s: frame before %s after %s; Qt geometry before "
+            "%s after %s; full screen %d",
+            tag.constData(), qPrintable(Describe(start)),
+            qPrintable(Describe(NativeStateOf(window).Frame)),
+            qPrintable(Describe(qtStart)),
+            qPrintable(Describe(window->geometry())),
+            int(NativeStateOf(window).FullScreen));
+    }
+
+private slots:
+    void ProbeLeavingFullScreen_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QString>("how");
+        for (const char* kind :
+             {"shell", "plain", "expanded", "expanded+notitlebg",
+              "expanded+notitlebg+hiddentitle"}) {
+            for (const char* how : {"toggle", "showNormal"}) {
+                QTest::addRow("%s/%s", kind, how) << kind << how;
+            }
+        }
+    }
+
+    void ProbeLeavingFullScreen() {
+        QFETCH(QString, kind);
+        QFETCH(QString, how);
+        if (kind == "shell") {
+            Open();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            ProbeFullScreen(Window(), *Mouse_, how);
+            return;
+        }
+        QQuickWindow window;
+        Qt::WindowFlags flags = Qt::Window;
+        if (kind.startsWith("expanded")) {
+            flags |= Qt::ExpandedClientAreaHint;
+        }
+        if (kind.contains("notitlebg")) {
+            flags |= Qt::NoTitleBarBackgroundHint;
+        }
+        window.setFlags(flags);
+        window.setColor(Qt::darkGray);
+        window.resize(960, 600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        if (kind.contains("hiddentitle")) {
+            const TitleBar bar;
+            bar.hideTitle(&window);
+        }
+        SystemMouse mouse(&window);
+        ProbeFullScreen(&window, mouse, how);
+        window.hide();
     }
 };
 
