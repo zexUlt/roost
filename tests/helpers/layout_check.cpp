@@ -376,9 +376,13 @@ private:
     QList<LayoutProblem> Problems_;
 };
 
-// The geometry of the visible items, to tell that it has settled.
+// The geometry of the visible items, to tell that it has settled, with the
+// least size of the window: it can be bound to the layout and come after the
+// items.
 QString Geometry(QQuickWindow* window) {
-    QString signature;
+    QString signature = QStringLiteral("%1x%2;")
+                            .arg(window->minimumWidth())
+                            .arg(window->minimumHeight());
     Walk(window->contentItem(), [&signature](QQuickItem* item) {
         const QRectF scene = Scene(item);
         signature += QStringLiteral("%1,%2,%3,%4;")
@@ -523,6 +527,11 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
             name += u'+' + scoped;
         }
     }
+    // The layout settles first: the least size of a window can be bound to its
+    // layout (`minimumHeight: column.Layout.minimumHeight`), which is updated
+    // on a polish; read before it, it is an old one, and the window is swept
+    // below the least size it has.
+    const bool compare = WaitForLayout(window);
     const QSize original = window->size();
     QList<int> sizes = widths.isEmpty() ? SweepWidths(window) : widths;
     std::ranges::sort(sizes);
@@ -574,7 +583,6 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
     // The layout as it is at the first size, to compare with what it is when
     // the window is back at it.
     QList<Placed> before;
-    bool compare = WaitForLayout(window);
     if (compare) {
         before =
             PlaceItems(scope != nullptr ? scope : window->contentItem(), allow);
@@ -643,6 +651,15 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
              QStringLiteral("the layout did not settle at the first size "
                             "again"));
         return all;
+    }
+    if (hasLeastHeight && window->minimumHeight() != lowest) {
+        // Back at the first size, the least height is another one: the sweep
+        // took a least height that the window did not keep, and a problem at
+        // it is not at the least height of the window.
+        fail(original, QStringLiteral("the least height was %1 when the sweep "
+                                      "began and is %2 after it")
+                           .arg(lowest)
+                           .arg(window->minimumHeight()));
     }
     for (const Placed& was : before) {
         // An item that is gone, or is not shown now, is not told: see the kind.

@@ -866,9 +866,9 @@ private slots:
     // Unbind must take the keys of the command on each platform and nothing
     // else. The file here gives Cmd+N on the Mac to beta.next: alpha.new has
     // Ctrl+Shift+N on Linux and Cmd+N on the Mac, beta.new has Ctrl+Shift+N on
-    // the Mac. The removal has both keys of the contribution as one entry, and
-    // it comes before the entry of beta.next, which stays in force. When that
-    // entry goes, the key does not come back to alpha.new.
+    // the Mac. The command does not have Cmd+N now, so the removal is only for
+    // Ctrl+Shift+N on Linux (`mac: null`), and beta.new keeps its key on the
+    // Mac. When the entry of beta.next goes, Cmd+N is alpha.new's again.
     void UnbindKeepsTheKeysOfOtherCommandsOnBothPlatforms() {
         const QJsonObject other{{"mac", "Cmd+N"}, {"command", "beta.next"}};
         QVERIFY(SaveFile(QJsonArray{other}));
@@ -877,8 +877,9 @@ private slots:
 
         QVERIFY(Set("alpha.new", QJsonArray{}).has_value());
 
-        const QJsonObject removal{
-            {"command", UNBIND}, {"key", "Ctrl+Shift+N"}, {"mac", "Cmd+N"}};
+        const QJsonObject removal{{"command", UNBIND},
+                                  {"key", "Ctrl+Shift+N"},
+                                  {"mac", QJsonValue::Null}};
         QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
         QTRY_VERIFY_WITH_TIMEOUT(
             Get("mac")
@@ -892,16 +893,16 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(!CommandsOf("mac").contains("alpha.new"));
 
-        // The other entry goes: alpha.new stays unbound, beta.new keeps its
-        // key.
+        // The other entry goes: alpha.new has Cmd+N on the Mac again and stays
+        // unbound on Linux, beta.new keeps its key.
         QVERIFY(SaveFile(QJsonArray{removal}));
         QTRY_VERIFY_WITH_TIMEOUT(
-            !Get("mac")
-                 .value("bindings")
-                 .toArray()
-                 .contains(Binding("Cmd+N", "beta.next", "user")),
+            Get("mac")
+                .value("bindings")
+                .toArray()
+                .contains(Binding("Cmd+N", "alpha.new", "alpha")),
             TIMEOUT_MS);
-        QVERIFY(!CommandsOf("mac").contains("alpha.new"));
+        QVERIFY(!CommandsOf("linux").contains("alpha.new"));
         QVERIFY(Get("mac")
                     .value("bindings")
                     .toArray()
@@ -1085,10 +1086,10 @@ private slots:
     }
 
     // Another entry of the file holds the key that alpha.save gets from its
-    // plugin: setCommand removes it once, and a repeat writes nothing; reset
-    // takes the removal away, and when the other entry goes alpha.save has the
-    // key again.
-    void ARemovalIsJudgedByWhatItTakesFromThePlugins() {
+    // plugin: the command does not have it, so setCommand with no keys takes
+    // nothing away and writes nothing for it, however often it is called;
+    // when the other entry goes alpha.save has the key again.
+    void ASetDoesNotRemoveAKeyThatAnEntryOfAnotherCommandHolds() {
         const QJsonObject other{{"key", "Ctrl+S"}, {"command", "beta.new"}};
         QVERIFY(SaveFile(QJsonArray{other}));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
@@ -1097,12 +1098,8 @@ private slots:
         for (int round = 0; round < 3; ++round) {
             QVERIFY(Set("alpha.save", QJsonArray{}).has_value());
         }
-        const QJsonObject removal{
-            {"command", UNBIND}, {"key", "Ctrl+S"}, {"mac", "Ctrl+S"}};
-        QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
-
-        QVERIFY(Reset("alpha.save").has_value());
         QCOMPARE(FileEntries(), QJsonArray{other});
+
         QVERIFY(SaveFile(QJsonArray{}));
         QTRY_VERIFY_WITH_TIMEOUT(
             Get("linux")
@@ -1110,6 +1107,93 @@ private slots:
                 .toArray()
                 .contains(Binding("Ctrl+S", "alpha.save", "alpha")),
             TIMEOUT_MS);
+    }
+
+    // The same with a key of the command's own beside it: adding Ctrl+Alt+K
+    // writes that entry and no removal of the shadowed Ctrl+S; the empty set
+    // then takes the added key away and leaves the file as it was.
+    void AKeyOfTheCommandItHasIsStillRemovedByAnEmptySet() {
+        const QJsonObject other{{"key", "Ctrl+S"}, {"command", "beta.new"}};
+        QVERIFY(SaveFile(QJsonArray{other}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const QJsonObject added{{"command", "alpha.save"},
+                                {"key", "Ctrl+Alt+K"}};
+        QVERIFY(
+            Set("alpha.save", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+K"}}})
+                .has_value());
+        QCOMPARE(FileEntries(), (QJsonArray{other, added}));
+
+        QVERIFY(Set("alpha.save", QJsonArray{}).has_value());
+        QCOMPARE(FileEntries(), QJsonArray{other});
+
+        // A key that the command has is removed as before: alpha.new keeps
+        // nothing of Ctrl+Shift+N.
+        QVERIFY(Set("alpha.new", QJsonArray{}).has_value());
+        const QJsonObject removal{
+            {"command", UNBIND}, {"key", "Ctrl+Shift+N"}, {"mac", "Cmd+N"}};
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
+    }
+
+    // Sent in the set, the key is taken from the other entry (written last, it
+    // wins); the command then has it, and the empty set removes it as it did.
+    void AKeyThatTheCommandTookFromTheOtherEntryIsRemovedAgain() {
+        const QJsonObject other{{"key", "Ctrl+S"}, {"command", "beta.new"}};
+        QVERIFY(SaveFile(QJsonArray{other}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        QVERIFY(Set("alpha.save", QJsonArray{QJsonObject{{"key", "Ctrl+S"}}})
+                    .has_value());
+        QVERIFY(Set("alpha.save", QJsonArray{}).has_value());
+        const QJsonObject removal{
+            {"command", UNBIND}, {"key", "Ctrl+S"}, {"mac", "Ctrl+S"}};
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
+    }
+
+    // A removal that the file has for a key that another command's entry
+    // holds stays: a repeat of the same set writes nothing and answers
+    // {changed: false}; an unrelated key added leaves it in the file, and when
+    // the other entry goes the key is nobody's.
+    void ARemovalOfAKeyThatAnotherEntryHoldsIsKeptByASet() {
+        const QJsonObject removal{
+            {"command", UNBIND}, {"key", "Ctrl+S"}, {"mac", "Ctrl+S"}};
+        const QJsonObject other{{"key", "Ctrl+S"}, {"command", "beta.new"}};
+        QVERIFY(SaveFile(QJsonArray{removal, other}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const rpc::Result same = Set("alpha.save", QJsonArray{});
+        QVERIFY(same.has_value());
+        QCOMPARE(same->toObject().value("changed"), QJsonValue(false));
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
+
+        const QJsonObject added{{"command", "alpha.save"},
+                                {"key", "Ctrl+Alt+K"}};
+        const rpc::Result add =
+            Set("alpha.save", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+K"}}});
+        QVERIFY(add.has_value());
+        QVERIFY(add->isNull());
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other, added}));
+
+        QVERIFY(Reset("beta.new").has_value());
+        QCOMPARE(FileEntries(), (QJsonArray{removal, added}));
+        // The table follows the file (the watcher publishes it): Ctrl+S is
+        // nobody's, on both platforms.
+        for (const QString& platform : {QString("linux"), QString("mac")}) {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    for (const QJsonValue& binding :
+                         Get(platform).value("bindings").toArray()) {
+                        if (binding.toObject().value("key") == "Ctrl+S") {
+                            return false;
+                        }
+                    }
+                    return true;
+                }(),
+                TIMEOUT_MS);
+        }
     }
 
     // Removals that were written twice (by an older roostd) go with one reset.
