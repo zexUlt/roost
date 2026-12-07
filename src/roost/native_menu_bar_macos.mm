@@ -5,6 +5,8 @@
 #include <QKeyEvent>
 #include <QWindow>
 
+#include <algorithm>
+
 #import <AppKit/AppKit.h>
 
 #include "roost/key_matcher.hpp"
@@ -96,7 +98,8 @@ QKeyEvent KeyPressOf(NSEvent* event) {
 // The item "Settings…" of the application menu: Qt merges the item whose
 // text starts with "Setting" into the item of its menu loader, which it
 // titles "Preferences..." through its translation (qcocoamenuitem.mm,
-// mergeText and qt_mac_applicationmenu_string).
+// mergeText and qt_mac_applicationmenu_string), "Settings…" with the one of
+// UseSettingsTitle.
 NSMenuItem* SettingsItem() {
     const char* const source = "Preferences...";
     QString title = QCoreApplication::translate("QMenuBar", source);
@@ -107,7 +110,55 @@ NSMenuItem* SettingsItem() {
     return [application itemWithTitle:title.toNSString()];
 }
 
+// The item and the items of its submenu, deep, without AppKit's localization
+// of their key equivalents.
+void KeepKeyEquivalentsOf(NSMenuItem* item) {
+    item.allowsAutomaticKeyEquivalentLocalization = NO;
+    for (NSMenuItem* child in item.submenu.itemArray) {
+        KeepKeyEquivalentsOf(child);
+    }
+}
+
+// Whether the window is one of Qt's, a popup too: the window of the NSView of
+// a QWindow that has its native window.
+bool IsQtWindow(NSWindow* window) {
+    if (window == nil) {
+        return false;
+    }
+    const QWindowList windows = QGuiApplication::allWindows();
+    return std::ranges::any_of(windows, [window](const QWindow* qt) {
+        return qt->handle() != nullptr &&
+               ((__bridge NSView*)reinterpret_cast<void*>(qt->winId())).window == window;
+    });
+}
+
 }  // namespace
+
+void KeepKeyEquivalents() {
+    // The observer lives as long as the process; once.
+    static id<NSObject> observer = nil;
+    if (observer != nil) {
+        return;
+    }
+    for (NSMenuItem* item in NSApp.mainMenu.itemArray) {
+        KeepKeyEquivalentsOf(item);
+    }
+    // Any menu (object nil): Qt builds the bar's menus before it makes one of
+    // them the main menu, and moves its application menu between them.
+    observer = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSMenuDidAddItemNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification* notification) {
+                  NSMenu* const menu = notification.object;
+                  NSNumber* const index = notification.userInfo[@"NSMenuItemIndex"];
+                  if (![menu isKindOfClass:[NSMenu class]] || index == nil ||
+                      index.integerValue < 0 || index.integerValue >= menu.numberOfItems) {
+                      return;
+                  }
+                  KeepKeyEquivalentsOf([menu itemAtIndex:index.integerValue]);
+                }];
+}
 
 void HideFullScreenItem() {
     // The volatile domain of the registration: this run only, nothing is
@@ -168,12 +219,11 @@ bool FilterKeyDown(void* message, const api::KeymapService& keymap) {
     if (event.type != NSEventTypeKeyDown) {
         return false;
     }
-    // A key window of Qt only: a panel of AppKit (an open or save panel)
-    // keeps its keys and the menu's.
-    QWindow* const focus = QGuiApplication::focusWindow();
+    // A key window of Qt only, whichever (a popup window too, and with no
+    // focus window of Qt): a panel of AppKit (an open or save panel) keeps its
+    // keys and the menu's.
     NSWindow* const key = NSApp.keyWindow;
-    if (focus == nullptr || key == nil ||
-        ((__bridge NSView*)reinterpret_cast<void*>(focus->winId())).window != key) {
+    if (!IsQtWindow(key)) {
         return false;
     }
     if (!HoldsKeyDown(event, keymap)) {

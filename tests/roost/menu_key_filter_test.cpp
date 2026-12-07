@@ -130,6 +130,12 @@ private slots:
         // Option: the typed character is another (Ω), the key is Z.
         QTest::newRow("Cmd+Alt+Z") << "layout.undo" << "Cmd+Alt+Z" << MAC_Z
                                    << u"Ω"_s << "z" << CMD_OPTION;
+        // Option with Shift: the typed character (¸) is no letter, so the
+        // position of the key does not name it; the key is the one without
+        // the modifiers but Shift, Z.
+        QTest::newRow("Cmd+Alt+Shift+Z")
+            << "layout.redo" << "Cmd+Alt+Shift+Z" << MAC_Z << u"¸"_s << "Z"
+            << (CMD_OPTION | Qt::ShiftModifier);
         // Backspace: the delete character in the event.
         QTest::newRow("Cmd+Backspace")
             << "sessions.archive" << "Cmd+Backspace" << MAC_BACKSPACE << "\x7f"
@@ -234,6 +240,13 @@ private slots:
                        .Characters = u"й"_s,
                        .Ignoring = u"й"_s,
                        .Modifiers = CMD}));
+    }
+
+    // AppKit does not move the key equivalent of an item to another key on
+    // another layout: an item put in a menu, and the items of the submenu of
+    // one, have its localization off (a new item has it on).
+    void AnItemKeepsItsKeyEquivalentOnEveryLayout() {
+        QCOMPARE(ItemsThatLocalizeKeyEquivalents(), QStringList{"new"});
     }
 
     // The layout is told by the presses the filter sees, before the window

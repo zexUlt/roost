@@ -206,10 +206,14 @@ int QtKeyOf(const QString& name) {
 // of the sequence that Qt makes the key equivalent of the native item from
 // (QCocoaMenuItem::mergeAccel reads the text after a tab as NativeText), with
 // the glyphs of macOS there ("⇧⌘D"). Qt's Control is Command on macOS and
-// its Meta the Control key. "" for a key Qt has no key for.
+// its Meta the Control key. "" for a key Qt has no key for, and for Delete
+// (the forward delete): Qt gives its item the delete character
+// (QCocoaMenuItem::sync), which AppKit matches with the Backspace key, so the
+// item would run on another key than the table's. The palette and the page
+// Keys show it.
 QString MenuKeyOf(const KeyChord& chord, EPlatform platform) {
     const int key = QtKeyOf(chord.Key);
-    if (key == 0) {
+    if (key == 0 || key == Qt::Key_Delete) {
         return {};
     }
     Qt::KeyboardModifiers modifiers;
@@ -306,17 +310,18 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
     }
 
     // What the table says of each command's keys. The key column of the menu
-    // has one key: the first one without a panel type, else the first one.
-    // A command whose every key has a panel type is the command of those
-    // panels.
+    // has one key of those it can show (MenuKeyOf): the first one without a
+    // panel type, else the first one. A command whose every key has a panel
+    // type is the command of those panels.
     for (Entry& entry : entries) {
         QStringList keys;
         const TableKey* columnKey = nullptr;
         bool everywhere = false;
         for (const int index : byCommand.value(entry.CommandId)) {
             const TableKey& key = table[static_cast<std::size_t>(index)];
-            if (columnKey == nullptr ||
-                (!columnKey->When.isEmpty() && key.When.isEmpty())) {
+            const bool shown = !MenuKeyOf(key.Chord, platform).isEmpty();
+            if (shown && (columnKey == nullptr ||
+                          (!columnKey->When.isEmpty() && key.When.isEmpty()))) {
                 columnKey = &key;
             }
             keys.append(key.When.isEmpty() ? key.Text

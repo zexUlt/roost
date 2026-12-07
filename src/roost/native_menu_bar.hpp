@@ -22,7 +22,8 @@ namespace roost {
 // Quick Controls has not got, a type of the module Roost.Shell: the Window
 // menu as the list of the application's windows, Minimize, Zoom and Bring All
 // to Front, no "Enter Full Screen" item of AppKit's beside the window's own,
-// and the key of the item "Settings…" from the table. Minimize and Zoom act
+// the title "Settings…" and the key of the table on the item "Settings…", and
+// no role of the application menu for any other item. Minimize and Zoom act
 // on the key window, as in every Mac application:
 // the settings window has the bar of the main one. It does nothing on another
 // platform, and on macOS with another platform plugin than Cocoa (the tests'
@@ -36,7 +37,8 @@ class NativeMenuBar : public QObject {
 
 public:
     // Keeps AppKit from adding "Enter Full Screen" to the View menu: the
-    // window has its own (a default of this run only, in no file).
+    // window has its own (a default of this run only, in no file). Titles the
+    // item "Settings…" as macOS does (native_menu::UseSettingsTitle).
     explicit NativeMenuBar(QObject* parent = nullptr);
 
     // Makes the menu titled `title` of the application's main menu the menu
@@ -57,6 +59,9 @@ public:
     // (QCocoaMenuItem::mergeAccel); call it after Qt has synced the item: when
     // its text changes and when the bar is the application's again.
     Q_INVOKABLE void setSettingsKey(const QString& column) const;
+    // The text of an item that must stay in its own menu (every item but
+    // "About roost" and "Settings…"): native_menu::WithoutRole.
+    Q_INVOKABLE static QString withoutRole(const QString& text);
 
 private:
     // Whether the windows are AppKit's: the Cocoa platform plugin.
@@ -72,12 +77,15 @@ private:
 // Alt: the item would run without the table. The filter is Qt's native one,
 // called in -[NSApplication sendEvent:] before AppKit's own work
 // (qcocoaapplication.mm, qt_filterEvent): a key-down whose chord the table
-// binds, in any panel type, while a window of Qt is the key window, goes to
-// the key window ([NSWindow sendEvent:], as Qt does with a press it holds
-// from a menu), which makes it a key press of Qt; the filter swallows it, so
-// no item runs. There KeyMatcher decides it as any press (panel type, dialog,
-// shortcutsFirst, repeat). A key the table does not bind keeps its item
-// (Cmd+Q, Cmd+H). Installed on the Cocoa platform only. GUI thread only.
+// binds, in any panel type, while a window of Qt (any, a popup too) is the
+// key window, goes to the key window ([NSWindow sendEvent:], as Qt does with
+// a press it holds from a menu), which makes it a key press of Qt; the filter
+// swallows it, so no item runs. There KeyMatcher decides it as any press
+// (panel type, dialog, shortcutsFirst, repeat). A key the table does not bind
+// keeps its item (Cmd+Q, Cmd+H). So that a press reaches an item by the key
+// equivalent the item shows only, the filter turns off AppKit's localization
+// of key equivalents (native_menu::KeepKeyEquivalents). Installed on the
+// Cocoa platform only. GUI thread only.
 class MenuKeyFilter final : public QAbstractNativeEventFilter {
 public:
     // `keymap` must outlive the filter.
@@ -112,8 +120,37 @@ struct KeyEquivalent {
 };
 std::optional<KeyEquivalent> KeyEquivalentOf(const QString& column);
 
+// The text of an item (the title, and the key after a tab) that Qt's text
+// heuristic gives no role. Qt Quick Controls has no role for an item: it sets
+// QPlatformMenuItem::TextHeuristicRole on every sync of a native item
+// (qquicknativemenuitem.cpp, QQuickNativeMenuItem::sync), and the Cocoa
+// plugin then takes the role from the text (qcocoamenuitem.mm,
+// detectMenuRole): "About…" for the item About of the application menu,
+// "Options…", "Settings…" for its Preferences, "Quit…" and "Exit…" for its
+// Quit, "Copy" and the like for the items of the system's Edit menu. Such an
+// item leaves its menu for the application menu and runs on Cmd+Q, and Qt
+// leaves Quit hidden when its text changes back. A text the heuristic would
+// match gets an invisible character (U+2060) before the title and after it;
+// any other text stays as it is. In native_menu_bar.cpp, on every platform.
+QString WithoutRole(const QString& text);
+
+// Titles the item of the application menu that Qt merges "Settings…" into as
+// macOS 13 and later do, "Settings…", in place of Qt's "Preferences...": a
+// translator of the source Qt titles it from (qcocoamenuitem.mm,
+// qt_mac_applicationmenu_string, read on every sync of the item and every
+// change of the bar). Once per application.
+void UseSettingsTitle();
+
 // The AppKit side, in native_menu_bar_macos.mm, a stub elsewhere.
 void HideFullScreenItem();
+// Turns off AppKit's localization of key equivalents
+// (NSMenuItem.allowsAutomaticKeyEquivalentLocalization, macOS 12 and later):
+// on another layout AppKit would move the key equivalent of an item to
+// another physical key, whose press the table does not bind, so the item
+// would run without the table. For every item of the main menu now and every
+// item put in a menu later (NSMenuDidAddItemNotification), with the items of
+// its submenus. Qt does not turn it off. Once per process.
+void KeepKeyEquivalents();
 void AdoptWindowsMenu(const QString& title);
 void BringAllToFront();
 void Minimize();

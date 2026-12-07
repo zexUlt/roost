@@ -1,11 +1,14 @@
 // A key-down of AppKit, made as the keyboard makes it, and the decision of
 // MenuKeyFilter on it (native_menu::HoldsKeyDown): whether the press goes to
-// the key window before AppKit looks for a menu item with the key. macOS only;
-// an NSEvent is made, no window and no window server are needed.
+// the key window before AppKit looks for a menu item with the key; and the
+// key equivalents of the items of AppKit's menus after the filter's
+// native_menu::KeepKeyEquivalents. macOS only; an NSEvent and NSMenus are
+// made, no window and no window server are needed.
 
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 #include "api/keymap_service.hpp"
@@ -27,5 +30,12 @@ struct KeyDown {
 // as the window's table.
 bool HeldByTheMenuKeyFilter(const KeyDown& key,
                             const api::KeymapService& keymap);
+
+// After native_menu::KeepKeyEquivalents, the titles of the items whose key
+// equivalent AppKit may localize (allowsAutomaticKeyEquivalentLocalization)
+// among: "new", in no menu; "item", put in a menu; "inner", turned on in a
+// submenu that is then given to an item put in a menu (as Qt moves its
+// application menu to the bar of a window).
+QStringList ItemsThatLocalizeKeyEquivalents();
 
 }  // namespace roost::testing

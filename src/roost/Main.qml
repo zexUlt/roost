@@ -249,7 +249,7 @@ ApplicationWindow {
                     required property var menuPanels
 
                     objectName: "menuItem:" + commandId
-                    text: root.menuItemText(commandId, menuText)
+                    text: nativeMenuBar.withoutRole(root.menuItemText(commandId, menuText))
                     enabled: root.commandEnabled(commandId, menuPanels)
                     onTriggered: root.runMenuCommand(commandId)
                 }
@@ -262,15 +262,19 @@ ApplicationWindow {
     // A fixed item of the macOS bar for a command of the window, with the
     // key of the table in its text as the items of MenuItems have it. With
     // `edit` (copy, paste) a text field with the keyboard does it instead, and
-    // the item is enabled for it too.
+    // the item is enabled for it too. `applicationMenu`: the item is one that
+    // Qt moves to the application menu by its text (About, Settings);
+    // no other item may be moved (NativeMenuBar.withoutRole).
     component CommandItem: MenuItem {
         required property string commandId
         property string edit: ""
+        property bool applicationMenu: false
 
         objectName: "menuItem:" + commandId
         text: {
             menuModel.revision;
-            return menuModel.menuTextOf(commandId);
+            const text = menuModel.menuTextOf(commandId);
+            return applicationMenu ? text : nativeMenuBar.withoutRole(text);
         }
         enabled: {
             menuModel.revision;
@@ -371,21 +375,28 @@ ApplicationWindow {
     // The key of the table on the item "Settings…", which Qt has given Cmd+,
     // when it synced the item (NativeMenuBar.setSettingsKey).
     function applySettingsKey() {
-        menuModel.revision;
         nativeMenuBar.setSettingsKey(menuModel.menuKeyOf("shell.settings"));
     }
 
-    // Copy, Paste and Select All of the Edit menu. A text field (it has
-    // selectAll) with the keyboard does it itself; otherwise Copy and Paste
-    // run the command of the terminal, and Select All is disabled.
+    // The item with the keyboard in the key window (keyWindow): the Edit menu
+    // acts there, in the settings window as in this one.
+    function editItem() {
+        return root.keyWindow().activeFocusItem;
+    }
+
+    // Copy, Paste and Select All of the Edit menu. A text field with the
+    // keyboard does it itself: an item with copy, paste and selectAll, the
+    // methods the items call (a ComboBox has selectAll only); otherwise Copy
+    // and Paste run the command of the terminal, and Select All is disabled.
     function editsText() {
-        const item = root.activeFocusItem;
-        return item !== null && typeof item.selectAll === "function";
+        const item = editItem();
+        return item !== null && typeof item.copy === "function" && typeof item.paste === "function" && typeof item.selectAll === "function";
     }
 
     function editText(method, command) {
-        if (editsText()) {
-            root.activeFocusItem[method]();
+        const item = editItem();
+        if (editsText() && typeof item[method] === "function") {
+            item[method]();
         } else if (command !== "") {
             runMenuCommand(command);
         }
@@ -395,13 +406,13 @@ ApplicationWindow {
     // selection and may change it (not read-only, not a password field,
     // whose text Qt does not cut).
     function changesSelection(method) {
-        const item = root.activeFocusItem;
+        const item = editItem();
         return editsText() && typeof item[method] === "function" && typeof item.selectedText === "string" && item.selectedText !== "" && item.readOnly !== true && (item.echoMode === undefined || item.echoMode === TextInput.Normal);
     }
 
     function deleteSelection() {
         if (changesSelection("remove")) {
-            const item = root.activeFocusItem;
+            const item = editItem();
             item.remove(item.selectionStart, item.selectionEnd);
         }
     }
@@ -563,11 +574,14 @@ ApplicationWindow {
         // when the bar grows (a larger interface font), and 0 for the native
         // one: the row cannot follow `item.height`, which the Loader itself
         // sets from the row and which then keeps its first value.
-        // The item "Settings…" has no role in Qt Quick Controls;
-        // the Cocoa menu takes it for the application's settings by its text
-        // ("Setting", "Preferences", ...) and moves it to the application menu.
-        // Likewise "About roost" (a text that starts with "About"; not verified
-        // on a live window).
+        // An item has no role in Qt Quick Controls: the Cocoa menu takes the
+        // role from the text and moves the item to the application menu
+        // (qcocoamenuitem.mm, detectMenuRole). "Settings…" ("Setting") and
+        // "About roost" ("About") go there so; every other text that is not
+        // fixed here (a command's, a toggle's, Full Screen's) goes through
+        // NativeMenuBar.withoutRole, so that no other item goes (a plugin's
+        // "Options…", "Exit Full Screen" into Quit). The fixed ones match
+        // nothing ("Cut" and "Select All" have a key after the tab).
         Loader {
             objectName: "menuBarLoader"
             active: Qt.platform.os === "osx"
@@ -595,11 +609,13 @@ ApplicationWindow {
                     CommandItem {
                         objectName: "aboutMenuItem"
                         commandId: "shell.about"
+                        applicationMenu: true
                     }
 
                     CommandItem {
                         objectName: "settingsMenuItem"
                         commandId: "shell.settings"
+                        applicationMenu: true
                         // Qt syncs the native item with the text, and its key
                         // with it.
                         onTextChanged: Qt.callLater(root.applySettingsKey)
@@ -696,7 +712,7 @@ ApplicationWindow {
                     // AppKit's on macOS).
                     MenuItem {
                         objectName: "fullScreenMenuItem"
-                        text: (root.keyWindow().visibility === Window.FullScreen ? "Exit Full Screen" : "Enter Full Screen") + "\t\u2303\u2318F"
+                        text: nativeMenuBar.withoutRole((root.keyWindow().visibility === Window.FullScreen ? "Exit Full Screen" : "Enter Full Screen") + "\t\u2303\u2318F")
                         onTriggered: {
                             const window = root.keyWindow();
                             if (window.visibility === Window.FullScreen) {

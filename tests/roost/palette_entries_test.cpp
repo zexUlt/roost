@@ -292,6 +292,23 @@ private slots:
                  "pa.one\t" + Column("Ctrl+Alt+L", EPlatform::Linux));
     }
 
+    // Delete (the forward delete) is no key of the column: the native item
+    // would have the Backspace key's equivalent. The next key that the column
+    // can show is there, a key of a panel too; the palette keeps every key.
+    void AKeyWithoutAnEquivalentOfItsOwnIsNotInTheColumn() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.delete", "pa.both"})}),
+            Table({Row("Cmd+Alt+Delete", "pa.delete", "pa"),
+                   Row("Cmd+Alt+Delete", "pa.both", "pa"),
+                   Row("Cmd+Alt+J", "pa.both", "pa", "terminal.view")}),
+            EPlatform::Mac);
+        QCOMPARE(Find(entries, "pa.delete")->MenuKey, QString());
+        QCOMPARE(Find(entries, "pa.delete")->MenuText, "pa.delete");
+        QCOMPARE(Find(entries, "pa.delete")->Key, "Cmd+Alt+Delete");
+        QCOMPARE(Find(entries, "pa.both")->MenuKey,
+                 Column("Cmd+Alt+J", EPlatform::Mac));
+    }
+
     // On macOS the key column has the glyphs of the menus of macOS, Command
     // and Control in their places.
     void TheKeyColumnOfMacOSHasItsGlyphs() {

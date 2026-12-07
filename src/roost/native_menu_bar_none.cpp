@@ -5,6 +5,8 @@ namespace roost::native_menu {
 
 void HideFullScreenItem() {}
 
+void KeepKeyEquivalents() {}
+
 void AdoptWindowsMenu(const QString& /*title*/) {}
 
 void BringAllToFront() {}
