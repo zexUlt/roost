@@ -376,9 +376,13 @@ private:
     QList<LayoutProblem> Problems_;
 };
 
-// The geometry of the visible items, to tell that it has settled.
+// The geometry of the visible items, to tell that it has settled, with the
+// least size of the window: it can be bound to the layout and come after the
+// items.
 QString Geometry(QQuickWindow* window) {
-    QString signature;
+    QString signature = QStringLiteral("%1x%2;")
+                            .arg(window->minimumWidth())
+                            .arg(window->minimumHeight());
     Walk(window->contentItem(), [&signature](QQuickItem* item) {
         const QRectF scene = Scene(item);
         signature += QStringLiteral("%1,%2,%3,%4;")
