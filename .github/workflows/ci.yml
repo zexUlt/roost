@@ -205,6 +205,7 @@ jobs:
           STAMP: ${{ steps.beta.outputs.stamp }}
 
       - name: Build
+        id: build
         if: env.NEEDED == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
 
@@ -246,6 +247,31 @@ jobs:
           TESTS_ONLY: ${{ needs.changes.outputs.tests_only }}
           TESTS_FILES: ${{ needs.changes.outputs.tests_files }}
           EVENT: ${{ github.event_name }}
+
+      # The GUI tests (label gui, tests/helpers/gui_window.hpp): the real window
+      # on the window server of the runner, driven by the mouse of the system
+      # (CGEventPost). The step above skips them (no ROOST_GUI_TESTS); the
+      # runner image lets its processes post events and capture the screen
+      # (Accessibility and ScreenCapture for the runner's agent in TCC,
+      # images/macos/scripts/build/configure-tccdb-macos.sh of
+      # actions/runner-images) and logs a user in, so a window server is there.
+      # They run whatever the step above said, and the pictures they take of
+      # the window go to the artifact gui-screenshots.
+      - name: GUI tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        run: ctest --preset dev -L '^gui$' --output-on-failure
+        env:
+          ROOST_GUI_TESTS: "1"
+          ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots
+
+      - name: Upload the GUI screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-screenshots
+          path: ${{ runner.temp }}/gui-screenshots
+          if-no-files-found: warn
+          retention-days: 7
 
       # The numbers of the SDK call bench: GUI-thread CPU time per round trip
       # of host->call against Roost.call. The lines go to the summary of the
@@ -657,8 +683,10 @@ jobs:
       # tests/bench/terminal_memory.cpp (mach) and
       # src/qml_api/update_install_macos.cpp (statfs, hdiutil),
       # plugins/notifications/window/desktop_notifier_make_macos.cpp and
-      # tests/plugins/mac_notifier_test.cpp (the macOS notifier) are built on
-      # macOS only, so they are not in the compilation database here.
+      # tests/plugins/mac_notifier_test.cpp (the macOS notifier),
+      # tests/helpers/gui_window.cpp and tests/roost/title_bar_gui_test.cpp
+      # (the GUI tests) are built on macOS only, so they are not in the
+      # compilation database here.
       - name: Naming and the static analyser
         env:
           CTCACHE_DIR: ${{ runner.temp }}/ctcache
@@ -672,6 +700,8 @@ jobs:
             -not -path src/qml_api/update_install_macos.cpp \
             -not -path plugins/notifications/window/desktop_notifier_make_macos.cpp \
             -not -path tests/plugins/mac_notifier_test.cpp \
+            -not -path tests/helpers/gui_window.cpp \
+            -not -path tests/roost/title_bar_gui_test.cpp \
             -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do
