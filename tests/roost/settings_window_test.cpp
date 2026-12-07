@@ -604,6 +604,13 @@ private:
         return notes;
     }
 
+    // The mark of a changed row ("*" at the title) is there and shown.
+    static bool MarkIsShown(const SettingsWindow& window,
+                            const QString& command) {
+        QQuickItem* mark = ButtonOf(window, command, "keymapChanged");
+        return mark != nullptr && mark->isVisible() && mark->width() > 0;
+    }
+
     // The row of a command is not `changed` and has no Reset button.
     static void VerifyNotChanged(const SettingsWindow& window,
                                  const QString& command) {
@@ -2242,15 +2249,13 @@ private slots:
                                   (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
                                   TIMEOUT_MS);
         QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
-        // The user's key says so; the plugin's does not.
+        // The row with the user's key is marked as changed; the row that is
+        // as the plugin has it is not, and no key carries a word of its own.
         QQuickItem* row = KeyRow(*window, HELLO);
         QVERIFY(row != nullptr);
-        QStringList sources;
-        for (QQuickItem* source : FindAll(row, "keymapSource")) {
-            sources.append(source->property("text").toString());
-        }
-        sources.sort();
-        QCOMPARE(sources, (QStringList{"", "user"}));
+        QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
+        QVERIFY(!MarkIsShown(*window, OTHER));
+        QVERIFY(FindAll(row, "keymapSource").isEmpty());
 
         QSignalSpy requested(window->Object.get(),
                              SIGNAL(keymapFileRequested(QUrl)));
@@ -2382,6 +2387,79 @@ private slots:
                 .first()
                 ->isVisible(),
             TIMEOUT_MS);
+    }
+
+    // A row whose keys differ from the defaults has the mark, with the words
+    // in its tip and in its name for the reader of the screen; a default row
+    // has none. The user's key and a default key taken off are both a change.
+    void AChangedRowHasTheMark() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        // A user key: HELLO has the user's Ctrl+Alt+H.
+        QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
+        QQuickItem* mark = ButtonOf(*window, HELLO, "keymapChanged");
+        QCOMPARE(mark->property("text").toString(), QString("*"));
+        QCOMPARE(mark->property("tip").toString(),
+                 QString("Changed from the default keys"));
+        QCOMPARE(NameOf(mark), QString("Changed from the default keys"));
+        // A default row: no mark, and the row is not changed.
+        QVERIFY(!MarkIsShown(*window, OTHER));
+        VerifyNotChanged(*window, OTHER);
+
+        // A default key taken off: no user key in OTHER to label, the row is
+        // changed all the same.
+        ClickInRow(*window, OTHER, "removeKeyButton");
+        QTRY_VERIFY_WITH_TIMEOUT(KeysOf(*window, OTHER).isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, OTHER), TIMEOUT_MS);
+        QVERIFY(ButtonOf(*window, OTHER, "resetKeysButton")->isVisible());
+    }
+
+    // "Reset to default keys" takes the mark off with the change.
+    void TheMarkGoesAfterReset() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !ButtonOf(*window, HELLO, "resetKeysButton")->isVisible(),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!MarkIsShown(*window, HELLO), TIMEOUT_MS);
+    }
+
+    // The mark takes no room from the keys and the buttons: their places do
+    // not move between a changed row and the same row put back.
+    void TheMarkDoesNotShiftKeysAndButtons() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        const auto places = [&](const QString& command) {
+            QList<QPointF> at;
+            for (const char* name :
+                 {"keymapKey", "removeKeyButton", "addKeyButton"}) {
+                QQuickItem* item = ButtonOf(*window, command, name);
+                at.append(item == nullptr ? QPointF()
+                                          : InPage(*window, item).topLeft());
+            }
+            return at;
+        };
+        // HELLO and OTHER stand in the same columns, marked or not.
+        const QList<QPointF> marked = places(HELLO);
+        const QList<QPointF> plain = places(OTHER);
+        QVERIFY(!MarkIsShown(*window, OTHER));
+        QCOMPARE(marked.at(0).x(), plain.at(0).x());
+        QCOMPARE(marked.at(2).x(), plain.at(2).x());
+        // And the same row, once changed and once reset, keeps its Add key
+        // (the keys column is as wide as the keys, which Reset changes).
+        ClickInRow(*window, HELLO, "resetKeysButton");
+        QTRY_VERIFY_WITH_TIMEOUT(!MarkIsShown(*window, HELLO), TIMEOUT_MS);
+        QCOMPARE(places(HELLO).at(2).x(), marked.at(2).x());
     }
 
     // The user's own key is taken off here: no record of a plugin's, and the
@@ -3681,8 +3759,8 @@ private slots:
             QQuickItem* row = KeyRow(*window, HELLO);
             QList<QRectF> rects;
             for (const char* name :
-                 {"keymapTitle", "keymapKey", "keymapSource", "removeKeyButton",
-                  "addKeyButton", "resetKeysButton"}) {
+                 {"keymapTitle", "keymapChanged", "keymapKey",
+                  "removeKeyButton", "addKeyButton", "resetKeysButton"}) {
                 for (QQuickItem* item : FindAll(row, name)) {
                     if (item->isVisible() && item->width() > 0) {
                         rects.append(InPage(*window, item));
@@ -3998,14 +4076,14 @@ private slots:
             capsAre("Ctrl+Shift+=", {"Ctrl", "Shift", "="}), TIMEOUT_MS);
         QVERIFY(capsAre("Ctrl+-", {"Ctrl", "-"}));
         QVERIFY(capsAre("Ctrl+Alt+J", {"Ctrl", "Alt", "J"}));
-        // One mark of the user and one × for each of the three bindings, not
+        // One mark of the row, and one × for each of the three bindings, not
         // for each keycap.
         qsizetype marks = 0;
         for (QQuickItem* mark :
-             FindAll(KeyRow(*window, HELLO), "keymapSource")) {
+             FindAll(KeyRow(*window, HELLO), "keymapChanged")) {
             marks += mark->isVisible() ? 1 : 0;
         }
-        QCOMPARE(marks, 2);
+        QCOMPARE(marks, 1);
         QCOMPARE(FindAll(KeyRow(*window, HELLO), "removeKeyButton").size(), 3);
 
         Click(*window,
@@ -4307,6 +4385,10 @@ private slots:
         Choose(*window, "plugins");
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
                                  TIMEOUT_MS);
+        // The window is as wide as the keys page asks, which is not wide
+        // enough for the rows of plugins to stay on one line: the switches
+        // must be in reach whatever that width is.
+        ResizeWindow(*window, QSize(std::max(MinimumWidth(*window), 900), 900));
         const auto disabled = [&] {
             return Document("settings")
                 .value("plugins")
