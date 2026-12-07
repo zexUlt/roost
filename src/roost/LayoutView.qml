@@ -378,27 +378,37 @@ Item {
         return null;
     }
 
+    // The list that `slot` is, or the list that feeds it (the link of any of
+    // its inputs): a linked list on a tab that is not shown is skipped (the
+    // keyboard cannot land in it), as is a link from a panel that is not a
+    // list. Null when the slot has none.
+    function listOfSlot(slot) {
+        if (view.listTypes.includes(slot.panelType)) {
+            return slot;
+        }
+        for (const link of slot.links) {
+            const source = view.slotOf(link.from);
+            if (source !== null && source.panel !== null && source.visible && view.listTypes.includes(source.panelType)) {
+                return source;
+            }
+        }
+        return null;
+    }
+
     // The list the keyboard belongs to: the list that has it, or the list that
-    // feeds the panel that has it. A linked list on a tab that is not shown is
-    // skipped (the keyboard cannot land in it), as is a link from a panel that
-    // is not a list. With `fallback` (the default) the first list of the layout
-    // when the keyboard is in neither; null when there is no list (with no
-    // `fallback`: when the keyboard is not in a list or a terminal linked to
-    // one).
+    // feeds the panel that has it (`listOfSlot`). With `fallback` (the default)
+    // the first list of the layout when the keyboard is in neither; null when
+    // there is no list (with no `fallback`: when the keyboard is not in a list
+    // or a terminal linked to one).
     function listOfKeyboard(fallback = true) {
         for (const id of Object.keys(view.slots)) {
             const slot = view.slots[id];
             if (!slot.activeFocus) {
                 continue;
             }
-            if (view.listTypes.includes(slot.panelType)) {
-                return slot;
-            }
-            for (const link of slot.links) {
-                const source = view.slotOf(link.from);
-                if (source !== null && source.panel !== null && source.visible && view.listTypes.includes(source.panelType)) {
-                    return source;
-                }
+            const list = view.listOfSlot(slot);
+            if (list !== null) {
+                return list;
             }
         }
         if (!fallback) {
@@ -406,6 +416,26 @@ Item {
         }
         const leaf = view.firstLeaf(view.tree, view.listTypes);
         return leaf === null ? null : view.slotOf(leaf.instance);
+    }
+
+    // The list whose sessions the palette of the window searches and opens: the
+    // list of the keyboard; when the keyboard is in no panel (the field of the
+    // top strip has it), the list of the panel that had it last; else the
+    // first list of the layout. Null when the lists are hidden or none is
+    // loaded: the sessions have no list to open in.
+    function listForSearch() {
+        if (view.listsHidden) {
+            return null;
+        }
+        let list = view.listOfKeyboard(false);
+        if (list === null && view.lastFocused !== "") {
+            const last = view.slotOf(view.lastFocused);
+            list = last === null ? null : view.listOfSlot(last);
+        }
+        if (list === null) {
+            list = view.listOfKeyboard();
+        }
+        return list !== null && list.panel !== null && typeof list.panel.searchSessions === "function" ? list : null;
     }
 
     // Moves the keyboard to the list: the list that feeds the panel that has

@@ -462,8 +462,8 @@ private slots:
         // "Lists" has no list to hide: the click changes nothing.
         const Layout before = Shell_->CurrentLayout();
         Click("terminal2", "listsButton");
-        // The barrier: the palette is opened by the next command, which comes
-        // after the refused one.
+        // The barrier: the click on the field is handled after the click on
+        // the button, so the refusal (if any) has been handled by then.
         QObject* palette = Root()->findChild<QObject*>("commandPalette");
         QVERIFY(palette != nullptr);
         ClickTheField();
@@ -503,7 +503,8 @@ private slots:
         for (int click = 0; click < 2; ++click) {
             Click("terminal", "listsButton");
         }
-        // The barrier: a command that comes after the refused ones.
+        // The barrier: the click on the field is handled after the clicks on
+        // the button, so the refusals (if any) have been handled by then.
         QObject* palette = Root()->findChild<QObject*>("commandPalette");
         QVERIFY(palette != nullptr);
         ClickTheField();

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <optional>
 
+#include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 
@@ -36,7 +37,7 @@ constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
 
 }  // namespace
 
-class CommandCenterTest : public SessionsWindow {
+class CommandCenterTest : public LayoutWindow {
     Q_OBJECT
 
 private:
@@ -139,6 +140,132 @@ private:
         return PaletteItem("paletteList")->property("count").toInt();
     }
 
+    // The delegates of the rows in view, in order.
+    QList<QQuickItem*> RowItems() {
+        QList<QQuickItem*> rows;
+        QQuickItem* const list = PaletteItem("paletteList");
+        if (list == nullptr) {
+            return rows;
+        }
+        const auto* view = list->property("contentItem").value<QQuickItem*>();
+        for (QQuickItem* delegate : view->childItems()) {
+            if (delegate->objectName() == "paletteRow") {
+                rows.append(delegate);
+            }
+        }
+        return rows;
+    }
+
+    // The text of the part of each row in view (paletteTitle, paletteKey, ...).
+    QStringList RowTexts(const QString& part) {
+        QStringList texts;
+        for (QQuickItem* row : RowItems()) {
+            const QQuickItem* label = Descendant(row, part);
+            texts.append(label == nullptr ? QString()
+                                          : label->property("text").toString());
+        }
+        return texts;
+    }
+
+    // The titles of all the rows of the sessions, in view or not, sorted: the
+    // list groups its sessions, the palette keeps the order of the source.
+    QStringList SortedTitles() {
+        QStringList titles;
+        const auto* const model =
+            Root()->findChild<QAbstractItemModel*>("paletteSessions");
+        if (model == nullptr) {
+            return titles;
+        }
+        const int role = model->roleNames().key("title", -1);
+        for (int row = 0; row < model->rowCount(); ++row) {
+            titles.append(model->data(model->index(row, 0), role).toString());
+        }
+        titles.sort();
+        return titles;
+    }
+
+    // What the user does to a session in the list: its name, its archive.
+    void Rename(const QString& id, const QString& name) {
+        QVERIFY(QMetaObject::invokeMethod(
+            List(), "rename",
+            Q_ARG(QVariant,
+                  QVariant(QVariantMap{{"agent", "claude"}, {"id", id}})),
+            Q_ARG(QString, name)));
+    }
+
+    void Archive(const QString& id, bool archived) {
+        QVERIFY(QMetaObject::invokeMethod(
+            List(), "setArchived",
+            Q_ARG(QVariant,
+                  QVariant(QVariantMap{{"agent", "claude"}, {"id", id}})),
+            Q_ARG(bool, archived)));
+    }
+
+    // The titles of the sessions that the list shows now, in its order.
+    QStringList ListTitles() {
+        QStringList titles;
+        for (const int row : SessionRows()) {
+            titles.append(Role(row, "title").toString());
+        }
+        return titles;
+    }
+
+    // The palette opened by a click on the field, with `text` typed.
+    void OpenWith(const QString& text) {
+        ClickTheField();
+        QTRY_VERIFY_WITH_TIMEOUT(IsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Field()->hasActiveFocus(), TIMEOUT_MS);
+        if (!text.isEmpty()) {
+            Type(text);
+        }
+    }
+
+    void Close() {
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
+    }
+
+    QQuickItem* Bar() { return Root()->findChild<QQuickItem*>("toolBar"); }
+
+    QQuickItem* Buttons() {
+        return Root()->findChild<QQuickItem*>("toolButtons");
+    }
+
+    static QRectF SceneRect(const QQuickItem* item) {
+        return item->mapRectToScene(
+            QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // The window `width` wide, and the strip laid out for it.
+    void ResizeTo(int width) {
+        Window()->resize(width, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(Bar()->width()), width,
+                                  TIMEOUT_MS);
+        // The strip follows the width in the same pass: its row is laid out
+        // when the bar has its width, so one turn of the loop settles it.
+        QTest::qWait(0);
+    }
+
+    // A layout of terminals only, side by side.
+    static Layout TerminalsOnly() {
+        Layout layout;
+        layout.Root.Kind = ELayoutNodeKind::Split;
+        layout.Root.Horizontal = true;
+        for (const QString& instance : {QString("t1"), QString("t2")}) {
+            LayoutNode leaf;
+            leaf.Instance = instance;
+            leaf.Panel = TERMINAL;
+            layout.Root.Children.push_back(std::move(leaf));
+            layout.Root.Sizes.push_back(LayoutSize::Rest());
+        }
+        return layout;
+    }
+
+    // Two lists, each with the terminal it feeds, one above the other.
+    static Layout TwoPairs() {
+        return Stacked({Pair("list", "terminal"), Pair("list2", "terminal2")});
+    }
+
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
@@ -198,7 +325,11 @@ private slots:
         }
         QVERIFY(!ring->isVisible());
         Snapshot("window");
-        strip->forceActiveFocus(Qt::TabFocusReason);
+        // Tab reaches it: the strip is the first stop of the window, above the
+        // panels (the keyboard starts on no item of the window).
+        Window()->contentItem()->forceActiveFocus();
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(strip->hasActiveFocus(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible() && ring->width() > 0,
                                  TIMEOUT_MS);
         Snapshot("ring");
@@ -353,6 +484,347 @@ private slots:
         Press(Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The palette shows what the list shows: the name the user gave to a
+    // session (not the title of the agent), the state word of the list
+    // ("waiting" where the session is blocked), and it finds the session by
+    // that name and not by the title of the agent.
+    void TheNameAndTheStateWordAreThoseOfTheList() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Rename(BETA, "Zebra task");
+        QTRY_VERIFY_WITH_TIMEOUT(ListTitles().contains("Zebra task"),
+                                 TIMEOUT_MS);
+        OpenWith("");
+        QTRY_VERIFY_WITH_TIMEOUT(RowTitles().contains("Zebra task"),
+                                 TIMEOUT_MS);
+        QVERIFY(!RowTitles().contains("Review the PR"));
+        const int row = static_cast<int>(RowTitles().indexOf("Zebra task"));
+        QCOMPARE(RowTexts("paletteKey").value(row), "waiting");
+        Type("zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{"Zebra task"},
+                                  TIMEOUT_MS);
+        QCOMPARE(RowTexts("paletteKey"), QStringList{"waiting"});
+        Snapshot("renamed");
+        // A rename while the palette is open shows at once.
+        Rename(BETA, "Yak task");
+        QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{}, TIMEOUT_MS);
+        for (int i = 0; i < 5; ++i) {
+            Press(Qt::Key_Backspace);
+        }
+        Type("yak");
+        QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{"Yak task"},
+                                  TIMEOUT_MS);
+        // The title of the agent finds nothing: the list does not search it.
+        for (int i = 0; i < 3; ++i) {
+            Press(Qt::Key_Backspace);
+        }
+        Type("review");
+        QTRY_COMPARE_WITH_TIMEOUT(RowCount(), 0, TIMEOUT_MS);
+        for (int i = 0; i < 6; ++i) {
+            Press(Qt::Key_Backspace);
+        }
+        Type("yak");
+        QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{"Yak task"},
+                                  TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+    }
+
+    // For any text, the palette lists the sessions that the search of the list
+    // keeps with that text typed in it: the same words in the same haystack
+    // (title, state as the daemon says it, category).
+    void ThePaletteFindsWhatTheSearchOfTheListFinds() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Rename(ALPHA, "Zebra task");
+        QTRY_VERIFY_WITH_TIMEOUT(ListTitles().contains("Zebra task"),
+                                 TIMEOUT_MS);
+        for (const QString& text :
+             {QString("blocked"), QString("waiting"), QString("work zebra"),
+              QString("done"), QString("uncategorized"), QString("a")}) {
+            QVERIFY(List()->setProperty("query", text));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                SessionRows().size() == 0 || !ListTitles().isEmpty(),
+                TIMEOUT_MS);
+            QStringList expected = ListTitles();
+            expected.sort();
+            QVERIFY(List()->setProperty("query", QString()));
+            QTRY_COMPARE_WITH_TIMEOUT(Count(), 4, TIMEOUT_MS);
+            OpenWith(text);
+            QTRY_COMPARE_WITH_TIMEOUT(SortedTitles(), expected, TIMEOUT_MS);
+            Close();
+        }
+    }
+
+    // The sessions of the list's view of the archive: an archived session is
+    // not in the palette, as it is not in the list, until the list shows the
+    // archive; then it is the only one there.
+    void AnArchivedSessionIsNotListedAsItIsNotInTheList() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Archive(DELTA, true);
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 3, TIMEOUT_MS);
+        QVERIFY(!ListTitles().contains("Answer a question"));
+        OpenWith("");
+        QTRY_COMPARE_WITH_TIMEOUT(RowCount(), 3, TIMEOUT_MS);
+        QVERIFY(!RowTitles().contains("Answer a question"));
+        Type("answer");
+        QTRY_COMPARE_WITH_TIMEOUT(RowCount(), 0, TIMEOUT_MS);
+        Close();
+
+        QVERIFY(List()->setProperty("viewArchive", true));
+        QTRY_COMPARE_WITH_TIMEOUT(ListTitles(),
+                                  QStringList{"Answer a question"}, TIMEOUT_MS);
+        OpenWith("");
+        QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{"Answer a question"},
+                                  TIMEOUT_MS);
+    }
+
+    // The rows are plain text, one line each, and a folder is cut in the
+    // middle (as in the list and in the head of the terminal): a name that is
+    // markup shows as it is, a break in it is a space.
+    void TheRowsArePlainOneLineTextWithTheFolderCutInTheMiddle() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Rename(BETA, "<b>Bold</b>\nsecond");
+        QTRY_VERIFY_WITH_TIMEOUT(ListTitles().contains("<b>Bold</b>\nsecond"),
+                                 TIMEOUT_MS);
+        OpenWith("bold");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            RowTitles(), QStringList{"<b>Bold</b> second"}, TIMEOUT_MS);
+        QQuickItem* const row = RowItems().value(0);
+        QVERIFY(row != nullptr);
+        for (const char* part :
+             {"paletteTitle", "paletteKey", "paletteSource"}) {
+            const QQuickItem* const label = Descendant(row, part);
+            QVERIFY2(label != nullptr, part);
+            QCOMPARE(label->property("textFormat").toInt(),
+                     static_cast<int>(Qt::PlainText));
+        }
+        QCOMPARE(Descendant(row, "paletteSource")->property("elide").toInt(),
+                 static_cast<int>(Qt::ElideMiddle));
+        QCOMPARE(Descendant(row, "paletteSource")->property("text").toString(),
+                 "claude · /work/beta");
+        Snapshot("plain");
+        // The id of a command is cut on the right.
+        Type("x");
+        for (int i = 0; i < 5; ++i) {
+            Press(Qt::Key_Backspace);
+        }
+        QCOMPARE(FieldText(), "");
+        Type(">");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Descendant(RowItems().value(0), "paletteSource") != nullptr,
+            TIMEOUT_MS);
+        QCOMPARE(Descendant(RowItems().value(0), "paletteSource")
+                     ->property("elide")
+                     .toInt(),
+                 static_cast<int>(Qt::ElideRight));
+    }
+
+    // Where no list can open a session (the window has none, or the lists are
+    // hidden) the palette is for the commands: no sessions mode, plain text
+    // filters the commands, and the field says so.
+    void WithoutAListThePaletteIsForTheCommandsOnly() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Shell_->SetLayout(TerminalsOnly());
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("t1") != nullptr &&
+                                     PanelByInstance("t2") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(LIST) == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Strip()->property("text").toString(),
+                                  QString("Search commands"), TIMEOUT_MS);
+        OpenWith("");
+        QVERIFY(Palette()->property("commandMode").toBool());
+        QCOMPARE(PaletteItem("paletteHeading")->property("text").toString(),
+                 "Commands");
+        QCOMPARE(Field()->property("placeholderText").toString(), "Commands");
+        auto* const model =
+            Root()->findChild<QAbstractItemModel*>("paletteModel");
+        QVERIFY(model != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(RowCount(), model->rowCount(), TIMEOUT_MS);
+        QVERIFY(RowCount() > 1);
+        Type("focuslist");
+        QTRY_COMPARE_WITH_TIMEOUT(RowCount(), 1, TIMEOUT_MS);
+        QCOMPARE(model->data(model->index(0, 0), Qt::UserRole + 1).toString(),
+                 "shell.focusList");
+        Snapshot("no-list");
+        Close();
+
+        // A window with a list whose lists are hidden is the same.
+        Layout hidden = TwoPairs();
+        hidden.ListsHidden = true;
+        Shell_->SetLayout(hidden);
+        QTRY_COMPARE_WITH_TIMEOUT(Strip()->property("text").toString(),
+                                  QString("Search commands"), TIMEOUT_MS);
+        OpenWith("");
+        QVERIFY(Palette()->property("commandMode").toBool());
+        QCOMPARE(PaletteItem("paletteHeading")->property("text").toString(),
+                 "Commands");
+        Close();
+
+        // With a list the field says sessions again.
+        Shell_->SetLayout(TwoPairs());
+        QTRY_COMPARE_WITH_TIMEOUT(Strip()->property("text").toString(),
+                                  QString("Search sessions"), TIMEOUT_MS);
+    }
+
+    // With two lists, each with its terminal, a session is opened by the list
+    // that feeds the terminal the keyboard was in, and shown there.
+    void ASessionIsOpenedByTheListOfTheTerminalTheKeyboardWasIn() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Shell_->SetLayout(TwoPairs());
+        WaitForLayout({{"list", "terminal"}, {"list2", "terminal2"}}, false);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        struct Round {
+            QString Terminal;
+            QString List;
+            QString Other;
+            QString Text;
+            QString Title;
+            QString Id;
+            QString OtherSelected;
+        };
+        // The keyboard in the terminal of the second pair, then of the first:
+        // the other list keeps what it had.
+        const QList<Round> rounds{{"terminal2", "list2", "list", "review",
+                                   "Review the PR", BETA, QString()},
+                                  {"terminal", "list", "list2", "flaky",
+                                   "Fix the flaky test", ALPHA, BETA}};
+        for (const Round& round : rounds) {
+            QQuickItem* const slot = SlotByInstance(round.Terminal);
+            QVERIFY(slot != nullptr);
+            slot->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
+            OpenWith(round.Text);
+            QTRY_COMPARE_WITH_TIMEOUT(RowTitles(), QStringList{round.Title},
+                                      TIMEOUT_MS);
+            Press(Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(SelectedOf(round.List), round.Id,
+                                      TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(TerminalOf(round.Terminal)
+                                          ->property("session")
+                                          .toMap()
+                                          .value("id"),
+                                      QVariant(round.Id), TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(TerminalOf(round.Terminal)->status(),
+                                      QString("open"), TIMEOUT_MS);
+            WAIT_FOR_EFFECTS();
+            QCOMPARE(SelectedOf(round.Other), round.OtherSelected);
+        }
+    }
+
+    // The top strip is a thin one: the field is as high as its text and the
+    // padding of a row, and the strip no higher than the field and the room of
+    // its focus ring.
+    void TheStripIsThin() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Root()->setProperty("toolButtons", false));
+        QQuickItem* const field = Strip();
+        QQuickItem* const bar = Bar();
+        QVERIFY(field != nullptr && bar != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!Buttons()->isVisible() && field->height() > 0,
+                                 TIMEOUT_MS);
+        QVERIFY2(field->height() < 34,
+                 qPrintable(QString::number(field->height())));
+        // The room of the ring above and below it, and the hairline.
+        const double ring = 2 + Singleton_->theme()->cursorRingWidth();
+        QCOMPARE(bar->height(), field->height() + 2 * ring + 1);
+        Snapshot("strip");
+    }
+
+    // The field and the buttons of the strip, at every width of the window
+    // from its least: they never lie over one another; the field is in the
+    // middle of the window while it fits there beside the buttons, else it is
+    // against them; its width shrinks evenly (no step as the window narrows)
+    // down to 144 and no further. The buttons are shown here on every
+    // platform (macOS hides them, its menu bar holds them).
+    void TheFieldAndTheButtonsNeverOverlapAndTheFieldDoesNotJump() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Root()->setProperty("toolButtons", true));
+        QQuickItem* const field = Strip();
+        QQuickItem* const buttons = Buttons();
+        QQuickItem* const settings =
+            Root()->findChild<QQuickItem*>("settingsButton");
+        QVERIFY(field != nullptr && buttons != nullptr && settings != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(buttons->isVisible() && buttons->width() > 0,
+                                 TIMEOUT_MS);
+        constexpr int stepWidth = 5;
+        const int least = Window()->minimumWidth();
+        double lastWidth = -1;
+        for (int width = least; width <= 1100; width += stepWidth) {
+            ResizeTo(width);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QString at = QStringLiteral("window %1").arg(width);
+            const QRectF bar = SceneRect(Bar());
+            const QRectF f = SceneRect(field);
+            const QRectF b = SceneRect(settings);
+            QVERIFY2(f.right() <= b.left() + 0.5, qPrintable(at + ": over"));
+            QVERIFY2(f.left() >= bar.left() - 0.5, qPrintable(at + ": left"));
+            QVERIFY2(f.width() >= 143.5 && f.width() <= 440.5,
+                     qPrintable(at + ": width"));
+            if (lastWidth >= 0) {
+                QVERIFY2(std::abs(f.width() - lastWidth) <= stepWidth + 1,
+                         qPrintable(at + QStringLiteral(": width %1 after %2")
+                                             .arg(f.width())
+                                             .arg(lastWidth)));
+            }
+            lastWidth = f.width();
+            // In the middle of the window when it fits there, else against
+            // the buttons (or against the edge when even that is too wide).
+            const double middle = bar.center().x();
+            const bool fitsInTheMiddle =
+                middle + f.width() / 2 + 8 <= b.left() + 0.5;
+            const bool inTheMiddle = std::abs(f.center().x() - middle) <= 1;
+            if (fitsInTheMiddle) {
+                QVERIFY2(inTheMiddle,
+                         qPrintable(at + QStringLiteral(": at %1, not %2")
+                                             .arg(f.center().x())
+                                             .arg(middle)));
+            } else {
+                QVERIFY2(std::abs(f.right() + 8 - b.left()) <= 1 ||
+                             std::abs(f.left() - (bar.left() + 4)) <= 1,
+                         qPrintable(at + ": neither against the buttons nor "
+                                         "against the edge"));
+            }
+            // The picture at the least width, and where the field was 440 wide
+            // before the change and 204 a step later (740 and 760).
+            if (width == least || (width >= 740 && width < 740 + stepWidth) ||
+                (width >= 760 && width < 760 + stepWidth)) {
+                Snapshot(QStringLiteral("w%1").arg(width));
+            }
+        }
+        // The window least wide has the field at its least, and the widest
+        // has it at its widest, in the middle.
+        QCOMPARE(lastWidth, 440.0);
     }
 };
 

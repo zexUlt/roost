@@ -37,6 +37,13 @@ ApplicationWindow {
     // problems of the settings the theme reads (the window's own: other
     // windows have theirs).
     readonly property var shownProblems: problems.concat(keymapOnlyProblems, Roost.theme.settingsProblems.map(p => p.text), shownFontProblem === "" ? [] : [shownFontProblem], Roost.updates.problems)
+    // Whether the top strip shows the buttons of the window (Settings…, Report
+    // a Bug…, About…): everywhere but on macOS, whose menu bar holds them. A
+    // test turns them on to check the strip as Linux has it.
+    property bool toolButtons: Qt.platform.os !== "osx"
+    // The room round a control of the top strip for its focus ring, which lies
+    // outside with a gap of 2 px: the edge of the window must not cut it.
+    readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
     // Whether the link of the update line opens the browser. A test turns it
     // off; releaseOpened follows either way.
     property bool opensUrls: true
@@ -403,12 +410,11 @@ ApplicationWindow {
             }
         }
 
-        // The top strip of the window: the field of the palette in the middle
-        // (CommandCenter.qml, on every platform), and the buttons of the
-        // window on the right, not on macOS: there the actions are in the
-        // native menu bar, and the strip has the field only. A `surface` bar
-        // with a hairline of `line` under it (derived, no mockup:
-        // design.md §18).
+        // The top strip of the window: the field of the palette (CommandCenter.qml,
+        // on every platform) and the buttons of the window on the right, not
+        // on macOS: there the actions are in the native menu bar, and the
+        // strip has the field only, a thin one. A `surface` bar with a
+        // hairline of `line` under it (derived, no mockup: design.md §18).
         ToolBar {
             id: toolBar
 
@@ -417,10 +423,10 @@ ApplicationWindow {
             // The room of the focus ring of a button, which lies outside it
             // with a gap of 2 px: the edge of the window and the next item of
             // the column must not cut it. The bottom has the hairline too.
-            leftPadding: 2 + Roost.theme.cursorRingWidth
-            rightPadding: 2 + Roost.theme.cursorRingWidth
-            topPadding: 2 + Roost.theme.cursorRingWidth
-            bottomPadding: 3 + Roost.theme.cursorRingWidth
+            leftPadding: root.ringRoom
+            rightPadding: root.ringRoom
+            topPadding: root.ringRoom
+            bottomPadding: 1 + root.ringRoom
             background: Item {
                 Rectangle {
                     anchors.fill: parent
@@ -436,32 +442,52 @@ ApplicationWindow {
                 }
             }
 
-            Item {
+            // A row: the room before the field, the field, the rest, the
+            // buttons. Nothing in it lies over another; when the window is
+            // too narrow for all, what does not fit goes out at the right end
+            // (the buttons, #692), and the field is never over them.
+            RowLayout {
                 id: strip
 
-                // The width the buttons take, with the gap before them.
+                // The width the buttons take, with the gap before them; none
+                // when they are not shown.
                 readonly property real side: buttons.visible ? buttons.implicitWidth + 8 : 0
-                // The field is in the middle of the strip; when the buttons
-                // leave it too little room (below `least`) it moves into
-                // what they leave.
-                readonly property real least: 200
                 // The field is never narrower than this: its text and its
                 // sign stay readable at the least width of the window.
                 readonly property real narrowest: 144
-                readonly property bool centred: width - 2 * side >= least
+                // As wide as it likes (its implicit width) when the window has
+                // the room for it in the middle; as the room shrinks, so does
+                // it, evenly, to `narrowest` and no further.
+                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * side))
+                // The field is in the middle of the strip while it fits there
+                // beside the buttons; then it sits against the buttons, in the
+                // room they leave. One formula for both: they are the same
+                // place where the field just fits, so it does not jump.
+                readonly property real before: Math.max(0, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
 
                 anchors.fill: parent
-                implicitHeight: 34
+                spacing: 0
+
+                Item {
+                    Layout.preferredWidth: strip.before
+                    Layout.fillWidth: false
+                }
 
                 CommandCenter {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: Math.max(0, strip.centred ? Math.round((strip.width - width) / 2) : Math.round((strip.width - strip.side - width) / 2))
-                    width: Math.max(strip.narrowest, Math.min(implicitWidth, strip.centred ? strip.width - 2 * strip.side : strip.width - strip.side))
+                    id: field
+
+                    Layout.preferredWidth: strip.fieldWidth
+                    Layout.alignment: Qt.AlignVCenter
+                    sessions: layoutView.listForSearch() !== null
                     key: {
                         menuModel.revision;
                         return menuModel.keyOf("shell.palette");
                     }
                     onClicked: root.openSessionSearch()
+                }
+
+                Item {
+                    Layout.fillWidth: true
                 }
 
                 // The tooltip of each button is the key of its command in the
@@ -470,9 +496,8 @@ ApplicationWindow {
                     id: buttons
 
                     objectName: "toolButtons"
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: Qt.platform.os !== "osx"
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.toolButtons
 
                     ToolbarButton {
                         objectName: "settingsButton"
@@ -835,6 +860,8 @@ ApplicationWindow {
 
     CommandPalette {
         id: commandPalette
+
+        lists: layoutView
     }
 
     RestartDialog {

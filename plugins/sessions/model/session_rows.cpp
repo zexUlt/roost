@@ -14,20 +14,6 @@ const QString DONE = QStringLiteral("done");
 const QString WORKING = QStringLiteral("working");
 const QString UNCATEGORIZED = QStringLiteral("uncategorized");
 
-QString TitleOf(const SessionEntry& session) {
-    return session.Name.isEmpty() ? session.AgentTitle : session.Name;
-}
-
-bool Matches(const SessionEntry& session, const QStringList& words) {
-    const QString haystack =
-        (TitleOf(session) + QLatin1Char(' ') + session.State +
-         QLatin1Char(' ') +
-         (session.Category.isEmpty() ? UNCATEGORIZED : session.Category))
-            .toLower();
-    return std::ranges::all_of(
-        words, [&](const QString& word) { return haystack.contains(word); });
-}
-
 Row SessionRow(const SessionEntry& session, const QString& key,
                const QString& opened) {
     Row row;
@@ -55,6 +41,27 @@ struct Group {
 
 }  // namespace
 
+QString TitleOf(const SessionEntry& session) {
+    return session.Name.isEmpty() ? session.AgentTitle : session.Name;
+}
+
+QStringList QueryWords(const QString& query) {
+    return query.toLower().split(
+        QRegularExpression(QStringLiteral("\\s+"),
+                           QRegularExpression::UseUnicodePropertiesOption),
+        Qt::SkipEmptyParts);
+}
+
+bool Matches(const SessionEntry& session, const QStringList& words) {
+    const QString haystack =
+        (TitleOf(session) + QLatin1Char(' ') + session.State +
+         QLatin1Char(' ') +
+         (session.Category.isEmpty() ? UNCATEGORIZED : session.Category))
+            .toLower();
+    return std::ranges::all_of(
+        words, [&](const QString& word) { return haystack.contains(word); });
+}
+
 QString SessionKey(const QString& agent, const QString& id) {
     return agent + QLatin1Char('/') + id;
 }
@@ -62,10 +69,7 @@ QString SessionKey(const QString& agent, const QString& id) {
 RowsResult BuildRows(const std::vector<SessionEntry>& sessions,
                      const ViewState& view) {
     RowsResult result;
-    const QStringList words = view.Query.toLower().split(
-        QRegularExpression(QStringLiteral("\\s+"),
-                           QRegularExpression::UseUnicodePropertiesOption),
-        Qt::SkipEmptyParts);
+    const QStringList words = QueryWords(view.Query);
 
     std::map<QString, Group> groups;
     for (const SessionEntry& session : sessions) {

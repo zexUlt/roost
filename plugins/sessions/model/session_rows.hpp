@@ -100,6 +100,17 @@ struct RowsResult {
     TabCounts Counts;
 };
 
+// The title the list shows: the name the user gave, else the adapter's.
+QString TitleOf(const SessionEntry& session);
+
+// The words of a search text, lower-cased; none for an empty text.
+QStringList QueryWords(const QString& query);
+
+// Whether every word is a substring of "title state category" of the session
+// (the category being "uncategorized" for ""): the search of the list. The
+// words are those of QueryWords.
+bool Matches(const SessionEntry& session, const QStringList& words);
+
 // "agent/id": agent ids hold no '/', so the first one splits the key.
 QString SessionKey(const QString& agent, const QString& id);
 

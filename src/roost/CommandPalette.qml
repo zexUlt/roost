@@ -5,17 +5,23 @@ import Roost.Api
 
 // The command palette (design.md §16, "Палитра"), the popup of the field in the
 // top strip of the window (CommandCenter.qml) and of the key of shell.palette.
-// Plain text searches the sessions (Roost.sessions, as the search of the
-// sessions list does: every word of the text is in the title, the folder or
-// the state); a text that starts with ">" lists the commands that the plugin
+// Plain text searches the sessions of the sessions list that the keyboard
+// belongs to (LayoutView.listForSearch), as that list shows them and as its
+// search does (the name the user gave, the state word, every word of the text
+// is in the title, the state or the category; the sessions of its archive
+// view); a text that starts with ">" lists the commands that the plugin
 // manifests declare, with their keys and the marks of the keymap, and filters
-// them by the rest. The key opens it with ">" typed, the field with nothing.
-// Up and Down move, Enter runs the command or opens the session, Escape
-// closes. The command runs through Roost.commands.runByPerson (a failure is
-// shown in the strip) after the palette has closed, so that a command that
-// opens a dialog or moves the focus (shell.reportBug, shell.focusList) does
-// not start while the modal popup is still there; a session is opened by the
-// command sessions.open the same way.
+// them by the rest. Where no list can open a session (the window has none, or
+// the lists are hidden) the palette lists the commands only, whatever the
+// text. The key opens it with ">" typed, the field with nothing. Up and Down
+// move, Enter runs the command or opens the session, Escape closes. The
+// command runs through Roost.commands.runByPerson (a failure is shown in the
+// strip) after the palette has closed, so that a command that opens a dialog
+// or moves the focus (shell.reportBug, shell.focusList) does not start while
+// the modal popup is still there; a session is opened by that list
+// (SessionsPanel.openSession, what the command sessions.open runs) the same
+// way: the command goes to the list that has the keyboard or that was the
+// last, which with two lists is not the one of the terminal the person was in.
 Popup {
     id: root
 
@@ -23,6 +29,13 @@ Popup {
     readonly property alias commands: paletteModel
     // The row that Enter would run.
     readonly property alias currentRow: list.currentIndex
+    // The LayoutView of the window: the palette asks it for the list to search
+    // and to open sessions in. Null: no list, the commands only.
+    property var lists: null
+    // The panel of that list, found when the popup opens (the keyboard is
+    // still where the person had it), and null when no list can open a
+    // session: the palette is then for the commands only.
+    property var sessionPanel: null
     // The command that runs when the popup has closed, with its args.
     property string pendingCommand: ""
     property var pendingArgs: undefined
@@ -32,9 +45,10 @@ Popup {
     // The command of the chosen row (the key "agent/id" of a session): a
     // rebuild of the rows chooses it again.
     property string chosenCommand: ""
-    // The text starts with ">": the rows are commands, not sessions.
-    readonly property bool commandMode: filterField.text.startsWith(">")
-    // The sessions that Roost.sessions lists, whatever the text.
+    // The rows are commands, not sessions: the text starts with ">", or there
+    // is no list to open a session in.
+    readonly property bool commandMode: sessionPanel === null || filterField.text.startsWith(">")
+    // The sessions of the list, whatever the text.
     property int sessionsTotal: 0
     // The {agent, id} of each row of sessionModel.
     property var sessionRefs: []
@@ -72,55 +86,47 @@ Popup {
     }
 
     // The rows for the text: the commands are the model's, with the filter set
-    // to the text after ">"; the sessions are rebuilt here.
+    // to the text after ">" (all of it with no list); the sessions are rebuilt
+    // here.
     function refilter() {
         // From the text, not from `commandMode`: a handler of the text may run
         // before the binding of the mode has.
         if (filterField.text.startsWith(">")) {
             paletteModel.filter = filterField.text.substring(1).replace(/^\s+/, "");
+        } else if (sessionPanel === null) {
+            paletteModel.filter = filterField.text.replace(/^\s+/, "");
         } else {
             paletteModel.filter = "";
             rebuildSessions();
         }
     }
 
-    // The rows of the sessions that have every word of the text (lower-cased)
-    // in "title folder state". A session with no title shows its id. The
-    // chosen session stays chosen when it is still there. Roost.sessions is
-    // read by its roles as SessionsPanel.qml does: agent, id, title, cwd,
-    // state, from Qt.UserRole.
+    // The rows of the sessions that the list has for the text, as it shows
+    // them (SessionsPanel.searchSessions): its title, its state word, its
+    // search, its archive view. A session with no title shows its id. The
+    // chosen session stays chosen when it is still there.
     function rebuildSessions() {
         sessionModel.clear();
         sessionRefs = [];
-        const words = filterField.text.toLowerCase().split(/\s+/).filter(word => word !== "");
         let total = 0;
-        if (Roost.sessions !== null) {
-            const count = Roost.sessions.rowCount();
-            total = count;
-            for (let row = 0; row < count; ++row) {
-                const at = Roost.sessions.index(row, 0);
-                const id = Roost.sessions.data(at, Qt.UserRole + 1) ?? "";
-                const title = Roost.sessions.data(at, Qt.UserRole + 2) || id;
-                const cwd = Roost.sessions.data(at, Qt.UserRole + 3) ?? "";
-                const state = Roost.sessions.data(at, Qt.UserRole + 4) ?? "";
-                const haystack = (title + " " + cwd + " " + state).toLowerCase();
-                if (!words.every(word => haystack.indexOf(word) >= 0)) {
-                    continue;
-                }
+        if (sessionPanel !== null) {
+            const found = sessionPanel.searchSessions(filterField.text);
+            const words = filterField.text.trim();
+            total = words === "" ? found.length : sessionPanel.searchSessions("").length;
+            for (const session of found) {
                 // The roles of the rows are those of PaletteModel: the list
                 // has one delegate. A session has its agent where a command
                 // has its plugin, its folder where it has its id, its state
                 // where it has its key.
-                const agent = Roost.sessions.data(at, Qt.UserRole) ?? "";
                 sessionRefs.push({
-                    "agent": agent,
-                    "id": id
+                    "agent": session.agent,
+                    "id": session.id
                 });
                 sessionModel.append({
-                    "commandId": cwd,
-                    "title": title,
-                    "plugin": agent,
-                    "key": state,
+                    "commandId": session.cwd,
+                    "title": session.title || session.id,
+                    "plugin": session.agent,
+                    "key": session.state,
                     "conflict": "",
                     "overridden": false,
                     "capturesInput": false,
@@ -206,6 +212,10 @@ Popup {
     }
 
     onAboutToShow: {
+        // Before anything is asked of the list: the keyboard is still where
+        // the person had it.
+        const list = lists !== null ? lists.listForSearch() : null;
+        sessionPanel = list !== null ? list.panel : null;
         pendingCommand = "";
         pendingArgs = undefined;
         chosenCommand = "";
@@ -224,30 +234,22 @@ Popup {
         const args = pendingArgs;
         pendingCommand = "";
         pendingArgs = undefined;
-        if (command !== "" && Roost.commands !== null) {
+        const list = sessionPanel;
+        if (command === "sessions.open" && list !== null) {
+            list.openSession(args);
+        } else if (command !== "" && Roost.commands !== null) {
             Roost.commands.runByPerson(command, args);
         }
     }
 
-    // The sessions come and go while the palette is open: the rows follow.
+    // The sessions come and go, and are renamed, while the palette is open:
+    // the rows follow.
     Connections {
-        function onRowsInserted() {
+        function onSearchChanged() {
             root.sessionsChanged();
         }
 
-        function onRowsRemoved() {
-            root.sessionsChanged();
-        }
-
-        function onModelReset() {
-            root.sessionsChanged();
-        }
-
-        function onDataChanged() {
-            root.sessionsChanged();
-        }
-
-        target: Roost.sessions
+        target: root.sessionPanel
     }
 
     function sessionsChanged() {
@@ -334,7 +336,7 @@ Popup {
             Layout.preferredHeight: 40
             leftPadding: 39
             rightPadding: 12
-            placeholderText: "Sessions, or > for commands"
+            placeholderText: root.sessionPanel === null ? "Commands" : "Sessions, or > for commands"
             placeholderTextColor: Roost.theme.textMuted
             color: Roost.theme.text
             onTextChanged: {
@@ -449,6 +451,7 @@ Popup {
                             elide: Text.ElideRight
                             font: root.demiBold(Roost.theme.rowFont)
                             color: Roost.theme.text
+                            textFormat: Text.PlainText
                             text: row.title
                         }
 
@@ -460,6 +463,7 @@ Popup {
                             elide: Text.ElideRight
                             font: Roost.theme.smallFont
                             color: Roost.theme.textSecondary
+                            textFormat: Text.PlainText
                             text: row.key
                         }
                     }
@@ -470,11 +474,17 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 8
 
+                        // As the meta line of the head of the terminal ("state ·
+                        // cwd", 06-panels.md): a folder is cut in the middle,
+                        // for the end of a path says more; a command's id,
+                        // on the right.
                         Label {
+                            objectName: "paletteSource"
                             Layout.fillWidth: true
-                            elide: Text.ElideRight
+                            elide: root.commandMode ? Text.ElideRight : Text.ElideMiddle
                             font: Roost.theme.smallFont
                             color: Roost.theme.textMuted
+                            textFormat: Text.PlainText
                             text: row.plugin + " · " + row.commandId
                         }
 

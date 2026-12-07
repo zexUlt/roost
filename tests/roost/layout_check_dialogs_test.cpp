@@ -331,7 +331,7 @@ private:
     // is let through, that line of that row only, `truncated` only.
     static Defect LongKey(const QStringList& texts) {
         const auto source = [line = texts[2]](const LayoutProblem& problem) {
-            return problem.Kind == "truncated" && problem.Own.isEmpty() &&
+            return problem.Kind == "truncated" && problem.Is("paletteSource") &&
                    problem.Text == line;
         };
         return {.Matches =

@@ -64,6 +64,10 @@ FocusScope {
     // {agent, id}.
     signal respawned(var session)
 
+    // What `searchSessions` answers may have changed (a name, a state, a
+    // category, the archive view, the sessions).
+    signal searchChanged
+
     // The help overlay is open: it takes every key until Esc closes it (the
     // key of `sessions.help` closes it too). Opening it moves the keyboard to
     // the list, as search moves it to its field; closing it gives the keyboard
@@ -419,6 +423,22 @@ FocusScope {
             selected = ref;
         }
         activated();
+    }
+
+    // The sessions of this list that have every word of `text` (as the search
+    // of the list does), for the palette of the window: [{agent, id, title,
+    // cwd, state}] as a row of the list shows them (the name the user gave,
+    // else the agent's; the state word of the second line; one line each),
+    // in the order of the list's source, of the archive view the list is in.
+    // The palette opens one through `openSession`.
+    function searchSessions(text) {
+        return sessionsList.search(text).map(found => ({
+                    "agent": found.agent,
+                    "id": found.id,
+                    "title": oneLine(found.title),
+                    "cwd": oneLine(found.cwd),
+                    "state": stateWord(found.state)
+                }));
     }
 
     // The ListView follows the cursor of the model, whatever it did itself; its
@@ -1619,6 +1639,7 @@ FocusScope {
         onReadyChanged: root.restoreOpened()
         onSourceLoadedChanged: root.restoreOpened()
         onCursorChanged: root.syncCursor()
+        onEntriesChanged: root.searchChanged()
     }
 
     Timer {
