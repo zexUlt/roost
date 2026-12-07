@@ -400,11 +400,12 @@ private slots:
         {
             QQuickWindow plain;
             plain.resize(size);
-            plain.setFramePosition(PLACE.toPoint());
             plain.show();
             plain.requestActivate();
             QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Visible, TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Key, TIMEOUT_MS);
+            // Placed after it is shown, as ours is (Open).
+            plain.setFramePosition(PLACE.toPoint());
             QTRY_VERIFY2_WITH_TIMEOUT(
                 Near(NativeStateOf(&plain).Frame.topLeft(), start.topLeft()),
                 qPrintable(Describe(NativeStateOf(&plain).Frame)), TIMEOUT_MS);
