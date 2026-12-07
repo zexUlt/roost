@@ -389,12 +389,16 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
                                       MainDisplay().size(), TIMEOUT_MS);
             if (byShowNormal) {
-                window->showNormal();
+                // Asked again until it takes: the first ask may land while
+                // AppKit is still finishing the animation.
+                QTRY_VERIFY_WITH_TIMEOUT(
+                    (window->showNormal(), !NativeStateOf(window).FullScreen),
+                    TIMEOUT_MS);
             } else {
                 ToggleFullScreen(window);
+                QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
+                                         TIMEOUT_MS);
             }
-            QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
-                                     TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
                                       TIMEOUT_MS);
         };
