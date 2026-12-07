@@ -353,30 +353,85 @@ private slots:
         Screenshot("back");
     }
 
-    // Out of full screen the window is where it was before, as AppKit puts
-    // it back.
-    void LeavingFullScreenPutsTheWindowBack() {
+    // How a window is left out of full screen: the green button's action
+    // (toggleFullScreen:) or showNormal(), which the View menu's item calls.
+    void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt_data() {
+        QTest::addColumn<bool>("byShowNormal");
+        QTest::newRow("green button") << false;
+        QTest::newRow("showNormal") << true;
+    }
+
+    // Where AppKit puts a window after full screen is its own business (on the
+    // macos-15 runner every window, ours or a plain QQuickWindow, comes back
+    // at 0,25), so the frame is not asserted as an absolute: a plain window of
+    // the same frame is taken in and out of full screen the same way, and ours
+    // must come back where it came back. A title bar that moved or resized the
+    // window would differ from it. Besides: the window is windowed again, the
+    // size is as before, the title is hidden and the field is in the row of
+    // the traffic lights.
+    void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt() {
+        QFETCH(bool, byShowNormal);
+        const auto cycle = [byShowNormal](QQuickWindow* window) {
+            ToggleFullScreen(window);
+            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(window).FullScreen,
+                                     TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
+                                      TIMEOUT_MS);
+            if (byShowNormal) {
+                window->showNormal();
+            } else {
+                ToggleFullScreen(window);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
+                                     TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
+                                      TIMEOUT_MS);
+        };
+
         Open();
         if (QTest::currentTestFailed()) {
             return;
         }
         const QRectF start = State().Frame;
-        const QRect qtStart = Window()->geometry();
-        QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
-        QTRY_VERIFY_WITH_TIMEOUT(State().FullScreen, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::FullScreen,
-                                  TIMEOUT_MS);
-        ToggleFullScreen(Window());
-        QTRY_VERIFY_WITH_TIMEOUT(!State().FullScreen, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::Windowed,
-                                  TIMEOUT_MS);
-        qInfo(
-            "frame before full screen %s, after %s; Qt geometry before %s, "
-            "after %s",
-            qPrintable(Describe(start)), qPrintable(Describe(State().Frame)),
-            qPrintable(Describe(qtStart)),
-            qPrintable(Describe(Window()->geometry())));
-        QTRY_COMPARE_WITH_TIMEOUT(State().Frame, start, TIMEOUT_MS);
+        const QSize size = Window()->size();
+
+        // The control: a plain window of the same frame, as ours was placed.
+        QRectF plainBack;
+        {
+            QQuickWindow plain;
+            plain.resize(size);
+            plain.setFramePosition(PLACE.toPoint());
+            plain.show();
+            plain.requestActivate();
+            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Visible, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Key, TIMEOUT_MS);
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                Near(NativeStateOf(&plain).Frame.topLeft(), start.topLeft()),
+                qPrintable(Describe(NativeStateOf(&plain).Frame)), TIMEOUT_MS);
+            QCOMPARE(NativeStateOf(&plain).Frame.size(), start.size());
+            cycle(&plain);
+            plainBack = NativeStateOf(&plain).Frame;
+            plain.close();
+        }
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+
+        Window()->requestActivate();
+        QTRY_VERIFY_WITH_TIMEOUT(State().Key, TIMEOUT_MS);
+        cycle(Window());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        qInfo("frame before full screen %s; back: plain window %s, ours %s",
+              qPrintable(Describe(start)), qPrintable(Describe(plainBack)),
+              qPrintable(Describe(State().Frame)));
+        QTRY_COMPARE_WITH_TIMEOUT(State().Frame, plainBack, TIMEOUT_MS);
+        QCOMPARE(Window()->visibility(), QWindow::Windowed);
+        QCOMPARE(Window()->size(), size);
+        QTRY_VERIFY_WITH_TIMEOUT(State().TitleHidden, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
+        Screenshot("left-full-screen");
     }
 };
 
