@@ -409,9 +409,13 @@ private slots:
             QTRY_VERIFY2_WITH_TIMEOUT(
                 Near(NativeStateOf(&plain).Frame.topLeft(), start.topLeft()),
                 qPrintable(Describe(NativeStateOf(&plain).Frame)), TIMEOUT_MS);
-            QCOMPARE(NativeStateOf(&plain).Frame.size(), start.size());
+            // Its frame is taller than ours at the same content size (the
+            // runner gave 656 and 628), so each size is compared with its own
+            // before, and the top left with the other window's.
+            const QSizeF plainSize = NativeStateOf(&plain).Frame.size();
             cycle(&plain);
             plainBack = NativeStateOf(&plain).Frame;
+            QCOMPARE(plainBack.size(), plainSize);
             plain.close();
         }
         if (QTest::currentTestFailed()) {
@@ -427,7 +431,10 @@ private slots:
         qInfo("frame before full screen %s; back: plain window %s, ours %s",
               qPrintable(Describe(start)), qPrintable(Describe(plainBack)),
               qPrintable(Describe(State().Frame)));
-        QTRY_COMPARE_WITH_TIMEOUT(State().Frame, plainBack, TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            Near(State().Frame.topLeft(), plainBack.topLeft()),
+            qPrintable(Describe(State().Frame)), TIMEOUT_MS);
+        QCOMPARE(State().Frame.size(), start.size());
         QCOMPARE(Window()->visibility(), QWindow::Windowed);
         QCOMPARE(Window()->size(), size);
         QTRY_VERIFY_WITH_TIMEOUT(State().TitleHidden, TIMEOUT_MS);
