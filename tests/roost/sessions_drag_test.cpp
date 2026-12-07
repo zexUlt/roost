@@ -220,6 +220,17 @@ private:
         return Panel()->property("dropCategory").toString();
     }
 
+    // Whether the drag handler of the list is on (the hover gate).
+    bool CardDragEnabled() {
+        for (QObject* child : ListView()->findChildren<QObject*>()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("DragHandler")) {
+                return child->property("enabled").toBool();
+            }
+        }
+        return false;
+    }
+
     QQuickItem* Ghost() { return Panel()->findChild<QQuickItem*>("dragGhost"); }
 
     bool GhostShown() { return Ghost() != nullptr && Ghost()->isVisible(); }
@@ -813,7 +824,77 @@ private slots:
         QVERIFY(!DraggingNow());
     }
 
+    // The gap between two rows belongs to the row below it: the drop in the
+    // gap above the header of Uncategorized goes to Uncategorized.
+    void ACardDroppedInTheGapBetweenRowsTakesTheRowBelow() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* above = ViewItem(4);
+        QQuickItem* below = ViewItem(5);
+        QVERIFY(above != nullptr && below != nullptr);
+        const QPointF bottom =
+            above->mapToScene(QPointF(above->width() / 2, above->height()));
+        const QPoint gap = (bottom + QPointF(0, 1)).toPoint();
+        QVERIFY(gap.y() < below->mapToScene(QPointF(0, 0)).y());
+
+        DRAG_OVER(ALPHA, gap);
+        QTRY_VERIFY_WITH_TIMEOUT(HasDrop(), TIMEOUT_MS);
+        QCOMPARE(DropCategory(), QString());
+        Release();
+
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(ALPHA), QString(), TIMEOUT_MS);
+        QVERIFY(Notice().contains("Uncategorized"));
+    }
+
+    // Help, the prompt or the question opens in the middle of a drag, and the
+    // release that follows writes nothing.
+    void HelpAQuestionAndThePromptOpenedDuringADragCutItShort() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        struct Opening {
+            Qt::Key Key;
+            std::function<bool()> Open;
+        };
+        const std::vector<Opening> openings{
+            {Qt::Key_Question,
+             [this] { return Panel()->property("helpOpen").toBool(); }},
+            {Qt::Key_E,
+             [this] {
+                 return !Panel()->property("promptKind").toString().isEmpty();
+             }},
+            {Qt::Key_D, [this] {
+                 const auto* dialog =
+                     Panel()->findChild<QObject*>("sessionsQuestionDialog");
+                 return dialog != nullptr &&
+                        dialog->property("visible").toBool();
+             }}};
+        for (const Opening& opening : openings) {
+            WaitUntilSettled();
+            QTest::keyClick(Window(), Qt::Key_Down);
+            DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+            QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"),
+                                      TIMEOUT_MS);
+            PressListCommand(opening.Key);
+            QTRY_VERIFY_WITH_TIMEOUT(opening.Open(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(!DraggingNow(), TIMEOUT_MS);
+            Release();
+            WAIT_FOR_EFFECTS();
+            QVERIFY(opening.Open());
+            QCOMPARE(CategoryOf(ALPHA), QString("Dev"));
+            QCOMPARE(Notice(), QString());
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!opening.Open(), TIMEOUT_MS);
+        }
+        VerifyNothingMoved();
+    }
+
     // A touch screen does not drag a card: the touch keeps flicking the list.
+    // The mouse rests on the card first, so that the hover gate of the handler
+    // is on: only the devices the handler accepts keep the touch out.
     void ATouchDoesNotDrag() {
         BootGrouped();
         if (QTest::currentTestFailed()) {
@@ -821,6 +902,8 @@ private slots:
         }
         QPointingDevice* touch = QTest::createTouchDevice();
         const QPoint from = CenterOfSession(ALPHA);
+        QTest::mouseMove(Window(), from);
+        QTRY_VERIFY_WITH_TIMEOUT(CardDragEnabled(), TIMEOUT_MS);
         const QPoint to = CenterOfHeader("Ops");
         QTest::touchEvent(Window(), touch).press(0, from, Window());
         for (int step = 1; step <= 10; ++step) {

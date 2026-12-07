@@ -2510,6 +2510,16 @@ FocusScope {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
             enabled: cardHover.onCard && !sessionsList.viewArchive && !root.helpOpen && root.question === null && root.promptKind === ""
+            // Help, the prompt or the question opened in the middle of a drag
+            // cut it short: Qt ungrabs at the next event, and if that is the
+            // release, `onGrabChanged` would drop. While the button is down
+            // `cardHover.onCard` is frozen, so nothing else turns this off
+            // during an ordinary drag.
+            onEnabledChanged: {
+                if (!enabled) {
+                    root.clearDrag();
+                }
+            }
             // In the coordinates of the window, mapped to the list's view: a
             // handler declared in a Flickable sits in its content, whose
             // coordinates move with the scroll.
