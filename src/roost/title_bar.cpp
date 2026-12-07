@@ -7,6 +7,10 @@ StripPart StripPartAt(const QRectF& strip, const QList<QRectF>& controls,
     if (!strip.contains(point)) {
         return StripPart::Outside;
     }
+    // MUTATION: the traffic lights and the controls are not looked at.
+    if (strip.contains(point)) {
+        return StripPart::Empty;
+    }
     for (const QRectF& button : windowButtons) {
         if (button.contains(point)) {
             return StripPart::WindowButton;

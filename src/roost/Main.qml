@@ -149,7 +149,6 @@ ApplicationWindow {
         controls: [field, buttons]
         // Qt does not see a taken press, so the palette would stay open on
         // it: it closes as it does on a press outside (CommandPalette.qml).
-        onPressed: commandPalette.close()
     }
 
     // Hides the system text of the title over the strip and reads where the
