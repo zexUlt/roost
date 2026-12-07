@@ -5,14 +5,14 @@
   "api": "0",
   "contributes": {
     "commands": [
-      { "id": "terminal.fontBigger", "title": "Make the terminal font bigger" },
-      { "id": "terminal.fontSmaller", "title": "Make the terminal font smaller" },
-      { "id": "terminal.fontDefault", "title": "Reset the terminal font size" },
-      { "id": "terminal.lineStart", "title": "Move the cursor to the start of the line" },
-      { "id": "terminal.lineEnd", "title": "Move the cursor to the end of the line" },
-      { "id": "terminal.deleteToLineStart", "title": "Delete to the start of the line" },
-      { "id": "terminal.wordLeft", "title": "Move the cursor one word left" },
-      { "id": "terminal.wordRight", "title": "Move the cursor one word right" }
+      { "id": "terminal.fontBigger", "title": "Make the terminal font bigger", "menu": "View", "menuGroup": "font", "menuTitle": "Bigger Font" },
+      { "id": "terminal.fontSmaller", "title": "Make the terminal font smaller", "menu": "View", "menuGroup": "font", "menuTitle": "Smaller Font" },
+      { "id": "terminal.fontDefault", "title": "Reset the terminal font size", "menu": "View", "menuGroup": "font", "menuTitle": "Default Font Size" },
+      { "id": "terminal.lineStart", "title": "Move the cursor to the start of the line", "menu": "none" },
+      { "id": "terminal.lineEnd", "title": "Move the cursor to the end of the line", "menu": "none" },
+      { "id": "terminal.deleteToLineStart", "title": "Delete to the start of the line", "menu": "none" },
+      { "id": "terminal.wordLeft", "title": "Move the cursor one word left", "menu": "none" },
+      { "id": "terminal.wordRight", "title": "Move the cursor one word right", "menu": "none" }
     ],
     "keybindings": [
       { "command": "terminal.fontBigger", "key": "Ctrl+Shift+=", "mac": "Cmd+=" },

@@ -57,6 +57,16 @@ namespace roost {
 // Qt key and modifiers. A window with the property `shortcutsFirst` true (the
 // settings window, whose Cmd+W is a Shortcut) is left out: its Shortcuts win.
 //
+// On macOS the menu bar shows the keys of the table as key equivalents, and
+// Cocoa asks the focus object with an override of its own before it runs such
+// an item, straight, without the window (qcocoansmenu.mm,
+// menuHasKeyEquivalent:). That override is accepted for every key of the table,
+// whatever the panel type, the focus or `shortcutsFirst`: the item does not
+// run, Cocoa sends the press to the key window, and the press goes the way
+// above (Qt's own override at the window, then the key press), so a dialog
+// keeps its keys, a Shortcut of the settings window still wins, and a held key
+// repeats by the table.
+//
 // The command goes through CommandService::RunByPerson, as a click in the
 // palette does; a refusal reaches the window's strip through the service's
 // `Failed` (design.md §19, "Сообщения"), and the log keeps a debug line.
@@ -117,6 +127,9 @@ private:
                                      const QKeyEvent& event) const;
     bool OnPress(QObject* watched, const QKeyEvent& event);
     bool OnShortcutOverride(QObject* watched, QKeyEvent& event);
+    // Whether the chord of the press is a key of the table on macOS, in any
+    // panel type: the override of Cocoa's menu is accepted then.
+    bool HeldForTheTable(const QKeyEvent& event) const;
 
     api::KeymapService& Keymap_;
     api::CommandService& Commands_;
@@ -127,6 +140,10 @@ private:
     // the focus span of the window that caught them: cleared when the focus
     // window changes.
     QSet<int> Held_;
+    // The last override that the window got, so that its copy at the focus
+    // item is known for Qt's own (only compared, never read: it may be gone);
+    // cleared by the next key press or release.
+    const QEvent* WindowOverride_ = nullptr;
 };
 
 }  // namespace roost

@@ -681,7 +681,8 @@ Item {
             "layout.close": "close",
             "layout.toggleLists": "toggleLists",
             "layout.editLinks": "editLinks",
-            "layout.undo": "undo"
+            "layout.undo": "undo",
+            "layout.redo": "redo"
         };
         for (const id of Object.keys(actions)) {
             Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));

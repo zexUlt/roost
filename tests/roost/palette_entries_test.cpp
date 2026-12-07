@@ -1,9 +1,12 @@
 // PaletteModel::BuildEntries on hand-written plugins.list and keymap tables:
-// the mark "captures input" for both platforms, whatever the host, and the
-// text of the conflicts. Pure data: no window, no daemon.
+// the mark "captures input" for both platforms, whatever the host, the text
+// of the conflicts, and the place of a command in the macOS menu bar (its
+// menu, group and title, the key of the key column). Pure data: no window, no
+// daemon.
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QTest>
 
 #include <vector>
@@ -11,6 +14,7 @@
 #include "roost/palette_model.hpp"
 
 using namespace roost;
+using namespace Qt::StringLiterals;
 
 namespace {
 
@@ -23,6 +27,24 @@ QJsonObject Plugin(const QString& id, const QStringList& commands,
     return {{"id", id},
             {"contributes", QJsonObject{{"commands", declared},
                                         {"keybindings", keybindings}}}};
+}
+
+// A plugin whose commands are declared as written (with menu, menuGroup,
+// menuTitle).
+QJsonObject PluginOf(const QString& id, const QJsonArray& commands) {
+    return {{"id", id}, {"contributes", QJsonObject{{"commands", commands}}}};
+}
+
+// The key column of the menu for a key of the table, as Qt writes the key
+// equivalent of a native item: QKeySequence's own parse of the text, with the
+// names of macOS's modifiers made Qt's there (Qt's Control is Command, its
+// Meta the Control key).
+QString Column(QString key, EPlatform platform) {
+    if (platform == EPlatform::Mac) {
+        key.replace("Ctrl", "Meta").replace("Cmd", "Ctrl");
+    }
+    return QKeySequence::fromString(key, QKeySequence::PortableText)
+        .toString(QKeySequence::NativeText);
 }
 
 QJsonObject Contribution(const QString& command, const QString& key) {
@@ -242,22 +264,57 @@ private slots:
                  "Ctrl+Alt+J (terminal.view)");
     }
 
-    // The text of a menu item: the title, two plain spaces and the keys
-    // without the panel types, each key once.
-    void TheMenuTextHasTheKeysWithoutThePanels() {
+    // The text of a menu item: the title, a tab and one key, which Qt puts in
+    // the key column of the native item: the first key without a panel type.
+    // A command without a key has the title alone.
+    void TheMenuTextHasOneKeyAfterATab() {
         const auto entries = PaletteModel::BuildEntries(
             Plugins({Plugin("pa", {"pa.one", "pa.two"})}),
             Table({Row("Ctrl+Alt+L", "pa.one", "pa", "sessions.list"),
-                   Row("Ctrl+Alt+L", "pa.one", "pa"),
-                   Row("Ctrl+Alt+J", "pa.one", "pa", "terminal.view")}),
+                   Row("Ctrl+Alt+J", "pa.one", "pa"),
+                   Row("Ctrl+Alt+K", "pa.one", "pa")}),
             EPlatform::Linux);
-        QCOMPARE(Find(entries, "pa.one")->MenuText,
-                 "pa.one  Ctrl+Alt+L, Ctrl+Alt+J");
+        const QString column = Column("Ctrl+Alt+J", EPlatform::Linux);
+        QVERIFY(!column.isEmpty());
+        QCOMPARE(Find(entries, "pa.one")->MenuKey, column);
+        QCOMPARE(Find(entries, "pa.one")->MenuText, "pa.one\t" + column);
         QCOMPARE(Find(entries, "pa.two")->MenuText, "pa.two");
     }
 
-    // The marks of the palette are in the text: the key that keymap.json
-    // gave, and a conflict (the winner and the loser both).
+    // A command whose keys all have a panel type shows the first of them.
+    void TheKeyOfAPanelIsShownWhenThereIsNoOther() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.one"})}),
+            Table({Row("Ctrl+Alt+L", "pa.one", "pa", "sessions.list"),
+                   Row("Ctrl+Alt+J", "pa.one", "pa", "terminal.view")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.one")->MenuText,
+                 "pa.one\t" + Column("Ctrl+Alt+L", EPlatform::Linux));
+    }
+
+    // On macOS the key column has the glyphs of the menus of macOS, Command
+    // and Control in their places.
+    void TheKeyColumnOfMacOSHasItsGlyphs() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({Plugin("pa", {"pa.split", "pa.list", "pa.tab"})}),
+            Table({Row("Cmd+Shift+D", "pa.split", "pa"),
+                   Row("Ctrl+\\", "pa.list", "pa"),
+                   Row("Cmd+Shift+]", "pa.tab", "pa")}),
+            EPlatform::Mac);
+        QCOMPARE(Find(entries, "pa.split")->MenuKey,
+                 Column("Cmd+Shift+D", EPlatform::Mac));
+        QCOMPARE(Find(entries, "pa.list")->MenuKey,
+                 Column("Ctrl+\\", EPlatform::Mac));
+        QCOMPARE(Find(entries, "pa.tab")->MenuKey,
+                 Column("Cmd+Shift+]", EPlatform::Mac));
+#ifdef Q_OS_MACOS
+        QCOMPARE(Find(entries, "pa.split")->MenuKey, u"⇧⌘D"_s);
+        QCOMPARE(Find(entries, "pa.list")->MenuKey, u"⌃\\"_s);
+#endif
+    }
+
+    // The marks of the palette are in the text before the tab: the key that
+    // keymap.json gave, and a conflict (the winner and the loser both).
     void TheMenuTextCarriesTheMarksOfThePalette() {
         const QString key = "Ctrl+Alt+K";
         const auto entries = PaletteModel::BuildEntries(
@@ -268,10 +325,11 @@ private slots:
                    Row("Ctrl+Alt+M", "pc.three", "user")}),
             EPlatform::Linux);
         QCOMPARE(Find(entries, "pa.one")->MenuText,
-                 "pa.one  Ctrl+Alt+K  (conflict)");
+                 "pa.one  (conflict)\t" + Column(key, EPlatform::Linux));
         QCOMPARE(Find(entries, "pb.two")->MenuText, "pb.two  (conflict)");
         QCOMPARE(Find(entries, "pc.three")->MenuText,
-                 "pc.three  Ctrl+Alt+M  (keymap.json)");
+                 "pc.three  (keymap.json)\t" +
+                     Column("Ctrl+Alt+M", EPlatform::Linux));
     }
 
     // A key that a key of a panel shadows is marked in the menu text too; the
@@ -282,9 +340,97 @@ private slots:
             Table({Row("Ctrl+Alt+L", "pa.any", "pa"),
                    Row("Ctrl+Alt+L", "pa.panel", "pa", "sessions.list")}),
             EPlatform::Linux);
+        const QString column = Column("Ctrl+Alt+L", EPlatform::Linux);
         QCOMPARE(Find(entries, "pa.any")->MenuText,
-                 "pa.any  Ctrl+Alt+L  (shadowed)");
-        QCOMPARE(Find(entries, "pa.panel")->MenuText, "pa.panel  Ctrl+Alt+L");
+                 "pa.any  (shadowed)\t" + column);
+        QCOMPARE(Find(entries, "pa.panel")->MenuText, "pa.panel\t" + column);
+    }
+
+    // `&` is no mnemonic in the bar: it is doubled for Qt.
+    void AnAmpersandOfTheTitleStays() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({PluginOf(
+                "pa",
+                {QJsonObject{{"id", "pa.one"}, {"title", "Find & Replace"}}})}),
+            Table({}), EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.one")->MenuText, "Find && Replace");
+    }
+
+    // A command declares its menu, its group and the short title of its item;
+    // the palette keeps the title.
+    void ACommandDeclaresItsMenuGroupAndTitle() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({PluginOf(
+                "pa", {QJsonObject{{"id", "pa.split"},
+                                   {"title", "Split the panel to the right"},
+                                   {"menu", "Window"},
+                                   {"menuGroup", "panel"},
+                                   {"menuTitle", "Split Right"}}})}),
+            Table({Row("Ctrl+Alt+D", "pa.split", "pa")}), EPlatform::Linux);
+        const PaletteModel::Entry* entry = Find(entries, "pa.split");
+        QVERIFY(entry != nullptr);
+        QCOMPARE(entry->Menu, "Window");
+        QCOMPARE(entry->MenuGroup, "panel");
+        QCOMPARE(entry->MenuTitle, "Split Right");
+        QCOMPARE(entry->Title, "Split the panel to the right");
+        QCOMPARE(entry->MenuText,
+                 "Split Right\t" + Column("Ctrl+Alt+D", EPlatform::Linux));
+        QVERIFY(!entry->Fixed);
+    }
+
+    // Without the fields a command is in the menu Session, in the default
+    // group, under its title; so is a command that names a menu the bar has
+    // not. "none" keeps it out of the bar.
+    void TheDefaultsOfTheDeclaration() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({PluginOf(
+                "pa",
+                {QJsonObject{{"id", "pa.plain"}, {"title", "Plain"}},
+                 QJsonObject{
+                     {"id", "pa.tools"}, {"title", "Tools"}, {"menu", "Tools"}},
+                 QJsonObject{
+                     {"id", "pa.roost"}, {"title", "Roost"}, {"menu", "roost"}},
+                 QJsonObject{{"id", "pa.hidden"},
+                             {"title", "Hidden"},
+                             {"menu", "none"}},
+                 QJsonObject{{"id", "pa.empty"},
+                             {"title", "Empty"},
+                             {"menuTitle", ""}}})}),
+            Table({}), EPlatform::Linux);
+        QCOMPARE(Find(entries, "pa.plain")->Menu, "Session");
+        QCOMPARE(Find(entries, "pa.plain")->MenuGroup, "");
+        QCOMPARE(Find(entries, "pa.plain")->MenuTitle, "Plain");
+        QCOMPARE(Find(entries, "pa.tools")->Menu, "Session");
+        // The application menu is the window's own.
+        QCOMPARE(Find(entries, "pa.roost")->Menu, "Session");
+        QCOMPARE(Find(entries, "pa.hidden")->Menu, "none");
+        QCOMPARE(Find(entries, "pa.empty")->MenuText, "Empty");
+    }
+
+    // The window's own commands that the bar has as fixed items have their
+    // menu and title whatever the manifest says.
+    void TheFixedItemsHaveTheirMenuAndTitle() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({PluginOf(
+                "shell",
+                {QJsonObject{{"id", "shell.settings"},
+                             {"title", "Open the settings"},
+                             {"menu", "Help"}},
+                 QJsonObject{{"id", "terminal.copy"},
+                             {"title", "Copy the selection of the terminal"}},
+                 QJsonObject{{"id", "shell.palette"}, {"title", "Palette"}}})}),
+            Table({Row("Ctrl+Shift+C", "terminal.copy", "shell",
+                       "terminal.view")}),
+            EPlatform::Linux);
+        QCOMPARE(Find(entries, "shell.settings")->Menu, "roost");
+        QCOMPARE(Find(entries, "shell.settings")->MenuText, u"Settings…"_s);
+        QVERIFY(Find(entries, "shell.settings")->Fixed);
+        QCOMPARE(Find(entries, "terminal.copy")->Menu, "Edit");
+        QCOMPARE(Find(entries, "terminal.copy")->MenuText,
+                 "Copy\t" + Column("Ctrl+Shift+C", EPlatform::Linux));
+        QCOMPARE(Find(entries, "shell.palette")->Menu, "View");
+        QCOMPARE(Find(entries, "shell.palette")->MenuTitle,
+                 u"Command Palette…"_s);
     }
 };
 

@@ -217,6 +217,9 @@ private:
     Layout Layout_;
     // The documents before the recent layout edits, for `undo`; memory only.
     LayoutHistory History_;
+    // The documents that `undo` took back, the newest last, for `redo`; an
+    // edit of the layout clears them.
+    LayoutHistory Future_;
     bool LayoutPublished_ = false;
     // The panel types the published tree has collapsed.
     QSet<QString> HiddenPublished_;

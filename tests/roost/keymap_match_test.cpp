@@ -251,13 +251,29 @@ private:
         QCoreApplication::sendEvent(&Window_, &event);
     }
 
-    // A shortcut override sent to the focus object, as Qt and Cocoa do;
+    // A shortcut override sent to the focus object, as Cocoa does before it
+    // runs a menu item with the key as its key equivalent (qtbase
+    // src/plugins/platforms/cocoa/qcocoansmenu.mm:194-262 of Qt 6.12);
     // whether it was accepted. `native` gives it the codes of the press, as
-    // Qt's own does; Cocoa's has none.
+    // Qt's own has; Cocoa's has none.
     bool Override(int key, Qt::KeyboardModifiers modifiers, bool native,
                   quint32 xkb, quint32 mac, const QString& text) {
-        QObject* const focus = Window_.focusObject();
-        if (focus == nullptr) {
+        return SendOverride(Window_.focusObject(), key, modifiers, native, xkb,
+                            mac, text);
+    }
+
+    // A shortcut override as Qt sends it before the press: to the window,
+    // which hands the same event to the focus item
+    // (QWindowSystemInterface::handleShortcutEvent).
+    bool WindowOverride(int key, Qt::KeyboardModifiers modifiers, bool native,
+                        quint32 xkb, quint32 mac, const QString& text) {
+        return SendOverride(&Window_, key, modifiers, native, xkb, mac, text);
+    }
+
+    static bool SendOverride(QObject* receiver, int key,
+                             Qt::KeyboardModifiers modifiers, bool native,
+                             quint32 xkb, quint32 mac, const QString& text) {
+        if (receiver == nullptr) {
             return false;
         }
         QKeyEvent event =
@@ -265,7 +281,7 @@ private:
                                mac, 0x100, text)
                    : QKeyEvent(QEvent::ShortcutOverride, key, modifiers, text);
         event.setAccepted(false);
-        QCoreApplication::sendEvent(focus, &event);
+        QCoreApplication::sendEvent(receiver, &event);
         return event.isAccepted();
     }
 
@@ -362,25 +378,55 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Ran("k1"), TIMEOUT_MS);
     }
 
-    // The same decision as the press: a chord that is not in the table, one in
-    // the table for another panel, and a window that reads its Shortcuts first
-    // are not accepted.
+    // Qt's override makes the same decision as the press: a chord that is not
+    // in the table, one in the table for another panel, and a window that
+    // reads its Shortcuts first are not accepted.
     void AChordTheMatcherWouldNotTakeIsNotAccepted() {
         QVERIFY(
             Boot({Entry("Ctrl+J", "k1"), Entry("Ctrl+L", "k2", "no.such")}));
         QVERIFY(Focus("otherItem"));
-        QVERIFY(!Override(Qt::Key_K, CONTROL_KEY, true, XKB_K, MAC_K,
-                          QString(QChar(0x0B))));
-        QVERIFY(!Override(Qt::Key_K, CONTROL_KEY, false, XKB_K, MAC_K,
-                          QString(QChar(0x0B))));
-        QVERIFY(!Override(Qt::Key_L, CONTROL_KEY, false, 0, 0, QString()));
+        QVERIFY(!WindowOverride(Qt::Key_K, CONTROL_KEY, true, XKB_K, MAC_K,
+                                QString(QChar(0x0B))));
+        QVERIFY(!WindowOverride(Qt::Key_K, CONTROL_KEY, false, XKB_K, MAC_K,
+                                QString(QChar(0x0B))));
+        QVERIFY(
+            !WindowOverride(Qt::Key_L, CONTROL_KEY, false, 0, 0, QString()));
         // The control: a chord of the table is accepted at the same focus.
-        QVERIFY(Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+        QVERIFY(WindowOverride(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
         // A window that reads its own Shortcuts first.
         Window_.setProperty("shortcutsFirst", true);
-        QVERIFY(!Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+        QVERIFY(
+            !WindowOverride(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
         Window_.setProperty("shortcutsFirst", false);
-        QVERIFY(Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+        QVERIFY(WindowOverride(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()));
+    }
+
+    // Cocoa's override, before a menu item runs, is accepted for any chord
+    // of the table on macOS, whatever the panel and the window: the item
+    // stands aside, the press comes to the window, and Qt's override and the
+    // press decide there as above. A chord that is not in the table is not
+    // accepted: the item runs.
+    void CocoasOverrideHoldsEveryChordOfTheTable() {
+        QVERIFY(
+            Boot({Entry("Ctrl+J", "k1"), Entry("Ctrl+L", "k2", "no.such")}));
+        QVERIFY(Focus("otherItem"));
+        QVERIFY(!Override(Qt::Key_K, CONTROL_KEY, false, 0, 0, QString()));
+#ifdef Q_OS_MACOS
+        constexpr bool held = true;
+#else
+        constexpr bool held = false;
+#endif
+        QCOMPARE(Override(Qt::Key_L, CONTROL_KEY, false, 0, 0, QString()),
+                 held);
+        Window_.setProperty("shortcutsFirst", true);
+        QCOMPARE(Override(Qt::Key_J, CONTROL_KEY, false, 0, 0, QString()),
+                 held);
+        Window_.setProperty("shortcutsFirst", false);
+        // Accepted, it runs nothing: the press does, where the table has it.
+        QVERIFY(Flush());
+        QVERIFY(!Ran("k1"));
+        QVERIFY(!Ran("k2"));
+        QCOMPARE(Counter_.Presses, 0);
     }
 
     // A key of the table pressed in the window runs the command, and the item
@@ -573,11 +619,11 @@ private slots:
         textItem.setParent(Root_.get());
         textItem.setFlag(QQuickItem::ItemAcceptsInputMethod);
         QVERIFY(Focus("textItem"));
-        QVERIFY(!Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
-                          QString()));
+        QVERIFY(!WindowOverride(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                                QString()));
 #ifdef Q_OS_MACOS
-        QVERIFY(!Override(Qt::Key_Delete, Qt::ControlModifier, false, 0, 0,
-                          QString()));
+        QVERIFY(!WindowOverride(Qt::Key_Delete, Qt::ControlModifier, false, 0,
+                                0, QString()));
 #endif
         QVERIFY(Focus("listField"));
         altBackspace();
@@ -595,8 +641,8 @@ private slots:
 
         // An item with no text: the chord is the table's.
         QVERIFY(Focus("listItem"));
-        QVERIFY(Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
-                         QString()));
+        QVERIFY(WindowOverride(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                               QString()));
         altBackspace();
         QTRY_VERIFY_WITH_TIMEOUT(Ran("alist"), TIMEOUT_MS);
         QCOMPARE(Counter_.Presses, 0);
@@ -608,8 +654,8 @@ private slots:
 
         // The terminal is not a field: its commands on the chord run.
         QVERIFY(Focus("terminal"));
-        QVERIFY(Override(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
-                         QString()));
+        QVERIFY(WindowOverride(Qt::Key_Backspace, Qt::AltModifier, false, 0, 0,
+                               QString()));
         altBackspace();
         QTRY_VERIFY_WITH_TIMEOUT(Ran("aterm"), TIMEOUT_MS);
         QCOMPARE(Counter_.Presses, 0);

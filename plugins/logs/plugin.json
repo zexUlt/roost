@@ -7,7 +7,7 @@
   "window": { "preload": true },
   "contributes": {
     "commands": [
-      { "id": "logs.togglePanel", "title": "Show or hide the log" }
+      { "id": "logs.togglePanel", "title": "Show or hide the log", "menu": "View", "menuGroup": "panels", "menuTitle": "Show or Hide Log" }
     ],
     "keybindings": [
       { "command": "logs.togglePanel", "mac": "Cmd+J" }

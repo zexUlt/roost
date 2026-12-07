@@ -1,3 +1,4 @@
+import QtQml.Models
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -136,27 +137,102 @@ ApplicationWindow {
         objectName: "menuModel"
     }
 
-    // A menu of the macOS bar: an item for each command of plugins.list that
-    // the model puts in the menu `title`, running it as a person does (like
-    // the palette). The key is in the text of the item and nowhere else: an
-    // item with a key equivalent would take the press before KeyMatcher
-    // (design.md §16, "Команды окна").
-    component CommandMenu: Menu {
-        id: commandMenu
+    // The items of the commands of plugins.list that declare the menu `menu`
+    // (design.md §5, `menu`, `menuGroup`, `menuTitle`), in the Menu `target`
+    // of the macOS bar from its item `first` on: their groups with a separator
+    // between two, each running its command as a person does (like the
+    // palette). The text of an item has the key of the table after a tab,
+    // which Qt makes the key equivalent of the native item: macOS shows it in
+    // the key column, and the press still comes to KeyMatcher (design.md §16,
+    // "Команды окна"). `leading` and `trailing` put a separator between the
+    // items and the fixed ones before and after them, while there are items.
+    // An Instantiator, as Qt's documentation of Menu has it: the items of a
+    // Repeater would go after the fixed items that follow it.
+    component MenuItems: Instantiator {
+        id: menuItems
 
-        Repeater {
-            objectName: "menuItems"
-            model: PaletteModel {
-                menu: commandMenu.title
-            }
-            delegate: MenuItem {
-                required property string commandId
-                required property string menuText
+        required property Menu target
+        property string menu
+        property int first: 0
+        property bool leading: false
+        property bool trailing: false
 
-                objectName: "menuItem:" + commandId
-                text: menuText
-                onTriggered: root.runMenuCommand(commandId)
+        objectName: "menuItems:" + menu
+        model: PaletteModel {
+            menu: menuItems.menu
+            leadingSeparator: menuItems.leading
+            trailingSeparator: menuItems.trailing
+        }
+        delegate: DelegateChooser {
+            role: "separator"
+
+            DelegateChoice {
+                roleValue: true
+
+                MenuSeparator {
+                    objectName: "menuSeparator:" + menuItems.menu
+                }
             }
+
+            DelegateChoice {
+                roleValue: false
+
+                MenuItem {
+                    required property string commandId
+                    required property string menuText
+
+                    objectName: "menuItem:" + commandId
+                    text: menuText
+                    onTriggered: root.runMenuCommand(commandId)
+                }
+            }
+        }
+        onObjectAdded: (index, object) => target.insertItem(first + index, object)
+        onObjectRemoved: (index, object) => target.removeItem(object)
+    }
+
+    // A fixed item of the macOS bar for a command of the window, with the
+    // key of the table in its text as the items of MenuItems have it. With
+    // `edit` (copy, paste) a text field with the keyboard does it instead.
+    component CommandItem: MenuItem {
+        required property string commandId
+        property string edit: ""
+
+        objectName: "menuItem:" + commandId
+        text: {
+            menuModel.revision;
+            return menuModel.menuTextOf(commandId);
+        }
+        onTriggered: edit === "" ? root.runMenuCommand(commandId) : root.editText(edit, commandId)
+    }
+
+    // What the macOS bar does that Qt Quick Controls cannot: Zoom, Bring All
+    // to Front, the list of windows in the Window menu. Nothing elsewhere.
+    NativeMenuBar {
+        id: nativeMenuBar
+    }
+
+    // Qt makes the bar of the window the application's when the window
+    // becomes active; the Window menu is the list of windows from then on.
+    onActiveChanged: {
+        if (active) {
+            Qt.callLater(nativeMenuBar.adoptWindowsMenu, "Window");
+        }
+    }
+
+    // Copy, Paste and Select All of the Edit menu. A text field (it has
+    // selectAll) with the keyboard does it itself; otherwise Copy and Paste
+    // run the command of the terminal, and Select All is disabled.
+    function editsText() {
+        const item = root.activeFocusItem;
+        return item !== null && typeof item.selectAll === "function";
+    }
+
+    function editText(method, command) {
+        if (editsText()) {
+            root.activeFocusItem[method]();
+        } else if (command !== "") {
+            runMenuCommand(command);
         }
     }
 
@@ -327,69 +403,153 @@ ApplicationWindow {
                 nativeBar = item !== null && item.height === 0 && item.implicitHeight > 0;
             }
             onLoaded: detectNative()
+            // The menus in the order of the Human Interface Guidelines; Qt
+            // adds Quit (Cmd+Q) and the system's items to the application
+            // menu, AppKit its items to Edit and the list of windows to Window.
             sourceComponent: MenuBar {
-                // The window's own four commands are fixed items, so that
-                // they work without roostd (no plugins.list); the rest of the
-                // menus is built from plugins.list. Each fixed item shows the
-                // key of its command in the table, as the others do. They
-                // come before the items of plugins.list in their menu.
-                CommandMenu {
+                // The window's own commands are fixed items, so that they
+                // work without roostd (no plugins.list); the rest is built
+                // from plugins.list.
+                Menu {
+                    objectName: "menu:roost"
                     title: "roost"
 
-                    MenuItem {
+                    CommandItem {
                         objectName: "aboutMenuItem"
-                        readonly property string commandId: "shell.about"
-                        text: {
-                            menuModel.revision;
-                            return menuModel.menuTextOf(commandId);
-                        }
-                        onTriggered: root.runMenuCommand(commandId)
+                        commandId: "shell.about"
+                    }
+
+                    CommandItem {
+                        objectName: "settingsMenuItem"
+                        commandId: "shell.settings"
+                    }
+                }
+
+                Menu {
+                    id: editMenu
+
+                    objectName: "menu:Edit"
+                    title: "Edit"
+
+                    MenuItems {
+                        target: editMenu
+                        menu: "Edit"
+                        trailing: true
+                    }
+
+                    // With a key after the tab Cocoa gives these no role of
+                    // the system (detectMenuRole matches the whole text): the
+                    // window does them, editText.
+                    CommandItem {
+                        objectName: "copyMenuItem"
+                        commandId: "terminal.copy"
+                        edit: "copy"
+                    }
+
+                    CommandItem {
+                        objectName: "pasteMenuItem"
+                        commandId: "terminal.paste"
+                        edit: "paste"
                     }
 
                     MenuItem {
-                        objectName: "settingsMenuItem"
-                        readonly property string commandId: "shell.settings"
-                        text: {
-                            menuModel.revision;
-                            return menuModel.menuTextOf(commandId);
-                        }
-                        onTriggered: root.runMenuCommand(commandId)
+                        objectName: "selectAllMenuItem"
+                        text: "Select All\t\u2318A"
+                        enabled: root.editsText()
+                        onTriggered: root.editText("selectAll", "")
                     }
                 }
 
-                CommandMenu {
-                    title: "Session"
-                }
+                Menu {
+                    id: viewMenu
 
-                CommandMenu {
+                    objectName: "menu:View"
                     title: "View"
 
-                    MenuItem {
+                    CommandItem {
                         objectName: "paletteMenuItem"
-                        readonly property string commandId: "shell.palette"
-                        text: {
-                            menuModel.revision;
-                            return menuModel.menuTextOf(commandId);
-                        }
-                        onTriggered: root.runMenuCommand(commandId)
+                        commandId: "shell.palette"
+                    }
+
+                    MenuItems {
+                        target: viewMenu
+                        menu: "View"
+                        first: 1
+                        leading: true
+                        trailing: true
+                    }
+
+                    // Control-Command-F, as every Mac application has it.
+                    MenuItem {
+                        objectName: "fullScreenMenuItem"
+                        text: (root.visibility === Window.FullScreen ? "Exit Full Screen" : "Enter Full Screen") + "\t\u2303\u2318F"
+                        onTriggered: root.visibility === Window.FullScreen ? root.showNormal() : root.showFullScreen()
                     }
                 }
 
-                CommandMenu {
-                    title: "Window"
+                Menu {
+                    id: sessionMenu
+
+                    objectName: "menu:Session"
+                    title: "Session"
+
+                    MenuItems {
+                        target: sessionMenu
+                        menu: "Session"
+                    }
                 }
 
-                CommandMenu {
-                    title: "Help"
+                Menu {
+                    id: windowMenu
+
+                    objectName: "menu:Window"
+                    title: "Window"
 
                     MenuItem {
+                        objectName: "minimizeMenuItem"
+                        text: "Minimize\t\u2318M"
+                        onTriggered: nativeMenuBar.minimize()
+                    }
+
+                    MenuItem {
+                        objectName: "zoomMenuItem"
+                        text: "Zoom"
+                        onTriggered: nativeMenuBar.zoom()
+                    }
+
+                    MenuItems {
+                        target: windowMenu
+                        menu: "Window"
+                        first: 2
+                        leading: true
+                        trailing: true
+                    }
+
+                    // The last item of ours: AppKit lists the windows after
+                    // it, and the items of MenuItems are put before it.
+                    MenuItem {
+                        objectName: "bringAllToFrontMenuItem"
+                        text: "Bring All to Front"
+                        onTriggered: nativeMenuBar.bringAllToFront()
+                    }
+                }
+
+                Menu {
+                    id: helpMenu
+
+                    objectName: "menu:Help"
+                    title: "Help"
+
+                    CommandItem {
                         objectName: "reportBugMenuItem"
-                        readonly property string commandId: "shell.reportBug"
-                        text: {
-                            menuModel.revision;
-                            return menuModel.menuTextOf(commandId);
-                        }
-                        onTriggered: root.runMenuCommand(commandId)
+                        commandId: "shell.reportBug"
+                    }
+
+                    MenuItems {
+                        target: helpMenu
+                        menu: "Help"
+                        first: 1
+                        leading: true
                     }
                 }
             }

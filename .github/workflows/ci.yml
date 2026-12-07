@@ -514,8 +514,9 @@ jobs:
   # tests/qml_api/terminal_item_input_test.cpp,
   # tests/bench/frame_budget_test.cpp), nor tests/bench/terminal_memory.cpp,
   # src/qml_api/update_install_macos.cpp,
-  # plugins/notifications/window/desktop_notifier_macos.mm (Objective-C++, not
-  # for tidy at all), plugins/notifications/window/desktop_notifier_make_macos.cpp,
+  # plugins/notifications/window/desktop_notifier_macos.mm and
+  # src/roost/native_menu_bar_macos.mm (Objective-C++, not for tidy at all),
+  # plugins/notifications/window/desktop_notifier_make_macos.cpp,
   # tests/plugins/mac_notifier_test.cpp
   # and tests/qml_api/terminal_grid_tree_test.cpp (it needs Qt6::QuickPrivate,
   # which the Linux images lack), which are built on macOS only: nothing in

@@ -189,11 +189,13 @@ bool KeyMatcher::eventFilter(QObject* watched, QEvent* event) {
                               .isEmpty();
             return false;
         case QEvent::KeyPress:
+            WindowOverride_ = nullptr;
             ObserveLayoutOf(static_cast<const QKeyEvent&>(*event));
             return OnPress(watched, static_cast<const QKeyEvent&>(*event));
         case QEvent::ShortcutOverride:
             return OnShortcutOverride(watched, static_cast<QKeyEvent&>(*event));
         case QEvent::KeyRelease:
+            WindowOverride_ = nullptr;
             // The release of a key that was caught goes nowhere. Only the
             // window's copy of the event is looked at: the filter sees one
             // event for each receiver it is delivered to.
@@ -256,10 +258,29 @@ bool KeyMatcher::OnPress(QObject* watched, const QKeyEvent& event) {
     return true;
 }
 
+bool KeyMatcher::HeldForTheTable(const QKeyEvent& event) const {
+    if (HostPlatform() != EPlatform::Mac || !Keymap_.IsLoaded()) {
+        return false;
+    }
+    const std::optional<KeyChord> chord = ChordOf(event);
+    return chord && Keymap_.Binds(*chord);
+}
+
 bool KeyMatcher::OnShortcutOverride(QObject* watched, QKeyEvent& event) {
-    // The event goes to the focus object: the item with the active focus, or
-    // the window.
+    // Qt's own override goes to the window and from there to the focus item,
+    // one event for both. One that comes to the focus object without the
+    // window is Cocoa's, before it runs the key equivalent of a menu item
+    // (QCocoaNSMenuDelegate menuHasKeyEquivalent:): accepted for any key of
+    // the table, so that the item stands aside and the press comes to the
+    // window, where the table decides it as any other press (a panel type,
+    // a dialog, `shortcutsFirst`, `repeat`).
     const QQuickWindow* window = qobject_cast<QQuickWindow*>(watched);
+    if (window != nullptr) {
+        WindowOverride_ = &event;
+    } else if (&event != WindowOverride_ && HeldForTheTable(event)) {
+        event.accept();
+        return true;
+    }
     if (window == nullptr) {
         const auto* const item = qobject_cast<QQuickItem*>(watched);
         window = item != nullptr ? item->window() : nullptr;
