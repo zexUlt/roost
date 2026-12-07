@@ -172,7 +172,16 @@ struct OsLayoutWatch::Impl final : QAbstractNativeEventFilter {
                 }
                 break;
             case XCB_XKB_MAP_NOTIFY:
+                Keys = LoadKeyboard(*Device);
+                break;
             case XCB_XKB_NEW_KEYBOARD_NOTIFY:
+                // As Qt does: only new keycodes change the keymap.
+                if ((static_cast<const xcb_xkb_new_keyboard_notify_event_t*>(
+                         message)
+                         ->changed &
+                     XCB_XKB_NKN_DETAIL_KEYCODES) == 0) {
+                    return false;
+                }
                 Keys = LoadKeyboard(*Device);
                 break;
             default:

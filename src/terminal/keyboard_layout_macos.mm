@@ -5,6 +5,11 @@
 #import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QMetaObject>
+#include <QObject>
+
 #include <array>
 #include <cstddef>
 
@@ -66,14 +71,25 @@ ELayoutScript QueryOsLayout() {
 
 struct OsLayoutWatch::Impl {
     id Observer = nil;
+    QMetaObject::Connection Activation;
 };
 
 OsLayoutWatch::OsLayoutWatch() : Impl_(std::make_unique<Impl>()) {
     SetOsLayout(QueryOsLayout());
-    // On the main queue, which the GUI thread's run loop serves. While the
-    // application is not active the center holds the notifications and gives
-    // the last one when it is again; the query reads the layout of that
-    // moment anyway.
+    // While the application is not active the center holds the notifications
+    // and gives the last one after it is active again, when a key may already
+    // have come: the activation asks the OS itself, before any key press.
+    if (auto* const gui =
+            qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        Impl_->Activation = QObject::connect(
+            gui, &QGuiApplication::applicationStateChanged,
+            [](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive) {
+                    SetOsLayout(QueryOsLayout());
+                }
+            });
+    }
+    // On the main queue, which the GUI thread's run loop serves.
     Impl_->Observer = [[NSDistributedNotificationCenter defaultCenter]
         addObserverForName:(__bridge NSString*)kTISNotifySelectedKeyboardInputSourceChanged
                     object:nil
@@ -88,6 +104,7 @@ OsLayoutWatch::~OsLayoutWatch() {
     if (Impl_->Observer != nil) {
         [[NSDistributedNotificationCenter defaultCenter] removeObserver:Impl_->Observer];
     }
+    QObject::disconnect(Impl_->Activation);
     SetOsLayout(ELayoutScript::Unknown);
 }
 

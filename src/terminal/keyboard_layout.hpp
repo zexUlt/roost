@@ -12,7 +12,8 @@ namespace roost {
 //   the Unicode key layout data of TISCopyCurrentKeyboardLayoutInputSource
 //   (the layout an input method types with, too) through UCKeyTranslate;
 //   the distributed notification
-//   kTISNotifySelectedKeyboardInputSourceChanged tells a switch.
+//   kTISNotifySelectedKeyboardInputSourceChanged tells a switch, and the
+//   activation of the application asks again.
 // - Linux on xcb (keyboard_layout_linux.cpp): the keymap of the core keyboard
 //   through xkbcommon-x11, each group judged once, and the effective group of
 //   the XKB StateNotify events that Qt's connection selects; MapNotify and
