@@ -45,7 +45,7 @@ ApplicationWindow {
     // outside with a gap of 2 px: the edge of the window must not cut it.
     readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
     // Whether the top strip is in the title bar (macOS only).
-    readonly property bool titleBarStrip: Qt.platform.os === "osx"
+    readonly property bool titleBarStrip: false
     // The right edge of the traffic lights as AppKit has laid them out
     // (TitleBar.buttonsRight), 0 until it is known; measureTitleBar sets it.
     property real trafficLightsRight: 0
