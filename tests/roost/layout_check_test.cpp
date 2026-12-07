@@ -279,7 +279,7 @@ private slots:
     }
 
     // What the same sweep finds elsewhere in the main window: nothing but the
-    // known defect of the terminal panel at the least width.
+    // known defect of the terminal panel at the least width (#688).
     void TheRestOfTheMainWindowFitsAtEveryWidth() {
         QList<LayoutProblem> problems = MainWindowProblems();
         if (QTest::currentTestFailed()) {
@@ -296,11 +296,12 @@ private slots:
         const QList<LayoutProblem> known =
             TakeKnown(others, TERMINAL_PANEL, Window()->minimumWidth());
         QVERIFY2(others.isEmpty(), qPrintable(Lines(others)));
-        QEXPECT_FAIL("",
-                     "the terminal panel at the least width: its title has a "
-                     "negative width and its status text is a few letters "
-                     "wide",
-                     Continue);
+        QEXPECT_FAIL(
+            "",
+            "#688: the terminal panel at the least width: its title has a "
+            "negative width and its status text is a few letters "
+            "wide",
+            Continue);
         QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
     }
 
