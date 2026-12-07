@@ -484,7 +484,6 @@ FocusScope {
     property string dragAgent: ""
     property string dragCategory: ""
     property point dragPoint: Qt.point(0, 0)
-    property point dragGrab: Qt.point(0, 0)
     property size dragSize: Qt.size(0, 0)
     property var dropCategory: null
     property bool dropFolded: false
@@ -501,9 +500,16 @@ FocusScope {
     }
 
     // What takes the dragged session at the pointer, for the highlight and
-    // for the drop.
+    // for the drop. The category of the session is read again each time: it
+    // may have been changed from outside during the drag (a command, another
+    // window), and then the new one is not a target. A session that is gone
+    // keeps the last category it was seen in; the drop says it is gone.
     function updateDrop() {
         const item = dragRef === null ? null : rowAt(dragPoint);
+        const own = dragRef === null ? null : categoryOf(dragRef);
+        if (own !== null) {
+            dragCategory = own;
+        }
         if (item === null || item.model.category === dragCategory) {
             dropCategory = null;
             dropFolded = false;
@@ -519,18 +525,28 @@ FocusScope {
         dropFolded = false;
     }
 
-    // The pointer went past the drag threshold on the list: a session row
-    // under the press starts a drag, a header or a gap starts nothing. The
-    // list takes the keyboard, as a tap on a row does (Esc cancels).
-    function beginDrag(press) {
-        clearDrag();
+    // Whether a press at the point of the list's view may start a drag: on a
+    // session row, and not while the list is being replaced. A press on a
+    // header or in a gap is left to the view (it scrolls).
+    function dragStartsAt(press) {
         if (resetting) {
+            return false;
+        }
+        const item = rowAt(press);
+        return item !== null && !item.isHeader;
+    }
+
+    // The pointer went past the drag threshold on the list: the session row
+    // under the press starts a drag. `press` is where the button went down,
+    // `point` where the pointer is now (the drag is a few pixels old, and a
+    // quick move may have gone far). The list takes the keyboard, as a tap on
+    // a row does (Esc cancels).
+    function beginDrag(press, point) {
+        clearDrag();
+        if (!dragStartsAt(press)) {
             return;
         }
         const item = rowAt(press);
-        if (item === null || item.isHeader) {
-            return;
-        }
         dragRef = {
             "agent": item.model.agent,
             "id": item.model.id
@@ -540,8 +556,7 @@ FocusScope {
         dragAgent = item.model.agent;
         dragCategory = item.model.category;
         dragSize = Qt.size(item.width, item.height);
-        dragGrab = Qt.point(press.x, press.y - (item.y - list.contentY));
-        dragPoint = press;
+        dragPoint = point;
         list.forceActiveFocus();
         updateDrop();
     }
@@ -554,10 +569,11 @@ FocusScope {
     }
 
     // The button is up: the session goes to the category under the pointer,
-    // through the write of `sessions.setCategory`. `drop` is false when the
-    // drag was cut short (the view changed under it). A list that is being
-    // replaced takes nothing, and says so: the drop is refused, not lost.
-    function endDrag(drop) {
+    // through the write of `sessions.setCategory`. A drag that was cut short
+    // (Esc, the grab lost, the window deactivated) is `clearDrag`, not this:
+    // it writes nothing. A list that is being replaced and a session that is
+    // gone take nothing, and say so: the drop is refused, not lost.
+    function endDrag() {
         if (dragRef === null) {
             return;
         }
@@ -567,14 +583,15 @@ FocusScope {
         const target = dropCategory;
         const folded = dropFolded;
         clearDrag();
-        if (!drop || target === null) {
+        if (target === null) {
             return;
         }
         if (resetting) {
-            showNotice("The list is updating: \"" + title + "\" was not moved");
+            showError("The list is updating: \"" + title + "\" was not moved");
             return;
         }
         if (!listed(ref)) {
+            showError("\"" + title + "\" is gone: it was not moved");
             return;
         }
         sessionsList.setCategory(ref, target);
@@ -2444,32 +2461,103 @@ FocusScope {
         Accessible.role: Accessible.List
         Accessible.name: "Sessions"
 
-        // A session card is dragged to a category with the mouse (the state
-        // is `root.dragRef`). One handler on the list, not one per row: the
-        // view drops the delegates that scroll out of sight, which would end
-        // a drag held by one of them. The handler moves nothing itself
-        // (`target: null`); a tap is still the TapHandler of the row. The
-        // archive and what asks for the keyboard (help, a question, the
-        // prompt) take no drag; the view then flicks as it did. A drag
-        // cut short by one of them writes nothing.
+        // A session card is dragged to a category with the mouse or the
+        // touchpad (the state is `root.dragRef`). One handler on the list, not
+        // one per row: the view drops the delegates that scroll out of sight,
+        // which would end a drag held by one of them. The handler moves
+        // nothing itself (`target: null`); a tap is still the TapHandler of
+        // the row. A touch screen does not drag: there a move flicks the list.
+        // The archive and what asks for the keyboard (help, a question, the
+        // prompt) take no drag, and neither does a press on a header or in a
+        // gap, or while the list is replaced: the view then flicks as it did.
+        // A handler cannot refuse a press once it holds the grab, so
+        // `cardHover` says beforehand, from where the pointer rests (`cardPress`
+        // is down while the button is), whether `cardDrag` is on for the next
+        // press.
+        PointHandler {
+            id: cardPress
+
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onActiveChanged: cardHover.update()
+        }
+
+        HoverHandler {
+            id: cardHover
+
+            property bool onCard: false
+
+            // Where the pointer rests; not while the button is down, when the
+            // press has said already and the pointer may move over anything.
+            function update() {
+                if (!cardPress.active) {
+                    onCard = hovered && root.dragStartsAt(list.mapFromItem(null, point.scenePosition));
+                }
+            }
+
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onPointChanged: update()
+            onHoveredChanged: update()
+        }
+
+        // A drag that is cut short (Esc, the grab taken by another handler,
+        // the window deactivated, a cancel) writes nothing: only the release
+        // of the button drops (`endDrag`).
         DragHandler {
             id: cardDrag
 
+            // The numbers of QEventPoint::Released (the state of the point at
+            // the release) and of QPointingDevice::UngrabExclusive,
+            // CancelGrabExclusive and OverrideGrabExclusive: the transitions
+            // of the grab have no names in QML.
+            readonly property int released: 8
+            readonly property int ungrabbed: 32
+            readonly property int cancelled: 64
+            readonly property int overridden: 128
             acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
-            enabled: !sessionsList.viewArchive && !root.helpOpen && root.question === null && root.promptKind === ""
+            enabled: cardHover.onCard && !sessionsList.viewArchive && !root.helpOpen && root.question === null && root.promptKind === ""
             // In the coordinates of the window, mapped to the list's view: a
             // handler declared in a Flickable sits in its content, whose
             // coordinates move with the scroll.
-            onCentroidChanged: root.moveDrag(list.mapFromItem(null, centroid.scenePosition))
+            // The centroid of a point that is let go is not the pointer: only an
+            // active drag follows it.
+            onCentroidChanged: {
+                if (active) {
+                    root.moveDrag(list.mapFromItem(null, centroid.scenePosition));
+                }
+            }
             onActiveChanged: {
                 if (active) {
-                    root.beginDrag(list.mapFromItem(null, centroid.scenePressPosition));
-                } else {
-                    root.endDrag(enabled);
+                    root.beginDrag(list.mapFromItem(null, centroid.scenePressPosition), list.mapFromItem(null, centroid.scenePosition));
+                }
+            }
+            // The end of the grab says how the drag ended: the release of the
+            // button drops, anything else (the window deactivated, a cancel,
+            // another handler taking the grab) does not. `active` goes false
+            // before it, in both cases, and cannot tell them apart.
+            onGrabChanged: (transition, point) => {
+                if (transition === ungrabbed && point.state === cardDrag.released) {
+                    root.endDrag();
+                } else if (transition === ungrabbed || transition === cancelled || transition === overridden) {
+                    root.clearDrag();
                 }
             }
         }
+
+        Connections {
+            target: root.Window.window
+
+            function onActiveChanged() {
+                if (!root.Window.window.active) {
+                    root.clearDrag();
+                }
+            }
+        }
+
+        // The view moves under a pointer that rests (wheel, keys, autoscroll).
+        onContentYChanged: cardHover.update()
 
         // The model owns the cursor: whatever the view does to its index
         // (rows inserted, removed) is put back.
@@ -2607,7 +2695,10 @@ FocusScope {
                 visible: row.isDropTarget
                 anchors.fill: parent
                 radius: Roost.theme.radiusControl
-                color: Roost.theme.accentTint
+                // The accent, faint by opacity, over the ground of the row: the
+                // open and the cursor row keep their own ground in sight.
+                color: Roost.theme.accent
+                opacity: 0.12
             }
 
             Rectangle {
@@ -2831,13 +2922,15 @@ FocusScope {
     }
 
     // The copy of the card that follows the pointer while it is dragged: over
-    // the list and the rest of the panel, takes no input.
+    // the list and the rest of the panel, takes no input. Its corner is a
+    // `panelGap` down and right of the pointer, so that the row under the
+    // pointer (its name, its ring) stays in sight.
     Rectangle {
         objectName: "dragGhost"
         visible: root.dragRef !== null
         z: 10
-        x: list.x + root.dragPoint.x - root.dragGrab.x
-        y: list.y + root.dragPoint.y - root.dragGrab.y
+        x: list.x + root.dragPoint.x + Roost.theme.panelGap
+        y: list.y + root.dragPoint.y + Roost.theme.panelGap
         width: root.dragSize.width
         height: root.dragSize.height
         radius: Roost.theme.radiusControl

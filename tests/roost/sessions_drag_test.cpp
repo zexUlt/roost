@@ -4,19 +4,28 @@
 // shows while the button is down. The window, the daemon and the fake `claude`
 // are helpers/sessions_window.hpp; the panel and the model are the real ones.
 
+#include <QtTest/qtesttouch.h>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPoint>
+#include <QQmlContext>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQuickItemGrabResult>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWindow>
+#include <functional>
+#include <vector>
 
 #include "helpers/announcements.hpp"
 #include "helpers/sessions_window.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "qml_api/sessions_model.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -68,6 +77,9 @@ class SessionsDragTest : public SessionsWindow {
     Q_OBJECT
 
 private:
+    // The keys of the base class stay callable next to the pointer's Press.
+    using SessionsWindow::Press;
+
     // The pointer, where the last event left it (window coordinates).
     QPoint Pointer_;
 
@@ -185,6 +197,34 @@ private:
 
     bool GhostShown() { return Ghost() != nullptr && Ghost()->isVisible(); }
 
+    // Where the copy of the card is, in the window.
+    QRectF GhostRect() {
+        return Ghost()->mapRectToScene(Ghost()->boundingRect());
+    }
+
+    // The name of a header, where the window shows it.
+    QRectF HeaderNameRect(const QString& category) {
+        QQuickItem* name = ViewItem(HeaderRow(category))
+                               ->findChild<QQuickItem*>("headerTitle");
+        return name->mapRectToScene(name->boundingRect());
+    }
+
+    // The ghost is a `panelGap` down and right of the pointer, so that it
+    // leaves the row under the pointer, with its name and its ring, in sight.
+    void VerifyTheGhostLeavesTheHeaderInSight(const QString& category) {
+        QVERIFY(GhostShown());
+        QCOMPARE(
+            Ghost()->mapToScene(QPointF(0, 0)),
+            QPointF(Pointer_ + QPoint(Theme::panelGap(), Theme::panelGap())));
+        QVERIFY(!GhostRect().contains(QPointF(Pointer_)));
+        const QRectF name = HeaderNameRect(category);
+        QVERIFY2(!GhostRect().intersects(name),
+                 qPrintable(QStringLiteral("the copy %1 covers the name %2")
+                                .arg(QDebug::toString(GhostRect()),
+                                     QDebug::toString(name))));
+        QVERIFY(Shown(HeaderRow(category), "dropRing"));
+    }
+
     bool Shown(int viewRow, const QString& part) {
         QQuickItem* item = ViewItem(viewRow);
         const auto* found =
@@ -225,6 +265,50 @@ private:
         QVERIFY(result->saveToFile(QDir(directory).filePath(name)));
     }
 
+    // The line of a failure under the list, "" when there is none.
+    QString Failure() {
+        const QQuickItem* line =
+            Panel()->findChild<QQuickItem*>("sessionsError");
+        return line != nullptr && line->isVisible()
+                   ? line->property("text").toString()
+                   : QString();
+    }
+
+    // As a plugin asks: a refresh of the list from roostd, which resets the
+    // model of the sessions.
+    void RefreshTheList() {
+        QQmlExpression refresh(QQmlEngine::contextForObject(Panel()), Panel(),
+                               "Roost.sessions.refresh()");
+        refresh.evaluate();
+        QVERIFY2(!refresh.hasError(), qPrintable(refresh.error().toString()));
+    }
+
+    // The category of a session changed by something else than the drag.
+    void SetCategoryFromOutside(const QString& id, const QString& category) {
+        QQmlExpression set(
+            QQmlEngine::contextForObject(Panel()), Panel(),
+            QStringLiteral("sessionsList.setCategory({\"agent\": \"claude\", "
+                           "\"id\": \"%1\"}, \"%2\")")
+                .arg(id, category));
+        set.evaluate();
+        QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+    }
+
+    // Nothing was written and nothing was said: the end of a drag that was
+    // cut short.
+    void VerifyNothingMoved() {
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!DraggingNow());
+        QVERIFY(!GhostShown());
+        QVERIFY(!HasDrop());
+        QCOMPARE(CategoryOf(ALPHA), QString("Dev"));
+        QCOMPARE(CategoryOf(BETA), QString("Ops"));
+        QCOMPARE(CategoryOf(GAMMA), QString("Ops"));
+        QCOMPARE(CategoryOf(DELTA), QString());
+        QCOMPARE(Notice(), QString());
+        QCOMPARE(Failure(), QString());
+    }
+
 private slots:
     void init() { Prepare(); }
 
@@ -250,12 +334,17 @@ private slots:
                      ->property("text")
                      .toString(),
                  title);
-        // The copy is under the pointer.
-        QVERIFY(Ghost()->contains(Ghost()->mapFromScene(Pointer_)));
+        VerifyTheGhostLeavesTheHeaderInSight("Ops");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         QVERIFY(HasDrop());
         QCOMPARE(DropCategory(), QString("Ops"));
         QCOMPARE(RowItem(0)->opacity(), 0.4);
         QVERIFY(Shown(HeaderRow("Ops"), "dropTint"));
+        QVERIFY(ViewItem(HeaderRow("Ops"))
+                    ->findChild<QQuickItem*>("dropTint")
+                    ->opacity() < 1);
         QVERIFY(Shown(HeaderRow("Ops"), "dropRing"));
         QVERIFY(Shown(ViewRow(1), "dropTint"));
         QVERIFY(Shown(ViewRow(2), "dropTint"));
@@ -350,6 +439,10 @@ private slots:
         DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
         QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
         QVERIFY(Shown(HeaderRow("Ops"), "dropRing"));
+        VerifyTheGhostLeavesTheHeaderInSight("Ops");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         Snapshot("1-over-a-folded-header");
         Release();
 
@@ -498,15 +591,28 @@ private slots:
             return;
         }
 
+        const roost::testing::Announcements announced;
         const QString title = TitleOf(ALPHA);
+        const QString refusal =
+            QStringLiteral("The list is updating: \"%1\" was not moved")
+                .arg(title);
         DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
         QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+        // `resetting` is what the panel sets between the start of a reset of
+        // the model and its settle (a reset settles in a deferred call, too
+        // soon for a release to meet it): the flag is put by hand, and the
+        // reset itself is the case below.
         QVERIFY(Panel()->setProperty("resetting", true));
+        QTest::ignoreMessage(
+            QtWarningMsg, QString("sessions: " + refusal).toUtf8().constData());
         Release();
 
-        QCOMPARE(Notice(), QStringLiteral("The list is updating: \"%1\" was "
-                                          "not moved")
-                               .arg(title));
+        // An error, as the panel says the others: its line, announced at once.
+        QCOMPARE(Failure(), refusal);
+        QVERIFY(announced.Texts().contains(refusal));
+        QCOMPARE(announced.PolitenessOf(refusal),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(Notice(), QString());
         QVERIFY(Panel()->setProperty("resetting", false));
         WAIT_FOR_EFFECTS();
         QCOMPARE(CategoryOf(ALPHA), QString("Dev"));
@@ -560,6 +666,276 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(dragged), QString("Ops"),
                                   TIMEOUT_MS);
         QCOMPARE(CategoryOf(other), QString());
+    }
+
+    // A reset of the model of the sessions during the drag (the list asked of
+    // roostd again): the drag outlives the rows it was made of, and the drop
+    // after it moves the card.
+    void ADragSurvivesAResetOfTheList() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        QSignalSpy reset(Singleton_->sessions(),
+                         &QAbstractItemModel::modelReset);
+        RefreshTheList();
+        QTRY_COMPARE_WITH_TIMEOUT(reset.count(), 1, TIMEOUT_MS);
+        WaitUntilSettled();
+        QVERIFY(DraggingNow());
+        QTRY_VERIFY_WITH_TIMEOUT(ViewItem(0) != nullptr, TIMEOUT_MS);
+        QCOMPARE(RowItem(0)->opacity(), 0.4);
+        QCOMPARE(DropCategory(), QString("Ops"));
+
+        Release();
+
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(ALPHA), QString("Ops"),
+                                  TIMEOUT_MS);
+        QCOMPARE(Failure(), QString());
+    }
+
+    // The window loses the focus with the button down (another window, the
+    // system): the drag is cut short and the release that follows writes
+    // nothing.
+    void ADeactivatedWindowCutsTheDragShort() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(QTest::qWaitForWindowActive(Window()));
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        QWindow other;
+        other.resize(100, 100);
+        other.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&other));
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QVERIFY(!Window()->isActive());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!DraggingNow(), TIMEOUT_MS);
+        Release();
+        VerifyNothingMoved();
+    }
+
+    // One big move off the card straight onto another category, and the
+    // button up at once: the drop is where the pointer is, not where it
+    // went down.
+    void AQuickMoveAndReleaseDropsWhereThePointerIs() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(CenterOfSession(ALPHA));
+        const QPoint to = CenterOfHeader("Ops");
+        Pointer_ = to;
+        QTest::mouseMove(Window(), to);
+        Release();
+
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(ALPHA), QString("Ops"),
+                                  TIMEOUT_MS);
+        QVERIFY(!DraggingNow());
+    }
+
+    // A touch screen does not drag a card: the touch keeps flicking the list.
+    void ATouchDoesNotDrag() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QPointingDevice* touch = QTest::createTouchDevice();
+        const QPoint from = CenterOfSession(ALPHA);
+        const QPoint to = CenterOfHeader("Ops");
+        QTest::touchEvent(Window(), touch).press(0, from, Window());
+        for (int step = 1; step <= 10; ++step) {
+            QTest::touchEvent(Window(), touch)
+                .move(0, from + (to - from) * step / 10, Window());
+        }
+        QVERIFY(!DraggingNow());
+        QVERIFY(!GhostShown());
+        QTest::touchEvent(Window(), touch).release(0, to, Window());
+        VerifyNothingMoved();
+    }
+
+    // The press on a header or in a gap starts no drag and does not hold the
+    // grab: the list scrolls under the mouse as it did.
+    void APressOnAHeaderLeavesTheListToScroll() {
+        FailOnWarnings();
+        const QString last =
+            QStringLiteral("bg-%1").arg(COUNT_MANY - 1, 8, 16, QChar('0'));
+        QVERIFY(Seed({{"categories", QJsonObject{{KeyOf(last), "Ops"}}}}));
+        Boot(COUNT_MANY, MANY_CLAUDE.toUtf8().constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForThePanelToStopWriting();
+        QQuickItem* list = ListView();
+        QTRY_VERIFY_WITH_TIMEOUT(ViewItem(0) != nullptr, TIMEOUT_MS);
+        QCOMPARE(Role(0, "kind").toString(), QString("header"));
+        QCOMPARE(list->property("contentY").toReal(), 0.0);
+
+        Press(CenterOfViewRow(0));
+        MoveTo(Pointer_ - QPoint(0, 120));
+        QVERIFY(!DraggingNow());
+        QVERIFY(!GhostShown());
+        QTRY_VERIFY_WITH_TIMEOUT(list->property("contentY").toReal() > 0,
+                                 TIMEOUT_MS);
+        Release();
+        WAIT_FOR_EFFECTS();
+        QVERIFY(!DraggingNow());
+        QCOMPARE(Notice(), QString());
+    }
+
+    // The tint of the target category is faint: the open row and the cursor
+    // row of the category keep their ground in sight under it.
+    void TheTintLeavesTheGroundOfTheRowsInSight() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TapRow(2);
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), GAMMA, TIMEOUT_MS);
+
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        QQuickItem* row = RowItem(2);
+        QQuickItem* tint = row->findChild<QQuickItem*>("dropTint");
+        QVERIFY(tint != nullptr && tint->isVisible());
+        QVERIFY(tint->opacity() < 1);
+        QVERIFY(row->findChild<QQuickItem*>("rowBackground")->isVisible());
+        Snapshot("1-over-the-open-row");
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        Release();
+    }
+
+    // The session is gone when the button goes up: the drop is refused with a
+    // line that says so, not lost.
+    void ASessionGoneDuringTheDragIsSaidSo() {
+        const roost::testing::Announcements announced;
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString title = TitleOf(ALPHA);
+        const QString refusal =
+            QStringLiteral("\"%1\" is gone: it was not moved").arg(title);
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        QVERIFY(ListWithout({ALPHA}));
+        RefreshTheList();
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 3, TIMEOUT_MS);
+        WaitUntilSettled();
+        QVERIFY(DraggingNow());
+        QTest::ignoreMessage(
+            QtWarningMsg, QString("sessions: " + refusal).toUtf8().constData());
+        Release();
+
+        QCOMPARE(Failure(), refusal);
+        QVERIFY(announced.Texts().contains(refusal));
+        QCOMPARE(announced.PolitenessOf(refusal),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QVERIFY(!DraggingNow());
+        QCOMPARE(CategoryOf(ALPHA), QString("Dev"));
+    }
+
+    // The category of the dragged session changes from outside during the
+    // drag, to the one under the pointer: it is its own category now, the
+    // drop takes nothing and the notice does not say it moved.
+    void ACategoryChangedFromOutsideIsNotATarget() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        SetCategoryFromOutside(ALPHA, "Ops");
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(ALPHA), QString("Ops"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Kinds(),
+                                  (QStringList{"header", "session", "session",
+                                               "session", "header", "session"}),
+                                  TIMEOUT_MS);
+        WaitUntilSettled();
+        Release();
+
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(Notice(), QString());
+        QCOMPARE(Failure(), QString());
+        QCOMPARE(CategoryOf(ALPHA), QString("Ops"));
+        QVERIFY(!DraggingNow());
+    }
+
+    // What takes the keyboard (help, a question, the prompt) takes no drag.
+    void HelpAQuestionAndThePromptTakeNoDrag() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        struct Opening {
+            Qt::Key Key;
+            std::function<bool()> Open;
+        };
+        const std::vector<Opening> openings{
+            {Qt::Key_Question,
+             [this] { return Panel()->property("helpOpen").toBool(); }},
+            {Qt::Key_E,
+             [this] {
+                 return !Panel()->property("promptKind").toString().isEmpty();
+             }},
+            {Qt::Key_D, [this] {
+                 const auto* dialog =
+                     Panel()->findChild<QObject*>("sessionsQuestionDialog");
+                 return dialog != nullptr &&
+                        dialog->property("visible").toBool();
+             }}};
+        for (const Opening& opening : openings) {
+            QTest::keyClick(Window(), Qt::Key_Down);
+            PressListCommand(opening.Key);
+            QTRY_VERIFY_WITH_TIMEOUT(opening.Open(), TIMEOUT_MS);
+            Press(CenterOfSession(ALPHA));
+            MoveTo(CenterOfHeader("Ops"));
+            QVERIFY(!DraggingNow());
+            Release();
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!opening.Open(), TIMEOUT_MS);
+        }
+        VerifyNothingMoved();
+    }
+
+    // The keyboard and the double click work as before right after a drag,
+    // dropped or cut short.
+    void KeysAndADoubleClickWorkAfterADrag() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        Release();
+        VerifyNothingMoved();
+
+        const int before = Cursor();
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), before + 1, TIMEOUT_MS);
+
+        DRAG_OVER(DELTA, CenterOfHeader("Ops"));
+        Release();
+        QTRY_COMPARE_WITH_TIMEOUT(CategoryOf(DELTA), QString("Ops"),
+                                  TIMEOUT_MS);
+        const int after = Cursor();
+        Press(Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), after - 1, TIMEOUT_MS);
+
+        const QPoint at = CenterOfSession(BETA);
+        QTest::mouseDClick(Window(), Qt::LeftButton, Qt::NoModifier, at);
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QVERIFY(!DraggingNow());
     }
 };
 
