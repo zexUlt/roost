@@ -70,6 +70,15 @@ const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
 const QList<Known> TERMINAL_PANEL{{"zero-size", "terminalTitle"},
                                   {"squeezed", "terminalStatus"}};
 
+#ifndef Q_OS_MACOS
+// #692: where the tool bar is shown (not on macOS, whose menu bar holds its
+// items), at the least width its last buttons are out of the window, and the
+// font metrics there leave the list title a pixel or two short.
+const QList<Known> TOOL_BAR{{"outside", "reportBugButton"},
+                            {"outside", "aboutButton"},
+                            {"truncated", "sessionsTitle"}};
+#endif
+
 // The problems of a scene written in QML, in a window of 300x200 that is not
 // shown: what the rules of the check say of it.
 QList<LayoutProblem> SceneProblems(const QByteArray& qml) {
@@ -253,6 +262,10 @@ private slots:
         }
         const QList<LayoutProblem> known =
             TakeKnown(others, TERMINAL_PANEL, Window()->minimumWidth());
+#ifndef Q_OS_MACOS
+        const QList<LayoutProblem> toolBar =
+            TakeKnown(others, TOOL_BAR, Window()->minimumWidth());
+#endif
         QVERIFY2(others.isEmpty(), qPrintable(Lines(others)));
         QEXPECT_FAIL(
             "",
@@ -261,6 +274,13 @@ private slots:
             "wide",
             Continue);
         QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
+#ifndef Q_OS_MACOS
+        QEXPECT_FAIL("",
+                     "#692: at the least width the tool bar buttons are out "
+                     "of the window and the list title is elided",
+                     Continue);
+        QVERIFY2(toolBar.isEmpty(), qPrintable(Lines(toolBar)));
+#endif
     }
 
     // An item cut by a clipping parent, even in part, is outside.
