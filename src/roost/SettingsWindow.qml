@@ -978,10 +978,12 @@ ApplicationWindow {
     // The `repeat` that an entry of keymap.setCommand carries for a key, from
     // the bindings of one platform: what the file has for a binding of the
     // user (`null` when its entry has no field), nothing for a binding of a
-    // plugin, which the plugin gives again.
+    // plugin, which the plugin gives again. A key that a plugin and the user
+    // both have (the spellings Ctrl++ and Ctrl+Shift+= are one key) is the
+    // user's: the binding of the user is the one that is looked at.
     function repeatOfKey(bindings, key) {
-        const found = bindings.find(b => keyChords.sameKey(b.key) === keyChords.sameKey(key));
-        if (found === undefined || found.source !== "user") {
+        const found = bindings.find(b => b.source === "user" && keyChords.sameKey(b.key) === keyChords.sameKey(key));
+        if (found === undefined) {
             return undefined;
         }
         return found.repeat ?? null;
@@ -989,7 +991,8 @@ ApplicationWindow {
 
     // The entries of keymap.setCommand for the keys of a command on this
     // platform (`own`) and on the other (`other`), as the file has them
-    // (design.md §16): a key that both platforms have is one entry with `key`;
+    // (design.md §16): a key that both platforms have is one entry with `key`
+    // (two entries, one for each platform, when their `repeat` differs);
     // one of this platform alone is `mac` on macOS and `key` with `"mac": null`
     // on Linux, so that it applies here only; one of the other platform alone
     // is kept the same way for it.
@@ -1010,10 +1013,28 @@ ApplicationWindow {
             const repeat = repeats ? repeatOfKey(repeats.own, key) : undefined;
             const at = rest.findIndex(k => keyChords.sameKey(k) === keyChords.sameKey(key));
             if (at >= 0) {
-                rest.splice(at, 1);
-                push({
-                    "key": key
-                }, repeat);
+                const otherKey = rest.splice(at, 1)[0];
+                const otherRepeat = repeats ? repeatOfKey(repeats.other, otherKey) : undefined;
+                if (repeat === otherRepeat) {
+                    push({
+                        "key": key
+                    }, repeat);
+                } else {
+                    // The platforms have the key with a different `repeat`:
+                    // one entry cannot say both, so each platform has its own.
+                    push(platformName === "mac" ? {
+                        "mac": key
+                    } : {
+                        "key": key,
+                        "mac": null
+                    }, repeat);
+                    push(platformName === "mac" ? {
+                        "key": otherKey,
+                        "mac": null
+                    } : {
+                        "mac": otherKey
+                    }, otherRepeat);
+                }
             } else if (platformName === "mac") {
                 push({
                     "mac": key

@@ -252,9 +252,9 @@ private slots:
         Daemon_.reset();
     }
 
-    // `repeat` of a key of a plugin and of an entry of the file is in the
-    // table, and only there when it is true; a file entry whose `repeat` is
-    // not a boolean is a problem.
+    // `repeat` of a key of a plugin is in the table when it is true; that of
+    // an entry of the file is there as the file has it, `false` too; a file
+    // entry whose `repeat` is not a boolean is a problem.
     void RepeatIsInTheTableWhenTheKeyHasIt() {
         QVERIFY(WritePlugin(Plugin("delta", {"delta.go"},
                                    {QJsonObject{{"command", "delta.go"},
