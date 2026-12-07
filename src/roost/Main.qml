@@ -46,9 +46,13 @@ ApplicationWindow {
     readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
     // PROBE: the top strip is in the title bar (macOS only).
     readonly property bool titleBarStrip: Qt.platform.os === "osx"
-    // The room the traffic lights take at the left of the window; the safe
-    // area has no left margin for them, so a fixed width is the fallback.
-    readonly property real trafficLightsRoom: titleBarStrip ? Math.max(78, column.SafeArea.margins.left) : 0
+    // The right edge of the traffic lights as AppKit has laid them out
+    // (TitleBar.buttonsRight), 0 until it is known; measureTitleBar sets it.
+    property real trafficLightsRight: 0
+    // The room the traffic lights take at the left of the window, with a gap
+    // after them; the safe area has no left margin for them, so 78 is the
+    // least. None in full screen, where the bar is not over the strip.
+    readonly property real trafficLightsRoom: titleBarStrip && visibility !== Window.FullScreen ? Math.max(78, trafficLightsRight + 12) : 0
     // Whether the link of the update line opens the browser. A test turns it
     // off; releaseOpened follows either way.
     property bool opensUrls: true
@@ -115,6 +119,34 @@ ApplicationWindow {
     // bar has no background, so the top strip with the field lies in it.
     // Qt::ExpandedClientAreaHint / Qt::NoTitleBarBackgroundHint, since Qt 6.9.
     flags: root.titleBarStrip ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // PROBE (macOS only): ApplicationWindow pads its content by the safe area
+    // of the window since Qt 6.9 (topPadding defaults to SafeArea.margins.top,
+    // qquickapplicationwindow.cpp), and with the hint the bar is in that
+    // area: the column would start under the bar. It starts at the top
+    // instead, and the strip, its first row, is as high as the bar. Elsewhere
+    // the default binding of Qt stays.
+    Binding {
+        target: root
+        property: "topPadding"
+        value: 0
+        when: root.titleBarStrip
+    }
+
+    TitleBar {
+        id: titleBar
+    }
+
+    // Hides the system text of the title over the strip and reads where the
+    // traffic lights are, once the native window is there and again after
+    // full screen, which lays the bar out anew.
+    function measureTitleBar() {
+        if (!titleBarStrip || !visible)
+            return;
+        titleBar.hideTitle(root);
+        trafficLightsRight = titleBar.buttonsRight(root);
+    }
+    onVisibleChanged: Qt.callLater(measureTitleBar)
+    onVisibilityChanged: Qt.callLater(measureTitleBar)
     color: Roost.theme.canvas
     // The font of every Qt Quick Controls item below and of the Labels of the
     // panels: they inherit the font of the window, as they do its palette.
@@ -440,21 +472,37 @@ ApplicationWindow {
             // top margin of the window (the column starts at the window's top).
             implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)
             background: Item {
-                // The empty strip drags the window and a double click zooms
-                // it; the field in front takes its own clicks. The docs of
-                // Qt 6.12 say nothing on dragging an expanded client area, so
-                // the window is moved by hand (QWindow::startSystemMove).
-                DragHandler {
-                    enabled: root.titleBarStrip
-                    target: null
-                    onActiveChanged: if (active)
-                        root.startSystemMove()
-                }
+                // The empty strip is the title bar: a press drags the window
+                // and a second press soon after does what System Settings says
+                // for a double click on a title bar (TitleBar.doubleClick).
+                // The field in front takes its own clicks. AppKit does not
+                // drag by the client area itself (QNSView takes every press
+                // and is opaque), so the press starts the move as ToolBar of
+                // Qt does for a header (QQuickToolBarPrivate::handlePress):
+                // on the press. Round 1 called it once a DragHandler had
+                // seen a drag, and the window did not move (why is a guess).
+                // The second press is told by its own time and place, not by
+                // Qt's double click: AppKit may keep the release of a move.
+                MouseArea {
+                    property real lastPressAt: 0
+                    property point lastPress
 
-                TapHandler {
+                    objectName: "titleBarArea"
+                    anchors.fill: parent
                     enabled: root.titleBarStrip
                     acceptedButtons: Qt.LeftButton
-                    onDoubleTapped: root.visibility = root.visibility === Window.Maximized ? Window.Windowed : Window.Maximized
+                    onPressed: mouse => {
+                        const now = Date.now();
+                        const near = Math.abs(mouse.x - lastPress.x) <= Qt.styleHints.startDragDistance && Math.abs(mouse.y - lastPress.y) <= Qt.styleHints.startDragDistance;
+                        if (now - lastPressAt <= Qt.styleHints.mouseDoubleClickInterval && near) {
+                            lastPressAt = 0;
+                            titleBar.doubleClick(root);
+                            return;
+                        }
+                        lastPressAt = now;
+                        lastPress = Qt.point(mouse.x, mouse.y);
+                        root.startSystemMove();
+                    }
                 }
 
                 Rectangle {
@@ -860,6 +908,7 @@ ApplicationWindow {
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
         }
+        Qt.callLater(root.measureTitleBar);
     }
 
     // The same two keys while the window has no keymap table (before roostd

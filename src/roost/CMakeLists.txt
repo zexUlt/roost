@@ -72,12 +72,20 @@ qt_add_qml_module(roost_shell
             bug_report_controller.cpp bug_report_controller.hpp
             key_chords.cpp key_chords.hpp
             palette_model.cpp palette_model.hpp
+            title_bar.cpp title_bar.hpp
     # Pictures of the window, next to the QML that names them relatively
     # (SettingsWindow.qml: "icons/warning.svg"). SVG: qsvg is in both packages.
     RESOURCES icons/warning.svg
     NO_CACHEGEN
 )
 target_link_libraries(roost_shell PUBLIC roost_app Qt6::Quick)
+# PROBE (#704): the macOS side of TitleBar, Objective-C++ over AppKit with ARC,
+# as the notifier of plugins/notifications is.
+if(APPLE)
+    set_source_files_properties(title_bar_macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_sources(roost_shell PRIVATE title_bar_macos.mm)
+    target_link_libraries(roost_shell PUBLIC "-framework AppKit")
+endif()
 
 qt_add_executable(roost
     main.cpp
