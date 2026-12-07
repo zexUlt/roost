@@ -290,8 +290,9 @@ private:
             return {};
         }
         // The strip with the buttons is higher than the one without them, and
-        // so is the least height of the window: the sweep reads it, so it waits
-        // for the layout to take the buttons in.
+        // so is the least height of the window; the widths below are taken
+        // from its least width. Both are bound to the layout: the sweep waits
+        // for it to take the buttons in and settle.
         if (!WaitForLayout(main)) {
             QTest::qFail("the layout did not settle with the tool buttons",
                          __FILE__, __LINE__);
