@@ -44,6 +44,11 @@ ApplicationWindow {
     // The room round a control of the top strip for its focus ring, which lies
     // outside with a gap of 2 px: the edge of the window must not cut it.
     readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
+    // PROBE: the top strip is in the title bar (macOS only).
+    readonly property bool titleBarStrip: Qt.platform.os === "osx"
+    // The room the traffic lights take at the left of the window; the safe
+    // area has no left margin for them, so a fixed width is the fallback.
+    readonly property real trafficLightsRoom: titleBarStrip ? Math.max(78, column.SafeArea.margins.left) : 0
     // Whether the link of the update line opens the browser. A test turns it
     // off; releaseOpened follows either way.
     property bool opensUrls: true
@@ -106,6 +111,10 @@ ApplicationWindow {
     height: 600
     visible: true
     title: "roost"
+    // PROBE (macOS only): the client area covers the title bar and the title
+    // bar has no background, so the top strip with the field lies in it.
+    // Qt::ExpandedClientAreaHint / Qt::NoTitleBarBackgroundHint, since Qt 6.9.
+    flags: root.titleBarStrip ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
     color: Roost.theme.canvas
     // The font of every Qt Quick Controls item below and of the Labels of the
     // panels: they inherit the font of the window, as they do its palette.
@@ -427,7 +436,27 @@ ApplicationWindow {
             rightPadding: root.ringRoom
             topPadding: root.ringRoom
             bottomPadding: 1 + root.ringRoom
+            // In the title bar the strip is as high as the bar: the safe area
+            // top margin of the window (the column starts at the window's top).
+            implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)
             background: Item {
+                // The empty strip drags the window and a double click zooms
+                // it; the field in front takes its own clicks. The docs of
+                // Qt 6.12 say nothing on dragging an expanded client area, so
+                // the window is moved by hand (QWindow::startSystemMove).
+                DragHandler {
+                    enabled: root.titleBarStrip
+                    target: null
+                    onActiveChanged: if (active)
+                        root.startSystemMove()
+                }
+
+                TapHandler {
+                    enabled: root.titleBarStrip
+                    acceptedButtons: Qt.LeftButton
+                    onDoubleTapped: root.visibility = root.visibility === Window.Maximized ? Window.Windowed : Window.Maximized
+                }
+
                 Rectangle {
                     anchors.fill: parent
                     color: Roost.theme.surface
@@ -458,12 +487,15 @@ ApplicationWindow {
                 // As wide as it likes (its implicit width) when the window has
                 // the room for it in the middle; as the room shrinks, so does
                 // it, evenly, to `narrowest` and no further.
-                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * side))
+                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * Math.max(side, leftRoom)))
+                // The traffic lights at the left (macOS title bar), from the
+                // edge of the window; the strip starts ringRoom inside it.
+                readonly property real leftRoom: Math.max(0, root.trafficLightsRoom - root.ringRoom)
                 // The field is in the middle of the strip while it fits there
                 // beside the buttons; then it sits against the buttons, in the
                 // room they leave. One formula for both: they are the same
                 // place where the field just fits, so it does not jump.
-                readonly property real before: Math.max(0, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
+                readonly property real before: Math.max(leftRoom, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
 
                 anchors.fill: parent
                 spacing: 0
