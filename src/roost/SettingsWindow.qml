@@ -3152,11 +3152,13 @@ ApplicationWindow {
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 0
 
-                                    // The title, and at its right end the mark of a
-                                    // row whose keys differ from the defaults: the
-                                    // same condition as Reset (`changed`). The mark
-                                    // takes its room from the title only, so the
-                                    // keys and the buttons stay where they are.
+                                    // The title, and right after its text the mark of
+                                    // a row whose keys differ from the defaults: the
+                                    // same condition as Reset (`changed`). The title
+                                    // grows to its text only, and elides when the
+                                    // column is narrower; the mark takes its room
+                                    // from the title, so the keys and the buttons
+                                    // stay where they are.
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 4
@@ -3164,6 +3166,7 @@ ApplicationWindow {
                                         Label {
                                             objectName: "keymapTitle"
                                             Layout.fillWidth: true
+                                            Layout.maximumWidth: implicitWidth
                                             elide: Text.ElideRight
                                             text: keyRow.modelData.title
                                         }
@@ -3190,6 +3193,10 @@ ApplicationWindow {
                                             HoverHandler {
                                                 id: changedHover
                                             }
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth: true
                                         }
                                     }
 

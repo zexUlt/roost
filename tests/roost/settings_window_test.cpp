@@ -2401,9 +2401,37 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         QQuickItem* mark = ButtonOf(*window, HELLO, "keymapChanged");
         QCOMPARE(mark->property("text").toString(), QString("*"));
-        QCOMPARE(mark->property("tip").toString(),
-                 QString("Changed from the default keys"));
         QCOMPARE(NameOf(mark), QString("Changed from the default keys"));
+        // The mark stands right after the title's text, not at the far end of
+        // the title's column.
+        QQuickItem* title = ButtonOf(*window, HELLO, "keymapTitle");
+        QVERIFY(title);
+        QVERIFY2(
+            mark->mapToScene(QPointF(0, 0)).x() -
+                    title->mapToScene(QPointF(title->implicitWidth(), 0)).x() <
+                8,
+            "the mark is away from the title");
+        // The pointer on the mark shows the tip (it has a delay).
+        QObject* tip = nullptr;
+        QPoint last(-1, -1);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPoint at = mark->mapToScene(QPointF(mark->width() / 2,
+                                                           mark->height() / 2))
+                                      .toPoint();
+                if (at != last) {
+                    last = at;
+                    QTest::mouseMove(window->Window(), at + QPoint(-5, 0));
+                    QTest::mouseMove(window->Window(), at);
+                }
+                tip = QQmlProperty(mark, "ToolTip.toolTip", qmlContext(mark))
+                          .read()
+                          .value<QObject*>();
+                return tip != nullptr && tip->property("visible").toBool();
+            }(),
+            10000);
+        QCOMPARE(tip->property("text").toString(),
+                 QString("Changed from the default keys"));
         // A default row: no mark, and the row is not changed.
         QVERIFY(!MarkIsShown(*window, OTHER));
         VerifyNotChanged(*window, OTHER);
@@ -4385,9 +4413,12 @@ private slots:
         Choose(*window, "plugins");
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr,
                                  TIMEOUT_MS);
-        // The window is as wide as the keys page asks, which is not wide
-        // enough for the rows of plugins to stay on one line: the switches
-        // must be in reach whatever that width is.
+        // At the least width (665) the note "alpha turns off when roostd
+        // restarts", shown under the list after the first switch, wraps to
+        // many lines and puts the next switch at the bottom edge of the page:
+        // the page scrolls, but Click presses the middle of the switch, which
+        // is then the last visible line. A taller and wider window keeps the
+        // switches in sight.
         ResizeWindow(*window, QSize(std::max(MinimumWidth(*window), 900), 900));
         const auto disabled = [&] {
             return Document("settings")
