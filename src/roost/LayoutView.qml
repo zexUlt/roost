@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Roost.Api
 
 // The layout of the window (design.md §6): builds the tree that roost::Shell
@@ -241,6 +242,33 @@ Item {
         view.layoutEdit(action, Object.assign({}, args, {
             instance: target !== "" ? target : view.targetInstance()
         }));
+    }
+
+    // Whether a popup holds the keyboard: a dialog, the palette, a menu. The
+    // keymap does not match keys then (KeyMatcher::InOverlay: the keys are the
+    // popup's), and a command that edits the layout is not run either.
+    function popupOpen() {
+        for (let item = view.Window.activeFocusItem; item !== null && item !== undefined; item = item.parent) {
+            if (item === Overlay.overlay) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // An edit by a command (the layout commands registered below), the one
+    // place that refuses them while a popup is open: a modal dialog does not
+    // see an edit made under it (the link editor shows the panel it was
+    // opened for), and the keys that run the commands are blocked, so the
+    // runs from outside (roostd, a plugin) must be too. The refusal is a
+    // thrown error, as that of the commands of the list (`listCommand`).
+    // The menu of a panel and the dialogs edit with `edit`: they are not
+    // commands.
+    function editByCommand(action, args) {
+        if (view.popupOpen()) {
+            throw new Error("a dialog is open: close it first");
+        }
+        view.edit(action, args, "");
     }
 
     // The keyboard goes to the panel as soon as its slot is there: an edit
@@ -684,7 +712,7 @@ Item {
             "layout.undo": "undo"
         };
         for (const id of Object.keys(actions)) {
-            Roost.commands.registerCommand(id, args => view.edit(actions[id], args ?? {}, ""));
+            Roost.commands.registerCommand(id, args => view.editByCommand(actions[id], args ?? {}));
         }
         // The focus commands move the keyboard, they edit nothing.
         Roost.commands.registerCommand("layout.focusLeft", () => view.focusDirection(-1, 0));
@@ -699,7 +727,7 @@ Item {
         Roost.commands.registerCommand("layout.previousTab", () => view.stepTab(-1));
         // The reset asks nothing: the old layout is in the history, `layout.undo`
         // brings it back.
-        Roost.commands.registerCommand("layout.reset", () => view.edit("reset", {}, ""));
+        Roost.commands.registerCommand("layout.reset", () => view.editByCommand("reset", {}));
         // sessions.newSession is declared by the manifest of the plugin
         // `sessions`; the window runs it, as it runs the layout commands, because
         // the list it names depends on the links of the panel that has the keyboard.

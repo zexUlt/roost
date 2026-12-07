@@ -1170,6 +1170,56 @@ private slots:
         QVERIFY(Problems().isEmpty());
     }
 
+    // A layout command run under a modal dialog is refused with the reason
+    // and writes nothing (the keys are blocked there, a run from outside is
+    // not); the dialog's own action still works, and the command works again
+    // once the dialog is closed.
+    void ALayoutCommandIsRefusedWhileTheLinkEditorIsOpen() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        for (const QString command :
+             {"layout.splitRight", "layout.close", "layout.reset"}) {
+            QVERIFY(Api_->Commands().HasLocal(command));
+            auto answer = Api_->Commands().Run(command);
+            QVERIFY(answer.isFinished());
+            const rpc::Result result = answer.result();
+            QVERIFY2(!result.has_value(), qPrintable(command));
+            QVERIFY2(result.error().Message.contains(
+                         "a dialog is open: close it first"),
+                     qPrintable(result.error().Message));
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+
+        // The dialog's own action works after the refused commands.
+        ChooseWithTheMouse("session", 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Leaf(Shell_->CurrentLayout(), "terminal").Links.isEmpty(),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+
+        // Closed, the dialog lets the command through.
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Popup("linkEditor")->property("visible").toBool(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        RunWritesOnce("terminal", "layout.splitRight");
+        QCOMPARE(Instances(Shell_->CurrentLayout().Root),
+                 (QStringList{"list", "terminal", "terminal-2"}));
+    }
+
     // The box of an input is named for assistive technology by the label
     // beside it: the input and its type.
     void TheBoxOfAnInputIsNamedByItsLabel() {
