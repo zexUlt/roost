@@ -222,79 +222,118 @@ private:
                      .Window = {},
                      .Line = shown + ": the layout did not settle"}};
         }
-        return SweepProblems(host, allow, {}, item, shown);
+        // The main window has a least height, and what is judged of its
+        // dialogs there (#690) depends on it having been swept.
+        return SweepProblems(host, allow, {}, item, shown,
+                             {.NeedLeastHeight = host == Window()});
     }
 
-    // What a sweep found: a width that was not reached fails; the problems of
-    // the defect that is expected (if one is given) are taken out and expected
-    // to fail; anything else fails, the problems of the defect that is not
+    // What a sweep found: a size that was not reached fails; the problems of
+    // each defect that is expected (if any is given) are taken out and expected
+    // to fail; anything else fails, the problems of a defect that is not
     // expected here too.
     static void Judge(QList<LayoutProblem> problems,
-                      const Defect& defect = {}) {
+                      const QList<Defect>& defects = {}) {
         const QList<LayoutProblem> failures = TakeSweepFailures(problems);
         QVERIFY2(failures.isEmpty(), qPrintable(Lines(failures)));
-        if (defect.ByDesign) {
-            TakeIf(problems, defect.ByDesign);
+        for (const Defect& defect : defects) {
+            if (defect.ByDesign) {
+                TakeIf(problems, defect.ByDesign);
+            }
         }
-        QList<LayoutProblem> known;
-        if (defect.Matches) {
-            known = TakeIf(problems, defect.Matches);
+        QList<QList<LayoutProblem>> known;
+        for (const Defect& defect : defects) {
+            known.append(defect.Matches ? TakeIf(problems, defect.Matches)
+                                        : QList<LayoutProblem>());
         }
         QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
-        if (defect.Matches) {
-            QEXPECT_FAIL("", defect.Why, Continue);
-            QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
+        for (qsizetype i = 0; i < defects.size(); ++i) {
+            if (defects[i].Matches) {
+                QEXPECT_FAIL("", defects[i].Why, Continue);
+                QVERIFY2(known[i].isEmpty(), qPrintable(Lines(known[i])));
+            }
         }
     }
 
-    // #690: a dialog has a fixed width, and at the least width of the main
-    // window it is cut off by the window, where it is wider than that. Given
-    // only when the dialog is wider than the least width. A problem is the
-    // defect when it is
-    //  - `outside`, at the least width;
+    static void Judge(QList<LayoutProblem> problems, const Defect& defect) {
+        Judge(std::move(problems), QList<Defect>{defect});
+    }
+
+    // #690: a dialog has a fixed size, and at the least width of the main
+    // window it is cut off by the window, where it is wider than that; at the
+    // least height of the window it is cut off in the same way, where it is
+    // taller. Given only when the dialog is wider or
+    // taller than the least size. A problem is the defect when it is
+    //  - `outside`;
     //  - of an item within the box of the dialog (its popupItem), so the item
-    //    is not where it is for what it does but for where the dialog is;
-    //  - cut by a side edge of the window, and by nothing else: it goes
-    //    beyond the left or the right edge (the limit it breaks on that side
-    //    is the edge of the window itself, not a clip inside the dialog), and
-    //    on every other side it is within what is shown.
-    // An item that is outside the box of the dialog, or cut by the top, the
-    // bottom or a clip of its own, is not the defect and fails the case.
-    static Defect FixedWidth(QQuickWindow* host, QObject* dialog) {
+    //    is not where it is for what it does but for where the dialog is; on a
+    //    side where the window cuts it at the top or the bottom it may be
+    //    beyond the box too: a dialog is kept to the height of the window, and
+    //    what does not fit is below it;
+    //  - cut by an edge of the window, and by nothing else: it goes beyond the
+    //    left or the right edge, at the least width and with the dialog wider
+    //    than that, or beyond the top or the bottom edge, at the least height
+    //    and with the dialog taller than that (the limit it breaks on that
+    //    side is the edge of the window itself, not a clip inside the dialog),
+    //    and on every other side it is within what is shown.
+    // An item that is outside the box of the dialog, or cut by a clip of its
+    // own, or by an edge that the dialog does not have to be cut by, is not the
+    // defect and fails the case.
+    static Defect FixedSize(QQuickWindow* host, QObject* dialog) {
         const int least = host->minimumWidth();
-        if (dialog->property("width").toInt() <= least) {
+        const int lowest = host->minimumHeight();
+        const bool wide = dialog->property("width").toInt() > least;
+        const bool tall =
+            lowest > 0 && dialog->property("height").toInt() > lowest;
+        if (!wide && !tall) {
             return {};
         }
-        return {.Matches =
-                    [least](const LayoutProblem& problem) {
-                        constexpr double tolerance = 0.5;
-                        const QRectF& box = problem.Box;
-                        const QRectF& shown = problem.Shown;
-                        const QRectF& card = problem.Scope;
-                        const bool cutRight =
-                            box.right() > shown.right() + tolerance &&
-                            std::abs(shown.right() - problem.Width) <=
-                                tolerance;
-                        const bool cutLeft =
-                            box.left() < shown.left() - tolerance &&
-                            std::abs(shown.left()) <= tolerance;
-                        return problem.Kind == "outside" &&
-                               problem.Width == least &&
-                               box.left() >= card.left() - tolerance &&
-                               box.right() <= card.right() + tolerance &&
-                               box.top() >= card.top() - tolerance &&
-                               box.bottom() <= card.bottom() + tolerance &&
-                               (cutRight || cutLeft) &&
-                               (cutRight ||
-                                box.right() <= shown.right() + tolerance) &&
-                               (cutLeft ||
-                                box.left() >= shown.left() - tolerance) &&
-                               box.top() >= shown.top() - tolerance &&
-                               box.bottom() <= shown.bottom() + tolerance;
-                    },
-                .Why =
-                    "#690: the dialog is wider than the window at its least "
-                    "width"};
+        const char* why =
+            wide && tall
+                ? "#690: the dialog is wider than the window at its least "
+                  "width and taller than it at its least height"
+            : wide ? "#690: the dialog is wider than the window at its least "
+                     "width"
+                   : "#690: the dialog is taller than the window at its least "
+                     "height";
+        return {
+            .Matches =
+                [wide, tall, least, lowest](const LayoutProblem& problem) {
+                    constexpr double tolerance = 0.5;
+                    const QRectF& box = problem.Box;
+                    const QRectF& shown = problem.Shown;
+                    const QRectF& card = problem.Scope;
+                    const bool cutRight =
+                        wide && problem.Width == least &&
+                        box.right() > shown.right() + tolerance &&
+                        std::abs(shown.right() - problem.Width) <= tolerance;
+                    const bool cutLeft =
+                        wide && problem.Width == least &&
+                        box.left() < shown.left() - tolerance &&
+                        std::abs(shown.left()) <= tolerance;
+                    const bool cutBottom =
+                        tall && problem.Height == lowest &&
+                        box.bottom() > shown.bottom() + tolerance &&
+                        std::abs(shown.bottom() - problem.Height) <= tolerance;
+                    const bool cutTop = tall && problem.Height == lowest &&
+                                        box.top() < shown.top() - tolerance &&
+                                        std::abs(shown.top()) <= tolerance;
+                    return problem.Kind == "outside" &&
+                           box.left() >= card.left() - tolerance &&
+                           box.right() <= card.right() + tolerance &&
+                           (cutTop || box.top() >= card.top() - tolerance) &&
+                           (cutBottom ||
+                            box.bottom() <= card.bottom() + tolerance) &&
+                           (cutRight || cutLeft || cutBottom || cutTop) &&
+                           (cutRight ||
+                            box.right() <= shown.right() + tolerance) &&
+                           (cutLeft ||
+                            box.left() >= shown.left() - tolerance) &&
+                           (cutBottom ||
+                            box.bottom() <= shown.bottom() + tolerance) &&
+                           (cutTop || box.top() >= shown.top() - tolerance);
+                },
+            .Why = why};
     }
 
     // The title, the key and the line of the source of the row of the command,
@@ -440,6 +479,43 @@ ApplicationWindow {
         return scene;
     }
 
+    // A window written in QML, shown, with the engine that made it.
+    struct SceneWindow {
+        std::unique_ptr<QQmlEngine> Engine = std::make_unique<QQmlEngine>();
+        std::unique_ptr<QObject> Root;
+        QQuickWindow* Window = nullptr;
+    };
+
+    SceneWindow MakeWindow(const QByteArray& qml) {
+        SceneWindow scene;
+        QQmlComponent component(scene.Engine.get());
+        component.setData("import QtQuick\nimport QtQuick.Controls\n" + qml,
+                          QUrl());
+        scene.Root.reset(component.create());
+        scene.Window = qobject_cast<QQuickWindow*>(scene.Root.get());
+        if (scene.Window == nullptr) {
+            qWarning().noquote() << component.errorString();
+            return scene;
+        }
+        if (!QTest::qWaitForWindowExposed(scene.Window, TIMEOUT_MS) ||
+            !WaitForLayout(scene.Window)) {
+            scene.Window = nullptr;
+        }
+        return scene;
+    }
+
+    // The problems of the kind that are of the item with the name.
+    static QList<LayoutProblem> Of(const QList<LayoutProblem>& problems,
+                                   const QString& kind, const QString& name) {
+        QList<LayoutProblem> found;
+        for (const LayoutProblem& problem : problems) {
+            if (problem.Kind == kind && problem.Concerns(name)) {
+                found.append(problem);
+            }
+        }
+        return found;
+    }
+
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
     std::unique_ptr<SettingsPages> Pages_;
@@ -511,6 +587,129 @@ private slots:
         QVERIFY(!TakeSweepFailures(problems).isEmpty());
     }
 
+    // The sweep takes the least height of the window, with the least width and
+    // with the one it has: an item that is cut at the bottom only there is
+    // reported, at that height. A window with no least height is swept at its
+    // own.
+    void TheLeastHeightIsSweptAndAnItemCutThereIsReported() {
+        SelectStyleOnce();
+        const char* const scene = R"(ApplicationWindow {
+    width: 300; height: 300; minimumWidth: 200; minimumHeight: 120
+    visible: true
+    Button { objectName: "high"; x: 10; y: 10; width: 80; height: 30
+             text: "High" }
+    Button { objectName: "low"; x: 10; y: 200; width: 80; height: 30
+             text: "Low" }
+})";
+        SceneWindow low = MakeWindow(scene);
+        QVERIFY(low.Window != nullptr);
+        // The widths at the height the window has: nothing is wrong there.
+        QVERIFY(LayoutProblems(low.Window).isEmpty());
+        const QList<LayoutProblem> problems =
+            SweepProblems(low.Window, {}, {300});
+        QVERIFY2(!Of(problems, "outside", "low").isEmpty(),
+                 qPrintable(Lines(problems)));
+        for (const LayoutProblem& problem : problems) {
+            QVERIFY2(problem.Kind == "outside" && problem.Concerns("low") &&
+                         problem.Height == 120,
+                     qPrintable(problem.Line));
+            QVERIFY2(problem.Line.startsWith(
+                         QString("window w=%1 h=120: ").arg(problem.Width)),
+                     qPrintable(problem.Line));
+        }
+        // The button, at the two widths of the least height.
+        QCOMPARE(std::ranges::count_if(problems,
+                                       [](const LayoutProblem& problem) {
+                                           return problem.Is("low");
+                                       }),
+                 2);
+        QCOMPARE(low.Window->size(), QSize(300, 300));
+
+        // The same with no least height: swept at its own height, nothing seen.
+        SceneWindow free = MakeWindow(QByteArray(scene).replace(
+            "minimumHeight: 120", "minimumHeight: 0"));
+        QVERIFY(free.Window != nullptr);
+        const QList<LayoutProblem> none = SweepProblems(free.Window, {}, {300});
+        QVERIFY2(none.isEmpty(), qPrintable(Lines(none)));
+    }
+
+    // After the sweep the window is back at its first size, and the layout is
+    // compared with the one before: an item that keeps what a narrow window
+    // made of it is `not-restored`, naming both boxes. What follows the width,
+    // and what a Flickable scrolls (its position is state, not layout, and here
+    // it stays where the narrow window left it), is not.
+    void AnItemThatKeepsTheGeometryOfANarrowWindowIsReported() {
+        SelectStyleOnce();
+        SceneWindow scene = MakeWindow(R"(ApplicationWindow {
+    id: win
+    width: 300; height: 200; visible: true
+    property bool narrow: false
+    onWidthChanged: if (width < 250) { narrow = true; flick.contentY = 80 }
+    Button { objectName: "stuck"; x: win.narrow ? 10 : 50; y: 10; width: 80
+             height: 30; text: "Stuck" }
+    Button { objectName: "follows"; x: win.width < 250 ? 10 : 50; y: 50
+             width: 80; height: 30; text: "Follows" }
+    Flickable { id: flick; objectName: "scrolled"; y: 90; width: 180
+        height: 100; contentHeight: 600; clip: true
+        Button { objectName: "inScrolled"; y: 100; width: 80; height: 30
+                 text: "In" } }
+})");
+        QVERIFY(scene.Window != nullptr);
+        const QList<LayoutProblem> problems =
+            SweepProblems(scene.Window, {}, {200, 300});
+        // The button and what is in it (its label); nothing else.
+        QVERIFY2(!problems.isEmpty(), qPrintable(Lines(problems)));
+        for (const LayoutProblem& problem : problems) {
+            QVERIFY2(
+                problem.Kind == "not-restored" && problem.Concerns("stuck"),
+                qPrintable(problem.Line));
+        }
+        const QList<LayoutProblem> stuck =
+            Of(problems, "not-restored", "stuck");
+        const auto button = std::ranges::find_if(
+            stuck,
+            [](const LayoutProblem& problem) { return problem.Is("stuck"); });
+        QVERIFY2(button != stuck.end(), qPrintable(Lines(problems)));
+        QVERIFY2(button->Line.startsWith("window w=300 h=200: not-restored: "),
+                 qPrintable(button->Line));
+        QVERIFY2(button->Line.contains("was [x=50.0 y=10.0 80.0x30.0], is "
+                                       "[x=10.0 y=10.0 80.0x30.0]"),
+                 qPrintable(button->Line));
+        QCOMPARE(scene.Window->size(), QSize(300, 200));
+    }
+
+    // `between` adds widths between the least and the one the window has: a
+    // layout that breaks only in a range of them is not seen from the three
+    // points.
+    void TheFinerWidthsFindALayoutThatBreaksOnlyInABand() {
+        SelectStyleOnce();
+        SceneWindow scene = MakeWindow(R"(ApplicationWindow {
+    id: win
+    width: 600; height: 200; minimumWidth: 300; visible: true
+    Button { objectName: "band"
+             x: win.width > 420 && win.width < 480 ? 1000 : 10
+             y: 10; width: 80; height: 30; text: "Band" }
+})");
+        QVERIFY(scene.Window != nullptr);
+        const QList<int> three = SweepWidths(scene.Window);
+        QVERIFY(three.startsWith(300) && three.contains(600) &&
+                !three.contains(450));
+        const QList<int> finer = SweepWidths(scene.Window, 3);
+        for (const int width : {300, 375, 450, 525, 600}) {
+            QVERIFY2(finer.contains(width), qPrintable(QString::number(width)));
+        }
+        QCOMPARE(finer.size(), three.size() + 3);
+        const QList<LayoutProblem> coarse = SweepProblems(scene.Window);
+        QVERIFY2(coarse.isEmpty(), qPrintable(Lines(coarse)));
+        const QList<LayoutProblem> found =
+            SweepProblems(scene.Window, {}, finer);
+        QVERIFY2(!Of(found, "outside", "band").isEmpty(),
+                 qPrintable(Lines(found)));
+        for (const LayoutProblem& problem : found) {
+            QVERIFY2(problem.Width == 450, qPrintable(problem.Line));
+        }
+    }
+
     // The window of the shell the Help menu or the toolbar opens
     // (about_window_test: Main.qml's openAbout), at its own width and wider.
     void TheAboutWindowFitsAtEveryWidth() {
@@ -542,7 +741,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(dialog, "create"));
         QVERIFY(dialog->property("done").toBool());
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, FixedWidth(Window(), dialog));
+        Judge(problems, FixedSize(Window(), dialog));
     }
 
     // The question before Restart roostd, in the main window (the banner of a
@@ -557,7 +756,7 @@ private slots:
         }
         QObject* const dialog = AskRestart(Window());
         QVERIFY(dialog != nullptr && IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog), FixedWidth(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
     }
 
     void TheRestartDialogFitsAtEveryWidthOfTheSettingsWindow() {
@@ -652,7 +851,7 @@ private slots:
         // (`elide: Text.ElideRight` in LinkEditor.qml): it is let through,
         // that header with that text only, `truncated` only. The labels of the
         // inputs are not.
-        Defect defect = FixedWidth(Window(), dialog);
+        Defect defect = FixedSize(Window(), dialog);
         defect.ByDesign = [title = dialog->property("title").toString()](
                               const LayoutProblem& problem) {
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
@@ -694,7 +893,7 @@ private slots:
         // slashes and hyphens: the check, which breaks at white space, takes
         // the path for a word that does not fit.
         Judge(PopupProblems(Window(), dialog, {"sessionsTrustText"}),
-              FixedWidth(Window(), dialog));
+              FixedSize(Window(), dialog));
     }
 
     // Delete "<title>"? (sessions_commands_test: the key of the command on the
@@ -709,7 +908,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog), FixedWidth(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
     }
 
     void TheQuestionWithALongTitleFitsAtEveryWidthOfTheMainWindow() {
@@ -732,7 +931,7 @@ private slots:
         // The heading elides the title of a session, by design: the heading
         // is a line, and the question below it says what goes.
         Judge(PopupProblems(Window(), dialog, {"sessionsQuestionTitle"}),
-              FixedWidth(Window(), dialog));
+              FixedSize(Window(), dialog));
     }
 
     // The palette (palette_test: the command shell.palette), with every
@@ -763,7 +962,7 @@ private slots:
         QVERIFY(field->setProperty("text", ">no command has these words"));
         QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, LongKey(longKey));
+        Judge(problems, {LongKey(longKey), FixedSize(Window(), dialog)});
     }
 
     // The list of a FormComboBox of the settings window (the Theme box of the

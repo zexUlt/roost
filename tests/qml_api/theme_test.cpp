@@ -589,6 +589,11 @@ private slots:
         auto* buttons = bar->findChild<QQuickItem*>("toolButtons");
         QVERIFY(buttons != nullptr);
         buttons->setVisible(true);
+        // The bar is as high as its row: it takes the buttons in at the next
+        // layout, and not before.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            buttons->height() > 0 && bar->height() > buttons->height(),
+            TIMEOUT_MS);
         for (const char* name :
              {"commandCenter", "settingsButton", "reportBugButton"}) {
             auto* button = Root()->findChild<QQuickItem*>(name);
