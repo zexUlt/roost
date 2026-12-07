@@ -34,6 +34,7 @@
 #include "roost/window_log.hpp"
 #include "roost/window_methods.hpp"
 #include "roostd/manifest.hpp"
+#include "terminal/keyboard_layout.hpp"
 
 namespace roost {
 
@@ -247,6 +248,10 @@ int main(int argc, char* argv[]) {
                 roost::LoginEnvironment::Settings::OfThisProcess());
         }
     }
+    // The keyboard layout the OS reports, which the keys of the keymap and the
+    // clipboard shortcuts match by (terminal/keyboard_layout.hpp); in both
+    // modes, from before the first key press.
+    const roost::OsLayoutWatch layoutWatch;
     QQmlApplicationEngine engine;
     // Declared after the engine, so that they go before it: the panels and
     // the contexts of the loader belong to the engine. The shell goes before
