@@ -470,6 +470,137 @@ FocusScope {
         list.forceActiveFocus();
     }
 
+    // Dragging a session card to another category. The state is the panel's,
+    // not a delegate's: the view makes and drops delegates while it scrolls
+    // and while the list is replaced, and the drag must outlive the row it
+    // began on. `dragRef` is the {agent, id} of the dragged session, null
+    // without a drag. `dragPoint` is the pointer in the coordinates of the
+    // list; `dropCategory` the category under it that takes the session (""
+    // is Uncategorized), null where nothing is taken: the own category of the
+    // session, a gap outside the rows, outside the list.
+    property var dragRef: null
+    property string dragTitle: ""
+    property string dragDetail: ""
+    property string dragAgent: ""
+    property string dragCategory: ""
+    property point dragPoint: Qt.point(0, 0)
+    property point dragGrab: Qt.point(0, 0)
+    property size dragSize: Qt.size(0, 0)
+    property var dropCategory: null
+    property bool dropFolded: false
+
+    // The row of the list under the point of the list's view; the gap between
+    // two rows belongs to the row below it.
+    function rowAt(point) {
+        if (point.x < 0 || point.y < 0 || point.x > list.width || point.y > list.height) {
+            return null;
+        }
+        const x = point.x + list.contentX;
+        const y = point.y + list.contentY;
+        return list.itemAt(x, y) ?? list.itemAt(x, y + Roost.theme.rowGap);
+    }
+
+    // What takes the dragged session at the pointer, for the highlight and
+    // for the drop.
+    function updateDrop() {
+        const item = dragRef === null ? null : rowAt(dragPoint);
+        if (item === null || item.model.category === dragCategory) {
+            dropCategory = null;
+            dropFolded = false;
+            return;
+        }
+        dropCategory = item.model.category;
+        dropFolded = item.isHeader && item.model.folded;
+    }
+
+    function clearDrag() {
+        dragRef = null;
+        dropCategory = null;
+        dropFolded = false;
+    }
+
+    // The pointer went past the drag threshold on the list: a session row
+    // under the press starts a drag, a header or a gap starts nothing. The
+    // list takes the keyboard, as a tap on a row does (Esc cancels).
+    function beginDrag(press) {
+        clearDrag();
+        if (resetting) {
+            return;
+        }
+        const item = rowAt(press);
+        if (item === null || item.isHeader) {
+            return;
+        }
+        dragRef = {
+            "agent": item.model.agent,
+            "id": item.model.id
+        };
+        dragTitle = oneLine(item.model.title);
+        dragDetail = oneLine(stateWord(item.model.state) + " · " + item.model.cwd);
+        dragAgent = item.model.agent;
+        dragCategory = item.model.category;
+        dragSize = Qt.size(item.width, item.height);
+        dragGrab = Qt.point(press.x, press.y - (item.y - list.contentY));
+        dragPoint = press;
+        list.forceActiveFocus();
+        updateDrop();
+    }
+
+    function moveDrag(point) {
+        if (dragRef !== null) {
+            dragPoint = point;
+            updateDrop();
+        }
+    }
+
+    // The button is up: the session goes to the category under the pointer,
+    // through the write of `sessions.setCategory`. `drop` is false when the
+    // drag was cut short (the view changed under it). A list that is being
+    // replaced takes nothing, and says so: the drop is refused, not lost.
+    function endDrag(drop) {
+        if (dragRef === null) {
+            return;
+        }
+        updateDrop();
+        const ref = dragRef;
+        const title = dragTitle;
+        const target = dropCategory;
+        const folded = dropFolded;
+        clearDrag();
+        if (!drop || target === null) {
+            return;
+        }
+        if (resetting) {
+            showNotice("The list is updating: \"" + title + "\" was not moved");
+            return;
+        }
+        if (!listed(ref)) {
+            return;
+        }
+        sessionsList.setCategory(ref, target);
+        showNotice("\"" + title + "\" moved to " + (target === "" ? "Uncategorized" : oneLine(target)) + (folded ? " (folded)" : ""));
+    }
+
+    // Near the top or the bottom edge of the list it scrolls, faster the
+    // closer the pointer is to the edge or past it.
+    function scrollForDrag() {
+        const edge = Roost.theme.rowHeight;
+        const y = dragPoint.y;
+        let step = 0;
+        if (y < edge) {
+            step = -Math.ceil(Math.min(1, (edge - y) / edge) * 12);
+        } else if (y > list.height - edge) {
+            step = Math.ceil(Math.min(1, (y - (list.height - edge)) / edge) * 12);
+        }
+        if (step === 0) {
+            return;
+        }
+        const top = list.originY;
+        const bottom = Math.max(top, list.originY + list.contentHeight - list.height);
+        list.contentY = Math.max(top, Math.min(bottom, list.contentY + step));
+        updateDrop();
+    }
+
     // The title of the row under the cursor, as the list shows it. Read from
     // the model: the delegate of the row may not exist yet. The title is the
     // fifth role of sessionsList from Qt.UserRole (kind, key, agent, id,
@@ -2313,6 +2444,33 @@ FocusScope {
         Accessible.role: Accessible.List
         Accessible.name: "Sessions"
 
+        // A session card is dragged to a category with the mouse (the state
+        // is `root.dragRef`). One handler on the list, not one per row: the
+        // view drops the delegates that scroll out of sight, which would end
+        // a drag held by one of them. The handler moves nothing itself
+        // (`target: null`); a tap is still the TapHandler of the row. The
+        // archive and what asks for the keyboard (help, a question, the
+        // prompt) take no drag; the view then flicks as it did. A drag
+        // cut short by one of them writes nothing.
+        DragHandler {
+            id: cardDrag
+
+            acceptedButtons: Qt.LeftButton
+            target: null
+            enabled: !sessionsList.viewArchive && !root.helpOpen && root.question === null && root.promptKind === ""
+            // In the coordinates of the window, mapped to the list's view: a
+            // handler declared in a Flickable sits in its content, whose
+            // coordinates move with the scroll.
+            onCentroidChanged: root.moveDrag(list.mapFromItem(null, centroid.scenePosition))
+            onActiveChanged: {
+                if (active) {
+                    root.beginDrag(list.mapFromItem(null, centroid.scenePressPosition));
+                } else {
+                    root.endDrag(enabled);
+                }
+            }
+        }
+
         // The model owns the cursor: whatever the view does to its index
         // (rows inserted, removed) is put back.
         onCurrentIndexChanged: Qt.callLater(root.syncCursor)
@@ -2326,7 +2484,12 @@ FocusScope {
         // of the list.
         Keys.onPressed: event => {
             const plain = event.modifiers === Qt.NoModifier;
-            if (root.helpOpen) {
+            if (event.key === Qt.Key_Escape && root.dragRef !== null) {
+                // Esc during a drag: nothing is written, the button may stay
+                // down.
+                root.clearDrag();
+                event.accepted = true;
+            } else if (root.helpOpen) {
                 // A held Esc closes it once, not through the keys behind.
                 if (!event.isAutoRepeat && event.key === Qt.Key_Escape) {
                     root.helpOpen = false;
@@ -2427,6 +2590,34 @@ FocusScope {
 
             HoverHandler {
                 id: rowHover
+            }
+
+            // A drag of a card: the dragged session's row is dimmed, and the
+            // category that takes it (its header and its rows) is tinted,
+            // the header ringed.
+            readonly property bool isDragSource: !isHeader && root.dragRef !== null && root.isSame(root.dragRef, {
+                "agent": model.agent,
+                "id": model.id
+            })
+            readonly property bool isDropTarget: root.dropCategory !== null && model.category === root.dropCategory
+            opacity: isDragSource ? 0.4 : 1
+
+            Rectangle {
+                objectName: "dropTint"
+                visible: row.isDropTarget
+                anchors.fill: parent
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.accentTint
+            }
+
+            Rectangle {
+                objectName: "dropRing"
+                visible: row.isDropTarget && row.isHeader
+                anchors.fill: parent
+                radius: Roost.theme.radiusControl
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.accent
             }
 
             // The header of a category with a colour: a faint tint of the
@@ -2627,6 +2818,75 @@ FocusScope {
                     list.forceActiveFocus();
                     root.openCurrent();
                 }
+            }
+        }
+    }
+
+    // The scroll of the list while a card is dragged near its edge.
+    Timer {
+        interval: 16
+        repeat: true
+        running: root.dragRef !== null
+        onTriggered: root.scrollForDrag()
+    }
+
+    // The copy of the card that follows the pointer while it is dragged: over
+    // the list and the rest of the panel, takes no input.
+    Rectangle {
+        objectName: "dragGhost"
+        visible: root.dragRef !== null
+        z: 10
+        x: list.x + root.dragPoint.x - root.dragGrab.x
+        y: list.y + root.dragPoint.y - root.dragGrab.y
+        width: root.dragSize.width
+        height: root.dragSize.height
+        radius: Roost.theme.radiusControl
+        color: Roost.theme.surface
+        border.width: 1
+        border.color: Roost.theme.line
+        opacity: 0.85
+        Accessible.ignored: true
+
+        Image {
+            x: 12
+            y: Math.round(ghostLines.y + (ghostTitle.implicitHeight - height) / 2)
+            width: 16
+            height: 16
+            fillMode: Image.PreserveAspectFit
+            sourceSize.height: 32
+            smooth: false
+            source: root.dragRef === null ? "" : sessionsList.agentIcon(root.dragAgent)
+        }
+
+        Column {
+            id: ghostLines
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 36
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+
+            Label {
+                id: ghostTitle
+
+                objectName: "dragGhostTitle"
+                textFormat: Text.PlainText
+                width: parent.width
+                elide: Text.ElideRight
+                color: Roost.theme.text
+                font: Roost.theme.rowFont
+                text: root.dragTitle
+            }
+
+            Label {
+                textFormat: Text.PlainText
+                width: parent.width
+                visible: !sessionsList.compact
+                elide: Text.ElideMiddle
+                color: Roost.theme.textSecondary
+                font: Roost.theme.smallFont
+                text: root.dragDetail
             }
         }
     }
