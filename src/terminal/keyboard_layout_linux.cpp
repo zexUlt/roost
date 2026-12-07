@@ -14,11 +14,19 @@
 
 #include <xcb/xcb.h>
 // xcb/xkb.h names a member `explicit`, a keyword of C++: renamed while it is
-// read, as Qt's xcb plugin does (qxcbkeyboard.h).
+// read, as Qt's xcb plugin does (qxcbkeyboard.h). Clang warns of a macro
+// named as a keyword (-Wkeyword-macro): silenced for these lines only.
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wkeyword-macro"
+#endif
 // NOLINTNEXTLINE(readability-identifier-naming)
 #define explicit dont_use_cxx_explicit
 #include <xcb/xkb.h>
 #undef explicit
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 #include <xkbcommon/xkbcommon-x11.h>
 #include <xkbcommon/xkbcommon.h>
 
