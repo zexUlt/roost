@@ -58,8 +58,11 @@
 
 #include <QList>
 #include <QQuickWindow>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
 
 namespace roost::testing {
 
@@ -73,9 +76,20 @@ struct LayoutProblem {
     QString Window;
     int Width = 0;
     QString Line;
+    // The item itself: its own objectName (empty when it has none), its text
+    // (a Text only), its box in the scene (for an overlap, the box of both),
+    // and, for `outside`, the part of the scene that it had to be within. With
+    // a scope, also the box of the scope. Empty boxes where they do not apply.
+    QString Own = {};
+    QString Text = {};
+    QRectF Box = {};
+    QRectF Shown = {};
+    QRectF Scope = {};
 
     // Whether the item, or an ancestor of it, has exactly this objectName.
     bool Concerns(const QString& name) const { return Names.contains(name); }
+    // Whether the item itself, not an ancestor, has exactly this objectName.
+    bool Is(const QString& name) const { return Own == name; }
 };
 
 // The lines of the problems, one to a line.
@@ -87,11 +101,17 @@ inline constexpr int SQUEEZED_CHARS = 8;
 // it on two or more is `squeezed`, however wide its lines are.
 inline constexpr double SHORT_LABEL_PX = 250;
 
-// The problems of the window now, in the order of the tree. `allow` is a list
-// of objectNames: no problem is told of the item with one of them or of an item
-// below it, and no overlap in which one of the two is such an item.
+// The problems of the window now, in the order of the tree. The tree is the
+// whole of the window: the content item, and the overlay under it, where the
+// popups and dialogs of the window have their items. `allow` is a list of
+// objectNames: no problem is told of the item with one of them or of an item
+// below it, and no overlap in which one of the two is such an item. With
+// `scope`, an item of the window (the popupItem of a dialog, say), only it and
+// the items below it are looked at; what the window and the clips above it
+// show is still the window's.
 QList<LayoutProblem> LayoutProblems(QQuickWindow* window,
-                                    const QStringList& allow = {});
+                                    const QStringList& allow = {},
+                                    QQuickItem* scope = nullptr);
 
 // Waits until the layout has settled: the geometry of the visible items is the
 // same in two frames one after another. A frame is a QQuickWindow::frameSwapped
@@ -110,9 +130,38 @@ QList<int> SweepWidths(const QQuickWindow* window);
 // `<name of the window> w=<width>`. The window gets its width back. With
 // ROOST_TEST_SNAPSHOTS, a picture of each width that had problems is saved as
 // <test function>-<name>-w<width>.png. A width that the window did not take, or
-// a layout that did not settle, is a problem of the kind `sweep`.
+// a layout that did not settle, is a problem of the kind `sweep`. With `scope`
+// (see LayoutProblems) the name is `<window>+<scopeName>`, the scopeName being
+// the objectName of the scope unless it is given; the tree is not renamed. A
+// scope that at a width is not visible, is transparent or has no size is a
+// problem of the kind `sweep` too: the check had nothing to look at.
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow = {},
-                                   const QList<int>& widths = {});
+                                   const QList<int>& widths = {},
+                                   QQuickItem* scope = nullptr,
+                                   const QString& scopeName = {});
+
+// A defect that is known and is tracked: the kind of the problem and the
+// objectName of the item, or of an ancestor of it, compared as a whole.
+struct Known {
+    QString Kind;
+    QString Name;
+};
+
+// The problems that are one of the known ones, at the width, taken out of the
+// list and returned.
+QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
+                               const QList<Known>& known, int width);
+
+// The problems for which `matches` is true, taken out of the list and returned:
+// a known defect that is told by more than the kind and the name (the box, the
+// text).
+QList<LayoutProblem> TakeIf(
+    QList<LayoutProblem>& problems,
+    const std::function<bool(const LayoutProblem&)>& matches);
+
+// The problems of a width that was not reached or a layout that did not settle:
+// the check did not look, so it says nothing, and the case fails.
+QList<LayoutProblem> TakeSweepFailures(QList<LayoutProblem>& problems);
 
 }  // namespace roost::testing

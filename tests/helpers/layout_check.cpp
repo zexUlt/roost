@@ -207,13 +207,18 @@ public:
     QList<LayoutProblem> Problems() const { return Problems_; }
 
 private:
-    void Add(const char* kind, const QQuickItem* item, const QString& what) {
+    void Add(const char* kind, const QQuickItem* item, const QString& what,
+             const QRectF& shown = {}) {
         Problems_.append(
             {.Kind = QLatin1String(kind),
              .Names = NamesOf(item),
              .Window = {},
              .Line = QStringLiteral("%1: %2: %3")
-                         .arg(QLatin1String(kind), Path(item), what)});
+                         .arg(QLatin1String(kind), Path(item), what),
+             .Own = item->objectName(),
+             .Text = IsText(item) ? TextOf(item) : QString(),
+             .Box = Scene(item),
+             .Shown = shown});
     }
 
     void CheckItem(QQuickItem* item, const Down& down) {
@@ -327,7 +332,8 @@ private:
             Add("outside", item,
                 QStringLiteral("%1 is not within what the window and its "
                                "clipping ancestors show %2")
-                    .arg(Box(scene), Box(shown)));
+                    .arg(Box(scene), Box(shown)),
+                shown);
         }
     }
 
@@ -355,7 +361,9 @@ private:
                          .Line = QStringLiteral(
                                      "overlap: %1 and %2: cross by %3x%4")
                                      .arg(Path(a), Path(b), Num(cross.width()),
-                                          Num(cross.height()))});
+                                          Num(cross.height())),
+                         .Own = a->objectName(),
+                         .Box = Scene(a).united(Scene(b))});
                 }
             }
         }
@@ -387,10 +395,17 @@ QString Geometry(QQuickWindow* window) {
 }  // namespace
 
 QList<LayoutProblem> LayoutProblems(QQuickWindow* window,
-                                    const QStringList& allow) {
+                                    const QStringList& allow,
+                                    QQuickItem* scope) {
     Checker checker(window, allow);
-    checker.Check(window->contentItem(), {});
-    return checker.Problems();
+    checker.Check(scope != nullptr ? scope : window->contentItem(), {});
+    QList<LayoutProblem> problems = checker.Problems();
+    if (scope != nullptr) {
+        for (LayoutProblem& problem : problems) {
+            problem.Scope = Scene(scope);
+        }
+    }
+    return problems;
 }
 
 bool WaitForLayout(QQuickWindow* window, int timeoutMs) {
@@ -434,10 +449,17 @@ QList<int> SweepWidths(const QQuickWindow* window) {
 
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow,
-                                   const QList<int>& widths) {
-    const QString name = window->objectName().isEmpty()
-                             ? QStringLiteral("window")
-                             : window->objectName();
+                                   const QList<int>& widths, QQuickItem* scope,
+                                   const QString& scopeName) {
+    QString name = window->objectName().isEmpty() ? QStringLiteral("window")
+                                                  : window->objectName();
+    if (scope != nullptr) {
+        const QString scoped =
+            scopeName.isEmpty() ? scope->objectName() : scopeName;
+        if (!scoped.isEmpty()) {
+            name += u'+' + scoped;
+        }
+    }
     const int original = window->width();
     QList<int> sizes = widths.isEmpty() ? SweepWidths(window) : widths;
     std::ranges::sort(sizes);
@@ -465,7 +487,18 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
             fail(width, QStringLiteral("the layout did not settle"));
             continue;
         }
-        const QList<LayoutProblem> found = LayoutProblems(window, allow);
+        if (scope != nullptr &&
+            (!Visible(scope) || scope->width() <= 0 || scope->height() <= 0)) {
+            fail(width,
+                 QStringLiteral("the scope is not visible or has no size "
+                                "(visible %1, opacity %2, %3x%4): there is "
+                                "nothing to look at")
+                     .arg(scope->isVisible())
+                     .arg(scope->opacity())
+                     .arg(Num(scope->width()), Num(scope->height())));
+            continue;
+        }
+        const QList<LayoutProblem> found = LayoutProblems(window, allow, scope);
         for (LayoutProblem problem : found) {
             problem.Window = name;
             problem.Width = width;
@@ -486,6 +519,52 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
              QStringLiteral("the window did not take its width back"));
     }
     return all;
+}
+
+QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
+                               const QList<Known>& known, int width) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        const bool isKnown = std::ranges::any_of(known, [&](const Known& k) {
+            return it->Width == width && it->Kind == k.Kind &&
+                   it->Concerns(k.Name);
+        });
+        if (isKnown) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
+}
+
+QList<LayoutProblem> TakeIf(
+    QList<LayoutProblem>& problems,
+    const std::function<bool(const LayoutProblem&)>& matches) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        if (matches(*it)) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
+}
+
+QList<LayoutProblem> TakeSweepFailures(QList<LayoutProblem>& problems) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        if (it->Kind == QLatin1String("sweep")) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
 }
 
 QString Lines(const QList<LayoutProblem>& problems) {

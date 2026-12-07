@@ -21,6 +21,7 @@
 #include <QStringList>
 #include <QTemporaryDir>
 
+#include <functional>
 #include <memory>
 
 #include "api/api.hpp"
@@ -162,9 +163,13 @@ public:
     // The window of the shell, connected to the daemon, with the panels
     // loaded; waits until both slots hold theirs and the list has its rows
     // (`rows`, none when the sessions cannot be listed or `empty` says the
-    // list starts without any).
+    // list starts without any). `beforeStart`, when given, runs after the fake
+    // claude is written and before the daemon starts: what it changes in the
+    // files of the fake claude is in the first listing, whatever the pace of
+    // the machine (a rename alone is told to no one once the list is read).
     void Boot(int rows = 4, const char* claude = FAKE_CLAUDE,
-              bool empty = false);
+              bool empty = false,
+              const std::function<bool()>& beforeStart = {});
 
     // The style of the controls, as main() selects it, before the first
     // engine of the process (the style cannot be changed once Controls are
