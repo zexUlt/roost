@@ -3152,11 +3152,52 @@ ApplicationWindow {
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 0
 
-                                    Label {
-                                        objectName: "keymapTitle"
+                                    // The title, and right after its text the mark of
+                                    // a row whose keys differ from the defaults: the
+                                    // same condition as Reset (`changed`). The title
+                                    // grows to its text only, and elides when the
+                                    // column is narrower; the mark takes its room
+                                    // from the title, so the keys and the buttons
+                                    // stay where they are.
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        text: keyRow.modelData.title
+                                        spacing: 4
+
+                                        Label {
+                                            objectName: "keymapTitle"
+                                            Layout.fillWidth: true
+                                            Layout.maximumWidth: implicitWidth
+                                            elide: Text.ElideRight
+                                            text: keyRow.modelData.title
+                                        }
+
+                                        // Muted text in the colours of the theme; the
+                                        // tip and the name for the reader of the screen
+                                        // say what the glyph means (as IconButton's
+                                        // `tip`).
+                                        Label {
+                                            id: changedMark
+
+                                            readonly property string tip: "Changed from the default keys"
+
+                                            objectName: "keymapChanged"
+                                            visible: keyRow.modelData.changed
+                                            color: Roost.theme.textMuted
+                                            text: "*"
+                                            ToolTip.visible: changedHover.hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: changedMark.tip
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: changedMark.tip
+
+                                            HoverHandler {
+                                                id: changedHover
+                                            }
+                                        }
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                        }
                                     }
 
                                     Label {
@@ -3254,14 +3295,6 @@ ApplicationWindow {
                                                         }
                                                     }
                                                 }
-                                            }
-
-                                            Label {
-                                                objectName: "keymapSource"
-                                                visible: text !== ""
-                                                color: Roost.theme.textMuted
-                                                font: Roost.theme.smallFont
-                                                text: keyChip.modelData.source === "user" ? "user" : ""
                                             }
 
                                             FormButton {
