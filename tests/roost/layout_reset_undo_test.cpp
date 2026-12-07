@@ -201,8 +201,9 @@ private:
         for (const QChar letter : words) {
             QTest::keyClick(Window(), letter.toLatin1());
         }
-        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(), words,
-                                  TIMEOUT_MS);
+        // The key opens the palette with ">" typed: the commands.
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
+                                  ">" + words, TIMEOUT_MS);
         auto* model = Root()->findChild<QAbstractItemModel*>("paletteModel");
         QVERIFY(model != nullptr);
         const auto firstCommand = [&] {

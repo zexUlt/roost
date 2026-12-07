@@ -459,7 +459,7 @@ private slots:
             return;
         }
         const QList<QPair<QString, QString>> buttons{
-            {"paletteButton", "shell.palette"},
+            {"commandCenter", "shell.palette"},
             {"settingsButton", "shell.settings"},
             {"reportBugButton", "shell.reportBug"},
             {"aboutButton", "shell.about"},

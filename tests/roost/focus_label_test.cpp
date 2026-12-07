@@ -360,49 +360,38 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(top->height(), 76.0, TIMEOUT_MS);
     }
 
-    // The head of the terminal in a narrow panel: the label goes before a
-    // button does, and the title keeps its 80 px.
-    void TheLabelOfTheTerminalGoesBeforeTheButtons() {
+    // The head of the terminal in a narrow panel: the label goes, the button
+    // of the lists stays, and the title keeps its 80 px.
+    void TheLabelOfTheTerminalGoesWhenTheHeadIsNarrow() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
         }
         Focus("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal", "terminalFocusLabel") &&
-                                     Shown("terminal", "listsButton") &&
-                                     Shown("terminal", "commandsButton"),
+                                     Shown("terminal", "listsButton"),
                                  TIMEOUT_MS);
-        // The button of the lists (before the title), the button "Commands"
-        // and the room the head keeps for the title (80), with the padding:
-        // the width at which the button still fits, with a little to spare.
-        // It is too narrow for the label, which needs its own width and a gap
-        // of 28 more.
+        // The head has no button "Commands" any more: the palette opens from
+        // the field of the window.
+        QVERIFY(LabelOf("terminal", "commandsButton") == nullptr);
+        // The button of the lists (before the title) and the room the head
+        // keeps for the title (80), with the padding on both sides: the width
+        // at which the label does not fit, with a little to spare. The label
+        // needs its own width more.
         const qreal lead = LabelOf("terminal", "terminalHeading")->x();
-        const int narrow = static_cast<int>(
-            lead + Theme::panelPadding() + 80 +
-            LabelOf("terminal", "commandsButton")->width() + 24);
+        const int narrow =
+            static_cast<int>(lead + 2 * Theme::panelPadding() + 80 + 24);
         NarrowTerminalTo(narrow);
         Focus("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("terminal", "terminalFocusLabel"),
                                  TIMEOUT_MS);
         QVERIFY(Shown("terminal", "listsButton"));
-        QVERIFY(Shown("terminal", "commandsButton"));
         QVERIFY(LabelOf("terminal", "terminalTitle")->width() >= 80);
 
-        // Narrower: a button goes, still without the label.
-        NarrowTerminalTo(narrow - 70);
-        Focus("terminal");
-        QTRY_VERIFY_WITH_TIMEOUT(!Shown("terminal", "commandsButton"),
-                                 TIMEOUT_MS);
-        QVERIFY(!Shown("terminal", "terminalFocusLabel"));
-        QVERIFY(Shown("terminal", "listsButton"));
-        QVERIFY(LabelOf("terminal", "terminalTitle")->width() >= 80);
-
-        // Wide: all of them.
+        // Wide: the label is back.
         NarrowTerminalTo(640);
         Focus("terminal");
-        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal", "terminalFocusLabel") &&
-                                     Shown("terminal", "commandsButton"),
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal", "terminalFocusLabel"),
                                  TIMEOUT_MS);
     }
 };

@@ -174,10 +174,18 @@ ApplicationWindow {
         bugReportDialog.open();
     }
 
-    // Opens the command palette; macOS calls it from the View menu, other
-    // platforms from the toolbar button, and both from the command
-    // shell.palette.
+    // Opens the command palette with ">" typed, so that it lists the commands;
+    // macOS calls it from the View menu, and all platforms from the command
+    // shell.palette (the key of the palette).
     function openPalette() {
+        commandPalette.initialText = ">";
+        commandPalette.open();
+    }
+
+    // Opens the palette with nothing typed, so that it searches the sessions;
+    // the field in the top strip (CommandCenter.qml) calls it.
+    function openSessionSearch() {
+        commandPalette.initialText = "";
         commandPalette.open();
     }
 
@@ -395,12 +403,16 @@ ApplicationWindow {
             }
         }
 
-        // Not on macOS: there the action is in the native menu bar. A `surface`
-        // bar with a hairline of `line` under it (derived, no mockup:
+        // The top strip of the window: the field of the palette in the middle
+        // (CommandCenter.qml, on every platform), and the buttons of the
+        // window on the right, not on macOS: there the actions are in the
+        // native menu bar, and the strip has the field only. A `surface` bar
+        // with a hairline of `line` under it (derived, no mockup:
         // design.md §18).
         ToolBar {
+            id: toolBar
+
             objectName: "toolBar"
-            visible: Qt.platform.os !== "osx"
             Layout.fillWidth: true
             // The room of the focus ring of a button, which lies outside it
             // with a gap of 2 px: the edge of the window and the next item of
@@ -424,53 +436,73 @@ ApplicationWindow {
                 }
             }
 
-            RowLayout {
+            Item {
+                id: strip
+
+                // The width the buttons take, with the gap before them.
+                readonly property real side: buttons.visible ? buttons.implicitWidth + 8 : 0
+                // The field is in the middle of the strip; when the buttons
+                // leave it too little room (below `least`) it moves into
+                // what they leave.
+                readonly property real least: 200
+                // The field is never narrower than this: its text and its
+                // sign stay readable at the least width of the window.
+                readonly property real narrowest: 144
+                readonly property bool centred: width - 2 * side >= least
+
                 anchors.fill: parent
+                implicitHeight: 34
 
-                Item {
-                    Layout.fillWidth: true
-                }
-
-                // The tooltip of each button is the key of its command in the
-                // table, if it has one on this platform.
-                ToolbarButton {
-                    objectName: "paletteButton"
-                    text: "Command Palette…"
+                CommandCenter {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Math.max(0, strip.centred ? Math.round((strip.width - width) / 2) : Math.round((strip.width - strip.side - width) / 2))
+                    width: Math.max(strip.narrowest, Math.min(implicitWidth, strip.centred ? strip.width - 2 * strip.side : strip.width - strip.side))
                     key: {
                         menuModel.revision;
                         return menuModel.keyOf("shell.palette");
                     }
-                    onClicked: root.openPalette()
+                    onClicked: root.openSessionSearch()
                 }
 
-                ToolbarButton {
-                    objectName: "settingsButton"
-                    text: "Settings…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.settings");
-                    }
-                    onClicked: root.openSettings()
-                }
+                // The tooltip of each button is the key of its command in the
+                // table, if it has one on this platform.
+                RowLayout {
+                    id: buttons
 
-                ToolbarButton {
-                    objectName: "reportBugButton"
-                    text: "Report a Bug…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.reportBug");
-                    }
-                    onClicked: root.reportBug()
-                }
+                    objectName: "toolButtons"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: Qt.platform.os !== "osx"
 
-                ToolbarButton {
-                    objectName: "aboutButton"
-                    text: "About…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.about");
+                    ToolbarButton {
+                        objectName: "settingsButton"
+                        text: "Settings…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.settings");
+                        }
+                        onClicked: root.openSettings()
                     }
-                    onClicked: root.openAbout()
+
+                    ToolbarButton {
+                        objectName: "reportBugButton"
+                        text: "Report a Bug…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.reportBug");
+                        }
+                        onClicked: root.reportBug()
+                    }
+
+                    ToolbarButton {
+                        objectName: "aboutButton"
+                        text: "About…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.about");
+                        }
+                        onClicked: root.openAbout()
+                    }
                 }
             }
         }

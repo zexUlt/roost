@@ -3,13 +3,19 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The command palette (design.md §16, "Палитра"): every command that the
-// plugin manifests declare, with its key and the marks of the keymap. Typing
-// filters, Up and Down move, Enter runs the command, Escape closes. The
-// command runs through Roost.commands.runByPerson (a failure is shown in the
-// strip) after the palette has closed, so that a command that opens a dialog
-// or moves the focus (shell.reportBug, shell.focusList) does not start while
-// the modal popup is still there.
+// The command palette (design.md §16, "Палитра"), the popup of the field in the
+// top strip of the window (CommandCenter.qml) and of the key of shell.palette.
+// Plain text searches the sessions (Roost.sessions, as the search of the
+// sessions list does: every word of the text is in the title, the folder or
+// the state); a text that starts with ">" lists the commands that the plugin
+// manifests declare, with their keys and the marks of the keymap, and filters
+// them by the rest. The key opens it with ">" typed, the field with nothing.
+// Up and Down move, Enter runs the command or opens the session, Escape
+// closes. The command runs through Roost.commands.runByPerson (a failure is
+// shown in the strip) after the palette has closed, so that a command that
+// opens a dialog or moves the focus (shell.reportBug, shell.focusList) does
+// not start while the modal popup is still there; a session is opened by the
+// command sessions.open the same way.
 Popup {
     id: root
 
@@ -17,10 +23,21 @@ Popup {
     readonly property alias commands: paletteModel
     // The row that Enter would run.
     readonly property alias currentRow: list.currentIndex
-    // The command that runs when the popup has closed.
+    // The command that runs when the popup has closed, with its args.
     property string pendingCommand: ""
-    // The command of the chosen row: a rebuild of the rows chooses it again.
+    property var pendingArgs: undefined
+    // What the field holds when the popup opens: ">" for the commands, "" for
+    // the sessions.
+    property string initialText: ""
+    // The command of the chosen row (the key "agent/id" of a session): a
+    // rebuild of the rows chooses it again.
     property string chosenCommand: ""
+    // The text starts with ">": the rows are commands, not sessions.
+    readonly property bool commandMode: filterField.text.startsWith(">")
+    // The sessions that Roost.sessions lists, whatever the text.
+    property int sessionsTotal: 0
+    // The {agent, id} of each row of sessionModel.
+    property var sessionRefs: []
     // The height of a palette row (design.md §18): the least the list may have.
     readonly property int rowHeight: 47
     // The card never gets higher than this: half of the window, but not below
@@ -43,13 +60,104 @@ Popup {
         return font;
     }
 
-    // Runs the command of the current row and closes the palette.
+    // The key of the row: the id of a command, "agent/id" of a session.
+    function rowKey(row) {
+        if (row < 0) {
+            return "";
+        }
+        if (commandMode) {
+            return paletteModel.commandAt(row);
+        }
+        return row < sessionRefs.length ? sessionRefs[row].agent + "/" + sessionRefs[row].id : "";
+    }
+
+    // The rows for the text: the commands are the model's, with the filter set
+    // to the text after ">"; the sessions are rebuilt here.
+    function refilter() {
+        // From the text, not from `commandMode`: a handler of the text may run
+        // before the binding of the mode has.
+        if (filterField.text.startsWith(">")) {
+            paletteModel.filter = filterField.text.substring(1).replace(/^\s+/, "");
+        } else {
+            paletteModel.filter = "";
+            rebuildSessions();
+        }
+    }
+
+    // The rows of the sessions that have every word of the text (lower-cased)
+    // in "title folder state". A session with no title shows its id. The
+    // chosen session stays chosen when it is still there. Roost.sessions is
+    // read by its roles as SessionsPanel.qml does: agent, id, title, cwd,
+    // state, from Qt.UserRole.
+    function rebuildSessions() {
+        sessionModel.clear();
+        sessionRefs = [];
+        const words = filterField.text.toLowerCase().split(/\s+/).filter(word => word !== "");
+        let total = 0;
+        if (Roost.sessions !== null) {
+            const count = Roost.sessions.rowCount();
+            total = count;
+            for (let row = 0; row < count; ++row) {
+                const at = Roost.sessions.index(row, 0);
+                const id = Roost.sessions.data(at, Qt.UserRole + 1) ?? "";
+                const title = Roost.sessions.data(at, Qt.UserRole + 2) || id;
+                const cwd = Roost.sessions.data(at, Qt.UserRole + 3) ?? "";
+                const state = Roost.sessions.data(at, Qt.UserRole + 4) ?? "";
+                const haystack = (title + " " + cwd + " " + state).toLowerCase();
+                if (!words.every(word => haystack.indexOf(word) >= 0)) {
+                    continue;
+                }
+                // The roles of the rows are those of PaletteModel: the list
+                // has one delegate. A session has its agent where a command
+                // has its plugin, its folder where it has its id, its state
+                // where it has its key.
+                const agent = Roost.sessions.data(at, Qt.UserRole) ?? "";
+                sessionRefs.push({
+                    "agent": agent,
+                    "id": id
+                });
+                sessionModel.append({
+                    "commandId": cwd,
+                    "title": title,
+                    "plugin": agent,
+                    "key": state,
+                    "conflict": "",
+                    "overridden": false,
+                    "capturesInput": false,
+                    "shadowed": ""
+                });
+            }
+        }
+        sessionsTotal = total;
+        chooseRow();
+    }
+
+    // Chooses the row of the chosen key again, else the first.
+    function chooseRow() {
+        let row = -1;
+        for (let i = 0; i < list.count; ++i) {
+            if (rowKey(i) === chosenCommand) {
+                row = i;
+                break;
+            }
+        }
+        list.currentIndex = row >= 0 ? row : (list.count > 0 ? 0 : -1);
+    }
+
+    // Runs the command of the current row, or opens the session of it, and
+    // closes the palette.
     function accept() {
-        const command = paletteModel.commandAt(list.currentIndex);
-        if (command === "") {
+        const key = rowKey(list.currentIndex);
+        if (key === "") {
             return;
         }
-        pendingCommand = command;
+        if (commandMode) {
+            pendingCommand = key;
+            pendingArgs = undefined;
+        } else {
+            pendingCommand = "sessions.open";
+            pendingArgs = sessionRefs[list.currentIndex];
+        }
         close();
     }
 
@@ -99,16 +207,60 @@ Popup {
 
     onAboutToShow: {
         pendingCommand = "";
-        filterField.text = "";
-        list.currentIndex = paletteModel.rowCount() > 0 ? 0 : -1;
+        pendingArgs = undefined;
+        chosenCommand = "";
+        filterField.text = initialText;
+        filterField.cursorPosition = filterField.text.length;
+        refilter();
+    }
+    onCommandModeChanged: {
+        if (visible) {
+            refilter();
+        }
     }
     onOpened: filterField.forceActiveFocus()
     onClosed: {
         const command = pendingCommand;
+        const args = pendingArgs;
         pendingCommand = "";
+        pendingArgs = undefined;
         if (command !== "" && Roost.commands !== null) {
-            Roost.commands.runByPerson(command);
+            Roost.commands.runByPerson(command, args);
         }
+    }
+
+    // The sessions come and go while the palette is open: the rows follow.
+    Connections {
+        function onRowsInserted() {
+            root.sessionsChanged();
+        }
+
+        function onRowsRemoved() {
+            root.sessionsChanged();
+        }
+
+        function onModelReset() {
+            root.sessionsChanged();
+        }
+
+        function onDataChanged() {
+            root.sessionsChanged();
+        }
+
+        target: Roost.sessions
+    }
+
+    function sessionsChanged() {
+        if (visible && !commandMode) {
+            rebuildSessions();
+        }
+    }
+
+    // The rows of the sessions, with the roles of PaletteModel.
+    ListModel {
+        id: sessionModel
+
+        objectName: "paletteSessions"
     }
 
     PaletteModel {
@@ -117,8 +269,10 @@ Popup {
         objectName: "paletteModel"
         onFilterChanged: list.currentIndex = rowCount() > 0 ? 0 : -1
         onRebuilt: {
-            const row = rowOf(root.chosenCommand);
-            list.currentIndex = row >= 0 ? row : (rowCount() > 0 ? 0 : -1);
+            if (root.commandMode) {
+                const row = rowOf(root.chosenCommand);
+                list.currentIndex = row >= 0 ? row : (rowCount() > 0 ? 0 : -1);
+            }
         }
     }
 
@@ -142,7 +296,7 @@ Popup {
                 elide: Text.ElideRight
                 font: Roost.theme.titleFont
                 color: Roost.theme.text
-                text: "Commands"
+                text: root.commandMode ? "Commands" : "Sessions"
             }
 
             RowLayout {
@@ -162,7 +316,7 @@ Popup {
                     elide: Text.ElideRight
                     font: root.demiBold(Roost.theme.metaFont)
                     color: Roost.theme.focus
-                    text: "Input in commands · Esc to close"
+                    text: (root.commandMode ? "Input in commands" : "Input in sessions") + " · Esc to close"
                 }
             }
         }
@@ -180,10 +334,14 @@ Popup {
             Layout.preferredHeight: 40
             leftPadding: 39
             rightPadding: 12
-            placeholderText: "Action or session"
+            placeholderText: "Sessions, or > for commands"
             placeholderTextColor: Roost.theme.textMuted
             color: Roost.theme.text
-            onTextChanged: paletteModel.filter = text
+            onTextChanged: {
+                if (root.visible) {
+                    root.refilter();
+                }
+            }
             Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
             Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
             Keys.onReturnPressed: root.accept()
@@ -223,7 +381,7 @@ Popup {
             Layout.leftMargin: Roost.theme.panelPadding
             Layout.rightMargin: Roost.theme.panelPadding
             clip: true
-            model: paletteModel
+            model: root.commandMode ? paletteModel : sessionModel
             currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
             // No delegates are made ahead of the view: one that is still being
@@ -239,9 +397,11 @@ Popup {
                 if (currentIndex >= 0) {
                     // Keep the row that Enter would run on the screen.
                     positionViewAtIndex(currentIndex, ListView.Contain);
-                    root.chosenCommand = paletteModel.commandAt(currentIndex);
+                    root.chosenCommand = root.rowKey(currentIndex);
                 }
             }
+            // The other kind of rows: the first one is chosen.
+            onModelChanged: currentIndex = count > 0 ? 0 : -1
 
             // The model has no groups (a command belongs to a plugin, and the
             // palette lists them in one run), so there are no group headings.
@@ -373,7 +533,7 @@ Popup {
             visible: list.count === 0
             font: Roost.theme.metaFont
             color: Roost.theme.textMuted
-            text: paletteModel.total === 0 ? "No commands." : "No command matches."
+            text: root.commandMode ? (paletteModel.total === 0 ? "No commands." : "No command matches.") : (root.sessionsTotal === 0 ? "No sessions." : "No session matches.")
         }
 
         // The footer: a hairline, and what the keys do.
@@ -403,7 +563,7 @@ Popup {
                 objectName: "paletteFooterKeys"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
-                text: "↑↓ select · Enter run"
+                text: root.commandMode ? "↑↓ select · Enter run" : "↑↓ select · Enter open"
             }
 
             Label {

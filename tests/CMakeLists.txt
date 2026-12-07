@@ -949,6 +949,19 @@ target_compile_definitions(palette_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(palette_test roostd fake_tui fixture_backend claude-adapter sessions_qml)
 
+# The field of the palette in the top strip of the window (CommandCenter.qml):
+# a click and the key open the same palette, plain text finds a session, ">"
+# lists the commands, and the head of the terminal has no button for it.
+roost_add_qt_test(command_center_test roost/command_center_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(command_center_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(command_center_test roostd fake_tui claude-adapter sessions_qml)
+
 # PaletteModel::BuildEntries on hand-written tables, for both platforms: the
 # mark of captured input and the text of conflicts; pure data.
 roost_add_qt_test(palette_entries_test roost/palette_entries_test.cpp

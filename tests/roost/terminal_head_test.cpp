@@ -1,6 +1,5 @@
 // The head of the terminal panel (plugin `terminal`): the title and the meta
-// line of the shown session, the icon button of the lists and the button
-// "Commands". Real
+// line of the shown session and the icon button of the lists. Real
 // roostd with the real Claude plugin behind a fake `claude`, the real window;
 // the buttons are clicked with the mouse through the window. The sessions
 // change as the fake `claude` lists them anew (the file next to it, polled by
@@ -53,6 +52,19 @@ private:
     QQuickItem* HeadItem(const QString& terminal, const char* name) {
         QQuickItem* panel = PanelByInstance(terminal);
         return panel == nullptr ? nullptr : panel->findChild<QQuickItem*>(name);
+    }
+
+    // The mouse on the field of the window's top strip, which opens the
+    // palette.
+    void ClickTheField() {
+        auto* const field = Root()->findChild<QQuickItem*>("commandCenter");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->isVisible() && field->width() > 0,
+                                 TIMEOUT_MS);
+        QTest::mouseClick(
+            Window(), Qt::LeftButton, Qt::NoModifier,
+            field->mapToScene(QPointF(field->width() / 2, field->height() / 2))
+                .toPoint());
     }
 
     QString TitleOf(const QString& terminal) {
@@ -377,7 +389,7 @@ private slots:
         QVERIFY(!Shell_->CurrentLayout().ListsHidden);
     }
 
-    // The buttons of the head run their command as a person's: through
+    // The button of the head runs its command as a person's: through
     // `runByPerson`, so that a failure is in the strip and the next command of
     // a person takes an old one away (the service says `Started`).
     void TheButtonsOfTheHeadRunTheirCommandAsAPersons() {
@@ -389,22 +401,19 @@ private slots:
         Click("terminal", "listsButton");
         QTRY_COMPARE_WITH_TIMEOUT(started.size(), 1, TIMEOUT_MS);
         QCOMPARE(started.at(0).at(0).toString(), QString("layout.toggleLists"));
-        Click("terminal", "commandsButton");
-        QTRY_COMPARE_WITH_TIMEOUT(started.size(), 2, TIMEOUT_MS);
-        QCOMPARE(started.at(1).at(0).toString(), QString("shell.palette"));
+        QCOMPARE(started.size(), 1);
     }
 
-    void CommandsOpensThePalette() {
+    // The head has no button for the palette: the field of the window's top
+    // strip opens it (command_center_test).
+    void TheHeadHasNoCommandsButton() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QObject* palette = Root()->findChild<QObject*>("commandPalette");
-        QVERIFY(palette != nullptr);
-        QVERIFY(!palette->property("opened").toBool());
-        Click("terminal", "commandsButton");
-        QTRY_VERIFY_WITH_TIMEOUT(palette->property("opened").toBool(),
-                                 TIMEOUT_MS);
+        QVERIFY(HeadItem("terminal", "terminalHead") != nullptr);
+        QVERIFY(HeadItem("terminal", "listsButton") != nullptr);
+        QVERIFY(HeadItem("terminal", "commandsButton") == nullptr);
     }
 
     // The keys still go to the session after a click on "Lists".
@@ -457,12 +466,13 @@ private slots:
         // after the refused one.
         QObject* palette = Root()->findChild<QObject*>("commandPalette");
         QVERIFY(palette != nullptr);
-        Click("terminal2", "commandsButton");
+        ClickTheField();
         QTRY_VERIFY_WITH_TIMEOUT(palette->property("opened").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(Shell_->CurrentLayout() == before);
         QVERIFY(!Root()->property("listsHidden").toBool());
-        QVERIFY(Shown("terminal") && Shown("terminal2"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal") && Shown("terminal2"),
+                                 TIMEOUT_MS);
 
         // The palette closes, and the keyboard is back in the panel it came
         // from, not in the one whose button was clicked.
@@ -472,12 +482,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(first->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(!second->hasActiveFocus());
 
-        // The second line: the buttons take no focus by their policy.
-        for (const char* name : {"listsButton", "commandsButton"}) {
-            QCOMPARE(
-                HeadItem("terminal2", name)->property("focusPolicy").toInt(),
-                static_cast<int>(Qt::NoFocus));
-        }
+        // The second line: the button takes no focus by its policy.
+        QCOMPARE(HeadItem("terminal2", "listsButton")
+                     ->property("focusPolicy")
+                     .toInt(),
+                 static_cast<int>(Qt::NoFocus));
     }
 
     // The mouse on "Lists" of a window that has no list: refused, nothing
@@ -497,14 +506,15 @@ private slots:
         // The barrier: a command that comes after the refused ones.
         QObject* palette = Root()->findChild<QObject*>("commandPalette");
         QVERIFY(palette != nullptr);
-        Click("terminal", "commandsButton");
+        ClickTheField();
         QTRY_VERIFY_WITH_TIMEOUT(palette->property("opened").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(Shell_->CurrentLayout() == before);
         QVERIFY(!Shell_->CurrentLayout().ListsHidden);
         QVERIFY(!Root()->property("listsHidden").toBool());
         QCOMPARE(SlotCount(), slotCount);
-        QVERIFY(Shown("terminal") && Shown("terminal2"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal") && Shown("terminal2"),
+                                 TIMEOUT_MS);
         QVERIFY(!StoredLayout().contains("listsHidden"));
         QCOMPARE(TitleOf("terminal"), QString("No session"));
     }
@@ -534,10 +544,9 @@ private slots:
     }
 
     // In a narrow panel the title keeps 80 px or more and is cut with an
-    // ellipsis; "Commands" goes, the button of the lists stays (it is the
-    // visible way back for the lists), at the left of the title; the meta is
-    // cut in the middle.
-    void ANarrowPanelKeepsTheTitleAndTheListsButtonAndDropsCommands() {
+    // ellipsis; the button of the lists stays (it is the visible way back for
+    // the lists), at the left of the title; the meta is cut in the middle.
+    void ANarrowPanelKeepsTheTitleAndTheListsButton() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
@@ -549,13 +558,11 @@ private slots:
         OpenIdIn("list", "terminal", ALPHA);
         WAIT_FOR_TITLE("terminal",
                        "A title that is much too long for the head");
-        // Wide: both buttons.
+        // Wide: the button.
         QVERIFY(Visible("terminal", "listsButton"));
-        QVERIFY(Visible("terminal", "commandsButton"));
 
         NarrowTo(220);
-        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton") &&
-                                     !Visible("terminal", "commandsButton"),
+        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
                                  TIMEOUT_MS);
         const QQuickItem* title = HeadItem("terminal", "terminalTitle");
         QVERIFY(title->isVisible());
@@ -568,9 +575,8 @@ private slots:
         QVERIFY(SaveSnapshot(Window(), "narrow-220"));
 
         NarrowTo(180);
-        QTRY_VERIFY_WITH_TIMEOUT(!Visible("terminal", "commandsButton"),
+        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
                                  TIMEOUT_MS);
-        QVERIFY(Visible("terminal", "listsButton"));
         QVERIFY2(title->width() >= 80,
                  qPrintable(QString::number(title->width())));
         const QQuickItem* lists = HeadItem("terminal", "listsButton");
@@ -582,10 +588,9 @@ private slots:
                 HeadItem("terminal", "terminalHeading")->x());
         QVERIFY(SaveSnapshot(Window(), "narrow-180"));
 
-        // Wide again: they come back.
+        // Wide again.
         NarrowTo(640);
-        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton") &&
-                                     Visible("terminal", "commandsButton"),
+        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
                                  TIMEOUT_MS);
     }
 

@@ -121,9 +121,9 @@ private slots:
     // Linux: the toolbar button. macOS: no toolbar, the Help menu item.
     void TheToolbarOrTheHelpMenuOpensTheDialog() {
 #ifdef Q_OS_MACOS
-        auto* toolBar = Window_->findChild<QQuickItem*>("toolBar");
-        QVERIFY(toolBar != nullptr);
-        QVERIFY(!toolBar->isVisible());
+        auto* toolButton = Window_->findChild<QQuickItem*>("reportBugButton");
+        QVERIFY(toolButton != nullptr);
+        QVERIFY(!toolButton->isVisible());
         QObject* item = Engine_->rootObjects().first()->findChild<QObject*>(
             "reportBugMenuItem");
         QVERIFY(item != nullptr);
