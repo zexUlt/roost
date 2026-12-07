@@ -219,7 +219,8 @@ private:
              .Own = item->objectName(),
              .Text = IsText(item) ? TextOf(item) : QString(),
              .Box = Scene(item),
-             .Shown = shown});
+             .Shown = shown,
+             .Size = QSizeF(item->width(), item->height())});
     }
 
     void CheckItem(QQuickItem* item, const Down& down) {
@@ -511,7 +512,8 @@ QList<int> SweepWidths(const QQuickWindow* window, int between) {
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow,
                                    const QList<int>& widths, QQuickItem* scope,
-                                   const QString& scopeName) {
+                                   const QString& scopeName,
+                                   const SweepOptions& options) {
     QString name = window->objectName().isEmpty() ? QStringLiteral("window")
                                                   : window->objectName();
     if (scope != nullptr) {
@@ -532,10 +534,17 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
         asked.append({width, original.height()});
     }
     const int lowest = window->minimumHeight();
-    if (lowest > 0 && lowest < original.height()) {
-        asked.append(
-            {std::min(window->minimumWidth(), original.width()), lowest});
-        asked.append({original.width(), lowest});
+    const bool hasLeastHeight = lowest > 0 && lowest < original.height();
+    if (hasLeastHeight) {
+        if (options.AllWidthsAtLeastHeight) {
+            for (const int width : sizes) {
+                asked.append({width, lowest});
+            }
+        } else {
+            asked.append(
+                {std::min(window->minimumWidth(), original.width()), lowest});
+            asked.append({original.width(), lowest});
+        }
     }
     QList<LayoutProblem> all;
     const auto fail = [&all, &name](const QSize& size, const QString& what) {
@@ -555,6 +564,13 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
         return QTest::qWaitFor([&] { return window->size() == size; },
                                FRAME_MS);
     };
+    if (options.NeedLeastHeight && !hasLeastHeight) {
+        fail(original,
+             QStringLiteral("the least height was asked for and not swept: the "
+                            "window has minimumHeight %1 and is %2 high")
+                 .arg(lowest)
+                 .arg(original.height()));
+    }
     // The layout as it is at the first size, to compare with what it is when
     // the window is back at it.
     QList<Placed> before;
@@ -562,6 +578,13 @@ QList<LayoutProblem> SweepProblems(QQuickWindow* window,
     if (compare) {
         before =
             PlaceItems(scope != nullptr ? scope : window->contentItem(), allow);
+        if (before.isEmpty() && (scope == nullptr || Visible(scope))) {
+            // A window that is shown has items: the comparison of nothing with
+            // nothing says nothing of the layout, and passes for any layout.
+            fail(original,
+                 QStringLiteral("no item to compare at the first size: the "
+                                "layout after the sweep is not checked"));
+        }
     } else {
         fail(original,
              QStringLiteral("the layout did not settle at the first size"));

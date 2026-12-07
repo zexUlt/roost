@@ -69,6 +69,7 @@
 #include <QList>
 #include <QQuickWindow>
 #include <QRectF>
+#include <QSizeF>
 #include <QString>
 #include <QStringList>
 
@@ -97,6 +98,10 @@ struct LayoutProblem {
     QRectF Shown = {};
     QRectF Scope = {};
     int Height = 0;
+    // The width and the height of the item as it has them, a negative one as it
+    // is (a box in the scene is normalised and has none). Empty for an overlap
+    // and for what is not of one item.
+    QSizeF Size = {};
 
     // Whether the item, or an ancestor of it, has exactly this objectName.
     bool Concerns(const QString& name) const { return Names.contains(name); }
@@ -140,6 +145,19 @@ bool WaitForLayout(QQuickWindow* window, int timeoutMs = 10000);
 // not seen from three points.
 QList<int> SweepWidths(const QQuickWindow* window, int between = 0);
 
+// What a sweep is asked to do besides the widths at the height of the window.
+struct SweepOptions {
+    // The caller depends on the least height being swept (the main window: its
+    // panels are judged there). A window that has none (minimumHeight 0, or not
+    // below its own height) is then a problem of the kind `sweep`, not a sweep
+    // that skips the heights without a word.
+    bool NeedLeastHeight = false;
+    // Every width of the sweep at the least height, not only the least width
+    // and the one the window has: a breakpoint of the layout that is in a range
+    // of widths shows at the least height too.
+    bool AllWidthsAtLeastHeight = false;
+};
+
 // Sets each of the widths (SweepWidths unless `widths` is given) at the height
 // the window has, waits for the layout, and takes the problems of the window at
 // each. Then, when the window has a least height (minimumHeight above 0; a
@@ -155,12 +173,15 @@ QList<int> SweepWidths(const QQuickWindow* window, int between = 0);
 // (see LayoutProblems) the name is `<window>+<scopeName>`, the scopeName being
 // the objectName of the scope unless it is given; the tree is not renamed. A
 // scope that at a width is not visible, is transparent or has no size is a
-// problem of the kind `sweep` too: the check had nothing to look at.
+// problem of the kind `sweep` too: the check had nothing to look at, and so is
+// a scope that is shown with no item to compare when the window has its size
+// back. See SweepOptions for what the caller can ask of the heights.
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow = {},
                                    const QList<int>& widths = {},
                                    QQuickItem* scope = nullptr,
-                                   const QString& scopeName = {});
+                                   const QString& scopeName = {},
+                                   const SweepOptions& options = {});
 
 // A defect that is known and is tracked: the kind of the problem and the
 // objectName of the item, or of an ancestor of it, compared as a whole.

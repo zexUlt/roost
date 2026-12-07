@@ -222,7 +222,10 @@ private:
                      .Window = {},
                      .Line = shown + ": the layout did not settle"}};
         }
-        return SweepProblems(host, allow, {}, item, shown);
+        // The main window has a least height, and what is judged of its
+        // dialogs there (#690) depends on it having been swept.
+        return SweepProblems(host, allow, {}, item, shown,
+                             {.NeedLeastHeight = host == Window()});
     }
 
     // What a sweep found: a size that was not reached fails; the problems of

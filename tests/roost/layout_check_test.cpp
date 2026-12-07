@@ -13,6 +13,8 @@
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -67,41 +69,78 @@ const QStringList ALLOWED{"keymapTitle", "keymapCommand",
 const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
                                 {"outside", "updateDismissButton"}};
 
+constexpr double TOLERANCE = 0.5;
+
+// The widths that the items of the known defects of a narrow window have at the
+// size the window has: such a defect is the item narrower than it is there.
+struct OwnWidths {
+    double UpdateText = 0;
+    double TerminalTitle = 0;
+    double TerminalStatus = 0;
+};
+
+bool AtTheHeightOfTheWindow(const LayoutProblem& problem,
+                            const QQuickWindow* window) {
+    return problem.Height == window->height() ||
+           problem.Height == window->minimumHeight();
+}
+
+// #682, on the way up from the least width: the status text of the update strip
+// is squeezed by its buttons. A problem is the defect when it is
+//  - `squeezed` of updateText itself (by objectName);
+//  - at a width less than the one the window has, at its height or at its least
+//    height;
+//  - of a text that has a width and is narrower than it is at the size the
+//    window has (a text that is squeezed at its own width is something else).
 bool IsSqueezedUpdateText(const LayoutProblem& problem,
-                          const QQuickWindow* window) {
+                          const QQuickWindow* window, const OwnWidths& own) {
     return problem.Kind == "squeezed" && problem.Is("updateText") &&
            problem.Width < window->width() &&
-           (problem.Height == window->height() ||
-            problem.Height == window->minimumHeight());
+           AtTheHeightOfTheWindow(problem, window) &&
+           problem.Size.width() > 0 &&
+           problem.Size.width() < own.UpdateText - TOLERANCE;
 }
 
-// At the least width the terminal panel gets a few pixels: its title has a
-// negative width, and its status text is a few letters wide. Both are the
-// panel narrower than its words and hold up to the width where the status text
-// has the room for one line: a problem is the defect when it is
-//  - at the height the window has (the least height has its own, below);
-//  - at a width less than the one the window has;
-//  - `zero-size` or `truncated` of terminalTitle, or `squeezed` of
-//    terminalStatus (the items themselves, by objectName).
-bool IsTerminalPanel(const LayoutProblem& problem, const QQuickWindow* window) {
-    const bool title =
-        problem.Is("terminalTitle") &&
-        (problem.Kind == "zero-size" || problem.Kind == "truncated");
-    const bool status =
-        problem.Is("terminalStatus") && problem.Kind == "squeezed";
-    return (title || status) && problem.Height == window->height() &&
-           problem.Width < window->width();
+// #688: at the narrow widths the terminal panel gets a few pixels: its title
+// has a negative width or is elided, and its status text is a few letters wide.
+// A problem is the defect when it is, at a width less than the one the window
+// has, at its height or at its least height (the box of the panel does not
+// depend on the height),
+//  - `zero-size` of terminalTitle with no width (a negative one, with its
+//    height), or `truncated` of terminalTitle, narrower than it is at the size
+//    the window has;
+//  - `squeezed` of terminalStatus, with a width narrower than it is at the size
+//    the window has.
+// The items themselves, by objectName; a `zero-size` of terminalStatus (its
+// height) is not this (#698).
+bool IsTerminalPanel(const LayoutProblem& problem, const QQuickWindow* window,
+                     const OwnWidths& own) {
+    if (problem.Width >= window->width() ||
+        !AtTheHeightOfTheWindow(problem, window)) {
+        return false;
+    }
+    if (problem.Is("terminalTitle")) {
+        return problem.Size.height() > 0 &&
+               ((problem.Kind == "zero-size" && problem.Size.width() <= 0) ||
+                (problem.Kind == "truncated" && problem.Size.width() > 0 &&
+                 problem.Size.width() < own.TerminalTitle - TOLERANCE));
+    }
+    return problem.Kind == "squeezed" && problem.Is("terminalStatus") &&
+           problem.Size.width() > 0 &&
+           problem.Size.width() < own.TerminalStatus - TOLERANCE;
 }
 
-// At the least height of the window (a few rows above the panels) the panels
-// get 56 px, less than their heads: the sessions panel head (the focus label,
-// the search field, the tabs) is below the panel, and the terminal status
-// text has a negative height. A problem is the defect when it is, at the least
-// height and at any width,
-//  - `outside` of the focus label text, the search icon, placeholder or input,
-//    or a tab of the sessions panel;
-//  - `zero-size` of terminalStatus, or what the terminal panel has at the least
-//    width (above).
+// #698: at the least height of the window (a few rows above the panels) the
+// panels get 56 px, less than their heads. A problem is the defect when it is,
+// at the least height and at any width,
+//  - `outside` of the focus label text, the search icon, the placeholder or
+//    the input of the search, or a tab of the sessions panel (the item itself,
+//    by objectName) that is below the bottom edge of what shows it, the panel,
+//    and is within it on every other side: it is out only for the panel being
+//    lower than the head, not pushed to the side or above;
+//  - `zero-size` of terminalStatus itself with no height (a negative one, with
+//    its width): the status text of the panel has a height that is not
+//    positive; a width that is not positive is #688.
 bool IsAtLeastHeight(const LayoutProblem& problem, const QQuickWindow* window) {
     if (problem.Height != window->minimumHeight()) {
         return false;
@@ -110,21 +149,48 @@ bool IsAtLeastHeight(const LayoutProblem& problem, const QQuickWindow* window) {
         static const QStringList NAMES{
             "sessionsFocusLabelText", "sessionsSearchIcon",
             "sessionsSearchPlaceholder", "sessionsSearchInput", "sessionsTab"};
-        return NAMES.contains(problem.Own);
+        const QRectF& box = problem.Box;
+        const QRectF& shown = problem.Shown;
+        return NAMES.contains(problem.Own) &&
+               box.bottom() > shown.bottom() + TOLERANCE &&
+               box.top() >= shown.top() - TOLERANCE &&
+               box.left() >= shown.left() - TOLERANCE &&
+               box.right() <= shown.right() + TOLERANCE;
     }
-    if (problem.Kind == "zero-size") {
-        return problem.Is("terminalStatus") || problem.Is("terminalTitle");
-    }
-    return problem.Kind == "squeezed" && problem.Is("terminalStatus");
+    return problem.Kind == "zero-size" && problem.Is("terminalStatus") &&
+           problem.Size.height() <= 0 && problem.Size.width() > 0;
 }
 
 #ifndef Q_OS_MACOS
 // #692: where the tool bar is shown (not on macOS, whose menu bar holds its
-// items), at the least width its last buttons are out of the window, and the
-// font metrics there leave the list title a pixel or two short.
-const QList<Known> TOOL_BAR{{"outside", "reportBugButton"},
-                            {"outside", "aboutButton"},
-                            {"truncated", "sessionsTitle"}};
+// items), at the widths where it does not fit its last buttons are out of the
+// window, and at the least width the font metrics leave the list title a pixel
+// or two short. A problem is the defect when it is, at any width, at the height
+// of the window or at its least height,
+//  - `outside` of reportBugButton or aboutButton, or an item in them, cut by
+//    the right edge of the window and by nothing else: beyond it on the right,
+//    within what the window shows on every other side, and the edge it breaks
+//    on is the one of the window itself (not a clip inside it);
+//  - `truncated` of sessionsTitle itself, at the least width.
+bool IsToolBar(const LayoutProblem& problem, const QQuickWindow* window) {
+    if (!AtTheHeightOfTheWindow(problem, window)) {
+        return false;
+    }
+    if (problem.Kind == "truncated") {
+        return problem.Is("sessionsTitle") &&
+               problem.Width == window->minimumWidth();
+    }
+    const QRectF& box = problem.Box;
+    const QRectF& shown = problem.Shown;
+    return problem.Kind == "outside" &&
+           (problem.Concerns("reportBugButton") ||
+            problem.Concerns("aboutButton")) &&
+           box.right() > shown.right() + TOLERANCE &&
+           std::abs(shown.right() - problem.Width) <= TOLERANCE &&
+           box.left() >= shown.left() - TOLERANCE &&
+           box.top() >= shown.top() - TOLERANCE &&
+           box.bottom() <= shown.bottom() + TOLERANCE;
+}
 #endif
 
 // The main window is swept at this many widths between the least and the one it
@@ -212,14 +278,44 @@ private:
     }
 
     // The main window with an offer, at its least width, at the one it opens
-    // with and at twice that; the problems of all of it.
+    // with and at twice that, and at the widths between the least and its own,
+    // at its height and at its least; the problems of all of it. The window has
+    // a least height: a sweep that did not take it fails.
     QList<LayoutProblem> MainWindowProblems() {
         BootWithAnOffer();
         if (QTest::currentTestFailed()) {
             return {};
         }
         QQuickWindow* const main = Window();
-        return SweepProblems(main, ALLOWED, SweepWidths(main, FINER_WIDTHS));
+        return SweepProblems(
+            main, ALLOWED, SweepWidths(main, FINER_WIDTHS), nullptr, {},
+            {.NeedLeastHeight = true, .AllWidthsAtLeastHeight = true});
+    }
+
+    // The widths of the items of the known defects at the size the window has
+    // (it is back at it after a sweep).
+    OwnWidths WidthsAtTheSizeOfTheWindow() {
+        // The items of the panels are children of the tree of items, not
+        // always of the objects of the root.
+        const auto width = [this](const QString& name) {
+            const std::function<const QQuickItem*(const QQuickItem*)> find =
+                [&](const QQuickItem* item) -> const QQuickItem* {
+                if (item->objectName() == name) {
+                    return item;
+                }
+                for (const QQuickItem* const child : item->childItems()) {
+                    if (const QQuickItem* const found = find(child)) {
+                        return found;
+                    }
+                }
+                return nullptr;
+            };
+            const QQuickItem* const item = find(Window()->contentItem());
+            return item != nullptr ? item->width() : 0.0;
+        };
+        return {.UpdateText = width("updateText"),
+                .TerminalTitle = width("terminalTitle"),
+                .TerminalStatus = width("terminalStatus")};
     }
 
     std::unique_ptr<ReleaseServer> Server_;
@@ -293,12 +389,14 @@ private slots:
             }
         }
         const QQuickWindow* const main = Window();
+        const OwnWidths own = WidthsAtTheSizeOfTheWindow();
+        QVERIFY(own.UpdateText > 0);
         QList<LayoutProblem> known = TakeKnown(
             strip, UPDATE_STRIP, main->minimumWidth(), main->height());
         known += TakeKnown(strip, UPDATE_STRIP, main->minimumWidth(),
                            main->minimumHeight());
-        known += TakeIf(strip, [main](const LayoutProblem& problem) {
-            return IsSqueezedUpdateText(problem, main);
+        known += TakeIf(strip, [main, own](const LayoutProblem& problem) {
+            return IsSqueezedUpdateText(problem, main, own);
         });
         QVERIFY2(strip.isEmpty(), qPrintable(Lines(strip)));
         QEXPECT_FAIL("", "#682: the update strip at the least width", Continue);
@@ -322,17 +420,21 @@ private slots:
             }
         }
         const QQuickWindow* const main = Window();
+        const OwnWidths own = WidthsAtTheSizeOfTheWindow();
+        QVERIFY(own.TerminalTitle > 0 && own.TerminalStatus > 0);
         const QList<LayoutProblem> low =
             TakeIf(others, [main](const LayoutProblem& problem) {
                 return IsAtLeastHeight(problem, main);
             });
         const QList<LayoutProblem> known =
-            TakeIf(others, [main](const LayoutProblem& problem) {
-                return IsTerminalPanel(problem, main);
+            TakeIf(others, [main, own](const LayoutProblem& problem) {
+                return IsTerminalPanel(problem, main, own);
             });
 #ifndef Q_OS_MACOS
         const QList<LayoutProblem> toolBar =
-            TakeKnown(others, TOOL_BAR, main->minimumWidth(), main->height());
+            TakeIf(others, [main](const LayoutProblem& problem) {
+                return IsToolBar(problem, main);
+            });
 #endif
         QVERIFY2(others.isEmpty(), qPrintable(Lines(others)));
         QEXPECT_FAIL(
@@ -350,8 +452,9 @@ private slots:
         QVERIFY2(low.isEmpty(), qPrintable(Lines(low)));
 #ifndef Q_OS_MACOS
         QEXPECT_FAIL("",
-                     "#692: at the least width the tool bar buttons are out "
-                     "of the window and the list title is elided",
+                     "#692: where the tool bar does not fit the window its "
+                     "buttons are out of it, and at the least width the list "
+                     "title is elided",
                      Continue);
         QVERIFY2(toolBar.isEmpty(), qPrintable(Lines(toolBar)));
 #endif
