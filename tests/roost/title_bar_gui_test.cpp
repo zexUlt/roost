@@ -384,6 +384,10 @@ private slots:
                                      TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
                                       TIMEOUT_MS);
+            // The full screen flag is set when the animation starts; a
+            // request to leave during it is dropped. Wait for the screen.
+            QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
+                                      MainDisplay().size(), TIMEOUT_MS);
             if (byShowNormal) {
                 window->showNormal();
             } else {
