@@ -76,6 +76,20 @@ qreal TitleBar::buttonsRight(QWindow* window) const {
     return frame.size.width > 0 ? NSMaxX(frame) : 0;
 }
 
+// Whether a point of the window (its own coordinates, as an event has them)
+// is on one of the traffic lights: they lie over the strip, and a press on
+// them is AppKit's, not a drag.
+static bool OnWindowButton(NSWindow* native, NSPoint point) {
+    for (NSWindowButton kind : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+        NSButton* button = [native standardWindowButton:kind];
+        if (button != nil && !button.hidden &&
+            NSPointInRect(point, [button convertRect:button.bounds toView:nil])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A local monitor sees each event of the application before NSApplication
 // sends it to a window, and the event it returns is the one sent: nil takes
 // it from the window, and so from Qt. A left press on the empty strip of our
@@ -120,13 +134,17 @@ void TitleBar::Watch() {
                                        self->Took_ = false;
                                        const bool fullScreen =
                                            (native.styleMask & NSWindowStyleMaskFullScreen) != 0;
-                                       const bool empty = !fullScreen && self->EmptyStripAt(point);
+                                       const bool onButton =
+                                           OnWindowButton(native, event.locationInWindow);
+                                       const bool empty =
+                                           !fullScreen && !onButton && self->EmptyStripAt(point);
                                        if (self->InStrip(point)) {
                                            NSView* frame = native.contentView.superview;
                                            // The frame view has no superview: its hitTest takes
                                            // the point in the window's coordinates.
                                            NSView* hit = [frame hitTest:event.locationInWindow];
-                                           const char* what = !empty   ? (fullScreen
+                                           const char* what = onButton ? "to AppKit (window button)"
+                                                              : !empty ? (fullScreen
                                                                               ? "to Qt (full screen)"
                                                                               : "to Qt (control)")
                                                               : event.clickCount == 2
