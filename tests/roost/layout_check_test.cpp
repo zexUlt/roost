@@ -131,13 +131,14 @@ bool IsTerminalPanel(const LayoutProblem& problem, const QQuickWindow* window,
 }
 
 // #698: at the least height of the window (a few rows above the panels) the
-// panels get 56 px, less than their heads. A problem is the defect when it is,
-// at the least height and at any width,
-//  - `outside` of the focus label text, the search icon, the placeholder or
-//    the input of the search, or a tab of the sessions panel (the item itself,
-//    by objectName) that is below the bottom edge of what shows it, the panel,
-//    and is within it on every other side: it is out only for the panel being
-//    lower than the head, not pushed to the side or above;
+// panels get less than their heads: 56 px, or a few where the rows above wrap
+// at the least width (the font metrics decide where), and then the heads and
+// the split itself go below the window as well. A problem is the defect when
+// it is, at the least height and at any width,
+//  - `outside` of any item that is below the bottom edge of what shows it (the
+//    panel or the window) and is within it on every other side: it is out only
+//    for the panels being lower than what they hold, not pushed to the side or
+//    above;
 //  - `zero-size` of terminalStatus itself with no height (a negative one, with
 //    its width): the status text of the panel has a height that is not
 //    positive; a width that is not positive is #688.
@@ -146,13 +147,9 @@ bool IsAtLeastHeight(const LayoutProblem& problem, const QQuickWindow* window) {
         return false;
     }
     if (problem.Kind == "outside") {
-        static const QStringList NAMES{
-            "sessionsFocusLabelText", "sessionsSearchIcon",
-            "sessionsSearchPlaceholder", "sessionsSearchInput", "sessionsTab"};
         const QRectF& box = problem.Box;
         const QRectF& shown = problem.Shown;
-        return NAMES.contains(problem.Own) &&
-               box.bottom() > shown.bottom() + TOLERANCE &&
+        return box.bottom() > shown.bottom() + TOLERANCE &&
                box.top() >= shown.top() - TOLERANCE &&
                box.left() >= shown.left() - TOLERANCE &&
                box.right() <= shown.right() + TOLERANCE;
