@@ -248,31 +248,6 @@ jobs:
           TESTS_FILES: ${{ needs.changes.outputs.tests_files }}
           EVENT: ${{ github.event_name }}
 
-      # The GUI tests (label gui, tests/helpers/gui_window.hpp): the real window
-      # on the window server of the runner, driven by the mouse of the system
-      # (CGEventPost). The step above skips them (no ROOST_GUI_TESTS); the
-      # runner image lets its processes post events and capture the screen
-      # (Accessibility and ScreenCapture for the runner's agent in TCC,
-      # images/macos/scripts/build/configure-tccdb-macos.sh of
-      # actions/runner-images) and logs a user in, so a window server is there.
-      # They run whatever the step above said, and the pictures they take of
-      # the window go to the artifact gui-screenshots.
-      - name: GUI tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
-        run: ctest --preset dev -L '^gui$' --output-on-failure
-        env:
-          ROOST_GUI_TESTS: "1"
-          ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots
-
-      - name: Upload the GUI screenshots
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: gui-screenshots
-          path: ${{ runner.temp }}/gui-screenshots
-          if-no-files-found: warn
-          retention-days: 7
-
       # The numbers of the SDK call bench: GUI-thread CPU time per round trip
       # of host->call against Roost.call. The lines go to the summary of the
       # run. Always the whole bench: it takes seconds, and a pull request that
@@ -296,6 +271,34 @@ jobs:
       - name: Qt is linked dynamically
         if: env.NEEDED == 'true'
         run: tools/check_qt_dynamic.sh build/${{ matrix.preset }}
+
+      # The GUI tests (label gui, tests/helpers/gui_window.hpp): the real window
+      # on the window server of the runner, driven by the mouse of the system
+      # (CGEventPost). The test step skips them (no ROOST_GUI_TESTS); the
+      # runner image lets its processes post events and capture the screen
+      # (Accessibility and ScreenCapture for the runner's agent in TCC,
+      # images/macos/scripts/build/configure-tccdb-macos.sh of
+      # actions/runner-images) and logs a user in, so a window server is there.
+      # They run whatever the test step said, after the steps above, which a
+      # failure here would skip; the title bar logs what it does with a press,
+      # and the pictures the tests take of the window go to the artifact
+      # gui-screenshots.
+      - name: GUI tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        run: ctest --preset dev -L '^gui$' --output-on-failure
+        env:
+          ROOST_GUI_TESTS: "1"
+          ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots
+          QT_LOGGING_RULES: roost.titlebar.debug=true
+
+      - name: Upload the GUI screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-screenshots
+          path: ${{ runner.temp }}/gui-screenshots
+          if-no-files-found: warn
+          retention-days: 7
 
       # The beta: the macOS release build, packaged and checked like a release
       # of package.yml, and handed to job `beta` (the tests ran above). The SDK

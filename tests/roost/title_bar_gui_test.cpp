@@ -245,6 +245,8 @@ private slots:
         }
         QVERIFY(!State().Zoomed);
         QVERIFY(Mouse_->DoubleClick(EmptyStripPoint()));
+        qInfo("presses taken by the title bar %d, seen by Qt %d",
+              Mouse_->Taken(), Mouse_->SeenByQt());
         if (action == "Minimize") {
             QTRY_VERIFY_WITH_TIMEOUT(State().Miniaturized, TIMEOUT_MS);
             QVERIFY(!State().Zoomed);
@@ -326,6 +328,8 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
         const QRectF start = State().Frame;
+        qInfo("Qt geometry before full screen %s",
+              qPrintable(Describe(Window()->geometry())));
         QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
         QTRY_VERIFY_WITH_TIMEOUT(State().FullScreen, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::FullScreen,
@@ -345,10 +349,15 @@ private slots:
 
         ToggleFullScreen(Window());
         QTRY_VERIFY_WITH_TIMEOUT(!State().FullScreen, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(State().Frame, start, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::Windowed,
+                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
         QVERIFY(State().TitleHidden);
         Screenshot("back");
+        qInfo("frame before full screen %s, after %s; Qt geometry %s",
+              qPrintable(Describe(start)), qPrintable(Describe(State().Frame)),
+              qPrintable(Describe(Window()->geometry())));
+        QTRY_COMPARE_WITH_TIMEOUT(State().Frame, start, TIMEOUT_MS);
     }
 };
 
