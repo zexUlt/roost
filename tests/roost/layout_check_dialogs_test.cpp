@@ -77,6 +77,15 @@ bg)
 esac
 )sh";
 
+// Whether the claude.remove row of the palette has a key that is too long for
+// the card: Cmd+Shift+Backspace on macOS is, Ctrl+Shift+Delete elsewhere is not
+// (plugins/claude/plugin.json).
+#ifdef Q_OS_MACOS
+constexpr bool LONG_KEY = true;
+#else
+constexpr bool LONG_KEY = false;
+#endif
+
 // A title that no row of a list is wide enough for: the heading of the question
 // of the sessions panel has it.
 const QString LONG_TITLE = QString(
@@ -117,11 +126,15 @@ bool HasProblem(const QList<LayoutProblem>& problems, const QString& kind,
     });
 }
 
-// A defect that is tracked, as the case that has it names it.
+// A defect that is tracked, as the case that has it names it: the problems
+// that are it, at the widths it shows at, and why it is expected. When it is
+// not `Certain` on the platform of the build (a font or a key that differs),
+// its problems are let through if they show and nothing is expected of them.
 struct Defect {
     QList<Known> Which;
     QList<int> Widths;
     const char* Why = "";
+    bool Certain = true;
 };
 
 }  // namespace
@@ -219,20 +232,22 @@ private:
             known += TakeKnown(problems, defect.Which, width);
         }
         QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
-        if (!defect.Which.isEmpty()) {
+        if (!defect.Which.isEmpty() && defect.Certain) {
             QEXPECT_FAIL("", defect.Why, Continue);
             QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
         }
     }
 
     // #690: a dialog has a fixed width, and at the least width of the main
-    // window it is cut off by the window.
-    static Defect FixedWidth(QQuickWindow* host, const QString& popup) {
-        return {.Which = {{"outside", popup + "Item"}},
+    // window it is cut off by the window, where it is wider than that.
+    static Defect FixedWidth(QQuickWindow* host, QObject* dialog) {
+        return {.Which = {{"outside", dialog->objectName() + "Item"}},
                 .Widths = {host->minimumWidth()},
                 .Why =
                     "#690: the dialog is wider than the window at its least "
-                    "width"};
+                    "width",
+                .Certain =
+                    dialog->property("width").toInt() > host->minimumWidth()};
     }
 
     // Asks the question of the Restart dialog of the window of `host`: the
@@ -407,7 +422,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(dialog, "create"));
         QVERIFY(dialog->property("done").toBool());
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, FixedWidth(Window(), "bugReportDialog"));
+        Judge(problems, FixedWidth(Window(), dialog));
     }
 
     // The question before Restart roostd, in the main window (the banner of a
@@ -422,8 +437,7 @@ private slots:
         }
         QObject* const dialog = AskRestart(Window());
         QVERIFY(dialog != nullptr && IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog),
-              FixedWidth(Window(), "restartDialog"));
+        Judge(PopupProblems(Window(), dialog), FixedWidth(Window(), dialog));
     }
 
     void TheRestartDialogFitsAtEveryWidthOfTheSettingsWindow() {
@@ -514,7 +528,7 @@ private slots:
             dialog->property("title").toString().contains("second-project"),
             TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, FixedWidth(Window(), "linkEditor"));
+        Judge(problems, FixedWidth(Window(), dialog));
     }
 
     // The dialog that a refused start opens (sessions_trust_test: the form,
@@ -550,7 +564,7 @@ private slots:
         // slashes and hyphens: the check, which breaks at white space, takes
         // the path for a word that does not fit.
         Judge(PopupProblems(Window(), dialog, {"sessionsTrustText"}),
-              FixedWidth(Window(), "sessionsTrustDialog"));
+              FixedWidth(Window(), dialog));
     }
 
     // Delete "<title>"? (sessions_commands_test: the key of the command on the
@@ -565,8 +579,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog),
-              FixedWidth(Window(), "sessionsQuestionDialog"));
+        Judge(PopupProblems(Window(), dialog), FixedWidth(Window(), dialog));
     }
 
     void TheQuestionWithALongTitleFitsAtEveryWidthOfTheMainWindow() {
@@ -585,7 +598,7 @@ private slots:
         // The heading elides the title of a session, by design: the heading
         // is a line, and the question below it says what goes.
         Judge(PopupProblems(Window(), dialog, {"sessionsQuestionTitle"}),
-              FixedWidth(Window(), "sessionsQuestionDialog"));
+              FixedWidth(Window(), dialog));
     }
 
     // The palette (palette_test: the command shell.palette), with every
@@ -604,7 +617,9 @@ private slots:
         QVERIFY(IsOpen(dialog));
         auto* const model =
             Root()->findChild<QAbstractItemModel*>("paletteModel");
-        QVERIFY(model != nullptr);
+        if (model == nullptr) {
+            QFAIL("the palette has no model");
+        }
         QVERIFY(model->rowCount() > 10);
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
         QQuickItem* const field = Named(Window(), "paletteField");
@@ -616,7 +631,8 @@ private slots:
               {.Which = {{"truncated", "paletteRow"}},
                .Widths = SweepWidths(Window()),
                .Why = "#691: the title and the key of a row with a long key "
-                      "are elided"});
+                      "are elided",
+               .Certain = LONG_KEY});
     }
 
     // The list of a FormComboBox of the settings window (the Theme box of the
