@@ -83,8 +83,10 @@ ApplicationWindow {
     property var panelTypes: []
     // Those of them that have inputs, so links to edit; written by C++.
     property var panelsWithInputs: []
-    // There is a layout edit to undo; written by C++.
+    // There is a layout edit to undo, and an undone one to redo; written by
+    // C++.
     property bool canUndo: false
+    property bool canRedo: false
 
     // C++ calls these: the keyboard to a panel after an edit, and the link
     // editor with the state of a panel.
@@ -180,9 +182,11 @@ ApplicationWindow {
                 MenuItem {
                     required property string commandId
                     required property string menuText
+                    required property var menuPanels
 
                     objectName: "menuItem:" + commandId
-                    text: menuText
+                    text: root.menuItemText(commandId, menuText)
+                    enabled: root.commandEnabled(commandId, menuPanels)
                     onTriggered: root.runMenuCommand(commandId)
                 }
             }
@@ -193,7 +197,8 @@ ApplicationWindow {
 
     // A fixed item of the macOS bar for a command of the window, with the
     // key of the table in its text as the items of MenuItems have it. With
-    // `edit` (copy, paste) a text field with the keyboard does it instead.
+    // `edit` (copy, paste) a text field with the keyboard does it instead, and
+    // the item is enabled for it too.
     component CommandItem: MenuItem {
         required property string commandId
         property string edit: ""
@@ -203,7 +208,85 @@ ApplicationWindow {
             menuModel.revision;
             return menuModel.menuTextOf(commandId);
         }
+        enabled: {
+            menuModel.revision;
+            return (edit !== "" && root.editsText()) || root.commandEnabled(commandId, menuModel.menuPanelsOf(commandId));
+        }
         onTriggered: edit === "" ? root.runMenuCommand(commandId) : root.editText(edit, commandId)
+    }
+
+    // The panel type of the panel that has the keyboard, as KeyMatcher finds
+    // it: the nearest PanelSlot above the item with the focus; "" outside one.
+    function focusedPanelType() {
+        for (let item = root.activeFocusItem; item !== null; item = item.parent) {
+            if (item.objectName === "panelSlot") {
+                return item.panelType;
+            }
+        }
+        return "";
+    }
+
+    // Whether the item of a command does something now: undo and redo while
+    // there is an edit for them, a command of some panels (`menuPanels`: all
+    // its keys are theirs, as Copy is the terminal's) while one of them has
+    // the keyboard (Human Interface Guidelines: disable, do not hide).
+    function commandEnabled(command, panels) {
+        if (command === "layout.undo") {
+            return root.canUndo;
+        }
+        if (command === "layout.redo") {
+            return root.canRedo;
+        }
+        return panels.length === 0 || panels.indexOf(focusedPanelType()) >= 0;
+    }
+
+    // The window that is the key window of the application among the
+    // window's own: the item Full Screen names its state.
+    function keyWindow() {
+        for (const window of [settingsWindow, aboutWindow]) {
+            if (window.active) {
+                return window;
+            }
+        }
+        return root;
+    }
+
+    // The title of the item of a toggle as what it will do now; "" for a
+    // command that is no toggle or whose state is not known here (the
+    // manifest's `menuTitle` then).
+    function toggleTitle(command) {
+        switch (command) {
+        case "logs.togglePanel":
+            return Roost.bottomPanel !== null && Roost.bottomPanel.current === "logs.log" ? "Hide Log" : "Show Log";
+        case "layout.toggleLists":
+            return root.listsHidden ? "Show Lists" : "Hide Lists";
+        case "sessions.toggleCompact":
+        case "sessions.toggleArchive":
+            {
+                // The list the command acts on (LayoutView.listCommand).
+                const list = root.listsHidden ? null : layoutView.listOfKeyboard();
+                const panel = list === null ? null : list.panel;
+                if (panel === null || panel.compact === undefined) {
+                    return "";
+                }
+                if (command === "sessions.toggleCompact") {
+                    return panel.compact ? "Expand List" : "Compact List";
+                }
+                return panel.viewArchive ? "Show Sessions" : "Show Archive";
+            }
+        }
+        return "";
+    }
+
+    // The text of the item of a command of MenuItems: `menuText`, with the
+    // title of a toggle in place of the declared one.
+    function menuItemText(command, text) {
+        const toggle = toggleTitle(command);
+        if (toggle === "") {
+            return text;
+        }
+        const tab = text.indexOf("\t");
+        return toggle + (tab < 0 ? "" : text.slice(tab));
     }
 
     // What the macOS bar does that Qt Quick Controls cannot: Zoom, Bring All
@@ -217,7 +300,15 @@ ApplicationWindow {
     onActiveChanged: {
         if (active) {
             Qt.callLater(nativeMenuBar.adoptWindowsMenu, "Window");
+            Qt.callLater(root.applySettingsKey);
         }
+    }
+
+    // The key of the table on the item "Settings…", which Qt has given Cmd+,
+    // when it synced the item (NativeMenuBar.setSettingsKey).
+    function applySettingsKey() {
+        menuModel.revision;
+        nativeMenuBar.setSettingsKey(menuModel.menuKeyOf("shell.settings"));
     }
 
     // Copy, Paste and Select All of the Edit menu. A text field (it has
@@ -233,6 +324,21 @@ ApplicationWindow {
             root.activeFocusItem[method]();
         } else if (command !== "") {
             runMenuCommand(command);
+        }
+    }
+
+    // Cut and Delete: a text field with the keyboard that has `method`, a
+    // selection and may change it (not read-only, not a password field,
+    // whose text Qt does not cut).
+    function changesSelection(method) {
+        const item = root.activeFocusItem;
+        return editsText() && typeof item[method] === "function" && typeof item.selectedText === "string" && item.selectedText !== "" && item.readOnly !== true && (item.echoMode === undefined || item.echoMode === TextInput.Normal);
+    }
+
+    function deleteSelection() {
+        if (changesSelection("remove")) {
+            const item = root.activeFocusItem;
+            item.remove(item.selectionStart, item.selectionEnd);
         }
     }
 
@@ -422,6 +528,23 @@ ApplicationWindow {
                     CommandItem {
                         objectName: "settingsMenuItem"
                         commandId: "shell.settings"
+                        // Qt syncs the native item with the text, and its key
+                        // with it.
+                        onTextChanged: Qt.callLater(root.applySettingsKey)
+                    }
+                }
+
+                // The File menu of the application: what it makes and what
+                // it does to a session, as Terminal and iTerm2 have it.
+                Menu {
+                    id: sessionMenu
+
+                    objectName: "menu:Session"
+                    title: "Session"
+
+                    MenuItems {
+                        target: sessionMenu
+                        menu: "Session"
                     }
                 }
 
@@ -439,7 +562,17 @@ ApplicationWindow {
 
                     // With a key after the tab Cocoa gives these no role of
                     // the system (detectMenuRole matches the whole text): the
-                    // window does them, editText.
+                    // window does them, editText. Cut and Delete are a text
+                    // field's only, with a selection it may change: the
+                    // terminal has no cut, and Delete would be the archive of
+                    // the list.
+                    MenuItem {
+                        objectName: "cutMenuItem"
+                        text: "Cut\t⌘X"
+                        enabled: root.changesSelection("cut")
+                        onTriggered: root.editText("cut", "")
+                    }
+
                     CommandItem {
                         objectName: "copyMenuItem"
                         commandId: "terminal.copy"
@@ -450,6 +583,13 @@ ApplicationWindow {
                         objectName: "pasteMenuItem"
                         commandId: "terminal.paste"
                         edit: "paste"
+                    }
+
+                    MenuItem {
+                        objectName: "deleteMenuItem"
+                        text: "Delete"
+                        enabled: root.changesSelection("remove")
+                        onTriggered: root.deleteSelection()
                     }
 
                     MenuItem {
@@ -479,23 +619,20 @@ ApplicationWindow {
                         trailing: true
                     }
 
-                    // Control-Command-F, as every Mac application has it.
+                    // Control-Command-F, as every Mac application has it; the
+                    // key window, as Minimize and Zoom (Qt's full screen is
+                    // AppKit's on macOS).
                     MenuItem {
                         objectName: "fullScreenMenuItem"
-                        text: (root.visibility === Window.FullScreen ? "Exit Full Screen" : "Enter Full Screen") + "\t\u2303\u2318F"
-                        onTriggered: root.visibility === Window.FullScreen ? root.showNormal() : root.showFullScreen()
-                    }
-                }
-
-                Menu {
-                    id: sessionMenu
-
-                    objectName: "menu:Session"
-                    title: "Session"
-
-                    MenuItems {
-                        target: sessionMenu
-                        menu: "Session"
+                        text: (root.keyWindow().visibility === Window.FullScreen ? "Exit Full Screen" : "Enter Full Screen") + "\t\u2303\u2318F"
+                        onTriggered: {
+                            const window = root.keyWindow();
+                            if (window.visibility === Window.FullScreen) {
+                                window.showNormal();
+                            } else {
+                                window.showFullScreen();
+                            }
+                        }
                     }
                 }
 

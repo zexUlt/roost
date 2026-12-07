@@ -43,6 +43,12 @@ FocusScope {
     // are laid out for (the shell reads it, and `<` stops at it too).
     readonly property int minimumWidth: 200
 
+    // The view of the list, for the titles of the window's menu items of
+    // sessions.toggleCompact and sessions.toggleArchive (they say what the
+    // item will do).
+    readonly property bool compact: sessionsList.compact
+    readonly property bool viewArchive: sessionsList.viewArchive
+
     // The id of this panel in the layout of the window, set by the window
     // before Component.onCompleted: the view of the list (query, tab, archive,
     // compact, the open session) is kept in the document `sessions` under it,

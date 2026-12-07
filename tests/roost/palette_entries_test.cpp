@@ -313,37 +313,50 @@ private slots:
 #endif
     }
 
-    // The marks of the palette are in the text before the tab: the key that
-    // keymap.json gave, and a conflict (the winner and the loser both).
-    void TheMenuTextCarriesTheMarksOfThePalette() {
+    // The marks of the palette are the palette's: the title of the item has
+    // none of them (a key of keymap.json, a conflict for the winner and the
+    // loser, a shadowed key), though the palette's row has.
+    void TheMenuTextHasNoMarksOfThePalette() {
         const QString key = "Ctrl+Alt+K";
         const auto entries = PaletteModel::BuildEntries(
             Plugins({Plugin("pa", {"pa.one"}, {Contribution("pa.one", key)}),
                      Plugin("pb", {"pb.two"}, {Contribution("pb.two", key)}),
-                     Plugin("pc", {"pc.three"})}),
+                     Plugin("pc", {"pc.three", "pc.any", "pc.panel"})}),
             Table({Row(key, "pa.one", "pa"),
-                   Row("Ctrl+Alt+M", "pc.three", "user")}),
+                   Row("Ctrl+Alt+M", "pc.three", "user"),
+                   Row("Ctrl+Alt+L", "pc.any", "pc"),
+                   Row("Ctrl+Alt+L", "pc.panel", "pc", "sessions.list")}),
             EPlatform::Linux);
+        QVERIFY(!Find(entries, "pa.one")->Conflict.isEmpty());
+        QVERIFY(!Find(entries, "pb.two")->Conflict.isEmpty());
+        QVERIFY(Find(entries, "pc.three")->Overridden);
+        QVERIFY(!Find(entries, "pc.any")->Shadowed.isEmpty());
         QCOMPARE(Find(entries, "pa.one")->MenuText,
-                 "pa.one  (conflict)\t" + Column(key, EPlatform::Linux));
-        QCOMPARE(Find(entries, "pb.two")->MenuText, "pb.two  (conflict)");
+                 "pa.one\t" + Column(key, EPlatform::Linux));
+        QCOMPARE(Find(entries, "pb.two")->MenuText, "pb.two");
         QCOMPARE(Find(entries, "pc.three")->MenuText,
-                 "pc.three  (keymap.json)\t" +
-                     Column("Ctrl+Alt+M", EPlatform::Linux));
+                 "pc.three\t" + Column("Ctrl+Alt+M", EPlatform::Linux));
+        const QString column = Column("Ctrl+Alt+L", EPlatform::Linux);
+        QCOMPARE(Find(entries, "pc.any")->MenuText, "pc.any\t" + column);
+        QCOMPARE(Find(entries, "pc.panel")->MenuText, "pc.panel\t" + column);
     }
 
-    // A key that a key of a panel shadows is marked in the menu text too; the
-    // row of the panel key is not.
-    void TheMenuTextMarksAShadowedKey() {
+    // The item of a command whose every key has a panel type is for those
+    // panels (`menuPanels`, each once); a key without one, or no key, makes
+    // it the window's.
+    void TheMenuPanelsAreThoseOfEveryKey() {
         const auto entries = PaletteModel::BuildEntries(
-            Plugins({Plugin("pa", {"pa.any", "pa.panel"})}),
-            Table({Row("Ctrl+Alt+L", "pa.any", "pa"),
-                   Row("Ctrl+Alt+L", "pa.panel", "pa", "sessions.list")}),
+            Plugins({Plugin("pa", {"pa.panels", "pa.mixed", "pa.none"})}),
+            Table({Row("Ctrl+Alt+L", "pa.panels", "pa", "sessions.list"),
+                   Row("Ctrl+Alt+J", "pa.panels", "pa", "terminal.view"),
+                   Row("Ctrl+Alt+K", "pa.panels", "pa", "sessions.list"),
+                   Row("Ctrl+Alt+M", "pa.mixed", "pa", "terminal.view"),
+                   Row("Ctrl+Alt+N", "pa.mixed", "pa")}),
             EPlatform::Linux);
-        const QString column = Column("Ctrl+Alt+L", EPlatform::Linux);
-        QCOMPARE(Find(entries, "pa.any")->MenuText,
-                 "pa.any  (shadowed)\t" + column);
-        QCOMPARE(Find(entries, "pa.panel")->MenuText, "pa.panel\t" + column);
+        QCOMPARE(Find(entries, "pa.panels")->MenuPanels,
+                 QStringList({"sessions.list", "terminal.view"}));
+        QVERIFY(Find(entries, "pa.mixed")->MenuPanels.isEmpty());
+        QVERIFY(Find(entries, "pa.none")->MenuPanels.isEmpty());
     }
 
     // `&` is no mnemonic in the bar: it is doubled for Qt.

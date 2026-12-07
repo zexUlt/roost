@@ -2,7 +2,9 @@
 // `layout.undo`) in the real window against a real roostd: the redo brings
 // back what the undo took, one write of the layout each, an undo takes the
 // redo back again, an edit or a reset after an undo leaves nothing to redo,
-// and the key of the manifest runs it from the terminal.
+// another layout put in place leaves nothing to undo or to redo, the window
+// knows when there is something to redo (`canRedo`), and the key of the
+// manifest runs it from the terminal.
 
 #include <QDir>
 #include <QJsonObject>
@@ -168,6 +170,63 @@ private slots:
         RunWritesOnce("terminal", "layout.undo");
         RunWritesOnce("terminal", "layout.reset");
         VerifyNothingToRedo("terminal");
+    }
+
+    // The window knows when there is an edit to redo (`canRedo`, which the
+    // item Redo of the Edit menu follows): after an undo, not after the redo.
+    void TheWindowKnowsWhenThereIsAnEditToRedo() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(Root()->property("canRedo").toBool(), false);
+        SplitAndUndo();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Root()->property("canRedo").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Root()->property("canUndo").toBool(), false);
+        RunWritesOnce("terminal", "layout.redo");
+        QTRY_VERIFY_WITH_TIMEOUT(!Root()->property("canRedo").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Root()->property("canUndo").toBool(), true);
+    }
+
+    // Another layout put in place (Shell::SetLayout) is no edit of the shown
+    // one: nothing is left to undo or to redo.
+    void ASetLayoutLeavesNothingToUndoOrRedo() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        const Layout start = Shell_->CurrentLayout();
+        // An edit to undo and one to redo.
+        RunWritesOnce("terminal", "layout.splitRight");
+        RunWritesOnce("terminal", "layout.splitDown");
+        RunWritesOnce("terminal", "layout.undo");
+        QTRY_VERIFY_WITH_TIMEOUT(Root()->property("canUndo").toBool() &&
+                                     Root()->property("canRedo").toBool(),
+                                 TIMEOUT_MS);
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        Shell_->SetLayout(start);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), start);
+        QCOMPARE(Root()->property("canUndo").toBool(), false);
+        QCOMPARE(Root()->property("canRedo").toBool(), false);
+        VerifyNothingToRedo("terminal");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Layout before = Shell_->CurrentLayout();
+        Api_->Commands().Run("layout.undo");
+        QTRY_VERIFY_WITH_TIMEOUT(HasProblem("there is nothing to undo"),
+                                 TIMEOUT_MS);
+        WaitForEffects();
+        QCOMPARE(Shell_->CurrentLayout(), before);
     }
 
 #ifdef Q_OS_MACOS

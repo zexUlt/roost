@@ -23,6 +23,10 @@ inline const QString PLUGIN_API = QStringLiteral("0");
 struct PluginCommand {
     QString Id;
     QString Title;
+    // Why the command's `menu` (the menu of the macOS bar, design.md §5) is
+    // not used; empty if it is, or is left out. The window puts the command
+    // in Session then, and the registry reports it as a problem.
+    QString MenuProblem;
 };
 
 // As declared: the registry parses the chords (design.md §16), so a broken one

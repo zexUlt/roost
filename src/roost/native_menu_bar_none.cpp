@@ -13,4 +13,10 @@ void Minimize() {}
 
 void Zoom() {}
 
+void SetSettingsKey(const QString& /*column*/) {}
+
+bool FilterKeyDown(void* /*message*/, const api::KeymapService& /*keymap*/) {
+    return false;
+}
+
 }  // namespace roost::native_menu

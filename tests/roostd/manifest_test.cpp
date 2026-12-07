@@ -66,7 +66,8 @@ PluginManifest Plugin(const QString& id, const QStringList& commands,
     manifest.Id = id;
     manifest.Directory = "/plugins/" + id;
     for (const QString& command : commands) {
-        manifest.Commands.append({.Id = command, .Title = command});
+        manifest.Commands.append(
+            {.Id = command, .Title = command, .MenuProblem = {}});
     }
     for (const QString& key : keys) {
         manifest.Keybindings.append(
@@ -303,6 +304,92 @@ private slots:
         QVERIFY2(manifest, qPrintable(Why(manifest)));
         QVERIFY(registry.Add(*manifest));
         QVERIFY(registry.Problems().isEmpty());
+    }
+
+    // A `menu` that is no menu of the macOS bar does not refuse the plugin or
+    // the command: one problem names the plugin, the command and the value,
+    // and says where the command is.
+    void AnUnknownMenuIsAProblem_data() {
+        QTest::addColumn<QJsonValue>("menu");
+        QTest::addColumn<QString>("named");
+        QTest::newRow("a misspelt menu") << QJsonValue("Veiw") << "\"Veiw\"";
+        QTest::newRow("the application menu")
+            << QJsonValue("roost") << "\"roost\"";
+        QTest::newRow("the case of none") << QJsonValue("None") << "\"None\"";
+        QTest::newRow("a number")
+            << QJsonValue(1) << "a value that is no string";
+    }
+
+    void AnUnknownMenuIsAProblem() {
+        QFETCH(QJsonValue, menu);
+        QFETCH(QString, named);
+        const QJsonObject contributes{
+            {"commands",
+             QJsonArray{QJsonObject{
+                 {"id", "claude.run"}, {"title", "Run"}, {"menu", menu}}}}};
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "contributes", contributes)), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        PluginRegistry registry;
+        QVERIFY(registry.Add(*manifest));
+        QCOMPARE(registry.CommandOwner("claude.run")->Id, QString("claude"));
+        QCOMPARE(registry.Problems(),
+                 QStringList{"menu of command claude.run of plugin claude is "
+                             "ignored: \"menu\" must be one of Edit, View, "
+                             "Session, Window, Help, none, not " +
+                             named + "; the command is in Session"});
+    }
+
+    void AKnownMenuIsNotAProblem_data() {
+        QTest::addColumn<QJsonValue>("menu");
+        for (const char* const name :
+             {"Edit", "View", "Session", "Window", "Help", "none"}) {
+            QTest::newRow(name) << QJsonValue(name);
+        }
+        QTest::newRow("left out") << QJsonValue(QJsonValue::Undefined);
+    }
+
+    void AKnownMenuIsNotAProblem() {
+        QFETCH(QJsonValue, menu);
+        QJsonObject command{{"id", "claude.run"}, {"title", "Run"}};
+        if (!menu.isUndefined()) {
+            command.insert("menu", menu);
+        }
+        const auto manifest = ParseManifest(
+            Json(With(Minimal(), "contributes",
+                      QJsonObject{{"commands", QJsonArray{command}}})),
+            DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        PluginRegistry registry;
+        QVERIFY(registry.Add(*manifest));
+        QVERIFY2(registry.Problems().isEmpty(),
+                 qPrintable(registry.Problems().join('\n')));
+    }
+
+    // A command that the registry drops for another owner has no menu: its
+    // problem is the owner's only.
+    void TheMenuOfADroppedCommandIsNoProblem() {
+        const QJsonObject contributes{
+            {"commands",
+             QJsonArray{QJsonObject{
+                 {"id", "one.run"}, {"title", "Run"}, {"menu", "Veiw"}}}}};
+        const auto one = ParseManifest(
+            Json(With(Minimal("one"), "contributes",
+                      QJsonObject{{"commands", QJsonArray{QJsonObject{
+                                                   {"id", "one.run"},
+                                                   {"title", "Run"}}}}})),
+            "/plugins/one");
+        const auto two = ParseManifest(
+            Json(With(Minimal("two"), "contributes", contributes)),
+            "/plugins/two");
+        QVERIFY2(one, qPrintable(Why(one)));
+        QVERIFY2(two, qPrintable(Why(two)));
+        PluginRegistry registry;
+        QVERIFY(registry.Add(*one));
+        QVERIFY(registry.Add(*two));
+        QCOMPARE(registry.Problems(),
+                 QStringList{"command one.run of plugin two is ignored: "
+                             "plugin one has it"});
     }
 
     void MinimalManifestHasNothingToRun() {

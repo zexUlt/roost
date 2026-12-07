@@ -225,23 +225,13 @@ QString MenuKeyOf(const KeyChord& chord, EPlatform platform) {
         .toString(QKeySequence::NativeText);
 }
 
-// The text of a menu item: the title, then the marks that the palette gives
-// the row (the key that loses a conflict, the key that keymap.json changed,
-// the key that a key of a panel shadows there), and after a tab the key of
-// the key column. `&` is the mnemonic mark of Qt.
-QString MenuTextOf(const QString& title, const QString& key, bool conflict,
-                   bool overridden, bool shadowed) {
+// The text of a menu item: the title, and after a tab the key of the key
+// column. The marks of the palette (a conflict, keymap.json, a shadowed key)
+// are not there: a native item is no place for a problem, the palette and the
+// strip show them. `&` is the mnemonic mark of Qt.
+QString MenuTextOf(const QString& title, const QString& key) {
     QString text = title;
     text.replace(u'&', u"&&"_s);
-    if (conflict) {
-        text += u"  (conflict)"_s;
-    }
-    if (overridden) {
-        text += u"  (keymap.json)"_s;
-    }
-    if (shadowed) {
-        text += u"  (shadowed)"_s;
-    }
     if (!key.isEmpty()) {
         text += u'\t' + key;
     }
@@ -317,9 +307,12 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
 
     // What the table says of each command's keys. The key column of the menu
     // has one key: the first one without a panel type, else the first one.
+    // A command whose every key has a panel type is the command of those
+    // panels.
     for (Entry& entry : entries) {
         QStringList keys;
         const TableKey* columnKey = nullptr;
+        bool everywhere = false;
         for (const int index : byCommand.value(entry.CommandId)) {
             const TableKey& key = table[static_cast<std::size_t>(index)];
             if (columnKey == nullptr ||
@@ -329,14 +322,22 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
             keys.append(key.When.isEmpty() ? key.Text
                                            : QStringLiteral("%1 (%2)").arg(
                                                  key.Text, key.When));
+            everywhere = everywhere || key.When.isEmpty();
+            if (!key.When.isEmpty() && !entry.MenuPanels.contains(key.When)) {
+                entry.MenuPanels.append(key.When);
+            }
             entry.Overridden = entry.Overridden || key.Source == USER;
             entry.CapturesInput =
                 entry.CapturesInput || CapturesInput(key, platform);
+        }
+        if (everywhere) {
+            entry.MenuPanels.clear();
         }
         entry.Key = keys.join(QStringLiteral(", "));
         if (columnKey != nullptr) {
             entry.MenuKey = MenuKeyOf(columnKey->Chord, platform);
         }
+        entry.MenuText = MenuTextOf(entry.MenuTitle, entry.MenuKey);
     }
 
     // A key without a panel type that a key of a panel type has too (in
@@ -464,12 +465,6 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
                         sentence);
         }
     }
-    // The marks are known now.
-    for (Entry& entry : entries) {
-        entry.MenuText = MenuTextOf(entry.MenuTitle, entry.MenuKey,
-                                    !entry.Conflict.isEmpty(), entry.Overridden,
-                                    !entry.Shadowed.isEmpty());
-    }
     return entries;
 }
 
@@ -560,6 +555,8 @@ QVariant PaletteModel::data(const QModelIndex& index, int role) const {
             return entry.MenuGroup;
         case MenuTitleRole:
             return entry.MenuTitle;
+        case MenuPanelsRole:
+            return entry.MenuPanels;
         case SeparatorRole:
             return false;
         default:
@@ -582,6 +579,7 @@ QHash<int, QByteArray> PaletteModel::roleNames() const {
         {FixedRole, "fixed"},
         {MenuGroupRole, "menuGroup"},
         {MenuTitleRole, "menuTitle"},
+        {MenuPanelsRole, "menuPanels"},
         {SeparatorRole, "separator"},
     };
 }
@@ -628,14 +626,31 @@ QString PaletteModel::menuTextOf(const QString& commandId) const {
     // Not declared (no roostd, no plugin `shell` yet): the fixed item still
     // has its text, without a key.
     const FixedItem* fixed = FixedOf(commandId);
-    return fixed == nullptr ? QString()
-                            : MenuTextOf(fixed->Title, {}, false, false, false);
+    return fixed == nullptr ? QString() : MenuTextOf(fixed->Title, {});
 }
 
 QString PaletteModel::keyOf(const QString& commandId) const {
     for (const Entry& entry : Entries_) {
         if (entry.CommandId == commandId) {
             return entry.Key;
+        }
+    }
+    return {};
+}
+
+QString PaletteModel::menuKeyOf(const QString& commandId) const {
+    for (const Entry& entry : Entries_) {
+        if (entry.CommandId == commandId) {
+            return entry.MenuKey;
+        }
+    }
+    return {};
+}
+
+QStringList PaletteModel::menuPanelsOf(const QString& commandId) const {
+    for (const Entry& entry : Entries_) {
+        if (entry.CommandId == commandId) {
+            return entry.MenuPanels;
         }
     }
     return {};

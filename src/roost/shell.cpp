@@ -806,8 +806,13 @@ void Shell::SetLayout(const Layout& layout) {
     if (!LayoutMode_) {
         return;
     }
+    // Another layout, no edit of the shown one: an undo or a redo would bring
+    // back a layout of before it.
+    History_.clear();
+    Future_.clear();
     ApplyLayout(layout);
     SaveLayout();
+    PublishCanUndo();
 }
 
 void Shell::ApplyLayout(Layout layout) {
@@ -1116,6 +1121,10 @@ void Shell::PublishCanUndo() {
     const bool canUndo = !History_.empty();
     if (Root_.property("canUndo").toBool() != canUndo) {
         Root_.setProperty("canUndo", canUndo);
+    }
+    const bool canRedo = !Future_.empty();
+    if (Root_.property("canRedo").toBool() != canRedo) {
+        Root_.setProperty("canRedo", canRedo);
     }
 }
 

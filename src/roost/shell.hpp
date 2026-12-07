@@ -91,8 +91,9 @@ public:
     // document): the panels of the leaves that stay are kept as they are, those
     // of the leaves that go are given back to the loader, new leaves get
     // panels. Nothing is saved while the stored layout is not read, if it was
-    // not readable or if it is of a version this roost does not know. For the
-    // tests; the edits of the user go through `layoutEdit`.
+    // not readable or if it is of a version this roost does not know. It is no
+    // edit: nothing is left to undo or to redo. For the tests; the edits of the
+    // user go through `layoutEdit`.
     void SetLayout(const Layout& layout);
 
     // Whether the window shows what `roost --smoke-sessions` checks. `Ready`:
@@ -172,7 +173,8 @@ private:
     void ApplyLayout(Layout layout);
     void PublishLayout();
     void SaveLayout();
-    // Tells the window whether there is an edit to undo.
+    // Tells the window whether there is an edit to undo (`canUndo`) and one
+    // to redo (`canRedo`).
     void PublishCanUndo();
     // Gives the keyboard to the panel `instance` once its slot is there.
     void FocusInstance(const QString& instance);

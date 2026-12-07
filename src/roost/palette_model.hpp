@@ -10,6 +10,7 @@
 #include <QModelIndex>
 #include <QQmlParserStatus>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 #include <vector>
@@ -50,10 +51,13 @@ namespace roost {
 // absent) and `menuTitle` (the short text of the item, the title when absent).
 // The window's own commands that the bar has as fixed items (`fixed`, they
 // work without roostd) have their menu and title here. `menuText` is the text
-// of the item: the title, the marks of the palette ("(conflict)",
-// "(keymap.json)", "(shadowed)"), and after a tab the first key of the table
-// in the glyphs of macOS, which Qt shows in the key column of the native item
-// (the key equivalent; KeyMatcher keeps the press, see key_matcher.hpp).
+// of the item: the title (without the marks of the palette: they are no title)
+// and after a tab the first key of the table in the glyphs of macOS, which Qt
+// shows in the key column of the native item (the key equivalent; the press
+// still goes to the table, see MenuKeyFilter in native_menu_bar.hpp).
+// `menuPanels` are the panel types of the command's keys when every key has
+// one (Copy is the terminal's): the item is for those panels only; empty when
+// a key has none or the command has no key.
 //
 // The property `menu` keeps the rows of one menu without the fixed ones: the
 // groups in the order of their first command, a separator row (`separator`)
@@ -96,6 +100,7 @@ public:
         FixedRole,
         MenuGroupRole,
         MenuTitleRole,
+        MenuPanelsRole,
         SeparatorRole,
     };
 
@@ -118,6 +123,7 @@ public:
         QString MenuGroup;
         QString MenuTitle;
         QString MenuText;
+        QStringList MenuPanels;
         bool Fixed = false;
     };
 
@@ -160,6 +166,11 @@ public:
     Q_INVOKABLE QString menuTextOf(const QString& commandId) const;
     // The keys of a command as the palette shows them, "" if it has none.
     Q_INVOKABLE QString keyOf(const QString& commandId) const;
+    // The key of the key column of a command's item (QKeySequence's
+    // NativeText), "" if it has none.
+    Q_INVOKABLE QString menuKeyOf(const QString& commandId) const;
+    // The `menuPanels` of a command, empty if it has none.
+    Q_INVOKABLE QStringList menuPanelsOf(const QString& commandId) const;
 
     // The id of the command of the shown row, "" if there is none or it is a
     // separator.
