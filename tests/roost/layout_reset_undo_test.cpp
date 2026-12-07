@@ -869,6 +869,51 @@ private slots:
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
     }
 
+    // The palette is a modal popup too: a layout command run from outside
+    // while it is open is refused and writes nothing, and the palette's own
+    // run of the command works as before.
+    void ALayoutCommandIsRefusedWhileThePaletteIsOpen() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        StartWith(Reversed());
+        Focus("list");
+        Press(Qt::Key_P, PALETTE_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Palette() != nullptr && Palette()->property("visible").toBool(),
+            TIMEOUT_MS);
+        QQuickItem* field = Palette()->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        for (const QString command : {"layout.splitRight", "layout.reset"}) {
+            auto answer = Api_->Commands().Run(command);
+            QVERIFY(answer.isFinished());
+            const rpc::Result result = answer.result();
+            QVERIFY2(!result.has_value(), qPrintable(command));
+            QCOMPARE(result.error().Message,
+                     QStringLiteral("the handler of %1 threw: Error: a dialog "
+                                    "or menu is open: close it first")
+                         .arg(command));
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), Reversed());
+
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Palette()->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        // The palette's own run, and the command with no popup, go through.
+        RunFromPalette("reset the layout", "layout.reset");
+        QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout(), DefaultLayout(),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+    }
+
     void ResetOfTheDefaultAfterAnEditAndItsUndoAddsNoStep() {
         FailOnWarnings();
         Boot();
