@@ -15,8 +15,10 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWindow>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include "helpers/combo_popup.hpp"
@@ -292,6 +294,35 @@ private:
             return nullptr;
         };
         return find(footer);
+    }
+
+    // The run of the command by a caller outside of the window (the handler
+    // that `commands.run` of the dispatcher reaches is CommandService::Run, as
+    // here) is refused for the open popup: the answer is the error of the
+    // handler with the reason.
+    void VerifyRefused(const QString& command) {
+        QVERIFY2(Api_->Commands().HasLocal(command), qPrintable(command));
+        auto answer = Api_->Commands().Run(command);
+        QVERIFY2(answer.isFinished(), qPrintable(command));
+        const rpc::Result result = answer.result();
+        QVERIFY2(!result.has_value(), qPrintable(command));
+        QCOMPARE(result.error().Message,
+                 QStringLiteral("the handler of %1 threw: Error: a dialog or "
+                                "menu is open: close it first")
+                     .arg(command));
+    }
+
+    // Another window in front: this one is not active and has no item with
+    // the keyboard, as when the user is in another application.
+    void ActivateAnotherWindow(std::unique_ptr<QWindow>& other) {
+        other = std::make_unique<QWindow>();
+        other->resize(100, 100);
+        other->show();
+        QVERIFY(QTest::qWaitForWindowExposed(other.get()));
+        other->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(other.get()));
+        QTRY_VERIFY_WITH_TIMEOUT(!Window()->isActive(), TIMEOUT_MS);
+        QVERIFY(Window()->activeFocusItem() == nullptr);
     }
 
     // The link editor with the box of the session input in the keyboard.
@@ -1168,6 +1199,261 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
                                  TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
+    }
+
+    // A layout command run under a modal dialog is refused with the reason
+    // and writes nothing (the keys are blocked there, a run from outside is
+    // not); the dialog's own action still works, and the command works again
+    // once the dialog is closed.
+    void ALayoutCommandIsRefusedWhileTheLinkEditorIsOpen() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        for (const QString command :
+             {"layout.splitRight", "layout.close", "layout.reset"}) {
+            QVERIFY(Api_->Commands().HasLocal(command));
+            auto answer = Api_->Commands().Run(command);
+            QVERIFY(answer.isFinished());
+            const rpc::Result result = answer.result();
+            QVERIFY2(!result.has_value(), qPrintable(command));
+            QCOMPARE(result.error().Message,
+                     QStringLiteral("the handler of %1 threw: Error: a dialog "
+                                    "or menu is open: close it first")
+                         .arg(command));
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+
+        // The dialog's own action works after the refused commands.
+        ChooseWithTheMouse("session", 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Leaf(Shell_->CurrentLayout(), "terminal").Links.isEmpty(),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+
+        // Closed, the dialog lets the command through.
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Popup("linkEditor")->property("visible").toBool(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        RunWritesOnce("terminal", "layout.splitRight");
+        QCOMPARE(Instances(Shell_->CurrentLayout().Root),
+                 (QStringList{"list", "terminal", "terminal-2"}));
+    }
+
+    // The window is not active (the user is in another application, the usual
+    // case of a run from outside): no item has the keyboard, and the dialog is
+    // open all the same. The refusal does not depend on the focus.
+    void
+    ALayoutCommandIsRefusedWhileTheLinkEditorIsOpenAndTheWindowIsNotActive() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        std::unique_ptr<QWindow> other;
+        ActivateAnotherWindow(other);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Popup("linkEditor")->property("visible").toBool());
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        VerifyRefused("layout.splitRight");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+    }
+
+    // The commands that move the keyboard take it out of the dialog: they are
+    // refused too, and the dialog keeps it for the next command.
+    void TheLinkEditorKeepsTheKeyboardFromTheLayoutCommands() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* box = Named("linkInput_session");
+        QVERIFY(box != nullptr);
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        VerifyRefused("layout.focusNext");
+        VerifyRefused("layout.splitRight");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::qWait(300);
+        QVERIFY(box->hasActiveFocus());
+        QVERIFY(Popup("linkEditor")->property("visible").toBool());
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+    }
+
+    // Choosing a tab by a command writes the layout (the store keeps the
+    // chosen tab): refused under a dialog, and it works once the dialog is
+    // closed.
+    void ATabCommandIsRefusedWhileADialogIsOpen() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        RunWritesOnce("terminal", "layout.splitRight");
+        RunWritesOnce("terminal-2", "layout.splitDown");
+        RunWritesOnce("terminal-3", "layout.intoTabs");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-3")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("terminal-2")->isVisible());
+        Focus("terminal-3");
+        Api_->Commands().Run("layout.editLinks");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Popup("linkEditor") != nullptr &&
+                Popup("linkEditor")->property("visible").toBool(),
+            TIMEOUT_MS);
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        VerifyRefused("layout.nextTab");
+        VerifyRefused("layout.previousTab");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+        QVERIFY(SlotByInstance("terminal-3")->isVisible());
+        QVERIFY(!SlotByInstance("terminal-2")->isVisible());
+
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Popup("linkEditor")->property("visible").toBool(), TIMEOUT_MS);
+        RunWritesOnce("terminal-3", "layout.nextTab");
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2")->isVisible(),
+                                 TIMEOUT_MS);
+    }
+
+    // The other commands the check guards: each is refused under the link
+    // editor, nothing is written. The commands that edit run while the window
+    // is not active (a run from outside); the commands that move the keyboard
+    // run in the active window, where the dialog must keep the keyboard.
+    void AGuardedCommandIsRefusedWhileTheLinkEditorIsOpen_data() {
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<bool>("windowIsActive");
+        for (const char* command :
+             {"layout.swap", "layout.tabLeft", "layout.undo",
+              "layout.toggleLists", "layout.editLinks"}) {
+            QTest::newRow(command) << QString::fromLatin1(command) << false;
+        }
+        for (const char* command : {"layout.focusLeft", "layout.focusUp",
+                                    "layout.previousTab", "shell.focusList"}) {
+            QTest::newRow(command) << QString::fromLatin1(command) << true;
+        }
+    }
+
+    void AGuardedCommandIsRefusedWhileTheLinkEditorIsOpen() {
+        QFETCH(QString, command);
+        QFETCH(bool, windowIsActive);
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        OpenEditorOnTheBox();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* box = Named("linkInput_session");
+        QVERIFY(box != nullptr);
+        std::unique_ptr<QWindow> other;
+        if (!windowIsActive) {
+            ActivateAnotherWindow(other);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        VerifyRefused(command);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+        QVERIFY(Popup("linkEditor")->property("visible").toBool());
+        if (windowIsActive) {
+            QVERIFY(box->hasActiveFocus());
+        }
+    }
+
+    // The menu of a panel is no modal popup, but it edits the panel it was
+    // opened on: a layout command is refused while it is open too.
+    void ALayoutCommandIsRefusedWhileThePanelMenuIsOpen() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        QQuickItem* slot = SlotByInstance("terminal");
+        QTest::mouseClick(Window(), Qt::RightButton, Qt::NoModifier,
+                          CenterOf(slot));
+        QObject* menu = Root()->findChild<QObject*>("panelMenu");
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!menu->property("modal").toBool());
+        std::unique_ptr<QWindow> other;
+        ActivateAnotherWindow(other);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(menu->property("visible").toBool());
+        const Layout before = Shell_->CurrentLayout();
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        VerifyRefused("layout.splitRight");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::qWait(300);
+        QCOMPARE(Writes(spy), 0);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+
+        // Back in the window, the menu is closed by its own key.
+        Window()->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(Window()));
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        RunWritesOnce("terminal", "layout.splitRight");
     }
 
     // The box of an input is named for assistive technology by the label
