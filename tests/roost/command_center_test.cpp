@@ -515,6 +515,26 @@ private slots:
         QCOMPARE(SelectedId(), before);
     }
 
+    // A press the title bar takes from Qt (macOS: the empty part of the strip
+    // drags the window) is no press Qt sees, so the palette would stay open on
+    // it: the window closes it as it does on a press outside. Offscreen the
+    // press cannot be made, so the signal of the bar stands for it.
+    void APressTakenByTheTitleBarClosesThePalette() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* const bar = Root()->findChild<QObject*>("titleBar");
+        QVERIFY(bar != nullptr);
+        OpenWith("");
+        QVERIFY(IsOpen());
+        QVERIFY(QMetaObject::invokeMethod(bar, "pressed"));
+        QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);
+        // With nothing open the signal is no harm.
+        QVERIFY(QMetaObject::invokeMethod(bar, "pressed"));
+        QVERIFY(!IsOpen());
+    }
+
     // The palette shows what the list shows: the name the user gave to a
     // session (not the title of the agent), the state word of the list
     // ("waiting" where the session is blocked), and it finds the session by
@@ -945,10 +965,11 @@ private slots:
 
     // The field and the buttons of the strip, at every width of the window
     // from its least: they never lie over one another; the field is in the
-    // middle of the window while it fits there beside the buttons, else it is
-    // against them; its width shrinks evenly (no step as the window narrows)
-    // down to 144 and no further. The buttons are shown here on every
-    // platform (macOS hides them, its menu bar holds them).
+    // middle of the window while it fits there between the traffic lights (the
+    // room the window reserves for them, macOS) and the buttons, else it is
+    // against the buttons or against the room; its width shrinks evenly (no
+    // step as the window narrows) down to 144 and no further. The buttons are
+    // shown here on every platform (macOS hides them, its menu bar holds them).
     void TheFieldAndTheButtonsNeverOverlapAndTheFieldDoesNotJump() {
         Boot();
         if (QTest::currentTestFailed()) {
@@ -962,6 +983,17 @@ private slots:
         QVERIFY(field != nullptr && buttons != nullptr && settings != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(buttons->isVisible() && buttons->width() > 0,
                                  TIMEOUT_MS);
+        // The room the window keeps at the left of the strip for the traffic
+        // lights (macOS, where the strip is the title bar; 0 elsewhere): the
+        // field starts after it at every width, and "against the edge" is
+        // against that.
+        const double reserved =
+            Root()->property("trafficLightsRoom").toDouble();
+#ifdef Q_OS_MACOS
+        QVERIFY(reserved > 0);
+#else
+        QCOMPARE(reserved, 0.0);
+#endif
         constexpr int stepWidth = 5;
         const int least = Window()->minimumWidth();
         double lastWidth = -1;
@@ -975,7 +1007,8 @@ private slots:
             const QRectF f = SceneRect(field);
             const QRectF b = SceneRect(settings);
             QVERIFY2(f.right() <= b.left() + 0.5, qPrintable(at + ": over"));
-            QVERIFY2(f.left() >= bar.left() - 0.5, qPrintable(at + ": left"));
+            QVERIFY2(f.left() >= bar.left() + reserved - 0.5,
+                     qPrintable(at + ": left"));
             QVERIFY2(f.width() >= 143.5 && f.width() <= 440.5,
                      qPrintable(at + ": width"));
             if (lastWidth >= 0) {
@@ -994,8 +1027,11 @@ private slots:
             // In the middle of the window when it fits there, else against
             // the buttons (or against the edge when even that is too wide).
             const double middle = bar.center().x();
+            // (Between the traffic lights and the buttons: where the middle
+            // would put the field over the traffic lights it keeps clear.)
             const bool fitsInTheMiddle =
-                middle + f.width() / 2 + 8 <= b.left() + 0.5;
+                middle + f.width() / 2 + 8 <= b.left() + 0.5 &&
+                middle - f.width() / 2 >= bar.left() + reserved - 0.5;
             const bool inTheMiddle = std::abs(f.center().x() - middle) <= 1;
             if (fitsInTheMiddle) {
                 QVERIFY2(inTheMiddle,
@@ -1003,10 +1039,12 @@ private slots:
                                              .arg(f.center().x())
                                              .arg(middle)));
             } else {
-                QVERIFY2(std::abs(f.right() + 8 - b.left()) <= 1 ||
-                             std::abs(f.left() - (bar.left() + 4)) <= 1,
-                         qPrintable(at + ": neither against the buttons nor "
-                                         "against the edge"));
+                QVERIFY2(
+                    std::abs(f.right() + 8 - b.left()) <= 1 ||
+                        std::abs(f.left() -
+                                 (bar.left() + std::max(4.0, reserved))) <= 1,
+                    qPrintable(at + ": neither against the buttons nor "
+                                    "against the edge"));
             }
             // The picture at the least width, and where the field was 440 wide
             // before the change and 204 a step later (740 and 760).

@@ -974,6 +974,12 @@ target_compile_definitions(command_center_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(command_center_test roostd fake_tui claude-adapter sessions_qml)
 
+# The title bar of the main window on macOS (TitleBar): what a press in the top
+# strip is (the empty part, a control, a traffic light), and that it does
+# nothing under a Qt platform but cocoa.
+roost_add_qt_test(title_bar_test roost/title_bar_test.cpp
+    roost_shell roost_app Qt6::Qml Qt6::Quick)
+
 # PaletteModel::BuildEntries on hand-written tables, for both platforms: the
 # mark of captured input and the text of conflicts; pure data.
 roost_add_qt_test(palette_entries_test roost/palette_entries_test.cpp

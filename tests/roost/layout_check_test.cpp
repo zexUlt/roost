@@ -284,9 +284,13 @@ private:
         QQuickWindow* const main = Window();
         // The buttons of the strip are shown on every platform here (macOS
         // hides them: its menu bar holds them): the strip is checked as Linux
-        // has it.
-        if (!Root()->setProperty("toolButtons", true)) {
-            QTest::qFail("the window has no toolButtons", __FILE__, __LINE__);
+        // has it: with no room kept for the traffic lights, which the buttons
+        // and the field would not fit beside at the least width.
+        if (!Root()->setProperty("toolButtons", true) ||
+            !Root()->setProperty("trafficLightsReserved", false)) {
+            QTest::qFail(
+                "the window has no toolButtons or trafficLightsReserved",
+                __FILE__, __LINE__);
             return {};
         }
         // The strip with the buttons is higher than the one without them, and

@@ -44,6 +44,20 @@ ApplicationWindow {
     // The room round a control of the top strip for its focus ring, which lies
     // outside with a gap of 2 px: the edge of the window must not cut it.
     readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
+    // Whether the top strip is in the title bar (macOS only).
+    readonly property bool titleBarStrip: Qt.platform.os === "osx"
+    // The right edge of the traffic lights as AppKit has laid them out
+    // (TitleBar.buttonsRight), 0 until it is known; measureTitleBar sets it.
+    property real trafficLightsRight: 0
+    // Whether the strip keeps the room for the traffic lights; a test turns it
+    // off, with toolButtons on, to check the strip as Linux has it (the
+    // buttons and the field do not fit beside the traffic lights at the least
+    // width, and macOS never shows them together).
+    property bool trafficLightsReserved: true
+    // The room the traffic lights take at the left of the window, with a gap
+    // after them; the safe area has no left margin for them, so 78 is the
+    // least. None in full screen, where the bar is not over the strip.
+    readonly property real trafficLightsRoom: titleBarStrip && trafficLightsReserved && visibility !== Window.FullScreen ? Math.max(78, trafficLightsRight + 12) : 0
     // Whether the link of the update line opens the browser. A test turns it
     // off; releaseOpened follows either way.
     property bool opensUrls: true
@@ -106,6 +120,49 @@ ApplicationWindow {
     height: 600
     visible: true
     title: "roost"
+    // macOS only: the client area covers the title bar and the title
+    // bar has no background, so the top strip with the field lies in it.
+    // Qt::ExpandedClientAreaHint / Qt::NoTitleBarBackgroundHint, since Qt 6.9.
+    flags: root.titleBarStrip ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // macOS only: ApplicationWindow pads its content by the safe area
+    // of the window since Qt 6.9 (topPadding defaults to SafeArea.margins.top,
+    // qquickapplicationwindow.cpp), and with the hint the bar is in that
+    // area: the column would start under the bar. It starts at the top
+    // instead, and the strip, its first row, is as high as the bar. Elsewhere
+    // the default binding of Qt stays.
+    Binding {
+        target: root
+        property: "topPadding"
+        value: 0
+        when: root.titleBarStrip
+    }
+
+    // The empty part of the strip is the title bar: a press there drags the
+    // window, a double click does what System Settings says for a title bar.
+    // TitleBar takes such presses from AppKit before Qt sees them; the field
+    // and the buttons take their own.
+    TitleBar {
+        id: titleBar
+
+        objectName: "titleBar"
+        strip: root.titleBarStrip ? toolBar : null
+        controls: [field, buttons]
+        // Qt does not see a taken press, so the palette would stay open on
+        // it: it closes as it does on a press outside (CommandPalette.qml).
+        onPressed: commandPalette.close()
+    }
+
+    // Hides the system text of the title over the strip and reads where the
+    // traffic lights are, once the native window is there and again after
+    // full screen, which lays the bar out anew.
+    function measureTitleBar() {
+        if (!titleBarStrip || !visible)
+            return;
+        titleBar.hideTitle(root);
+        trafficLightsRight = titleBar.buttonsRight(root);
+    }
+    onVisibleChanged: Qt.callLater(measureTitleBar)
+    onVisibilityChanged: Qt.callLater(measureTitleBar)
     color: Roost.theme.canvas
     // The font of every Qt Quick Controls item below and of the Labels of the
     // panels: they inherit the font of the window, as they do its palette.
@@ -427,6 +484,9 @@ ApplicationWindow {
             rightPadding: root.ringRoom
             topPadding: root.ringRoom
             bottomPadding: 1 + root.ringRoom
+            // In the title bar the strip is as high as the bar: the safe area
+            // top margin of the window (the column starts at the window's top).
+            implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)
             background: Item {
                 Rectangle {
                     anchors.fill: parent
@@ -458,12 +518,15 @@ ApplicationWindow {
                 // As wide as it likes (its implicit width) when the window has
                 // the room for it in the middle; as the room shrinks, so does
                 // it, evenly, to `narrowest` and no further.
-                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * side))
+                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * Math.max(side, leftRoom)))
+                // The traffic lights at the left (macOS title bar), from the
+                // edge of the window; the strip starts ringRoom inside it.
+                readonly property real leftRoom: Math.max(0, root.trafficLightsRoom - root.ringRoom)
                 // The field is in the middle of the strip while it fits there
                 // beside the buttons; then it sits against the buttons, in the
                 // room they leave. One formula for both: they are the same
                 // place where the field just fits, so it does not jump.
-                readonly property real before: Math.max(0, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
+                readonly property real before: Math.max(leftRoom, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
 
                 anchors.fill: parent
                 spacing: 0
@@ -829,6 +892,7 @@ ApplicationWindow {
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
         }
+        Qt.callLater(root.measureTitleBar);
     }
 
     // The same two keys while the window has no keymap table (before roostd
