@@ -457,6 +457,9 @@ private slots:
              command("px.options", u"Options…"_s, "View"),
              command("px.settings", "Settings for plugin X", "Window"),
              command("px.copy", "Copy", "Edit")}));
+        // The window's own Copy without its key is "Copy" alone.
+        QVERIFY(WriteKeymap(
+            R"([{"mac": "Cmd+C", "when": "terminal.view", "command": null}])"));
         Boot();
         if (QTest::currentTestFailed()) {
             return;
@@ -464,6 +467,10 @@ private slots:
         for (const auto& [id, title] : titles) {
             QTRY_COMPARE_WITH_TIMEOUT(Title(id), title, TIMEOUT_MS);
         }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Item("copyMenuItem")->property("text").toString().contains(u'\t'),
+            TIMEOUT_MS);
+        QCOMPARE(Title("copyMenuItem"), "Copy");
         const QStringList applicationMenu{"aboutMenuItem", "settingsMenuItem"};
         QCOMPARE(ItemsWithARole(), applicationMenu);
         QVERIFY(Trigger("fullScreenMenuItem"));
