@@ -48,7 +48,17 @@
 //   zero-size      an item with content that has no width or no height;
 //   overlap        two visible children of one Qt Quick Layout or positioner
 //                  (Row, Column, Grid, Flow) whose boxes cross by more than
-//                  0.5 px both ways.
+//                  0.5 px both ways;
+//   not-restored   (only in a sweep) an item that was visible before the sweep
+//                  and is visible after the window has its first size back,
+//                  whose box differs by more than 0.5 px: the layout kept what
+//                  a narrower or lower window made of it. What is state and
+//                  not layout is not compared: what a Flickable holds is
+//                  taken in the frame of its content (where it is scrolled is
+//                  not the layout), a ScrollBar is not looked at (its handle
+//                  follows the scroll), and an item that is visible only on
+//                  one side is not told (a notice that comes and goes, a
+//                  delegate that is made again, says nothing of the layout).
 //
 // An item has content when it is a Text with text, a TextInput, a TextEdit, an
 // Image, or a control that is not a container (Pane, ScrollBar and what are
@@ -66,10 +76,11 @@
 
 namespace roost::testing {
 
-// One problem: its kind (the word that leads its line, or `sweep` for a width
+// One problem: its kind (the word that leads its line, or `sweep` for a size
 // that was not reached or a layout that did not settle), the objectNames of the
 // item and of every ancestor of it (of both items, for an overlap), and the
-// line to print.
+// line to print. The width and the height are those of the window when the
+// problem was seen (for `not-restored`, those it has been given back).
 struct LayoutProblem {
     QString Kind;
     QStringList Names;
@@ -85,6 +96,7 @@ struct LayoutProblem {
     QRectF Box = {};
     QRectF Shown = {};
     QRectF Scope = {};
+    int Height = 0;
 
     // Whether the item, or an ancestor of it, has exactly this objectName.
     bool Concerns(const QString& name) const { return Names.contains(name); }
@@ -122,15 +134,24 @@ bool WaitForLayout(QQuickWindow* window, int timeoutMs = 10000);
 
 // The widths of a sweep: the least the window allows, the one it has, and twice
 // that one, the last held to the width of the screen and to the largest the
-// window allows (and never less than the one it has).
-QList<int> SweepWidths(const QQuickWindow* window);
+// window allows (and never less than the one it has). With `between`, that many
+// widths more, evenly spaced between the least and the one it has: a layout
+// that breaks only in a range of widths (a breakpoint, a wrap that kicks in) is
+// not seen from three points.
+QList<int> SweepWidths(const QQuickWindow* window, int between = 0);
 
-// Sets each of the widths (SweepWidths unless `widths` is given), waits for the
-// layout, and takes the problems of the window at each; every line is led by
-// `<name of the window> w=<width>`. The window gets its width back. With
-// ROOST_TEST_SNAPSHOTS, a picture of each width that had problems is saved as
-// <test function>-<name>-w<width>.png. A width that the window did not take, or
-// a layout that did not settle, is a problem of the kind `sweep`. With `scope`
+// Sets each of the widths (SweepWidths unless `widths` is given) at the height
+// the window has, waits for the layout, and takes the problems of the window at
+// each. Then, when the window has a least height (minimumHeight above 0; a
+// window with none has no height that is the least it allows, and is swept at
+// its own), the least width and the width it has, at the least height. Every
+// line is led by `<name of the window> w=<width> h=<height>`. The window gets
+// its size back, and the layout is compared with the one before the sweep: what
+// is not the same is `not-restored`. With ROOST_TEST_SNAPSHOTS, a picture of
+// each size that had problems is saved as
+// <test function>-<name>-w<width>-h<height>.png. A size that the window did not
+// take, or a layout that did not settle, is a problem of the kind `sweep`. With
+// `scope`
 // (see LayoutProblems) the name is `<window>+<scopeName>`, the scopeName being
 // the objectName of the scope unless it is given; the tree is not renamed. A
 // scope that at a width is not visible, is transparent or has no size is a
@@ -148,10 +169,11 @@ struct Known {
     QString Name;
 };
 
-// The problems that are one of the known ones, at the width, taken out of the
-// list and returned.
+// The problems that are one of the known ones, at the width and the height,
+// taken out of the list and returned.
 QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
-                               const QList<Known>& known, int width);
+                               const QList<Known>& known, int width,
+                               int height);
 
 // The problems for which `matches` is true, taken out of the list and returned:
 // a known defect that is told by more than the kind and the name (the box, the
