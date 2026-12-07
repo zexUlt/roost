@@ -284,6 +284,13 @@ private:
             return {};
         }
         QQuickWindow* const main = Window();
+        // The widths below are taken from the least width of the window: the
+        // layout it is bound to settles first.
+        if (!WaitForLayout(main)) {
+            QTest::qFail("the main window did not settle before the sweep",
+                         __FILE__, __LINE__);
+            return {};
+        }
         return SweepProblems(
             main, ALLOWED, SweepWidths(main, FINER_WIDTHS), nullptr, {},
             {.NeedLeastHeight = true, .AllWidthsAtLeastHeight = true});
