@@ -14,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <set>
 #include <variant>
 #include <vector>
@@ -582,37 +583,78 @@ Chords ChordsOfTarget(const Resolver& resolve,
     return chords;
 }
 
-// What the entries that a call writes take for `repeat`: the last entry of the
-// file that the call replaces and that has the field (the user's own word, as
-// the file wins over the plugins), else `true` if a contribution of the
-// command for this `when` has it (the plugins give no args, so for a target
-// with args there is none). No answer: the entries get no field.
-std::optional<bool> RepeatOfTarget(const Resolver& resolve,
-                                   const QJsonArray& file,
-                                   const Target& target) {
-    std::optional<bool> repeat;
-    for (const QJsonValue& value : file) {
-        if (!BindsTarget(value, target)) {
+// The pair (chord, when) of an entry of the file, by platform: none where the
+// entry does not apply or is not valid there.
+using Pairs = std::array<std::optional<QString>, 2>;
+
+Pairs PairsOfEntry(const QJsonValue& value, const PluginRegistry& plugins) {
+    Pairs pairs;
+    for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+        const auto parsed = ParseEntry(value, PLATFORMS[index], plugins);
+        if (!parsed) {
             continue;
         }
-        const QJsonValue own = value.toObject().value(QStringLiteral("repeat"));
-        if (own.isBool()) {
-            repeat = own.toBool();
+        if (const auto* entry = std::get_if<Entry>(&*parsed)) {
+            pairs[index] = KeyOf(entry->Chord, entry->When);
         }
     }
-    if (repeat || !target.Args.isUndefined()) {
-        return repeat;
+    return pairs;
+}
+
+// An entry of the file that the call replaces: its keys, and its `repeat` (the
+// field as it is in the file, none if it has none).
+struct FileKey {
+    Pairs Keys;
+    std::optional<bool> Repeat;
+};
+
+std::optional<bool> RepeatOfEntry(const QJsonValue& value) {
+    const QJsonValue own = value.toObject().value(QStringLiteral("repeat"));
+    return own.isBool() ? std::optional<bool>(own.toBool()) : std::nullopt;
+}
+
+std::vector<FileKey> FileKeysOfTarget(const QJsonArray& file,
+                                      const PluginRegistry& plugins,
+                                      const Target& target) {
+    std::vector<FileKey> keys;
+    for (const QJsonValue& value : file) {
+        if (BindsTarget(value, target)) {
+            keys.push_back(
+                {PairsOfEntry(value, plugins), RepeatOfEntry(value)});
+        }
     }
-    for (const EPlatform platform : PLATFORMS) {
-        for (const QJsonValue& value : resolve(platform, std::nullopt)) {
+    return keys;
+}
+
+// What the plugins give the target, by platform: the `repeat` of each key,
+// and whether any key of the command repeats. Only a contribution that holds
+// its key is there: one that lost it to another plugin is not.
+struct ContributedRepeat {
+    std::array<std::map<QString, bool>, 2> OfKey;
+    std::array<bool, 2> Any{};
+};
+
+ContributedRepeat RepeatOfContributions(const Resolver& resolve,
+                                        const Target& target) {
+    ContributedRepeat repeat;
+    for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+        for (const QJsonValue& value :
+             resolve(PLATFORMS[index], std::nullopt)) {
             const QJsonObject binding = value.toObject();
-            if (IsOfTarget(binding, target) &&
-                binding.value(QStringLiteral("repeat")).toBool()) {
-                return true;
+            if (!IsOfTarget(binding, target)) {
+                continue;
+            }
+            const bool repeats =
+                binding.value(QStringLiteral("repeat")).toBool();
+            repeat.Any[index] = repeat.Any[index] || repeats;
+            if (const auto chord = ParseKeyChord(
+                    binding.value(QStringLiteral("key")).toString(),
+                    PLATFORMS[index])) {
+                repeat.OfKey[index][KeyOf(*chord, target.When)] = repeats;
             }
         }
     }
-    return std::nullopt;
+    return repeat;
 }
 
 // The bindings of each platform's table that the plugins give alone.
@@ -826,19 +868,84 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             }
         }
     }
-    // The entries that are written carry the `repeat` of what they replace or
-    // of the command's contribution: a key moved from the settings keeps
-    // repeating.
-    const std::optional<bool> repeat =
-        RepeatOfTarget(resolve, *current, *target);
-    const auto withRepeat = [&repeat](QJsonObject entry) {
+    // `repeat` of the entries that are written. A key that the call keeps (the
+    // same chord and `when` as an entry of the file for the target) keeps the
+    // field of that entry as it is, none included. A new key takes the field of
+    // the last entry of the target in the file (none if it has none); if the
+    // file has no entry of the target, `true` when the command's contribution
+    // repeats on every platform the entry applies to, else none.
+    const std::vector<FileKey> fileKeys =
+        FileKeysOfTarget(*current, Plugins_, *target);
+    std::optional<bool> lastRepeat;
+    for (const FileKey& fileKey : fileKeys) {
+        lastRepeat = fileKey.Repeat;
+    }
+    const ContributedRepeat contributedRepeat =
+        RepeatOfContributions(resolve, *target);
+    const auto pairsOf = [&target](const Wanted& item) {
+        Pairs pairs;
+        for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+            if (item.Chords[index]) {
+                pairs[index] = KeyOf(*item.Chords[index], target->When);
+            }
+        }
+        return pairs;
+    };
+    // The entry of the file that holds the same keys as the item, if any.
+    const auto keptKey = [&](const Wanted& item) -> const FileKey* {
+        const Pairs pairs = pairsOf(item);
+        for (const FileKey& fileKey : fileKeys) {
+            if (fileKey.Keys == pairs) {
+                return &fileKey;
+            }
+        }
+        return nullptr;
+    };
+    const auto withRepeat = [&](const Wanted& item) {
+        QJsonObject entry = item.Entry;
+        std::optional<bool> repeat;
+        if (const FileKey* kept = keptKey(item)) {
+            repeat = kept->Repeat;
+        } else if (!fileKeys.empty()) {
+            repeat = lastRepeat;
+        } else {
+            bool all = true;
+            for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+                all = all &&
+                      (!item.Chords[index] || contributedRepeat.Any[index]);
+            }
+            if (all) {
+                repeat = true;
+            }
+        }
         if (repeat) {
             entry.insert(QStringLiteral("repeat"), *repeat);
         }
         return entry;
     };
-    // A key that the plugins already give is not written again. An entry
-    // is that on each platform it applies to.
+    // Whether the file's entry for the item has a `repeat` other than the
+    // plugins' key has: then the file's word is written, not left to them.
+    const auto repeatDiffers = [&](const Wanted& item) {
+        const FileKey* kept = keptKey(item);
+        if (kept == nullptr) {
+            return false;
+        }
+        for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+            if (!item.Chords[index]) {
+                continue;
+            }
+            const auto given = contributedRepeat.OfKey[index].find(
+                KeyOf(*item.Chords[index], target->When));
+            if (given != contributedRepeat.OfKey[index].end() &&
+                given->second != kept->Repeat.value_or(false)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // A key that the plugins already give is not written again, unless the
+    // file had it with another `repeat`. An entry is given by the plugins when
+    // each platform it applies to has the key.
     QJsonArray written;
     std::vector<const Wanted*> byPlugins;
     for (const Wanted& item : wanted) {
@@ -849,10 +956,10 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
                                      contributedPairs[index].contains(KeyOf(
                                          *item.Chords[index], target->When)));
         }
-        if (contributedEverywhere) {
+        if (contributedEverywhere && !repeatDiffers(item)) {
             byPlugins.push_back(&item);
         } else {
-            written.append(withRepeat(item.Entry));
+            written.append(withRepeat(item));
         }
     }
     // The keys that the plugins give and the command must not have.
@@ -892,7 +999,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
                                     KeyOf(*item->Chords[index], target->When)));
             }
             if (!held) {
-                result.append(withRepeat(item->Entry));
+                result.append(withRepeat(*item));
             }
         }
     }
