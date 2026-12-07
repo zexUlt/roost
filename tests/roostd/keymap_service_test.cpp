@@ -252,9 +252,9 @@ private slots:
         Daemon_.reset();
     }
 
-    // `repeat` of a key of a plugin and of an entry of the file is in the
-    // table, and only there when it is true; a file entry whose `repeat` is
-    // not a boolean is a problem.
+    // `repeat` of a key of a plugin is in the table when it is true; that of
+    // an entry of the file is there as the file has it, `false` too; a file
+    // entry whose `repeat` is not a boolean is a problem.
     void RepeatIsInTheTableWhenTheKeyHasIt() {
         QVERIFY(WritePlugin(Plugin("delta", {"delta.go"},
                                    {QJsonObject{{"command", "delta.go"},
@@ -450,6 +450,90 @@ private slots:
                                             QJsonObject{{"key", "Ctrl+Alt+J"},
                                                         {"command", "delta.go"},
                                                         {"repeat", false}}}));
+    }
+
+    // A `repeat` of a requested entry wins over the rules for its key: `false`
+    // on a command whose contribution repeats, `true` where the rules give
+    // none, `null` for no field at all; and a key that the plugins give is
+    // written when the request's word differs from the contribution's. An entry
+    // without the field has the rules as before.
+    void SetCommandWritesTheRepeatThatTheEntryAsksFor() {
+        QVERIFY(WriteRepeatingPlugin());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+J"},
+                                                       {"repeat", false}}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"repeat", false}}));
+        QJsonObject silent = Binding("Ctrl+Alt+J", "delta.go", "user");
+        silent.insert("repeat", false);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Get("linux").value("bindings").toArray().contains(silent),
+            TIMEOUT_MS);
+
+        QVERIFY(Set("delta.still", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+J"},
+                                                          {"repeat", true}}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.still"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"repeat", true}}));
+
+        // A key of the plugins, once with the field the contribution has not,
+        // once with no field: both are written.
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+G"},
+                                                       {"repeat", false}}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+G"},
+                                           {"repeat", false}}));
+        QVERIFY(Set("delta.go",
+                    QJsonArray{QJsonObject{{"key", "Ctrl+Alt+G"},
+                                           {"repeat", QJsonValue::Null}}})
+                    .has_value());
+        QCOMPARE(LastEntry(),
+                 (QJsonObject{{"command", "delta.go"}, {"key", "Ctrl+Alt+G"}}));
+
+        // The same as the contribution has: nothing is written for the key.
+        QVERIFY(Reset("delta.go").has_value());
+        const QByteArray before = FileBytes();
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+G"},
+                                                       {"repeat", true}}})
+                    .has_value());
+        QCOMPARE(FileBytes(), before);
+
+        // No field in the entry: the rules, a new key repeats as the
+        // contribution does.
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+K"}}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+K"},
+                                           {"repeat", true}}));
+    }
+
+    // A `repeat` that is neither a boolean nor null is refused, and the file
+    // stays as it is.
+    void SetCommandRefusesARepeatThatIsNotABoolean() {
+        QVERIFY(WriteRepeatingPlugin());
+        const QByteArray text =
+            "[ {\"key\":\"Ctrl+K\",\"command\":\"delta.still\"} ]";
+        QVERIFY(SaveFile(text));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        for (const QJsonValue& bad : {QJsonValue("yes"), QJsonValue(1)}) {
+            const rpc::Result answer =
+                Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+J"},
+                                                       {"repeat", bad}}});
+            QVERIFY(!answer);
+            QCOMPARE(answer.error().Code,
+                     static_cast<int>(rpc::EErrorCode::InvalidParams));
+            QVERIFY2(answer.error().Message.contains("not a boolean"),
+                     qPrintable(answer.error().Message));
+            QCOMPARE(FileBytes(), text);
+        }
     }
 
     // "eps.x" repeats on the Mac only (its key is for the Mac).
