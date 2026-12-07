@@ -530,7 +530,7 @@ private slots:
             QVERIFY(!answer);
             QCOMPARE(answer.error().Code,
                      static_cast<int>(rpc::EErrorCode::InvalidParams));
-            QVERIFY2(answer.error().Message.contains("repeat"),
+            QVERIFY2(answer.error().Message.contains("not a boolean"),
                      qPrintable(answer.error().Message));
             QCOMPARE(FileBytes(), text);
         }
