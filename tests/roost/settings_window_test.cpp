@@ -2531,6 +2531,60 @@ private slots:
                                   TIMEOUT_MS);
     }
 
+    // Reset of a command and Undo write the entries of the file back with the
+    // `repeat` they had, though the plugin's key of the command repeats: an
+    // entry with `repeat: false` and one with no field alike.
+    void UndoOfResetWritesBackTheRepeatOfTheEntries_data() {
+        QTest::addColumn<QJsonObject>("entry");
+        QTest::newRow("false") << QJsonObject{{"key", "Ctrl+Alt+A"},
+                                              {"command", "repeater.run"},
+                                              {"repeat", false}};
+        QTest::newRow("no field")
+            << QJsonObject{{"key", "Ctrl+Alt+A"}, {"command", "repeater.run"}};
+        QTest::newRow("true") << QJsonObject{{"key", "Ctrl+Alt+A"},
+                                             {"command", "repeater.run"},
+                                             {"repeat", true}};
+    }
+
+    void UndoOfResetWritesBackTheRepeatOfTheEntries() {
+        QFETCH(QJsonObject, entry);
+        const QString repeater = "repeater.run";
+        KeymapEdited_ = true;
+        const QJsonArray before{entry};
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(
+            KeymapPath(),
+            QJsonDocument(before).toJson(QJsonDocument::Compact) + "\n"));
+        QVERIFY(WriteFile(Daemon_->PluginsPath() + "/repeater/plugin.json",
+                          R"({"id": "repeater", "version": "0.1.0", "api": "0",
+                "contributes": {
+                  "commands": [{"id": "repeater.run", "title": "Run"}],
+                  "keybindings": [
+                    {"command": "repeater.run", "key": "Ctrl+Alt+R",
+                     "repeat": true}]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater),
+                                  (QStringList{"Ctrl+Alt+A", "Ctrl+Alt+R"}),
+                                  TIMEOUT_MS);
+
+        ClickInRow(*window, repeater, "resetKeysButton");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater),
+                                  QStringList{"Ctrl+Alt+R"}, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile().size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
+
+        Click(*window, [&] { return window->Find("keysUndoButton"); });
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, repeater),
+                                  (QStringList{"Ctrl+Alt+A", "Ctrl+Alt+R"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
+        QCOMPARE(KeymapFile(), before);
+    }
+
     // The line does not fade and the next change of the keys ends it.
     void TheUndoLineOfResetGoesWithTheNextChangeOfTheKeys() {
         KeymapEdited_ = true;

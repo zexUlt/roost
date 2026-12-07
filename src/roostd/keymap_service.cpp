@@ -66,7 +66,8 @@ struct Binding {
     QString Command;
     QJsonValue Args;
     QString Source;
-    bool Repeat = false;
+    // As the file has it: none when it has no field.
+    std::optional<bool> Repeat;
     // The position in the file of a binding the file made, for its problems.
     qsizetype Position = -1;
 };
@@ -77,7 +78,7 @@ struct Entry {
     QString When;
     std::optional<QString> Command;
     QJsonValue Args;
-    bool Repeat = false;
+    std::optional<bool> Repeat;
 };
 // An entry only for the other platform: it does nothing here, and is no
 // problem.
@@ -133,7 +134,9 @@ std::expected<std::variant<Entry, OtherPlatform>, QString> ParseEntry(
     }
     Entry entry;
     entry.When = when->value_or(QString());
-    entry.Repeat = repeat.toBool();
+    if (repeat.isBool()) {
+        entry.Repeat = repeat.toBool();
+    }
     entry.Args = object.value(QStringLiteral("args"));
     const QJsonValue command = object.value(QStringLiteral("command"));
     if (command.isString()) {
@@ -429,8 +432,13 @@ KeymapService::Table KeymapService::ResolveWith(
     QHash<QString, std::size_t> index;
     for (const KeyContribution& key : registry.KeyContributions()) {
         index.insert(KeyOf(key.Chord, key.When), bindings.size());
-        bindings.push_back(Binding{
-            key.Chord, key.When, key.Command, {}, key.Plugin, key.Repeat});
+        bindings.push_back(
+            Binding{key.Chord,
+                    key.When,
+                    key.Command,
+                    {},
+                    key.Plugin,
+                    key.Repeat ? std::optional<bool>(true) : std::nullopt});
     }
     if (entries) {
         for (qsizetype position = 0; position < entries->size(); ++position) {
@@ -484,7 +492,7 @@ KeymapService::Table KeymapService::ResolveWith(
             object.insert(QStringLiteral("when"), binding->When);
         }
         if (binding->Repeat) {
-            object.insert(QStringLiteral("repeat"), true);
+            object.insert(QStringLiteral("repeat"), *binding->Repeat);
         }
         table.Bindings.append(object);
     }
@@ -784,7 +792,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         return InvalidParams(QStringLiteral(
             "keymap.setCommand takes {command, args?, when?, entries}: "
             "entries is an array of all the keys of the command, each "
-            "{key?, mac?}; an empty array removes them all"));
+            "{key?, mac?, repeat?}; an empty array removes them all"));
     }
     if (Plugins_.CommandOwner(target->Command) == nullptr) {
         return InvalidParams(QStringLiteral("no plugin has the command %1")
@@ -795,6 +803,9 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
     struct Wanted {
         QJsonObject Entry;
         std::array<std::optional<KeyChord>, 2> Chords;
+        // The `repeat` the request asks for: outside, whether it asks; inside,
+        // the field (none for `repeat: null`).
+        std::optional<std::optional<bool>> Repeat;
     };
     std::vector<Wanted> wanted;
     for (const QJsonValue& value : given.toArray()) {
@@ -806,14 +817,29 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         QJsonObject entry = value.toObject();
         for (const QString& name : entry.keys()) {
             if (name != QStringLiteral("key") &&
-                name != QStringLiteral("mac")) {
+                name != QStringLiteral("mac") &&
+                name != QStringLiteral("repeat")) {
                 return InvalidParams(
                     QStringLiteral("entry %1 has \"%2\": an entry has only "
-                                   "\"key\" and \"mac\", the command, args and "
-                                   "when are those of the request")
+                                   "\"key\", \"mac\" and \"repeat\", the "
+                                   "command, args and when are those of the "
+                                   "request")
                         .arg(position)
                         .arg(name));
             }
+        }
+        // `repeat` is the request's own word, not the file's: it is checked
+        // here and written by the rules below.
+        std::optional<std::optional<bool>> repeat;
+        const QJsonValue asked = entry.take(QStringLiteral("repeat"));
+        if (asked.isBool()) {
+            repeat = std::optional<bool>(asked.toBool());
+        } else if (asked.isNull()) {
+            repeat = std::optional<bool>();
+        } else if (!asked.isUndefined()) {
+            return InvalidParams(QStringLiteral("entry %1 has \"repeat\" that "
+                                                "is not a boolean or null")
+                                     .arg(position));
         }
         entry.insert(QStringLiteral("command"), target->Command);
         if (!target->Args.isUndefined()) {
@@ -822,7 +848,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         if (!target->When.isEmpty()) {
             entry.insert(QStringLiteral("when"), target->When);
         }
-        Wanted item{entry, {}};
+        Wanted item{entry, {}, repeat};
         for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
             const auto parsed = ParseEntry(entry, PLATFORMS[index], Plugins_);
             if (!parsed) {
@@ -873,7 +899,9 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
     // field of that entry as it is, none included. A new key takes the field of
     // the last entry of the target in the file (none if it has none); if the
     // file has no entry of the target, `true` when the command's contribution
-    // repeats on every platform the entry applies to, else none.
+    // repeats on every platform the entry applies to, else none. A `repeat` in
+    // the requested entry wins over all of it: a boolean is written as it is,
+    // `null` is no field.
     const std::vector<FileKey> fileKeys =
         FileKeysOfTarget(*current, Plugins_, *target);
     std::optional<bool> lastRepeat;
@@ -904,7 +932,9 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
     const auto withRepeat = [&](const Wanted& item) {
         QJsonObject entry = item.Entry;
         std::optional<bool> repeat;
-        if (const FileKey* kept = keptKey(item)) {
+        if (item.Repeat) {
+            repeat = *item.Repeat;
+        } else if (const FileKey* kept = keptKey(item)) {
             repeat = kept->Repeat;
         } else if (!fileKeys.empty()) {
             repeat = lastRepeat;
@@ -924,12 +954,15 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         return entry;
     };
     // Whether the file's entry for the item has a `repeat` other than the
-    // plugins' key has: then the file's word is written, not left to them.
+    // plugins' key has: then the file's word is written, not left to them. The
+    // word of the request, when it has one, is the file's here.
     const auto repeatDiffers = [&](const Wanted& item) {
         const FileKey* kept = keptKey(item);
-        if (kept == nullptr) {
+        if (kept == nullptr && !item.Repeat) {
             return false;
         }
+        const bool word = item.Repeat ? item.Repeat->value_or(false)
+                                      : kept->Repeat.value_or(false);
         for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
             if (!item.Chords[index]) {
                 continue;
@@ -937,7 +970,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             const auto given = contributedRepeat.OfKey[index].find(
                 KeyOf(*item.Chords[index], target->When));
             if (given != contributedRepeat.OfKey[index].end() &&
-                given->second != kept->Repeat.value_or(false)) {
+                given->second != word) {
                 return true;
             }
         }
