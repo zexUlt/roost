@@ -105,7 +105,8 @@ ApplicationWindow {
     // the keys wait for it (as the form of a new session in the sessions panel waits for the
     // start, `newStarting`), so that no second write is made from a table
     // that does not have the first yet. A write that changes nothing is
-    // answered and has no table after it: the timeout ends it.
+    // answered with {changed: false} and has no table after it: that answer
+    // ends the wait (the timeout is for an answer that never comes).
     property bool keysWriting: false
     // The write was answered without an error, and its table is awaited.
     property bool keysAnswered: false
@@ -1133,7 +1134,7 @@ ApplicationWindow {
         // never answered must not leave the controls off.
         keysTimedOut = 0;
         keysWriteTimer.restart();
-        send(err => {
+        send((err, result) => {
             if (id !== keysWriteId) {
                 return;
             }
@@ -1143,6 +1144,9 @@ ApplicationWindow {
             }
             if (err) {
                 endWrite(err);
+            } else if (result?.changed === false) {
+                // The file stays as it is: no table follows, nothing to wait for.
+                endWrite(null);
             } else {
                 keysAnswered = true;
                 keysWriteTimer.restart();
@@ -1334,10 +1338,15 @@ ApplicationWindow {
 
     // The user confirmed: this command gets the key first (the lower entry of
     // the file wins, so the table has the key on it from then on), then the
-    // other gives it up, so that it does not take the key back when this one
-    // is reset. Each set is made from the table as it is at that moment, and
-    // the second waits for the table that follows the first. If the second
-    // write fails the table is right all the same, and the dialog says so.
+    // other gives it up: its entry of the key leaves the file, so that it does
+    // not stay under the winning one. A key that a plugin gives to the other
+    // is not unbound by that (roostd cannot tell it from a key that is only
+    // shadowed, and the second call answers {changed: false}): it returns to
+    // the other when this one is reset or loses the key. Each set is made from
+    // the table as it is at that moment, and the second waits for the table
+    // that follows the first (or for the answer {changed: false}: none
+    // follows). If the second write fails the table is right all the same, and
+    // the dialog says so.
     function confirmHeld() {
         const row = capturing;
         const key = held;
