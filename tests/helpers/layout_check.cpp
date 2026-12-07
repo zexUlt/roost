@@ -1,11 +1,15 @@
 #include "helpers/layout_check.hpp"
 
 #include <QDeadlineTimer>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QQuickItem>
 #include <QRectF>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTextDocument>
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +23,9 @@ namespace {
 
 constexpr double TOLERANCE = 0.5;
 constexpr int NO_WRAP = 0;  // QQuickText::NoWrap
+// QQuickText::PlainText and AutoText are Qt::PlainText and Qt::AutoText.
+constexpr int PLAIN_TEXT = Qt::PlainText;
+constexpr int AUTO_TEXT = Qt::AutoText;
 constexpr int NAMED_ANCESTORS = 2;
 constexpr int SNIPPET = 32;
 constexpr int FRAME_MS = 10000;
@@ -94,6 +101,17 @@ QString Path(const QQuickItem* item) {
     return path;
 }
 
+// The objectNames of the item and of everything above it.
+QStringList NamesOf(const QQuickItem* item) {
+    QStringList names;
+    for (const QQuickItem* up = item; up != nullptr; up = up->parentItem()) {
+        if (!up->objectName().isEmpty()) {
+            names.append(up->objectName());
+        }
+    }
+    return names;
+}
+
 bool Allowed(const QQuickItem* item, const QStringList& allow) {
     for (const QQuickItem* up = item; up != nullptr; up = up->parentItem()) {
         if (!up->objectName().isEmpty() && allow.contains(up->objectName())) {
@@ -105,6 +123,26 @@ bool Allowed(const QQuickItem* item, const QStringList& allow) {
 
 QRectF Scene(const QQuickItem* item) {
     return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+}
+
+// Whether the text is shown as it is written: no markup to take for text.
+bool IsPlain(const QQuickItem* item) {
+    const int format = item->property("textFormat").toInt();
+    if (format == PLAIN_TEXT) {
+        return true;
+    }
+    return format == AUTO_TEXT && !Qt::mightBeRichText(TextOf(item));
+}
+
+// The width of the widest word of the text, in the font of the item.
+double WidestWord(const QQuickItem* item) {
+    static const QRegularExpression SPACE(QStringLiteral(R"(\s+)"));
+    const QFontMetricsF metrics(item->property("font").value<QFont>());
+    double widest = 0;
+    for (const QString& word : TextOf(item).split(SPACE, Qt::SkipEmptyParts)) {
+        widest = std::max(widest, metrics.horizontalAdvance(word));
+    }
+    return widest;
 }
 
 QString Num(double value) { return QString::number(value, 'f', 1); }
@@ -166,12 +204,16 @@ public:
         }
     }
 
-    QStringList Problems() const { return Problems_; }
+    QList<LayoutProblem> Problems() const { return Problems_; }
 
 private:
     void Add(const char* kind, const QQuickItem* item, const QString& what) {
-        Problems_.append(QStringLiteral("%1: %2: %3")
-                             .arg(QLatin1String(kind), Path(item), what));
+        Problems_.append(
+            {.Kind = QLatin1String(kind),
+             .Names = NamesOf(item),
+             .Window = {},
+             .Line = QStringLiteral("%1: %2: %3")
+                         .arg(QLatin1String(kind), Path(item), what)});
     }
 
     void CheckItem(QQuickItem* item, const Down& down) {
@@ -180,6 +222,12 @@ private:
             CheckText(item);
         }
         if (!content) {
+            // A Flickable has no content of its own, but it is the box of what
+            // it scrolls: it has to be in the window and in the clips above it.
+            if (Is(item, "QQuickFlickable") && item->width() > 0 &&
+                item->height() > 0) {
+                CheckBounds(item, down);
+            }
             return;
         }
         if (item->width() <= 0 || item->height() <= 0) {
@@ -209,7 +257,18 @@ private:
                 QStringLiteral("contentWidth %1 > width %2")
                     .arg(Num(contentWidth), Num(width)));
         }
-        if (wrap != NO_WRAP && lines > 1) {
+        if (wrap == NO_WRAP || !IsPlain(item)) {
+            return;
+        }
+        const double room = width - item->property("leftPadding").toDouble() -
+                            item->property("rightPadding").toDouble();
+        const double word = WidestWord(item);
+        if (word > room + TOLERANCE) {
+            Add("squeezed", item,
+                QStringLiteral("width %1, the widest word needs %2")
+                    .arg(Num(room), Num(word)));
+        }
+        if (lines > 1) {
             const QString text = TextOf(item);
             const double glyph = item->implicitWidth() / LongestLine(text);
             const double perLine = width / glyph;
@@ -229,20 +288,10 @@ private:
 
     void CheckBounds(QQuickItem* item, const Down& down) {
         const QRectF scene = Scene(item);
-        if (down.Clips.isEmpty()) {
-            if (scene.left() < Content_.left() - TOLERANCE ||
-                scene.top() < Content_.top() - TOLERANCE ||
-                scene.right() > Content_.right() + TOLERANCE ||
-                scene.bottom() > Content_.bottom() + TOLERANCE) {
-                Add("outside", item,
-                    QStringLiteral("%1 in the window %2x%3")
-                        .arg(Box(scene), Num(Content_.width()),
-                             Num(Content_.height())));
-            }
-            return;
-        }
         // From the nearest clip outwards: what a Flickable scrolls along an
         // axis is not hidden by it, nor by anything outside it on that axis.
+        // The box of the Flickable itself is checked as an item of its own, so
+        // the lift is for what it holds.
         constexpr double far = 1e9;
         bool scrollsY = false;
         bool scrollsX = false;
@@ -271,10 +320,13 @@ private:
             clips = clips.intersected(limit(Scene(clip)));
         }
         const QRectF shown = limit(Content_).intersected(clips);
-        if (!shown.intersects(scene)) {
+        if (scene.left() < shown.left() - TOLERANCE ||
+            scene.top() < shown.top() - TOLERANCE ||
+            scene.right() > shown.right() + TOLERANCE ||
+            scene.bottom() > shown.bottom() + TOLERANCE) {
             Add("outside", item,
-                QStringLiteral("%1 is wholly outside what its clipping "
-                               "ancestors show %2")
+                QStringLiteral("%1 is not within what the window and its "
+                               "clipping ancestors show %2")
                     .arg(Box(scene), Box(shown)));
         }
     }
@@ -297,9 +349,13 @@ private:
                 const QRectF cross = Scene(a).intersected(Scene(b));
                 if (cross.width() > TOLERANCE && cross.height() > TOLERANCE) {
                     Problems_.append(
-                        QStringLiteral("overlap: %1 and %2: cross by %3x%4")
-                            .arg(Path(a), Path(b), Num(cross.width()),
-                                 Num(cross.height())));
+                        {.Kind = QStringLiteral("overlap"),
+                         .Names = NamesOf(a) + NamesOf(b),
+                         .Window = {},
+                         .Line = QStringLiteral(
+                                     "overlap: %1 and %2: cross by %3x%4")
+                                     .arg(Path(a), Path(b), Num(cross.width()),
+                                          Num(cross.height()))});
                 }
             }
         }
@@ -307,7 +363,7 @@ private:
 
     QStringList Allow_;
     QRectF Content_;
-    QStringList Problems_;
+    QList<LayoutProblem> Problems_;
 };
 
 // The geometry of the visible items, to tell that it has settled.
@@ -330,7 +386,8 @@ QString Geometry(QQuickWindow* window) {
 
 }  // namespace
 
-QStringList LayoutProblems(QQuickWindow* window, const QStringList& allow) {
+QList<LayoutProblem> LayoutProblems(QQuickWindow* window,
+                                    const QStringList& allow) {
     Checker checker(window, allow);
     checker.Check(window->contentItem(), {});
     return checker.Problems();
@@ -360,15 +417,24 @@ bool WaitForLayout(QQuickWindow* window, int timeoutMs) {
 }
 
 QList<int> SweepWidths(const QQuickWindow* window) {
-    QList<int> widths{window->minimumWidth(), window->width(),
-                      2 * window->width()};
+    // Twice the width, but not more than the screen has to give or the window
+    // allows: a window cannot take a width it is refused, and a sweep that
+    // asked for it would fail for that and not for the layout.
+    int widest = 2 * window->width();
+    if (const QScreen* const screen = window->screen()) {
+        widest = std::min(widest, screen->availableGeometry().width());
+    }
+    widest = std::min(widest, window->maximumWidth());
+    widest = std::max(widest, window->width());
+    QList<int> widths{window->minimumWidth(), window->width(), widest};
     std::ranges::sort(widths);
     widths.erase(std::ranges::unique(widths).begin(), widths.end());
     return widths;
 }
 
-QStringList SweepProblems(QQuickWindow* window, const QStringList& allow,
-                          const QList<int>& widths) {
+QList<LayoutProblem> SweepProblems(QQuickWindow* window,
+                                   const QStringList& allow,
+                                   const QList<int>& widths) {
     const QString name = window->objectName().isEmpty()
                              ? QStringLiteral("window")
                              : window->objectName();
@@ -376,26 +442,38 @@ QStringList SweepProblems(QQuickWindow* window, const QStringList& allow,
     QList<int> sizes = widths.isEmpty() ? SweepWidths(window) : widths;
     std::ranges::sort(sizes);
     sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
-    QStringList all;
+    QList<LayoutProblem> all;
+    const auto fail = [&all, &name](int width, const QString& what) {
+        all.append(
+            {.Kind = QStringLiteral("sweep"),
+             .Names = {},
+             .Window = name,
+             .Width = width,
+             .Line =
+                 QStringLiteral("%1 w=%2: %3").arg(name).arg(width).arg(what)});
+    };
     for (const int width : sizes) {
-        const QString tag = QStringLiteral("%1 w=%2").arg(name).arg(width);
         window->setWidth(width);
         if (!QTest::qWaitFor([&] { return window->width() == width; },
                              FRAME_MS)) {
-            all.append(QStringLiteral("%1: the window did not take the width, "
-                                      "it has %2")
-                           .arg(tag)
-                           .arg(window->width()));
+            fail(width, QStringLiteral("the window did not take the width, it "
+                                       "has %1")
+                            .arg(window->width()));
             continue;
         }
         if (!WaitForLayout(window)) {
-            all.append(
-                QStringLiteral("%1: the layout did not settle").arg(tag));
+            fail(width, QStringLiteral("the layout did not settle"));
             continue;
         }
-        const QStringList found = LayoutProblems(window, allow);
-        for (const QString& line : found) {
-            all.append(tag + QStringLiteral(": ") + line);
+        const QList<LayoutProblem> found = LayoutProblems(window, allow);
+        for (LayoutProblem problem : found) {
+            problem.Window = name;
+            problem.Width = width;
+            problem.Line = QStringLiteral("%1 w=%2: %3")
+                               .arg(name)
+                               .arg(width)
+                               .arg(problem.Line);
+            all.append(problem);
         }
         if (!found.isEmpty()) {
             SaveSnapshot(window, QStringLiteral("%1-w%2").arg(name).arg(width));
@@ -404,10 +482,18 @@ QStringList SweepProblems(QQuickWindow* window, const QStringList& allow,
     window->setWidth(original);
     if (!QTest::qWaitFor([&] { return window->width() == original; },
                          FRAME_MS)) {
-        all.append(QStringLiteral("%1: the window did not take its width back")
-                       .arg(name));
+        fail(original,
+             QStringLiteral("the window did not take its width back"));
     }
     return all;
+}
+
+QString Lines(const QList<LayoutProblem>& problems) {
+    QStringList lines;
+    for (const LayoutProblem& problem : problems) {
+        lines.append(problem.Line);
+    }
+    return lines.join(u'\n');
 }
 
 }  // namespace roost::testing

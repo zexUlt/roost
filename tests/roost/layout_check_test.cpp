@@ -1,15 +1,18 @@
 // The check of the geometry of a window (tests/helpers/layout_check.hpp) at the
 // widths it can have, on the settings window, with a release offered, and on
-// the update strip of the main window.
+// the main window; and the rules of the check on small scenes.
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -57,9 +60,95 @@ QByteArray OfferedRelease() {
 const QStringList ALLOWED{"keymapTitle", "keymapCommand",
                           "sessionsUnavailable"};
 
-// Whether the line is about the update strip: its path has the strip in it.
-bool IsAboutTheStrip(const QString& line) {
-    return line.contains(QStringLiteral("updateStrip"));
+// A defect that is known and is tracked: the kind of the problem and the
+// objectName of the item, or of an ancestor of it, compared as a whole.
+struct Known {
+    QString Kind;
+    QString Name;
+};
+
+// #682: at the least width the status text of the update strip gets no width
+// next to its buttons, and the last of them is out of the window.
+const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
+                                {"outside", "updateDismissButton"}};
+
+// At the least width the terminal panel gets a few pixels: its title has a
+// negative width, and its status text is a few letters wide.
+const QList<Known> TERMINAL_PANEL{{"zero-size", "terminalTitle"},
+                                  {"squeezed", "terminalStatus"}};
+
+// The problems that are one of the known ones, at the width, taken out of the
+// list and returned.
+QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
+                               const QList<Known>& known, int width) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        const bool isKnown = std::ranges::any_of(known, [&](const Known& k) {
+            return it->Width == width && it->Kind == k.Kind &&
+                   it->Concerns(k.Name);
+        });
+        if (isKnown) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
+}
+
+// The problems of a width that was not reached or a layout that did not settle:
+// the check did not look, so it says nothing, and the case fails.
+QList<LayoutProblem> TakeSweepFailures(QList<LayoutProblem>& problems) {
+    QList<LayoutProblem> taken;
+    for (auto it = problems.begin(); it != problems.end();) {
+        if (it->Kind == QLatin1String("sweep")) {
+            taken.append(*it);
+            it = problems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return taken;
+}
+
+// The problems of a scene written in QML, in a window of 300x200 that is not
+// shown: what the rules of the check say of it.
+QList<LayoutProblem> SceneProblems(const QByteArray& qml) {
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData("import QtQuick\nimport QtQuick.Controls\n" + qml,
+                      QUrl());
+    QObject* const made = component.create();
+    if (made == nullptr) {
+        qWarning().noquote() << component.errorString();
+        return {{.Kind = "scene",
+                 .Names = {},
+                 .Window = {},
+                 .Line = component.errorString()}};
+    }
+    auto* const item = qobject_cast<QQuickItem*>(made);
+    QQuickWindow window;
+    window.resize(300, 200);
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window, TIMEOUT_MS)) {
+        delete made;
+        return {{.Kind = "scene",
+                 .Names = {},
+                 .Window = {},
+                 .Line = "the window was not exposed"}};
+    }
+    item->setParentItem(window.contentItem());
+    const QList<LayoutProblem> problems = LayoutProblems(&window);
+    delete made;
+    return problems;
+}
+
+bool HasProblem(const QList<LayoutProblem>& problems, const QString& kind,
+                const QString& name) {
+    return std::ranges::any_of(problems, [&](const LayoutProblem& problem) {
+        return problem.Kind == kind && problem.Concerns(name);
+    });
 }
 
 }  // namespace
@@ -104,24 +193,13 @@ private:
 
     // The main window with an offer, at its least width, at the one it opens
     // with and at twice that; the problems of all of it.
-    QStringList MainWindowProblems() {
+    QList<LayoutProblem> MainWindowProblems() {
         BootWithAnOffer();
         if (QTest::currentTestFailed()) {
             return {};
         }
         QQuickWindow* const main = Window();
         return SweepProblems(main, ALLOWED);
-    }
-
-    // The lines about the strip, or those about the rest of the window.
-    static QStringList Matching(const QStringList& lines, bool strip) {
-        QStringList chosen;
-        for (const QString& line : lines) {
-            if (IsAboutTheStrip(line) == strip) {
-                chosen.append(line);
-            }
-        }
-        return chosen;
     }
 
     std::unique_ptr<ReleaseServer> Server_;
@@ -152,7 +230,7 @@ private slots:
         const QVariantList categories =
             settings->property("categories").toList();
         QVERIFY(categories.size() >= 4);
-        QStringList problems;
+        QList<LayoutProblem> problems;
         for (const QVariant& category : categories) {
             const QString key = category.toMap().value("key").toString();
             QMetaObject::invokeMethod(settings, "chooseCategory",
@@ -173,45 +251,115 @@ private slots:
             }
             problems += SweepProblems(settings, ALLOWED);
         }
-        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(u'\n')));
+        QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
     }
 
     // The update strip of the main window, with an offer, from its least width
     // up. Its status text, its buttons: none is out of the window or without a
-    // width.
+    // width, but the known defect of the strip at the least width (#682); any
+    // other problem of the strip, at any width, fails the case.
     void TheUpdateStripFitsAtEveryWidthOfTheMainWindow() {
-        const QStringList problems = MainWindowProblems();
+        QList<LayoutProblem> problems = MainWindowProblems();
         if (QTest::currentTestFailed()) {
             return;
         }
-        const QStringList strip = Matching(problems, true);
-        const QString least =
-            QStringLiteral(" w=%1:").arg(Window()->minimumWidth());
-        QStringList atLeast;
-        QStringList wider;
-        for (const QString& line : strip) {
-            (line.contains(least) ? atLeast : wider).append(line);
+        const QList<LayoutProblem> failures = TakeSweepFailures(problems);
+        QVERIFY2(failures.isEmpty(), qPrintable(Lines(failures)));
+        QList<LayoutProblem> strip;
+        for (const LayoutProblem& problem : problems) {
+            if (problem.Concerns("updateStrip")) {
+                strip.append(problem);
+            }
         }
-        QVERIFY2(wider.isEmpty(), qPrintable(wider.join(u'\n')));
-        // #682: at the least width the status text gets no width next to its
-        // buttons, and the last of them is out of the window.
+        const QList<LayoutProblem> known =
+            TakeKnown(strip, UPDATE_STRIP, Window()->minimumWidth());
+        QVERIFY2(strip.isEmpty(), qPrintable(Lines(strip)));
         QEXPECT_FAIL("", "#682: the update strip at the least width", Continue);
-        QVERIFY2(atLeast.isEmpty(), qPrintable(atLeast.join(u'\n')));
+        QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
     }
 
-    // What the same sweep finds elsewhere in the main window.
+    // What the same sweep finds elsewhere in the main window: nothing but the
+    // known defect of the terminal panel at the least width.
     void TheRestOfTheMainWindowFitsAtEveryWidth() {
-        const QStringList problems = MainWindowProblems();
+        QList<LayoutProblem> problems = MainWindowProblems();
         if (QTest::currentTestFailed()) {
             return;
         }
-        const QStringList others = Matching(problems, false);
+        const QList<LayoutProblem> failures = TakeSweepFailures(problems);
+        QVERIFY2(failures.isEmpty(), qPrintable(Lines(failures)));
+        QList<LayoutProblem> others;
+        for (const LayoutProblem& problem : problems) {
+            if (!problem.Concerns("updateStrip")) {
+                others.append(problem);
+            }
+        }
+        const QList<LayoutProblem> known =
+            TakeKnown(others, TERMINAL_PANEL, Window()->minimumWidth());
+        QVERIFY2(others.isEmpty(), qPrintable(Lines(others)));
         QEXPECT_FAIL("",
                      "the terminal panel at the least width: its title has a "
                      "negative width and its status text is a few letters "
                      "wide",
                      Continue);
-        QVERIFY2(others.isEmpty(), qPrintable(others.join(u'\n')));
+        QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
+    }
+
+    // An item cut by a clipping parent, even in part, is outside.
+    void AnItemHalfCutByAClipIsReported() {
+        const QByteArray qml = R"(Item {
+            Item { width: 100; height: 100; clip: true
+                Button { objectName: "cut"; x: 60; y: 10; width: 80
+                         height: 30; text: "Half" }
+                Button { objectName: "whole"; x: 10; y: 60; width: 80
+                         height: 30; text: "Whole" } } })";
+        const QList<LayoutProblem> problems = SceneProblems(qml);
+        QVERIFY2(HasProblem(problems, "outside", "cut"),
+                 qPrintable(Lines(problems)));
+        QVERIFY2(!HasProblem(problems, "outside", "whole"),
+                 qPrintable(Lines(problems)));
+    }
+
+    // What a Flickable scrolls out of its box is not a problem, along the axis
+    // it scrolls; the box of the Flickable is, when it is not in the window.
+    void WhatAFlickableScrollsOutIsNotReportedButItsBoxIs() {
+        const QByteArray scrolled = R"(Item {
+            Flickable { objectName: "list"; width: 300; height: 100
+                contentHeight: 400; clip: true
+                Button { objectName: "below"; y: 150; width: 80; height: 30
+                         text: "Below" }
+                Button { objectName: "edge"; y: 80; width: 80; height: 30
+                         text: "Edge" } } })";
+        const QList<LayoutProblem> fine = SceneProblems(scrolled);
+        QVERIFY2(fine.isEmpty(), qPrintable(Lines(fine)));
+        // A list taller than the window: its box is half out, whatever it
+        // scrolls.
+        const QByteArray tall = R"(Item {
+            Flickable { objectName: "list"; width: 300; height: 400
+                contentHeight: 800; clip: true
+                Button { objectName: "below"; y: 600; width: 80; height: 30
+                         text: "Below" } } })";
+        const QList<LayoutProblem> problems = SceneProblems(tall);
+        QVERIFY2(HasProblem(problems, "outside", "list"),
+                 qPrintable(Lines(problems)));
+        QVERIFY2(!HasProblem(problems, "outside", "below"),
+                 qPrintable(Lines(problems)));
+    }
+
+    // A word that does not fit is squeezed, in plain text; the same words in
+    // markup are not looked at.
+    void AWrappedTextNarrowerThanItsWidestWordIsSqueezed() {
+        const QByteArray plain = R"(Item {
+            Text { objectName: "t"; width: 20; wrapMode: Text.Wrap
+                   text: "Hello wonderful world" } })";
+        const QList<LayoutProblem> problems = SceneProblems(plain);
+        QVERIFY2(HasProblem(problems, "squeezed", "t"),
+                 qPrintable(Lines(problems)));
+        const QByteArray rich = R"(Item {
+            Text { objectName: "t"; width: 20; wrapMode: Text.Wrap
+                   textFormat: Text.RichText
+                   text: "<b>Hello</b> wonderful world" } })";
+        const QList<LayoutProblem> found = SceneProblems(rich);
+        QVERIFY2(!HasProblem(found, "squeezed", "t"), qPrintable(Lines(found)));
     }
 };
 
