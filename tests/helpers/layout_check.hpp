@@ -58,8 +58,11 @@
 
 #include <QList>
 #include <QQuickWindow>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
 
 namespace roost::testing {
 
@@ -73,9 +76,20 @@ struct LayoutProblem {
     QString Window;
     int Width = 0;
     QString Line;
+    // The item itself: its own objectName (empty when it has none), its text
+    // (a Text only), its box in the scene (for an overlap, the box of both),
+    // and, for `outside`, the part of the scene that it had to be within. With
+    // a scope, also the box of the scope. Empty boxes where they do not apply.
+    QString Own = {};
+    QString Text = {};
+    QRectF Box = {};
+    QRectF Shown = {};
+    QRectF Scope = {};
 
     // Whether the item, or an ancestor of it, has exactly this objectName.
     bool Concerns(const QString& name) const { return Names.contains(name); }
+    // Whether the item itself, not an ancestor, has exactly this objectName.
+    bool Is(const QString& name) const { return Own == name; }
 };
 
 // The lines of the problems, one to a line.
@@ -117,11 +131,15 @@ QList<int> SweepWidths(const QQuickWindow* window);
 // ROOST_TEST_SNAPSHOTS, a picture of each width that had problems is saved as
 // <test function>-<name>-w<width>.png. A width that the window did not take, or
 // a layout that did not settle, is a problem of the kind `sweep`. With `scope`
-// (see LayoutProblems) the name is `<window>+<objectName of the scope>`.
+// (see LayoutProblems) the name is `<window>+<scopeName>`, the scopeName being
+// the objectName of the scope unless it is given; the tree is not renamed. A
+// scope that at a width is not visible, is transparent or has no size is a
+// problem of the kind `sweep` too: the check had nothing to look at.
 QList<LayoutProblem> SweepProblems(QQuickWindow* window,
                                    const QStringList& allow = {},
                                    const QList<int>& widths = {},
-                                   QQuickItem* scope = nullptr);
+                                   QQuickItem* scope = nullptr,
+                                   const QString& scopeName = {});
 
 // A defect that is known and is tracked: the kind of the problem and the
 // objectName of the item, or of an ancestor of it, compared as a whole.
@@ -134,6 +152,13 @@ struct Known {
 // list and returned.
 QList<LayoutProblem> TakeKnown(QList<LayoutProblem>& problems,
                                const QList<Known>& known, int width);
+
+// The problems for which `matches` is true, taken out of the list and returned:
+// a known defect that is told by more than the kind and the name (the box, the
+// text).
+QList<LayoutProblem> TakeIf(
+    QList<LayoutProblem>& problems,
+    const std::function<bool(const LayoutProblem&)>& matches);
 
 // The problems of a width that was not reached or a layout that did not settle:
 // the check did not look, so it says nothing, and the case fails.

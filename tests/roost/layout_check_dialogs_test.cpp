@@ -30,6 +30,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -126,15 +127,17 @@ bool HasProblem(const QList<LayoutProblem>& problems, const QString& kind,
     });
 }
 
-// A defect that is tracked, as the case that has it names it: the problems
-// that are it, at the widths it shows at, and why it is expected. When it is
-// not `Certain` on the platform of the build (a font or a key that differs),
-// its problems are let through if they show and nothing is expected of them.
+// A defect that is tracked, as the case that has it names it: the test that
+// tells a problem that is it (and nothing else), and why it is expected. A case
+// passes a Defect only when the defect is expected on the platform and at the
+// width of the build (a font or a key that differs); with none, every problem
+// fails the case. `ByDesign` tells the problems that are the design of the
+// surface (an elision it documents): they are let through, and nothing is
+// expected of them.
 struct Defect {
-    QList<Known> Which;
-    QList<int> Widths;
+    std::function<bool(const LayoutProblem&)> Matches = {};
     const char* Why = "";
-    bool Certain = true;
+    std::function<bool(const LayoutProblem&)> ByDesign = {};
 };
 
 }  // namespace
@@ -205,49 +208,154 @@ private:
     }
 
     // The problems of the popup's own content at the widths of the host: the
-    // popup is open, and what the host shows around it is not looked at.
+    // popup is open, and what the host shows around it is not looked at. The
+    // layout is waited for first (what the case changed just before). `name`
+    // is how the lines and the pictures call the popup (its objectName and
+    // `Item`, unless it is given); the tree keeps its names.
     QList<LayoutProblem> PopupProblems(QQuickWindow* host, QObject* popup,
-                                       const QStringList& allow = {}) {
+                                       const QStringList& allow = {},
+                                       const QString& name = {}) {
+        const QString shown =
+            (name.isEmpty() ? popup->objectName() : name) + "Item";
         QQuickItem* const item = ItemOf(popup);
         if (item == nullptr) {
             return {{.Kind = "sweep",
                      .Names = {},
                      .Window = {},
-                     .Line = popup->objectName() + " has no content"}};
+                     .Line = shown + " has no content"}};
         }
-        // The name of the scope, for the lines and the pictures; the popup
-        // keeps its own.
-        item->setObjectName(popup->objectName() + "Item");
-        return SweepProblems(host, allow, {}, item);
+        if (!WaitForLayout(host)) {
+            return {{.Kind = "sweep",
+                     .Names = {},
+                     .Window = {},
+                     .Line = shown + ": the layout did not settle"}};
+        }
+        return SweepProblems(host, allow, {}, item, shown);
     }
 
-    // What a sweep found: a width that was not reached fails; the known defect
-    // is expected to fail at its width; anything else fails.
+    // What a sweep found: a width that was not reached fails; the problems of
+    // the defect that is expected (if one is given) are taken out and expected
+    // to fail; anything else fails, the problems of the defect that is not
+    // expected here too.
     static void Judge(QList<LayoutProblem> problems,
                       const Defect& defect = {}) {
         const QList<LayoutProblem> failures = TakeSweepFailures(problems);
         QVERIFY2(failures.isEmpty(), qPrintable(Lines(failures)));
+        if (defect.ByDesign) {
+            TakeIf(problems, defect.ByDesign);
+        }
         QList<LayoutProblem> known;
-        for (const int width : defect.Widths) {
-            known += TakeKnown(problems, defect.Which, width);
+        if (defect.Matches) {
+            known = TakeIf(problems, defect.Matches);
         }
         QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
-        if (!defect.Which.isEmpty() && defect.Certain) {
+        if (defect.Matches) {
             QEXPECT_FAIL("", defect.Why, Continue);
             QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
         }
     }
 
     // #690: a dialog has a fixed width, and at the least width of the main
-    // window it is cut off by the window, where it is wider than that.
+    // window it is cut off by the window, where it is wider than that. Given
+    // only when the dialog is wider than the least width. A problem is the
+    // defect when it is
+    //  - `outside`, at the least width;
+    //  - of an item within the box of the dialog (its popupItem), so the item
+    //    is not where it is for what it does but for where the dialog is;
+    //  - cut by a side edge of the window, and by nothing else: it goes
+    //    beyond the left or the right edge (the limit it breaks on that side
+    //    is the edge of the window itself, not a clip inside the dialog), and
+    //    on every other side it is within what is shown.
+    // An item that is outside the box of the dialog, or cut by the top, the
+    // bottom or a clip of its own, is not the defect and fails the case.
     static Defect FixedWidth(QQuickWindow* host, QObject* dialog) {
-        return {.Which = {{"outside", dialog->objectName() + "Item"}},
-                .Widths = {host->minimumWidth()},
+        const int least = host->minimumWidth();
+        if (dialog->property("width").toInt() <= least) {
+            return {};
+        }
+        return {.Matches =
+                    [least](const LayoutProblem& problem) {
+                        constexpr double tolerance = 0.5;
+                        const QRectF& box = problem.Box;
+                        const QRectF& shown = problem.Shown;
+                        const QRectF& card = problem.Scope;
+                        const bool cutRight =
+                            box.right() > shown.right() + tolerance &&
+                            std::abs(shown.right() - problem.Width) <=
+                                tolerance;
+                        const bool cutLeft =
+                            box.left() < shown.left() - tolerance &&
+                            std::abs(shown.left()) <= tolerance;
+                        return problem.Kind == "outside" &&
+                               problem.Width == least &&
+                               box.left() >= card.left() - tolerance &&
+                               box.right() <= card.right() + tolerance &&
+                               box.top() >= card.top() - tolerance &&
+                               box.bottom() <= card.bottom() + tolerance &&
+                               (cutRight || cutLeft) &&
+                               (cutRight ||
+                                box.right() <= shown.right() + tolerance) &&
+                               (cutLeft ||
+                                box.left() >= shown.left() - tolerance) &&
+                               box.top() >= shown.top() - tolerance &&
+                               box.bottom() <= shown.bottom() + tolerance;
+                    },
                 .Why =
                     "#690: the dialog is wider than the window at its least "
-                    "width",
-                .Certain =
-                    dialog->property("width").toInt() > host->minimumWidth()};
+                    "width"};
+    }
+
+    // The title, the key and the line of the source of the row of the command,
+    // as the palette shows them; empty when there is no such row.
+    static QStringList TextsOfRow(QAbstractItemModel* model,
+                                  const QString& command) {
+        const QHash<int, QByteArray> roles = model->roleNames();
+        const int id = roles.key("commandId", -1);
+        const int title = roles.key("title", -1);
+        const int key = roles.key("key", -1);
+        const int plugin = roles.key("plugin", -1);
+        for (int row = 0; row < model->rowCount() && id >= 0; ++row) {
+            const QModelIndex index = model->index(row, 0);
+            if (model->data(index, id).toString() == command) {
+                return {
+                    model->data(index, title).toString(),
+                    model->data(index, key).toString(),
+                    model->data(index, plugin).toString() + " · " + command};
+            }
+        }
+        return {};
+    }
+
+    // #691: the row of a command with a long key (the title and the key of the
+    // row are elided). Given only on macOS, where the key of claude.remove is
+    // too long (see LONG_KEY). A problem is the defect when it is `truncated`,
+    // of the title or of the key of that row (paletteTitle or paletteKey, with
+    // the text of that row); a row of another command, or another item of the
+    // row, is not and fails the case.
+    //
+    // The source line of that row ("claude · claude.remove") is elided by
+    // design when the card is narrow ("the id elides", CommandPalette.qml): it
+    // is let through, that line of that row only, `truncated` only.
+    static Defect LongKey(const QStringList& texts) {
+        const auto source = [line = texts[2]](const LayoutProblem& problem) {
+            return problem.Kind == "truncated" && problem.Own.isEmpty() &&
+                   problem.Text == line;
+        };
+        if (!LONG_KEY) {
+            return {.ByDesign = source};
+        }
+        return {.Matches =
+                    [texts](const LayoutProblem& problem) {
+                        return problem.Kind == "truncated" &&
+                               ((problem.Is("paletteTitle") &&
+                                 problem.Text == texts[0]) ||
+                                (problem.Is("paletteKey") &&
+                                 problem.Text == texts[1]));
+                    },
+                .Why =
+                    "#691: the title and the key of a row with a long key "
+                    "are elided",
+                .ByDesign = source};
     }
 
     // Asks the question of the Restart dialog of the window of `host`: the
@@ -389,6 +497,28 @@ private slots:
                  qPrintable(Lines(problems)));
         QVERIFY2(!HasProblem(problems, "outside", "ofTheWindow"),
                  qPrintable(Lines(problems)));
+    }
+
+    // A scope that is not on the screen is nothing to look at, and a sweep of
+    // it says so (kind `sweep`, which fails a case) instead of passing.
+    void AScopeThatIsClosedIsReported() {
+        SelectStyleOnce();
+        PopupScene scene = MakePopupScene();
+        QVERIFY(scene.Window != nullptr && scene.PopupItem != nullptr);
+        QObject* const popup = scene.Root->findChild<QObject*>("thePopup");
+        QVERIFY(popup != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+        QTRY_VERIFY_WITH_TIMEOUT(!scene.PopupItem->isVisible(), TIMEOUT_MS);
+        QList<LayoutProblem> problems = SweepProblems(
+            scene.Window, {}, {300, 400}, scene.PopupItem, "thePopupItem");
+        QVERIFY2(!problems.isEmpty(), "a closed scope passed");
+        for (const LayoutProblem& problem : problems) {
+            QVERIFY2(problem.Kind == "sweep", qPrintable(problem.Line));
+            QVERIFY2(problem.Line.startsWith("window+thePopupItem w="),
+                     qPrintable(problem.Line));
+        }
+        QCOMPARE(problems.size(), 2);
+        QVERIFY(!TakeSweepFailures(problems).isEmpty());
     }
 
     // The window of the shell the Help menu or the toolbar opens
@@ -621,18 +751,15 @@ private slots:
             QFAIL("the palette has no model");
         }
         QVERIFY(model->rowCount() > 10);
+        const QStringList longKey = TextsOfRow(model, "claude.remove");
+        QVERIFY2(longKey.size() == 3, "the row of claude.remove is not there");
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
         QQuickItem* const field = Named(Window(), "paletteField");
         QVERIFY(field != nullptr);
         QVERIFY(field->setProperty("text", "no command has these words"));
         QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
-        Judge(problems,
-              {.Which = {{"truncated", "paletteRow"}},
-               .Widths = SweepWidths(Window()),
-               .Why = "#691: the title and the key of a row with a long key "
-                      "are elided",
-               .Certain = LONG_KEY});
+        Judge(problems, LongKey(longKey));
     }
 
     // The list of a FormComboBox of the settings window (the Theme box of the
@@ -652,8 +779,7 @@ private slots:
         QVERIFY(!OpenedRowTexts(settings, box, 1, TIMEOUT_MS).isEmpty());
         auto* const popup = box->property("popup").value<QObject*>();
         QVERIFY(popup != nullptr);
-        popup->setObjectName("themeBoxList");
-        Judge(PopupProblems(settings, popup));
+        Judge(PopupProblems(settings, popup, {}, "themeBoxList"));
     }
 
     // The lists of the filters of the log panel (log_panel_test: the command
@@ -673,8 +799,7 @@ private slots:
         QVERIFY(!OpenedRowTexts(Window(), box, 2, TIMEOUT_MS).isEmpty());
         auto* const popup = box->property("popup").value<QObject*>();
         QVERIFY(popup != nullptr);
-        popup->setObjectName("logLevelList");
-        Judge(PopupProblems(Window(), popup));
+        Judge(PopupProblems(Window(), popup, {}, "logLevelList"));
     }
 
     // The lists of the form of a new session (sessions_trust_test: the form
@@ -700,8 +825,8 @@ private slots:
                      name);
             auto* const popup = box->property("popup").value<QObject*>();
             QVERIFY(popup != nullptr);
-            popup->setObjectName(QString(name) + "List");
-            problems += PopupProblems(Window(), popup);
+            problems +=
+                PopupProblems(Window(), popup, {}, QString(name) + "List");
             popup->metaObject()->invokeMethod(popup, "close");
             QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(),
                                      TIMEOUT_MS);
