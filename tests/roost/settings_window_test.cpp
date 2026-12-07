@@ -2577,9 +2577,17 @@ private slots:
                           entry({{"key", "Ctrl+Alt+A"}, {"mac", QJsonValue()}},
                                 std::nullopt)}
             << plugin << qsizetype{2} << QJsonArray{};
+        // The entry is of this host's platform alone: one of the other platform
+        // would not change the row here, and Reset would not be offered.
+#ifdef Q_OS_MACOS
+        const QJsonObject hostOnly{{"mac", "Ctrl+Alt+R"}};
+#else
+        const QJsonObject hostOnly{{"key", "Ctrl+Alt+R"},
+                                   {"mac", QJsonValue()}};
+#endif
         QTest::newRow("one key of the plugin, the platforms differ in repeat")
-            << QJsonArray{entry({{"mac", "Ctrl+Alt+R"}}, false)} << plugin
-            << qsizetype{1} << QJsonArray{};
+            << QJsonArray{entry(hostOnly, false)} << plugin << qsizetype{1}
+            << QJsonArray{};
         QTest::newRow("a key of the plugin and of the user, spelled apart")
             << QJsonArray{entry({{"key", "Ctrl+Shift+="}}, false)} << "Ctrl++"
             << qsizetype{2}  // The two spellings are one key, whose `repeat` is
