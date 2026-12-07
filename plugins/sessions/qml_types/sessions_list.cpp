@@ -423,6 +423,27 @@ QVariant SessionsList::sessionOf(const QVariant& ref) const {
     return nullVariant();
 }
 
+QVariantList SessionsList::search(const QString& text) const {
+    QVariantList found;
+    if (!Ready_ || holding()) {
+        return found;
+    }
+    const QStringList words = QueryWords(text);
+    const bool archive = State_.View().ViewArchive;
+    for (const SessionEntry& entry : State_.Entries()) {
+        if (entry.Archived != archive || !Matches(entry, words)) {
+            continue;
+        }
+        found.append(QVariantMap{{QStringLiteral("agent"), entry.Agent},
+                                 {QStringLiteral("id"), entry.Id},
+                                 {QStringLiteral("title"), TitleOf(entry)},
+                                 {QStringLiteral("cwd"), entry.Cwd},
+                                 {QStringLiteral("state"), entry.State},
+                                 {QStringLiteral("category"), entry.Category}});
+    }
+    return found;
+}
+
 // Edits.
 
 void SessionsList::toggleFold(const QString& category) {
@@ -760,6 +781,7 @@ void SessionsList::publish(bool asReset, bool hold) {
     if (!hold) {
         reconcileCursor(oldStops, asReset);
     }
+    emit entriesChanged();
 }
 
 void SessionsList::applySteps(const std::vector<Row>& rows) {

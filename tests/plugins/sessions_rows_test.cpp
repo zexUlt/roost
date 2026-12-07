@@ -226,6 +226,23 @@ void SessionsRowsTest::SearchFindsTheGivenNameTheStateAndUncategorized() {
     view.Query = QStringLiteral("uncategorized");
     QCOMPARE(Ids(BuildRows(sessions, view)),
              QStringList{QStringLiteral("bg-1")});
+    // The word the row shows finds the session as the raw state does: a
+    // blocked and a needs_input session are "waiting", and a working one is
+    // not.
+    view.Query = QStringLiteral("waiting");
+    QCOMPARE(Ids(BuildRows(sessions, view)),
+             QStringList{QStringLiteral("bg-1")});
+    const std::vector<SessionEntry> states = {Make("b", "x", "blocked"),
+                                              Make("n", "x", "needs_input"),
+                                              Make("w", "x", "working")};
+    view.Query = QStringLiteral("waiting");
+    QCOMPARE(Ids(BuildRows(states, view)),
+             (QStringList{QStringLiteral("b"), QStringLiteral("n")}));
+    view.Query = QStringLiteral("needs_input");
+    QCOMPARE(Ids(BuildRows(states, view)), QStringList{QStringLiteral("n")});
+    view.Query = QStringLiteral("x waiting");
+    QCOMPARE(Ids(BuildRows(states, view)),
+             (QStringList{QStringLiteral("b"), QStringLiteral("n")}));
     // Without a given name the adapter's title is searched.
     named.Name.clear();
     view.Query = QStringLiteral("adapter");

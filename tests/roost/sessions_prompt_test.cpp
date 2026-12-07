@@ -73,11 +73,6 @@ private:
 
     QQuickItem* Field() { return Part("sessionsPromptInput"); }
 
-    // The search field of the head.
-    QQuickItem* Search() { return Part("sessionsSearchInput"); }
-
-    QString SearchText() { return Search()->property("text").toString(); }
-
     // What the field holds.
     QString Typed() { return Field()->property("text").toString(); }
 
@@ -161,7 +156,9 @@ private slots:
 
     void cleanup() { Teardown(); }
 
-    void TheSearchKeyFiltersLiveEnterKeepsEscClears() {
+    // The key of the search is not a prompt of the footer: it opens the
+    // palette of the window on the sessions, and Esc gives the keyboard back.
+    void TheSearchKeyOpensThePaletteNotAPrompt() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -171,69 +168,24 @@ private slots:
 
         PressListCommand(Qt::Key_Slash);
 
-        // The field of the head, not the prompt of the footer.
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
         QCOMPARE(PromptKind(), QString());
         QVERIFY(!Part("sessionsPrompt")->isVisible());
-        QVERIFY(Search()->hasActiveFocus());
+        QVERIFY(!ThePalette()->property("commandMode").toBool());
         QVERIFY(!ListView()->hasActiveFocus());
-        // The "/" that moved the keyboard is not in the field.
-        QCOMPARE(SearchText(), QString());
-        QVERIFY(Part("sessionsSearchPlaceholder")->isVisible());
-
-        // Live: the list follows every edit, before any Enter.
-        Type("flaky");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
-        QCOMPARE(Query(), QString("flaky"));
-        QCOMPARE(SearchText(), QString("flaky"));
-        QVERIFY(!Part("sessionsSearchPlaceholder")->isVisible());
-        QTRY_COMPARE_WITH_TIMEOUT(StoredSection("view")
-                                      .value("list")
-                                      .toObject()
-                                      .value("query")
-                                      .toString(),
-                                  QString("flaky"), TIMEOUT_MS);
-
-        // Enter keeps the query, gives the list the keyboard and opens nothing.
-        Press(Qt::Key_Return);
-        VerifyPromptClosed();
-        QCOMPARE(Query(), QString("flaky"));
-        QCOMPARE(Ids(), (QStringList{ALPHA}));
-        QVERIFY(SelectedId().isEmpty());
-
-        // Esc in the list clears it.
-        Press(Qt::Key_Escape);
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
+        // The "/" that opened it is not in the field.
+        QCOMPARE(ThePaletteField()->property("text").toString(), QString());
+        // The list is not filtered.
+        QCOMPARE(Ids(), ORDER);
         QCOMPARE(Query(), QString());
-        QCOMPARE(SearchText(), QString());
-        QVERIFY(Part("sessionsSearchPlaceholder")->isVisible());
-        QVERIFY(ListView()->hasActiveFocus());
+
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
         // With no query, Esc is not taken by the list.
         QVERIFY(!PressAccepted(Qt::Key_Escape));
-    }
-
-    void TheSearchKeyAgainEditsTheQueryAndEscInTheFieldClearsIt() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        PressListCommand(Qt::Key_Slash);
-        Type("flaky");
-        Press(Qt::Key_Return);
-        QCOMPARE(Ids(), (QStringList{ALPHA}));
-
-        // The field starts with the query that is.
-        PressListCommand(Qt::Key_Slash);
-        QVERIFY(Search()->hasActiveFocus());
-        QCOMPARE(SearchText(), QString("flaky"));
-        Press(Qt::Key_Backspace);
-        QTRY_COMPARE_WITH_TIMEOUT(Query(), QString("flak"), TIMEOUT_MS);
-
-        // Esc in the field drops the query and closes it.
-        Press(Qt::Key_Escape);
-        VerifyPromptClosed();
-        QCOMPARE(Query(), QString());
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
     }
 
     // A symbol key is the key of the US layout at its position once a letter
@@ -242,7 +194,7 @@ private slots:
     // (which types "/" there) is the US "|" and opens nothing.
     // The search key on the Russian layout is the key of the letter F: Cmd+F
     // on macOS, Ctrl+Shift+F elsewhere; the Cyrillic "а" sits on it.
-    void TheSearchKeyOfTheRussianLayoutOpensSearch() {
+    void TheSearchKeyOfTheRussianLayoutOpensThePalette() {
         FailOnWarnings();
         Boot();
         if (QTest::currentTestFailed()) {
@@ -263,66 +215,10 @@ private slots:
 #endif
         PressNative(0x0410, QStringLiteral("а"), 0x03, 41, searchModifiers);
 
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-        QCOMPARE(SearchText(), QString());
-    }
-
-    // The keys of the list (Up, Left, Right, Delete) are text keys in
-    // the search field (Down hands the keyboard to the list, as before): the
-    // cursor does not move, nothing folds, nothing is asked, and Left, Right
-    // and Delete edit the text. The Cyrillic letters stay Cyrillic.
-    void TheKeysOfTheListInTheSearchFieldEditTheText() {
-        FailOnWarnings();
-        Boot();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        const QStringList kinds = Kinds();
-        const QString cursor = CursorId();
-        PressListCommand(Qt::Key_Slash);
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-
-        // Down is the field's own: it hands the keyboard to the list.
-        Press(Qt::Key_Up);
-        Press(Qt::Key_Left);
-        Press(Qt::Key_Right);
-        Press(Qt::Key_Delete);
-        WAIT_FOR_EFFECTS();
-        QVERIFY(Search()->hasActiveFocus());
-        QCOMPARE(CursorId(), cursor);
-        QCOMPARE(Kinds(), kinds);
-        QCOMPARE(SearchText(), QString());
-        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
-        QVERIFY(!PanelOf(LIST)
-                     ->findChild<QObject*>("sessionsQuestionDialog")
-                     ->property("visible")
-                     .toBool());
-
-        // "ф", "я" and "x", the caret one to the left, "z" typed, the
-        // character after the caret deleted: "фяzx" becomes "фяz".
-        TypeRussianFYa();
-        Type("x");
-        Press(Qt::Key_Left);
-        Type("z");
-        Press(Qt::Key_Left);
-        Press(Qt::Key_Right);
-        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяzx"),
-                                  TIMEOUT_MS);
-        Press(Qt::Key_Delete);
-        QTRY_COMPARE_WITH_TIMEOUT(SearchText(), QStringLiteral("фяz"),
-                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Query(), QStringLiteral("фяz"), TIMEOUT_MS);
-        QCOMPARE(TabNow(), QString("all"));
-        QCOMPARE(Title(), QString("Sessions"));
-        QVERIFY(Search()->hasActiveFocus());
-        QVERIFY(!HelpOpen());
-
-        // Nothing matches; what was typed goes away with the query, and the
-        // list is as it was.
-        Press(Qt::Key_Escape);
-        VerifyPromptClosed();
-        QTRY_COMPARE_WITH_TIMEOUT(Kinds(), kinds, TIMEOUT_MS);
-        QCOMPARE(TabNow(), QString("all"));
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QCOMPARE(ThePaletteField()->property("text").toString(), QString());
     }
 
     // The field of the prompt is a field of the form: a frame of `line` with
@@ -776,16 +672,6 @@ private slots:
         QCOMPARE(SessionRole(0, "title").toString(), ALPHA_TITLE);
         WaitForThePanelToStopWriting();
         QVERIFY(StoredSection("names").isEmpty());
-
-        // A search keeps its query.
-        PressListCommand(Qt::Key_Slash);
-        Type("flaky");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
-        tapTab(0);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-        QCOMPARE(SearchText(), QString("flaky"));
-        QCOMPARE(Query(), QString("flaky"));
-        QCOMPARE(Ids(), (QStringList{ALPHA}));
     }
 };
 

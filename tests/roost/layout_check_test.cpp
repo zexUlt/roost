@@ -158,12 +158,11 @@ bool IsAtLeastHeight(const LayoutProblem& problem, const QQuickWindow* window) {
            problem.Size.height() <= 0 && problem.Size.width() > 0;
 }
 
-#ifndef Q_OS_MACOS
-// #692: where the tool bar is shown (not on macOS, whose menu bar holds its
-// items), at the widths where it does not fit its last buttons are out of the
-// window, and at the least width the font metrics leave the list title a pixel
-// or two short. A problem is the defect when it is, at any width, at the height
-// of the window or at its least height,
+// #692: the test shows the tool bar on every platform (macOS hides it in the
+// app: its menu bar holds the items), at the widths where it does not fit its
+// last buttons are out of the window, and at the least width the font metrics
+// leave the list title a pixel or two short. A problem is the defect when it
+// is, at any width, at the height of the window or at its least height,
 //  - `outside` of reportBugButton or aboutButton, or an item in them, cut by
 //    the right edge of the window and by nothing else: beyond it on the right,
 //    within what the window shows on every other side, and the edge it breaks
@@ -188,7 +187,6 @@ bool IsToolBar(const LayoutProblem& problem, const QQuickWindow* window) {
            box.top() >= shown.top() - TOLERANCE &&
            box.bottom() <= shown.bottom() + TOLERANCE;
 }
-#endif
 
 // The main window is swept at this many widths between the least and the one it
 // has, on top of the three points of every sweep: a breakpoint of its layout
@@ -284,10 +282,23 @@ private:
             return {};
         }
         QQuickWindow* const main = Window();
-        // The widths below are taken from the least width of the window: the
-        // layout it is bound to settles first.
+        // The buttons of the strip are shown on every platform here (macOS
+        // hides them: its menu bar holds them): the strip is checked as Linux
+        // has it: with no room kept for the traffic lights, which the buttons
+        // and the field would not fit beside at the least width.
+        if (!Root()->setProperty("toolButtons", true) ||
+            !Root()->setProperty("trafficLightsReserved", false)) {
+            QTest::qFail(
+                "the window has no toolButtons or trafficLightsReserved",
+                __FILE__, __LINE__);
+            return {};
+        }
+        // The strip with the buttons is higher than the one without them, and
+        // so is the least height of the window; the widths below are taken
+        // from its least width. Both are bound to the layout: the sweep waits
+        // for it to take the buttons in and settle.
         if (!WaitForLayout(main)) {
-            QTest::qFail("the main window did not settle before the sweep",
+            QTest::qFail("the layout did not settle with the tool buttons",
                          __FILE__, __LINE__);
             return {};
         }
@@ -434,12 +445,10 @@ private slots:
             TakeIf(others, [main, own](const LayoutProblem& problem) {
                 return IsTerminalPanel(problem, main, own);
             });
-#ifndef Q_OS_MACOS
         const QList<LayoutProblem> toolBar =
             TakeIf(others, [main](const LayoutProblem& problem) {
                 return IsToolBar(problem, main);
             });
-#endif
         QVERIFY2(others.isEmpty(), qPrintable(Lines(others)));
         QEXPECT_FAIL(
             "",
@@ -454,14 +463,12 @@ private slots:
             "than their heads",
             Continue);
         QVERIFY2(low.isEmpty(), qPrintable(Lines(low)));
-#ifndef Q_OS_MACOS
         QEXPECT_FAIL("",
                      "#692: where the tool bar does not fit the window its "
                      "buttons are out of it, and at the least width the list "
                      "title is elided",
                      Continue);
         QVERIFY2(toolBar.isEmpty(), qPrintable(Lines(toolBar)));
-#endif
     }
 
     // An item cut by a clipping parent, even in part, is outside.

@@ -796,7 +796,7 @@ private slots:
             return;
         }
         const QList<QPair<QString, QString>> buttons{
-            {"paletteButton", "shell.palette"},
+            {"commandCenter", "shell.palette"},
             {"settingsButton", "shell.settings"},
             {"reportBugButton", "shell.reportBug"},
             {"aboutButton", "shell.about"},
@@ -806,10 +806,20 @@ private slots:
             auto* const button = Root()->findChild<QQuickItem*>(name);
             QVERIFY2(button != nullptr, qPrintable(name));
             const QString keys = KeysOf(command);
+            // The field of the palette says what it does, then the key and
+            // what the key opens (CommandCenter.qml); a button has the key.
+            QString expected = keys;
+            if (name == "commandCenter" && !keys.isEmpty()) {
+                expected = QQmlProperty(button, "text").read().toString() +
+                           QStringLiteral(" · ") + keys +
+                           (QQmlProperty(button, "sessions").read().toBool()
+                                ? QStringLiteral(" commands")
+                                : QString());
+            }
             QCOMPARE(QQmlProperty(button, "ToolTip.text", qmlContext(button))
                          .read()
                          .toString(),
-                     keys);
+                     expected);
             QCOMPARE(QQmlProperty(button, "key").read().toString(), keys);
             withKey = withKey || !keys.isEmpty();
         }

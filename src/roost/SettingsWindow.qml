@@ -968,44 +968,93 @@ ApplicationWindow {
     }
 
     // The keys that a table has for one command with these args and `when`.
+    function bindingsIn(bindings, command, args, when) {
+        return bindings.filter(b => b.command === command && sameArgs(b.args, args) && (b.when ?? "") === (when ?? ""));
+    }
+
     function keysIn(bindings, command, args, when) {
-        return bindings.filter(b => b.command === command && sameArgs(b.args, args) && (b.when ?? "") === (when ?? "")).map(b => b.key);
+        return bindingsIn(bindings, command, args, when).map(b => b.key);
+    }
+
+    // The `repeat` that an entry of keymap.setCommand carries for a key, from
+    // the bindings of one platform: what the file has for a binding of the
+    // user (`null` when its entry has no field), nothing for a binding of a
+    // plugin, which the plugin gives again. A key that a plugin and the user
+    // both have (the spellings Ctrl++ and Ctrl+Shift+= are one key) is the
+    // user's: the binding of the user is the one that is looked at.
+    function repeatOfKey(bindings, key) {
+        const found = bindings.find(b => b.source === "user" && keyChords.sameKey(b.key) === keyChords.sameKey(key));
+        if (found === undefined) {
+            return undefined;
+        }
+        return found.repeat ?? null;
     }
 
     // The entries of keymap.setCommand for the keys of a command on this
     // platform (`own`) and on the other (`other`), as the file has them
-    // (design.md §16): a key that both platforms have is one entry with `key`;
+    // (design.md §16): a key that both platforms have is one entry with `key`
+    // (two entries, one for each platform, when their `repeat` differs);
     // one of this platform alone is `mac` on macOS and `key` with `"mac": null`
     // on Linux, so that it applies here only; one of the other platform alone
     // is kept the same way for it.
-    function entriesOf(own, other) {
+    //
+    // `repeats` is the bindings of the keys, `{own, other}`, when the entries
+    // are to carry the `repeat` of the file as it was (the Undo of a reset);
+    // else the entries have none and keymap.setCommand gives it by its rules.
+    function entriesOf(own, other, repeats) {
         const entries = [];
         const rest = other.slice();
+        const push = (entry, repeat) => {
+            if (repeat !== undefined) {
+                entry.repeat = repeat;
+            }
+            entries.push(entry);
+        };
         for (const key of own) {
+            const repeat = repeats ? repeatOfKey(repeats.own, key) : undefined;
             const at = rest.findIndex(k => keyChords.sameKey(k) === keyChords.sameKey(key));
             if (at >= 0) {
-                rest.splice(at, 1);
-                entries.push({
-                    "key": key
-                });
+                const otherKey = rest.splice(at, 1)[0];
+                const otherRepeat = repeats ? repeatOfKey(repeats.other, otherKey) : undefined;
+                if (repeat === otherRepeat) {
+                    push({
+                        "key": key
+                    }, repeat);
+                } else {
+                    // The platforms have the key with a different `repeat`:
+                    // one entry cannot say both, so each platform has its own.
+                    push(platformName === "mac" ? {
+                        "mac": key
+                    } : {
+                        "key": key,
+                        "mac": null
+                    }, repeat);
+                    push(platformName === "mac" ? {
+                        "key": otherKey,
+                        "mac": null
+                    } : {
+                        "mac": otherKey
+                    }, otherRepeat);
+                }
             } else if (platformName === "mac") {
-                entries.push({
+                push({
                     "mac": key
-                });
+                }, repeat);
             } else {
-                entries.push({
+                push({
                     "key": key,
                     "mac": null
-                });
+                }, repeat);
             }
         }
         for (const key of rest) {
-            entries.push(platformName === "mac" ? {
+            const repeat = repeats ? repeatOfKey(repeats.other, key) : undefined;
+            push(platformName === "mac" ? {
                 "key": key,
                 "mac": null
             } : {
                 "mac": key
-            });
+            }, repeat);
         }
         return entries;
     }
@@ -1225,10 +1274,15 @@ ApplicationWindow {
                     answered(err);
                     return;
                 }
+                const own = bindingsIn(keymap, row.command, row.args, row.when);
+                const other = bindingsIn(result.bindings ?? [], row.command, row.args, row.when);
                 undo = {
                     "title": row.title,
                     "params": Object.assign({}, target, {
-                        "entries": entriesOf(keysIn(keymap, row.command, row.args, row.when), keysIn(result.bindings ?? [], row.command, row.args, row.when))
+                        "entries": entriesOf(own.map(b => b.key), other.map(b => b.key), {
+                            "own": own,
+                            "other": other
+                        })
                     })
                 };
                 Roost.call("keymap.resetCommand", target, answered);

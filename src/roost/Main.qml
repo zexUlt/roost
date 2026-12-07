@@ -38,6 +38,27 @@ ApplicationWindow {
     // problems of the settings the theme reads (the window's own: other
     // windows have theirs).
     readonly property var shownProblems: problems.concat(keymapOnlyProblems, Roost.theme.settingsProblems.map(p => p.text), shownFontProblem === "" ? [] : [shownFontProblem], Roost.updates.problems)
+    // Whether the top strip shows the buttons of the window (Settings…, Report
+    // a Bug…, About…): everywhere but on macOS, whose menu bar holds them. A
+    // test turns them on to check the strip as Linux has it.
+    property bool toolButtons: Qt.platform.os !== "osx"
+    // The room round a control of the top strip for its focus ring, which lies
+    // outside with a gap of 2 px: the edge of the window must not cut it.
+    readonly property int ringRoom: 2 + Roost.theme.cursorRingWidth
+    // Whether the top strip is in the title bar (macOS only).
+    readonly property bool titleBarStrip: Qt.platform.os === "osx"
+    // The right edge of the traffic lights as AppKit has laid them out
+    // (TitleBar.buttonsRight), 0 until it is known; measureTitleBar sets it.
+    property real trafficLightsRight: 0
+    // Whether the strip keeps the room for the traffic lights; a test turns it
+    // off, with toolButtons on, to check the strip as Linux has it (the
+    // buttons and the field do not fit beside the traffic lights at the least
+    // width, and macOS never shows them together).
+    property bool trafficLightsReserved: true
+    // The room the traffic lights take at the left of the window, with a gap
+    // after them; the safe area has no left margin for them, so 78 is the
+    // least. None in full screen, where the bar is not over the strip.
+    readonly property real trafficLightsRoom: titleBarStrip && trafficLightsReserved && visibility !== Window.FullScreen ? Math.max(78, trafficLightsRight + 12) : 0
     // Whether the link of the update line opens the browser. A test turns it
     // off; releaseOpened follows either way.
     property bool opensUrls: true
@@ -102,6 +123,49 @@ ApplicationWindow {
     height: 600
     visible: true
     title: "roost"
+    // macOS only: the client area covers the title bar and the title
+    // bar has no background, so the top strip with the field lies in it.
+    // Qt::ExpandedClientAreaHint / Qt::NoTitleBarBackgroundHint, since Qt 6.9.
+    flags: root.titleBarStrip ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // macOS only: ApplicationWindow pads its content by the safe area
+    // of the window since Qt 6.9 (topPadding defaults to SafeArea.margins.top,
+    // qquickapplicationwindow.cpp), and with the hint the bar is in that
+    // area: the column would start under the bar. It starts at the top
+    // instead, and the strip, its first row, is as high as the bar. Elsewhere
+    // the default binding of Qt stays.
+    Binding {
+        target: root
+        property: "topPadding"
+        value: 0
+        when: root.titleBarStrip
+    }
+
+    // The empty part of the strip is the title bar: a press there drags the
+    // window, a double click does what System Settings says for a title bar.
+    // TitleBar takes such presses from AppKit before Qt sees them; the field
+    // and the buttons take their own.
+    TitleBar {
+        id: titleBar
+
+        objectName: "titleBar"
+        strip: root.titleBarStrip ? toolBar : null
+        controls: [field, buttons]
+        // Qt does not see a taken press, so the palette would stay open on
+        // it: it closes as it does on a press outside (CommandPalette.qml).
+        onPressed: commandPalette.close()
+    }
+
+    // Hides the system text of the title over the strip and reads where the
+    // traffic lights are, once the native window is there and again after
+    // full screen, which lays the bar out anew.
+    function measureTitleBar() {
+        if (!titleBarStrip || !visible)
+            return;
+        titleBar.hideTitle(root);
+        trafficLightsRight = titleBar.buttonsRight(root);
+    }
+    onVisibleChanged: Qt.callLater(measureTitleBar)
+    onVisibilityChanged: Qt.callLater(measureTitleBar)
     color: Roost.theme.canvas
     // The font of every Qt Quick Controls item below and of the Labels of the
     // panels: they inherit the font of the window, as they do its palette.
@@ -356,10 +420,18 @@ ApplicationWindow {
         bugReportDialog.open();
     }
 
-    // Opens the command palette; macOS calls it from the View menu, other
-    // platforms from the toolbar button, and both from the command
-    // shell.palette.
+    // Opens the command palette with ">" typed, so that it lists the commands;
+    // macOS calls it from the View menu, and all platforms from the command
+    // shell.palette (the key of the palette).
     function openPalette() {
+        commandPalette.initialText = ">";
+        commandPalette.open();
+    }
+
+    // Opens the palette with nothing typed, so that it searches the sessions;
+    // the field in the top strip (CommandCenter.qml) calls it.
+    function openSessionSearch() {
+        commandPalette.initialText = "";
         commandPalette.open();
     }
 
@@ -692,20 +764,26 @@ ApplicationWindow {
             }
         }
 
-        // Not on macOS: there the action is in the native menu bar. A `surface`
-        // bar with a hairline of `line` under it (derived, no mockup:
-        // design.md §18).
+        // The top strip of the window: the field of the palette (CommandCenter.qml,
+        // on every platform) and the buttons of the window on the right, not
+        // on macOS: there the actions are in the native menu bar, and the
+        // strip has the field only, a thin one. A `surface` bar with a
+        // hairline of `line` under it (derived, no mockup: design.md §18).
         ToolBar {
+            id: toolBar
+
             objectName: "toolBar"
-            visible: Qt.platform.os !== "osx"
             Layout.fillWidth: true
             // The room of the focus ring of a button, which lies outside it
             // with a gap of 2 px: the edge of the window and the next item of
             // the column must not cut it. The bottom has the hairline too.
-            leftPadding: 2 + Roost.theme.cursorRingWidth
-            rightPadding: 2 + Roost.theme.cursorRingWidth
-            topPadding: 2 + Roost.theme.cursorRingWidth
-            bottomPadding: 3 + Roost.theme.cursorRingWidth
+            leftPadding: root.ringRoom
+            rightPadding: root.ringRoom
+            topPadding: root.ringRoom
+            bottomPadding: 1 + root.ringRoom
+            // In the title bar the strip is as high as the bar: the safe area
+            // top margin of the window (the column starts at the window's top).
+            implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)
             background: Item {
                 Rectangle {
                     anchors.fill: parent
@@ -721,8 +799,52 @@ ApplicationWindow {
                 }
             }
 
+            // A row: the room before the field, the field, the rest, the
+            // buttons. Nothing in it lies over another; when the window is
+            // too narrow for all, what does not fit goes out at the right end
+            // (the buttons, #692), and the field is never over them.
             RowLayout {
+                id: strip
+
+                // The width the buttons take, with the gap before them; none
+                // when they are not shown.
+                readonly property real side: buttons.visible ? buttons.implicitWidth + 8 : 0
+                // The field is never narrower than this: its text and its
+                // sign stay readable at the least width of the window.
+                readonly property real narrowest: 144
+                // As wide as it likes (its implicit width) when the window has
+                // the room for it in the middle; as the room shrinks, so does
+                // it, evenly, to `narrowest` and no further.
+                readonly property real fieldWidth: Math.max(narrowest, Math.min(field.implicitWidth, width - 2 * Math.max(side, leftRoom)))
+                // The traffic lights at the left (macOS title bar), from the
+                // edge of the window; the strip starts ringRoom inside it.
+                readonly property real leftRoom: Math.max(0, root.trafficLightsRoom - root.ringRoom)
+                // The field is in the middle of the strip while it fits there
+                // beside the buttons; then it sits against the buttons, in the
+                // room they leave. One formula for both: they are the same
+                // place where the field just fits, so it does not jump.
+                readonly property real before: Math.max(leftRoom, Math.min(Math.round((width - fieldWidth) / 2), width - side - fieldWidth))
+
                 anchors.fill: parent
+                spacing: 0
+
+                Item {
+                    Layout.preferredWidth: strip.before
+                    Layout.fillWidth: false
+                }
+
+                CommandCenter {
+                    id: field
+
+                    Layout.preferredWidth: strip.fieldWidth
+                    Layout.alignment: Qt.AlignVCenter
+                    sessions: layoutView.listForSearch() !== null
+                    key: {
+                        menuModel.revision;
+                        return menuModel.keyOf("shell.palette");
+                    }
+                    onClicked: root.openSessionSearch()
+                }
 
                 Item {
                     Layout.fillWidth: true
@@ -730,44 +852,42 @@ ApplicationWindow {
 
                 // The tooltip of each button is the key of its command in the
                 // table, if it has one on this platform.
-                ToolbarButton {
-                    objectName: "paletteButton"
-                    text: "Command Palette…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.palette");
-                    }
-                    onClicked: root.openPalette()
-                }
+                RowLayout {
+                    id: buttons
 
-                ToolbarButton {
-                    objectName: "settingsButton"
-                    text: "Settings…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.settings");
-                    }
-                    onClicked: root.openSettings()
-                }
+                    objectName: "toolButtons"
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.toolButtons
 
-                ToolbarButton {
-                    objectName: "reportBugButton"
-                    text: "Report a Bug…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.reportBug");
+                    ToolbarButton {
+                        objectName: "settingsButton"
+                        text: "Settings…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.settings");
+                        }
+                        onClicked: root.openSettings()
                     }
-                    onClicked: root.reportBug()
-                }
 
-                ToolbarButton {
-                    objectName: "aboutButton"
-                    text: "About…"
-                    key: {
-                        menuModel.revision;
-                        return menuModel.keyOf("shell.about");
+                    ToolbarButton {
+                        objectName: "reportBugButton"
+                        text: "Report a Bug…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.reportBug");
+                        }
+                        onClicked: root.reportBug()
                     }
-                    onClicked: root.openAbout()
+
+                    ToolbarButton {
+                        objectName: "aboutButton"
+                        text: "About…"
+                        key: {
+                            menuModel.revision;
+                            return menuModel.keyOf("shell.about");
+                        }
+                        onClicked: root.openAbout()
+                    }
                 }
             }
         }
@@ -954,6 +1074,7 @@ ApplicationWindow {
             listTypes: root.listPanelTypes
             bottomArea: bottomPanelArea
             onSlotCreated: slot => root.slotCreated(slot)
+            onSessionSearchRequested: root.openSessionSearch()
             onSplitResized: (path, sizes) => root.splitResized(path, sizes)
             onTabChosen: (path, index) => root.tabChosen(path, index)
             panelTypes: root.panelTypes
@@ -1068,6 +1189,7 @@ ApplicationWindow {
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
         }
+        Qt.callLater(root.measureTitleBar);
     }
 
     // The same two keys while the window has no keymap table (before roostd
@@ -1100,6 +1222,8 @@ ApplicationWindow {
 
     CommandPalette {
         id: commandPalette
+
+        lists: layoutView
     }
 
     RestartDialog {

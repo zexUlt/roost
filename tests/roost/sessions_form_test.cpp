@@ -293,10 +293,9 @@ private:
         }
         // A panel without the parts fails here, not on a null pointer.
         for (const char* name :
-             {"sessionsSearch", "sessionsSearchInput", "sessionsNewButton",
-              "sessionsNewForm", "sessionsNewTask", "sessionsNewName",
-              "sessionsNewAgent", "sessionsNewDirectory", "sessionsNewCategory",
-              "sessionsNewCreate", "sessionsNewBack"}) {
+             {"sessionsNewButton", "sessionsNewForm", "sessionsNewTask",
+              "sessionsNewName", "sessionsNewAgent", "sessionsNewDirectory",
+              "sessionsNewCategory", "sessionsNewCreate", "sessionsNewBack"}) {
             QVERIFY2(Part(name) != nullptr, name);
         }
     }
@@ -316,7 +315,6 @@ private:
         return Part(name)->property("text").toString();
     }
 
-    QQuickItem* Search() { return Part("sessionsSearchInput"); }
     QQuickItem* Form() { return Part("sessionsNewForm"); }
     QQuickItem* TaskField() { return Part("sessionsNewTask"); }
     QQuickItem* NameField() { return Part("sessionsNewName"); }
@@ -801,87 +799,40 @@ private slots:
         QGuiApplication::setFont(AppFont_);
     }
 
-    void TheSearchFieldIsVisibleAndSlashMovesTheKeyboardToIt() {
+    // The list has no search field of its own: the key of the search (Slash
+    // in the list) opens the palette of the window on the sessions, the field
+    // of the palette has the keyboard, and Esc gives it back to the list.
+    void SlashOpensThePaletteOnTheSessionsAndEscReturnsToTheList() {
         FailOnWarnings();
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(Part("sessionsSearch")->isVisible());
-        QCOMPARE(Part("sessionsSearch")->height(), 40.0);
-        QCOMPARE(TextOf("sessionsSearchPlaceholder"),
-                 QString("Search sessions"));
+        QVERIFY(Part("sessionsSearch") == nullptr);
+        QVERIFY(Part("sessionsSearchInput") == nullptr);
         QVERIFY(ListView()->hasActiveFocus());
 
         PressListCommand(Qt::Key_Slash);
 
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-        QVERIFY(!ListView()->hasActiveFocus());
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!ThePalette()->property("commandMode").toBool());
         // The "/" is a key of the list, not a character of the field.
-        QCOMPARE(TextOf("sessionsSearchInput"), QString());
+        QCOMPARE(ThePaletteField()->property("text").toString(), QString());
 
         Type("flaky");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
-        QCOMPARE(Query(), QString("flaky"));
-        Snap("1-query");
-    }
-
-    void EscInTheFieldClearsTheQueryAndReturnsToTheList() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        PressListCommand(Qt::Key_Slash);
-        Type("flaky");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
-
+        const auto* const rows =
+            Root()->findChild<QAbstractItemModel*>("paletteSessions");
+        QVERIFY(rows != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(rows->rowCount(), 1, TIMEOUT_MS);
+        Snap("1-palette");
         Press(Qt::Key_Escape);
-
+        QTRY_VERIFY_WITH_TIMEOUT(!ThePaletteIsOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        // The list is not filtered by it.
         QCOMPARE(Query(), QString());
-        QCOMPARE(TextOf("sessionsSearchInput"), QString());
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), ORDER, TIMEOUT_MS);
-    }
-
-    void DownInTheFieldKeepsTheQueryAndReturnsToTheList() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        PressListCommand(Qt::Key_Slash);
-        // Two sessions match, so that a Down that the list took would move
-        // the cursor to the second one.
-        Type("the");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA, BETA}),
-                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
-
-        Press(Qt::Key_Down);
-
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-        QCOMPARE(Query(), QString("the"));
-        QCOMPARE(TextOf("sessionsSearchInput"), QString("the"));
-        QCOMPARE(Ids(), (QStringList{ALPHA, BETA}));
-        // Down was the key that left the field; the list did not take it.
-        QCOMPARE(CursorId(), ALPHA);
-    }
-
-    void TabDoesNotLeaveTheSearchField() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        PressListCommand(Qt::Key_Slash);
-        Type("fl");
-
-        QVERIFY(PressAccepted(Qt::Key_Tab));
-        QVERIFY(PressAccepted(Qt::Key_Backtab, Qt::ShiftModifier));
-
-        QVERIFY(Search()->hasActiveFocus());
-        QCOMPARE(TextOf("sessionsSearchInput"), QString("fl"));
+        QCOMPARE(Ids(), ORDER);
     }
 
     void NewOpensTheFormInPlaceOfTheList() {
@@ -1388,35 +1339,6 @@ private slots:
                                       .toObject()
                                       .value(KeyOf(STARTED)),
                                   QJsonValue("Ops"), TIMEOUT_MS);
-    }
-
-    void AClickOnTheFrameOfTheSearchFieldAwayFromTheTextFocusesIt() {
-        FailOnWarnings();
-        Start();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QQuickItem* frame = Part("sessionsSearch");
-        QQuickItem* icon = Part("sessionsSearchIcon");
-        QVERIFY(ListView()->hasActiveFocus());
-
-        // On the icon.
-        ClickAt(icon, icon->width() / 2, icon->height() / 2);
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-
-        // Over the line of the text, in the margin of the frame.
-        ClickAt(frame, frame->width() / 2, 2);
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-
-        // At the right end, past the text.
-        ClickAt(frame, frame->width() - 4, frame->height() / 2);
-        QTRY_VERIFY_WITH_TIMEOUT(Search()->hasActiveFocus(), TIMEOUT_MS);
-        Type("flaky");
-        QTRY_COMPARE_WITH_TIMEOUT(Ids(), (QStringList{ALPHA}), TIMEOUT_MS);
     }
 
     void ALowPanelScrollsTheFormToTheControlThatHasTheKeyboard() {

@@ -535,8 +535,7 @@ private slots:
         QCOMPARE(ColorOf(layers.at(0)), Given("surface"));
         QCOMPARE(ColorOf(layers.at(1)), Given("line"));
         QCOMPARE(layers.at(1)->height(), 1.0);
-        for (const char* name :
-             {"paletteButton", "settingsButton", "reportBugButton"}) {
+        for (const char* name : {"settingsButton", "reportBugButton"}) {
             auto* button = Root()->findChild<QQuickItem*>(name);
             QVERIFY2(button != nullptr, name);
             QCOMPARE(
@@ -548,6 +547,22 @@ private slots:
             QCOMPARE(plate->property("radius").toInt(),
                      Singleton_->theme()->radiusControl());
         }
+        // The field of the palette: the `inputBackground` of the fields, a
+        // hairline of `line`, a muted text.
+        auto* field = Root()->findChild<QQuickItem*>("commandCenter");
+        QVERIFY(field != nullptr);
+        const auto* fieldPlate =
+            field->property("background").value<QQuickItem*>();
+        QVERIFY(fieldPlate != nullptr);
+        QCOMPARE(fieldPlate->property("radius").toInt(),
+                 Singleton_->theme()->radiusControl());
+        QCOMPARE(fieldPlate->property("border")
+                     .value<QObject*>()
+                     ->property("color")
+                     .value<QColor>(),
+                 Given("line"));
+        QCOMPARE(ColorOf(field->findChild<QQuickItem*>("commandCenterText")),
+                 Given("textMuted"));
         // The text of a panel without a panel: `textMuted`, `metaFont`.
         auto* placeholder =
             Slot(LIST)->findChild<QQuickItem*>("placeholderText");
@@ -568,11 +583,19 @@ private slots:
         }
         auto* bar = Root()->findChild<QQuickItem*>("toolBar");
         QVERIFY(bar != nullptr);
-        // The bar is not shown on macOS (the native menu bar has the actions);
-        // the item is the same, so it is shown here to be laid out.
-        bar->setVisible(true);
+        // The buttons are not shown on macOS (the native menu bar has the
+        // actions); the items are the same, so they are shown here to be laid
+        // out.
+        auto* buttons = bar->findChild<QQuickItem*>("toolButtons");
+        QVERIFY(buttons != nullptr);
+        buttons->setVisible(true);
+        // The bar is as high as its row: it takes the buttons in at the next
+        // layout, and not before.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            buttons->height() > 0 && bar->height() > buttons->height(),
+            TIMEOUT_MS);
         for (const char* name :
-             {"paletteButton", "settingsButton", "reportBugButton"}) {
+             {"commandCenter", "settingsButton", "reportBugButton"}) {
             auto* button = Root()->findChild<QQuickItem*>(name);
             QVERIFY2(button != nullptr, name);
             auto* ring = button->findChild<QQuickItem*>("focusRing");
