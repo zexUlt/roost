@@ -10,10 +10,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPoint>
+#include <QPointerEvent>
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlExtensionPlugin>
+#include <QQuickItem>
 #include <QQuickItemGrabResult>
+#include <QQuickWindow>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
@@ -70,6 +73,30 @@ esac
 // Pixels of a step of the pointer: below the drag threshold, so that the
 // press-move-release is a drag of several events, not one jump.
 constexpr int STEP = 3;
+
+// Takes the exclusive grab of the pointer from whoever holds it, to an item of
+// its own, at the first move it sees: what another handler or item does when
+// it steals the grab in the middle of a drag.
+class GrabThief : public QObject {
+public:
+    explicit GrabThief(QQuickItem* thief) : Thief_(thief) {}
+
+    bool Stole() const { return Stole_; }
+
+protected:
+    bool eventFilter(QObject* /*watched*/, QEvent* event) override {
+        if (!Stole_ && event->type() == QEvent::MouseMove) {
+            auto* move = static_cast<QPointerEvent*>(event);
+            move->setExclusiveGrabber(move->point(0), Thief_);
+            Stole_ = true;
+        }
+        return false;
+    }
+
+private:
+    QQuickItem* Thief_;
+    bool Stole_ = false;
+};
 
 }  // namespace
 
@@ -719,6 +746,52 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!DraggingNow(), TIMEOUT_MS);
         Release();
         VerifyNothingMoved();
+    }
+
+    // The grab goes to another item in the middle of the drag (a cancel of the
+    // exclusive grab, not a release): the drag is cut short, nothing is
+    // written, and the release that follows writes nothing.
+    void AGrabTakenByAnotherItemCutsTheDragShort() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        DRAG_OVER(ALPHA, CenterOfHeader("Ops"));
+        QTRY_COMPARE_WITH_TIMEOUT(DropCategory(), QString("Ops"), TIMEOUT_MS);
+
+        auto* item = new QQuickItem(Window()->contentItem());
+        item->setSize(QSizeF(10, 10));
+        GrabThief thief(item);
+        Window()->installEventFilter(&thief);
+        MoveTo(CenterOfSession(GAMMA));
+        Window()->removeEventFilter(&thief);
+        QVERIFY(thief.Stole());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!DraggingNow(), TIMEOUT_MS);
+        Release();
+        VerifyNothingMoved();
+    }
+
+    // The names of the grab transitions and of the state of a released point
+    // resolve in QML, to the numbers of Qt: a name that did not (`undefined`)
+    // would match nothing, and a drag would never end.
+    void TheGrabNamesOfTheDragResolveInQml() {
+        BootGrouped();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQmlExpression names(
+            QQmlEngine::contextForObject(Panel()), Panel(),
+            QStringLiteral("[PointerDevice.UngrabExclusive, "
+                           "PointerDevice.CancelGrabExclusive, "
+                           "EventPoint.Released]"));
+        const QVariantList values = names.evaluate().toList();
+        QVERIFY2(!names.hasError(), qPrintable(names.error().toString()));
+        QCOMPARE(values,
+                 (QVariantList{int(QPointingDevice::UngrabExclusive),
+                               int(QPointingDevice::CancelGrabExclusive),
+                               int(QEventPoint::State::Released)}));
+        QCOMPARE(values, (QVariantList{0x20, 0x30, 0x08}));
     }
 
     // One big move off the card straight onto another category, and the

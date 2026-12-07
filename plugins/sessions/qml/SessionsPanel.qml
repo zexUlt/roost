@@ -2506,14 +2506,6 @@ FocusScope {
         DragHandler {
             id: cardDrag
 
-            // The numbers of QEventPoint::Released (the state of the point at
-            // the release) and of QPointingDevice::UngrabExclusive,
-            // CancelGrabExclusive and OverrideGrabExclusive: the transitions
-            // of the grab have no names in QML.
-            readonly property int released: 8
-            readonly property int ungrabbed: 32
-            readonly property int cancelled: 64
-            readonly property int overridden: 128
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
@@ -2534,23 +2526,14 @@ FocusScope {
                 }
             }
             // The end of the grab says how the drag ended: the release of the
-            // button drops, anything else (the window deactivated, a cancel,
-            // another handler taking the grab) does not. `active` goes false
-            // before it, in both cases, and cannot tell them apart.
+            // button drops, any other loss of the exclusive grab (a cancel, an
+            // ungrab without the release: the window deactivated, another
+            // handler taking the grab) does not. `active` goes false before
+            // it, in both cases, and cannot tell them apart.
             onGrabChanged: (transition, point) => {
-                if (transition === ungrabbed && point.state === cardDrag.released) {
+                if (transition === PointerDevice.UngrabExclusive && point.state === EventPoint.Released) {
                     root.endDrag();
-                } else if (transition === ungrabbed || transition === cancelled || transition === overridden) {
-                    root.clearDrag();
-                }
-            }
-        }
-
-        Connections {
-            target: root.Window.window
-
-            function onActiveChanged() {
-                if (!root.Window.window.active) {
+                } else if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive) {
                     root.clearDrag();
                 }
             }
