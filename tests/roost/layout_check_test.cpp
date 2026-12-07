@@ -344,8 +344,8 @@ private slots:
         QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
         QEXPECT_FAIL(
             "",
-            "TODO (issue to be filed): at the least height of the window the "
-            "panels are lower than their heads",
+            "#698: at the least height of the window the panels are lower "
+            "than their heads",
             Continue);
         QVERIFY2(low.isEmpty(), qPrintable(Lines(low)));
 #ifndef Q_OS_MACOS

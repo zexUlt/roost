@@ -256,10 +256,10 @@ private:
         Judge(std::move(problems), QList<Defect>{defect});
     }
 
-    // #690: a dialog has a fixed width, and at the least width of the main
+    // #690: a dialog has a fixed size, and at the least width of the main
     // window it is cut off by the window, where it is wider than that; at the
     // least height of the window it is cut off in the same way, where it is
-    // taller (TODO, issue to be filed). Given only when the dialog is wider or
+    // taller. Given only when the dialog is wider or
     // taller than the least size. A problem is the defect when it is
     //  - `outside`;
     //  - of an item within the box of the dialog (its popupItem), so the item
@@ -288,12 +288,11 @@ private:
         const char* why =
             wide && tall
                 ? "#690: the dialog is wider than the window at its least "
-                  "width; TODO (issue to be filed): and taller than it at its "
-                  "least height"
+                  "width and taller than it at its least height"
             : wide ? "#690: the dialog is wider than the window at its least "
                      "width"
-                   : "TODO (issue to be filed): the dialog is taller than the "
-                     "window at its least height";
+                   : "#690: the dialog is taller than the window at its least "
+                     "height";
         return {
             .Matches =
                 [wide, tall, least, lowest](const LayoutProblem& problem) {
