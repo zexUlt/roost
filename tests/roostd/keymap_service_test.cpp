@@ -352,6 +352,23 @@ private slots:
                                            {"repeat", true}}));
     }
 
+    // A key that the plugins give to the command but another entry of the
+    // file holds is written again, and it keeps the `repeat` of the
+    // contribution as the keys written the usual way do.
+    void SetCommandWritesTheRepeatOfAKeyThatAnotherEntryHolds() {
+        QVERIFY(WriteRepeatingPlugin());
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+Alt+G"}, {"command", "delta.still"}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+G"}}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+G"},
+                                           {"repeat", true}}));
+    }
+
     // The plugins give no args, so a command with args has no contribution to
     // take `repeat` from.
     void SetCommandWithArgsTakesNoRepeatFromTheContribution() {
