@@ -40,6 +40,7 @@
 
 #include "core/version.hpp"
 #include "helpers/announcements.hpp"
+#include "helpers/release_server.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 #include "helpers/snapshot.hpp"
@@ -65,8 +66,6 @@ namespace {
 constexpr int INSTALL_TIMEOUT_MS = 60000;
 #endif
 
-const QString RELEASE_PAGE =
-    QStringLiteral("https://github.com/zexUlt/roost/releases/tag/test");
 const QRegularExpression FAILED_WARNING(
     QStringLiteral("the check for a newer release failed"));
 
@@ -111,162 +110,6 @@ struct BetaSpec {
     QString Name = {};  // empty: "roost v<Version>"
     QString Page = BETA_PAGE;
     QString Without = {};  // an asset that is missing
-};
-
-// A body as the GitHub API answers `releases/latest`.
-QByteArray Release(const QString& tag, bool draft = false,
-                   bool prerelease = false,
-                   const QString& page = RELEASE_PAGE) {
-    return QJsonDocument(QJsonObject{{"tag_name", tag},
-                                     {"html_url", page},
-                                     {"draft", draft},
-                                     {"prerelease", prerelease}})
-        .toJson(QJsonDocument::Compact);
-}
-
-// A server of the loopback that answers each request with the answer it has
-// been given. While it holds, a request waits for release(): so a case can
-// look at the window before the answer and set a spy on the check.
-class ReleaseServer : public QObject {
-public:
-    explicit ReleaseServer(QObject* parent = nullptr) : QObject(parent) {
-        connect(&Server_, &QTcpServer::newConnection, this, [this] {
-            while (QTcpSocket* const socket = Server_.nextPendingConnection()) {
-                Accept(socket);
-            }
-        });
-        Listening_ = Server_.listen(QHostAddress::LocalHost, 0);
-    }
-
-    bool Listening() const { return Listening_; }
-    QString Url() const {
-        return QStringLiteral("http://127.0.0.1:%1/releases/latest")
-            .arg(Server_.serverPort());
-    }
-    // The URL of a port that nobody listens at: the connection is refused.
-    static QString RefusedUrl() {
-        QTcpServer closed;
-        closed.listen(QHostAddress::LocalHost, 0);
-        const quint16 port = closed.serverPort();
-        closed.close();
-        return QStringLiteral("http://127.0.0.1:%1/releases/latest").arg(port);
-    }
-
-    void Answer(int status, const QByteArray& body) {
-        Status_ = status;
-        Body_ = body;
-    }
-
-    // What a path answers instead of the canned answer: a body, or a redirect
-    // to another path, and whether the request waits for ReleaseHeld().
-    struct Route {
-        int Status = 200;
-        QByteArray Body;
-        QByteArray Location;
-        bool Hold = false;
-
-        static Route Serving(const QByteArray& body) {
-            return Route{200, body, {}, false};
-        }
-        static Route Failing(int status, const QByteArray& body) {
-            return Route{status, body, {}, false};
-        }
-        static Route Redirecting(const QByteArray& location) {
-            return Route{302, {}, location, false};
-        }
-        static Route Waiting(const QByteArray& body) {
-            return Route{200, body, {}, true};
-        }
-    };
-    void Serve(const QByteArray& path, const Route& route) {
-        Routes_.insert(path, route);
-    }
-    QString Origin() const {
-        return QStringLiteral("http://127.0.0.1:%1").arg(Server_.serverPort());
-    }
-    // The paths asked for, in the order of the heads.
-    const QList<QByteArray>& Asked() const { return Asked_; }
-    int AskedFor(const QByteArray& path) const {
-        return static_cast<int>(Asked_.count(path));
-    }
-    void Hold(bool on) { Hold_ = on; }
-    int Requests() const { return Requests_; }
-    // The requests that wait for release().
-    int Held() const { return static_cast<int>(Held_.size()); }
-    // The requests whose client closed the connection while it waited.
-    int Abandoned() const { return Abandoned_; }
-    // The head of the first request.
-    const QByteArray& FirstRequest() const { return First_; }
-
-    void ReleaseHeld() {
-        const auto held = std::exchange(Held_, {});
-        for (const QPointer<QTcpSocket>& socket : held) {
-            if (socket != nullptr) {
-                Respond(*socket);
-            }
-        }
-    }
-
-private:
-    void Accept(QTcpSocket* socket) {
-        socket->setParent(this);
-        connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
-            Heads_[socket].append(socket->readAll());
-            if (!Heads_[socket].contains("\r\n\r\n")) {
-                return;
-            }
-            if (Requests_++ == 0) {
-                First_ = Heads_[socket];
-            }
-            const QByteArray path = Heads_[socket].split(' ').value(1);
-            Asked_.append(path);
-            Paths_.insert(socket, path);
-            Heads_.remove(socket);
-            const auto route = Routes_.constFind(path);
-            if (route != Routes_.cend() ? route->Hold : Hold_) {
-                Held_.append(socket);
-            } else {
-                Respond(*socket);
-            }
-        });
-        connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
-            if (Held_.removeOne(socket)) {
-                ++Abandoned_;
-            }
-            socket->deleteLater();
-        });
-    }
-
-    void Respond(QTcpSocket& socket) {
-        const auto route = Routes_.constFind(Paths_.take(&socket));
-        const bool routed = route != Routes_.cend();
-        const int status = routed ? route->Status : Status_;
-        const QByteArray& body = routed ? route->Body : Body_;
-        const QByteArray location =
-            routed && !route->Location.isEmpty()
-                ? "Location: " + route->Location + "\r\n"
-                : QByteArray();
-        socket.write("HTTP/1.1 " + QByteArray::number(status) +
-                     " Canned\r\nContent-Type: application/json\r\n" +
-                     location +
-                     "Content-Length: " + QByteArray::number(body.size()) +
-                     "\r\nConnection: close\r\n\r\n" + body);
-        socket.disconnectFromHost();
-    }
-
-    QTcpServer Server_;
-    bool Listening_ = false;
-    int Status_ = 200;
-    QByteArray Body_ = "{}";
-    bool Hold_ = false;
-    int Requests_ = 0;
-    int Abandoned_ = 0;
-    QByteArray First_;
-    QHash<QTcpSocket*, QByteArray> Heads_;
-    QHash<QTcpSocket*, QByteArray> Paths_;
-    QHash<QByteArray, Route> Routes_;
-    QList<QByteArray> Asked_;
-    QList<QPointer<QTcpSocket>> Held_;
 };
 
 }  // namespace

@@ -1,0 +1,78 @@
+// A check of the geometry of a window over its tree of Qt Quick items, for the
+// visual defects that show at another width or in another state: a label
+// squeezed by its neighbours, a text cut off or wider than its box, an item
+// pushed out of the window, two items of one row on top of each other.
+//
+// What it looks at is the visible items (isVisible, and the opacity of the
+// item and of its parents above 0). Each problem is one line, led by its kind,
+// with the path of the item and the numbers. The path is the item (its
+// objectName, or its type and its number among the children of its parent),
+// led by its two nearest ancestors that have an objectName.
+//
+// The kinds:
+//   truncated      a Text that says `truncated` (elided, or cut by
+//                  maximumLineCount);
+//   too-wide       a Text that does not wrap, whose contentWidth is more than
+//                  0.5 px wider than the item;
+//   squeezed       a Text that wraps and is on more than one line, and either
+//                  is so narrow that fewer than SQUEEZED_CHARS of its
+//                  characters fit in a line (the width of a glyph is the
+//                  average one of the longest line of the text on one line),
+//                  or has no line break and a one-line width of SHORT_LABEL_PX
+//                  or less (a label, not a paragraph);
+//   outside        an item with content whose box is not within the content
+//                  item of the window; with a clipping ancestor, within the
+//                  part of it that shows: the item is then a problem only if
+//                  no part of it is in the clip, and not along the axis that a
+//                  Flickable ancestor scrolls (what is scrolled away is
+//                  expected);
+//   zero-size      an item with content that has no width or no height;
+//   overlap        two visible children of one Qt Quick Layout or positioner
+//                  (Row, Column, Grid, Flow) whose boxes cross by more than
+//                  0.5 px both ways.
+//
+// An item has content when it is a Text with text, a TextInput, a TextEdit, an
+// Image, or a control that is not a container (Pane, ScrollBar and what are
+// derived from them are not).
+
+#pragma once
+
+#include <QList>
+#include <QQuickWindow>
+#include <QString>
+#include <QStringList>
+
+namespace roost::testing {
+
+// Fewer characters than this in a line of a wrapped text is `squeezed`.
+inline constexpr int SQUEEZED_CHARS = 8;
+// A label whose one line is no wider than this is meant to stay on one line:
+// it on two or more is `squeezed`, however wide its lines are.
+inline constexpr double SHORT_LABEL_PX = 250;
+
+// The problems of the window now, in the order of the tree. `allow` is a list
+// of objectNames: no problem is told of the item with one of them or of an item
+// below it, and no overlap in which one of the two is such an item.
+QStringList LayoutProblems(QQuickWindow* window, const QStringList& allow = {});
+
+// Waits until the layout has settled: the geometry of the visible items is the
+// same in two frames one after another. A frame is a QQuickWindow::frameSwapped
+// that the call asks for, so the polish of the items has run before it.
+// False when the window gives no frame, or the geometry never rests, within the
+// time.
+bool WaitForLayout(QQuickWindow* window, int timeoutMs = 10000);
+
+// The widths of a sweep: the least the window allows, the one it has, and twice
+// that one.
+QList<int> SweepWidths(const QQuickWindow* window);
+
+// Sets each of the widths (SweepWidths unless `widths` is given), waits for the
+// layout, and takes the problems of the window at each; every line is led by
+// `<name of the window> w=<width>`. The window gets its width back. With
+// ROOST_TEST_SNAPSHOTS, a picture of each width that had problems is saved as
+// <test function>-<name>-w<width>.png. A width that the window did not take, or
+// a layout that did not settle, is a problem line as well.
+QStringList SweepProblems(QQuickWindow* window, const QStringList& allow = {},
+                          const QList<int>& widths = {});
+
+}  // namespace roost::testing

@@ -45,6 +45,17 @@ add_library(roost_test_terminal_helpers STATIC
 target_link_libraries(roost_test_terminal_helpers PUBLIC
     roost_test_helpers roost_terminal)
 
+# The server of the loopback that answers the check for a newer release, for the
+# tests of the updates.
+add_library(roost_test_release_server STATIC helpers/release_server.cpp)
+target_link_libraries(roost_test_release_server PUBLIC
+    roost_test_helpers Qt6::Network)
+
+# The check of the geometry of a window over its Qt Quick items.
+add_library(roost_test_layout_check STATIC helpers/layout_check.cpp)
+target_link_libraries(roost_test_layout_check PUBLIC
+    roost_test_helpers Qt6::Quick)
+
 # The window of the shell with the sessions panel, for the tests of that panel.
 add_library(roost_test_sessions_window STATIC helpers/sessions_window.cpp)
 target_link_libraries(roost_test_sessions_window PUBLIC
@@ -1720,13 +1731,29 @@ endif()
 # server of the loopback (design.md §17).
 roost_add_qt_test(updates_test roost/updates_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
-    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+    roost_test_sessions_window roost_test_release_server roost_test_helpers
+    Qt6::Qml Qt6::Quick)
 target_compile_definitions(updates_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(updates_test roostd fake_tui claude-adapter sessions_qml)
+
+# The check of the layout of the settings window and of the update strip of the
+# main window, at the widths a window can have: no text squeezed or cut off, no
+# item out of the window, no row of items on top of each other.
+roost_add_qt_test(layout_check_test roost/layout_check_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_release_server roost_test_layout_check
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_check_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_check_test roostd fake_tui claude-adapter sessions_qml
+    logs_qml)
 
 # The plugin logs: the reader of roost.log and roostd.log and the model over it,
 # on real files in temporary directories. The fixture is the lines of the log
