@@ -154,15 +154,17 @@ bool SystemMouse::Click(QPointF at, Qt::KeyboardModifiers modifiers) {
 
 bool SystemMouse::DoubleClick(QPointF at) {
     const int before = Taken_ + SeenByQt_;
+    // One after the other with no wait, as a hand clicks: the window server
+    // may count the clicks itself, by its interval of a double click, and a
+    // wait for the window between them would make two single clicks of them
+    // on a slow machine.
     return Run([this, at, before] {
         PostMouseMove(at);
         PostMouseDown(at, 1, false);
-        bool handled = WaitForPress(before);
         PostMouseUp(at, 1, false);
         PostMouseDown(at, 2, false);
-        handled = WaitForPress(before + 1) && handled;
         PostMouseUp(at, 2, false);
-        return handled;
+        return WaitForPress(before + 1);
     });
 }
 

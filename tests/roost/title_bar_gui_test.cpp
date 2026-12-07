@@ -327,9 +327,6 @@ private slots:
             return;
         }
         QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
-        const QRectF start = State().Frame;
-        qInfo("Qt geometry before full screen %s",
-              qPrintable(Describe(Window()->geometry())));
         QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
         QTRY_VERIFY_WITH_TIMEOUT(State().FullScreen, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::FullScreen,
@@ -354,9 +351,31 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
         QVERIFY(State().TitleHidden);
         Screenshot("back");
-        qInfo("frame before full screen %s, after %s; Qt geometry %s",
-              qPrintable(Describe(start)), qPrintable(Describe(State().Frame)),
-              qPrintable(Describe(Window()->geometry())));
+    }
+
+    // Out of full screen the window is where it was before, as AppKit puts
+    // it back.
+    void LeavingFullScreenPutsTheWindowBack() {
+        Open();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QRectF start = State().Frame;
+        const QRect qtStart = Window()->geometry();
+        QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
+        QTRY_VERIFY_WITH_TIMEOUT(State().FullScreen, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::FullScreen,
+                                  TIMEOUT_MS);
+        ToggleFullScreen(Window());
+        QTRY_VERIFY_WITH_TIMEOUT(!State().FullScreen, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->visibility(), QWindow::Windowed,
+                                  TIMEOUT_MS);
+        qInfo(
+            "frame before full screen %s, after %s; Qt geometry before %s, "
+            "after %s",
+            qPrintable(Describe(start)), qPrintable(Describe(State().Frame)),
+            qPrintable(Describe(qtStart)),
+            qPrintable(Describe(Window()->geometry())));
         QTRY_COMPARE_WITH_TIMEOUT(State().Frame, start, TIMEOUT_MS);
     }
 };

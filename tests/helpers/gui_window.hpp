@@ -138,9 +138,9 @@ public:
     // A left click; Qt::AltModifier holds Option during it.
     bool Click(QPointF at, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 
-    // Two clicks, the second with the click count 2, as AppKit counts them.
-    // Each press waits until the window has handled it (Qt saw it or the
-    // title bar took it) before the release.
+    // Two clicks, the second with the click count 2, as AppKit counts them,
+    // posted at once; then until the window has handled both presses (Qt saw
+    // them or the title bar took them).
     bool DoubleClick(QPointF at);
 
     // A press at `from`, the pointer moved to `to` with the button down, and
