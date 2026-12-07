@@ -273,7 +273,7 @@ private slots:
         QVERIFY(InPanel("list", "sessionsFocusLabel").top() >=
                 without.bottom());
         QVERIFY(InPanel("list", "sessionsFocusLabel").bottom() <=
-                InPanel("list", "sessionsSearch").top());
+                InPanel("list", "sessionsHead").bottom());
     }
 
     // The label of the list goes when it does not fit left of "+ New", and
@@ -351,7 +351,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             column->height() + 2 * Theme::panelPadding() <= top->height() &&
                 column->y() >= Theme::panelPadding() - 1 &&
-                InPanel("list", "sessionsSearch").top() >=
+                InPanel("list", "sessionsHead").bottom() >=
                     InPanel("list", "sessionsFocusLabel").bottom() +
                         Theme::panelPadding() - 1,
             TIMEOUT_MS);

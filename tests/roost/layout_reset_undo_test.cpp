@@ -479,15 +479,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         Focus("list");
+        // A field of text of the list: the task of the new session (the list
+        // has no search field).
 #ifdef Q_OS_MACOS
-        constexpr Qt::KeyboardModifiers searchModifiers = Qt::ControlModifier;
+        constexpr Qt::KeyboardModifiers newModifiers = Qt::ControlModifier;
 #else
-        constexpr Qt::KeyboardModifiers searchModifiers =
+        constexpr Qt::KeyboardModifiers newModifiers =
             Qt::ControlModifier | Qt::ShiftModifier;
 #endif
-        QTest::keyClick(Window(), Qt::Key_F, searchModifiers);
-        QQuickItem* search = PanelByInstance("list")->findChild<QQuickItem*>(
-            "sessionsSearchInput");
+        QTest::keyClick(Window(), Qt::Key_N, newModifiers);
+        QQuickItem* search =
+            PanelByInstance("list")->findChild<QQuickItem*>("sessionsNewTask");
         QVERIFY(search != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(search->hasActiveFocus(), TIMEOUT_MS);
         QTest::keyClick(Window(), 'a');

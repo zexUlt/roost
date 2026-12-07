@@ -4,10 +4,10 @@ import Roost.Api
 
 // The field in the middle of the top strip of the window (design.md §16, "Поле
 // палитры"), in the spirit of the Command Center of VS Code: it reads "Search
-// sessions", and a click on it opens the palette (CommandPalette.qml), where
-// plain text searches the sessions and ">" lists the commands; where no list
-// can open a session it reads "Search commands", for that is all the palette
-// has then. It is a button that looks like a field, not a text input: the
+// sessions" (the list has no search of its own), and a click or Enter on it opens the palette
+// (CommandPalette.qml), where plain text searches the sessions and ">" lists
+// the commands; where no list can open a session it reads "Search commands",
+// for that is all the palette has then. It is a button that looks like a field, not a text input: the
 // text is typed in the palette. As high as its text and the step of
 // the rows (`rowGap` above and below), so the strip is thin.
 // Light style as ToolbarButton, derived with no mockup (design.md §18): the
@@ -31,8 +31,11 @@ Button {
     Accessible.name: sessions ? "Search sessions and commands" : "Search commands"
     Accessible.description: sessions ? "Opens the command palette. Type > for commands" : "Opens the command palette"
     // A click leaves the keyboard where it was (the palette gives it back
-    // there when it closes); Tab reaches the field.
+    // there when it closes); Tab reaches the field. Space opens it as for any
+    // button, and Enter too, for it looks like a field.
     focusPolicy: Qt.TabFocus
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     implicitWidth: 440
     topPadding: Roost.theme.rowGap
@@ -52,7 +55,7 @@ Button {
             anchors.verticalCenter: parent.verticalCenter
             text: "⌕"
             font: Roost.theme.headingFont
-            color: Roost.theme.textMuted
+            color: control.hovered ? Roost.theme.textSecondary : Roost.theme.textMuted
         }
 
         Text {

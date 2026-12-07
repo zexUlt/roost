@@ -31,6 +31,9 @@ Item {
     // The user finished resizing a split: `path` is the child indices from the
     // root to the split, `sizes` one number per child, 0 for the rest.
     signal splitResized(var path, var sizes)
+    // The command sessions.search ran: the window opens the palette on the
+    // sessions.
+    signal sessionSearchRequested
     // The user chose a tab of a stack: `path` is the child indices from the
     // root to the stack, `index` the tab.
     signal tabChosen(var path, int index)
@@ -609,6 +612,17 @@ Item {
     // of <command> threw: Error: <reason>`).
     readonly property var rowCommands: ["archive", "rename", "setCategory", "foldCategory", "unfoldCategory", "pinCategory"]
 
+    // The command sessions.search: the window opens its palette on the
+    // sessions (Main.qml, openSessionSearch); a refusal as the other commands
+    // of the list give it, when no list can be searched.
+    function searchSessions() {
+        if (view.listForSearch() === null) {
+            throw new Error("no list of sessions is shown: show the lists first");
+        }
+        view.sessionSearchRequested();
+        return null;
+    }
+
     function listCommand(name) {
         const list = view.listsHidden ? null : view.listOfKeyboard();
         if (list === null || list.panel === null || typeof list.panel.listCommand !== "function") {
@@ -735,9 +749,12 @@ Item {
         // the list it names depends on the links of the panel that has the keyboard.
         Roost.commands.registerCommand("sessions.newSession", () => view.newSession());
         // The rest of the commands of the list, the same way.
-        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "search", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
+        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
+        // The search of the sessions is the palette of the window: it opens on
+        // the sessions of the list the keyboard is in.
+        Roost.commands.registerCommand("sessions.search", () => view.searchSessions());
         view.registerAgentFallbacks();
     }
 

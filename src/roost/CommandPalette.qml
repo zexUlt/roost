@@ -14,7 +14,8 @@ import Roost.Api
 // them by the rest. Where no list can open a session (the window has none, or
 // the lists are hidden) the palette lists the commands only, whatever the
 // text. The key opens it with ">" typed, the field with nothing. Up and Down
-// move, Enter runs the command or opens the session, Escape closes. The
+// move, Enter runs the command or opens the session, Escape or a press outside
+// the card closes. The
 // command runs through Roost.commands.runByPerson (a failure is shown in the
 // strip) after the palette has closed, so that a command that opens a dialog
 // or moves the focus (shell.reportBug, shell.focusList) does not start while
@@ -33,9 +34,19 @@ Popup {
     // and to open sessions in. Null: no list, the commands only.
     property var lists: null
     // The panel of that list, found when the popup opens (the keyboard is
-    // still where the person had it), and null when no list can open a
+    // still where the person had it) and found again when the layout changes
+    // while it is open (`offeredPanel`), and null when no list can open a
     // session: the palette is then for the commands only.
     property var sessionPanel: null
+    // The panel of the list that the layout offers now, read while the popup
+    // is open: the lists may be hidden or replaced under it.
+    readonly property var offeredPanel: {
+        if (!visible || lists === null) {
+            return null;
+        }
+        const list = lists.listForSearch();
+        return list !== null ? list.panel : null;
+    }
     // The command that runs when the popup has closed, with its args.
     property string pendingCommand: ""
     property var pendingArgs: undefined
@@ -105,7 +116,11 @@ Popup {
     // them (SessionsPanel.searchSessions): its title, its state word, its
     // search, its archive view. A session with no title shows its id. The
     // chosen session stays chosen when it is still there.
-    function rebuildSessions() {
+    // `keepView`: the rows are rebuilt because the sessions changed, not
+    // because the text did, so the view stays where the person had put it.
+    function rebuildSessions(keepView) {
+        const scrolled = list.contentY;
+        rebuilding = keepView === true;
         sessionModel.clear();
         sessionRefs = [];
         let total = 0;
@@ -136,6 +151,29 @@ Popup {
         }
         sessionsTotal = total;
         chooseRow();
+        if (rebuilding) {
+            // The same place, as far as the new rows reach.
+            list.forceLayout();
+            list.contentY = Math.max(list.originY, Math.min(scrolled, list.originY + list.contentHeight - list.height));
+            rebuilding = false;
+        }
+    }
+
+    // The rows of the sessions are being rebuilt with the view kept: the
+    // chosen row is chosen again but is not scrolled to.
+    property bool rebuilding: false
+
+    // The layout changed while the popup is open: the list to search and to
+    // open sessions in is found again. Where none can open a session now the
+    // palette is for the commands, and Enter never goes to a list that is
+    // hidden or gone.
+    function followLayout() {
+        const panel = offeredPanel;
+        if (panel === sessionPanel) {
+            return;
+        }
+        sessionPanel = panel;
+        refilter();
     }
 
     // Chooses the row of the chosen key again, else the first.
@@ -154,7 +192,7 @@ Popup {
     // closes the palette.
     function accept() {
         const key = rowKey(list.currentIndex);
-        if (key === "") {
+        if (key === "" || (!commandMode && sessionPanel === null)) {
             return;
         }
         if (commandMode) {
@@ -180,8 +218,11 @@ Popup {
     x: Math.round((parent.width - width) / 2)
     y: Math.round((parent.height - maxHeight) / 2)
     padding: 0
+    // Modal, as a quick open: a press outside the card closes it, like Escape
+    // (the keyboard goes back where it was), and the modal overlay takes that
+    // press, so it does not act on what lies under it.
     modal: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     // A card: the surface, the hairline, and a soft shadow made of a few
     // translucent rounded rectangles behind it (no effect, no dependency).
@@ -223,6 +264,11 @@ Popup {
         filterField.cursorPosition = filterField.text.length;
         refilter();
     }
+    onOfferedPanelChanged: {
+        if (visible) {
+            followLayout();
+        }
+    }
     onCommandModeChanged: {
         if (visible) {
             refilter();
@@ -254,7 +300,7 @@ Popup {
 
     function sessionsChanged() {
         if (visible && !commandMode) {
-            rebuildSessions();
+            rebuildSessions(true);
         }
     }
 
@@ -397,8 +443,11 @@ Popup {
             }
             onCurrentIndexChanged: {
                 if (currentIndex >= 0) {
-                    // Keep the row that Enter would run on the screen.
-                    positionViewAtIndex(currentIndex, ListView.Contain);
+                    // Keep the row that Enter would run on the screen, unless
+                    // the rows were rebuilt under a view the person scrolled.
+                    if (!root.rebuilding) {
+                        positionViewAtIndex(currentIndex, ListView.Contain);
+                    }
                     root.chosenCommand = root.rowKey(currentIndex);
                 }
             }

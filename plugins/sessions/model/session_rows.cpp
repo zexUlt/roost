@@ -45,6 +45,13 @@ QString TitleOf(const SessionEntry& session) {
     return session.Name.isEmpty() ? session.AgentTitle : session.Name;
 }
 
+QString StateWord(const QString& state) {
+    return state == QStringLiteral("blocked") ||
+                   state == QStringLiteral("needs_input")
+               ? QStringLiteral("waiting")
+               : state;
+}
+
 QStringList QueryWords(const QString& query) {
     return query.toLower().split(
         QRegularExpression(QStringLiteral("\\s+"),
@@ -53,8 +60,12 @@ QStringList QueryWords(const QString& query) {
 }
 
 bool Matches(const SessionEntry& session, const QStringList& words) {
+    // The word the row shows beside the raw state: a search finds what the
+    // user reads, and what it found before.
+    const QString word = StateWord(session.State);
     const QString haystack =
         (TitleOf(session) + QLatin1Char(' ') + session.State +
+         (word == session.State ? QString() : QLatin1Char(' ') + word) +
          QLatin1Char(' ') +
          (session.Category.isEmpty() ? UNCATEGORIZED : session.Category))
             .toLower();

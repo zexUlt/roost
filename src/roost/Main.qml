@@ -714,6 +714,7 @@ ApplicationWindow {
             listTypes: root.listPanelTypes
             bottomArea: bottomPanelArea
             onSlotCreated: slot => root.slotCreated(slot)
+            onSessionSearchRequested: root.openSessionSearch()
             onSplitResized: (path, sizes) => root.splitResized(path, sizes)
             onTabChosen: (path, index) => root.tabChosen(path, index)
             panelTypes: root.panelTypes

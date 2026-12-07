@@ -343,6 +343,15 @@ private:
         }
         QTRY_COMPARE_WITH_TIMEOUT(current(), command, TIMEOUT_MS);
         Press(Qt::Key_Return);
+        if (command == "sessions.search") {
+            // The command is the palette itself, on the sessions: it closes
+            // and opens again, with the commands mode gone.
+            QTRY_VERIFY_WITH_TIMEOUT(
+                PaletteOf()->property("visible").toBool() &&
+                    !PaletteOf()->property("commandMode").toBool(),
+                TIMEOUT_MS);
+            return;
+        }
         QTRY_VERIFY_WITH_TIMEOUT(!PaletteOf()->property("visible").toBool(),
                                  TIMEOUT_MS);
     }
@@ -432,9 +441,12 @@ private slots:
             Press(Qt::Key_Up);
             QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
         } else if (name == "Search") {
+            // The search of the sessions is the palette of the window.
             Press(Qt::Key_F, SEARCH_MODIFIERS);
-            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+            QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
                                      TIMEOUT_MS);
+            QVERIFY(!ThePalette()->property("commandMode").toBool());
         } else if (name == "Left" || name == "Right") {
             MoveTo(BETA);
             const int all = Count();
@@ -601,12 +613,15 @@ private slots:
         Press(Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
 
-        // The keyboard goes where the command sends it: the search field, the
-        // field of the name.
+        // The keyboard goes where the command sends it: the palette on the
+        // sessions, the field of the name.
         RunFromThePalette("sessions.search");
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
                                  TIMEOUT_MS);
+        QVERIFY(!ThePalette()->property("commandMode").toBool());
         Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!ThePaletteIsOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
         RunFromThePalette("sessions.rename");
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
@@ -649,15 +664,15 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
     }
 
-    // The list of the session in the terminal is hidden: its category folded or
-    // the search not finding it. The commands of the palette take the category
-    // and the name from the data of the list, not from a row: set category and
-    // rename open their fields with the real values, fold and pin act on the
-    // real category.
+    // The list of the session in the terminal is hidden: its category folded
+    // (the list has no search to hide a row). The commands of the palette take
+    // the category and the name from the data of the list, not from a row: set
+    // category and rename open their fields with the real values, fold and pin
+    // act on the real category.
     void PaletteCommandsInATerminalReadTheSessionWhoseRowIsHidden_data() {
         QTest::addColumn<QString>("hidden");
         QTest::addColumn<QString>("command");
-        for (const QString hidden : {"fold", "search"}) {
+        for (const QString hidden : {"fold"}) {
             for (const QString command :
                  {"setCategory", "rename", "pinCategory", "foldCategory"}) {
                 QTest::newRow(qPrintable(hidden + "-" + command))
@@ -693,9 +708,6 @@ private slots:
         if (hidden == "fold") {
             Press(Qt::Key_Left);
             QTRY_VERIFY_WITH_TIMEOUT(Count() < all, TIMEOUT_MS);
-        } else {
-            QVERIFY(List()->setProperty("query", "no session is named so"));
-            QTRY_COMPARE_WITH_TIMEOUT(Count(), 0, TIMEOUT_MS);
         }
         GiveTheTerminalTheKeyboard();
         RunFromThePalette("sessions." + command);
@@ -978,38 +990,14 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
         }
 
-        Press(Qt::Key_F, SEARCH_MODIFIERS);
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
-                                 TIMEOUT_MS);
-        type();
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsSearchInput"), typed + "R",
-                                  TIMEOUT_MS);
-        while (!TextOf("sessionsSearchInput").isEmpty()) {
-            Press(Qt::Key_Backspace);
-        }
-        edit("sessionsSearchInput");
-        // The archive key itself, with its modifier, in the field, with the
-        // rows shown: it asks nothing (on macOS it is Cmd+Backspace, a key
-        // that edits the text).
-        while (!TextOf("sessionsSearchInput").isEmpty()) {
-            Press(Qt::Key_Backspace);
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(!CursorId().isEmpty(), TIMEOUT_MS);
-        Press(ARCHIVE_KEY, ARCHIVE_MODIFIERS);
-        WAIT_FOR_EFFECTS();
-        QVERIFY(!Asking());
-        QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
-
         QCOMPARE(TabNow(), QString("all"));
         QCOMPARE(TextOf("sessionsTitle"), QString("Sessions"));
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // Cmd+Backspace (macOS) and Alt+Backspace edit the text of the search
-    // field and of the name and category prompts: the first erases to the start
+    // Cmd+Backspace (macOS) and Alt+Backspace edit the text of the
+    // name and category prompts: the first erases to the start
     // of the line, the second a word, and the archive key asks about nothing
     // (the window does not take the chord from the field). On other platforms
     // the archive key is Delete, a key without a modifier, which deletes the
@@ -1069,13 +1057,6 @@ private slots:
         Press(Qt::Key_Escape);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
 
-        Press(Qt::Key_F, SEARCH_MODIFIERS);
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsSearchInput"),
-                                 TIMEOUT_MS);
-        typeWord("sessionsSearchInput", "zz");
-        eraseAndAskNothing("sessionsSearchInput");
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
