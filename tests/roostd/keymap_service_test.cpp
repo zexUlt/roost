@@ -285,6 +285,88 @@ private slots:
             !bindings.contains(Binding("Ctrl+Alt+K", "alpha.save", "user")));
     }
 
+    // "delta" has delta.go with a key that repeats and delta.still with one
+    // that does not.
+    bool WriteRepeatingPlugin() {
+        return WritePlugin(Plugin(
+            "delta", {"delta.go", "delta.still"},
+            {QJsonObject{{"command", "delta.go"},
+                         {"key", "Ctrl+Alt+G"},
+                         {"repeat", true}},
+             QJsonObject{{"command", "delta.still"}, {"key", "Ctrl+Alt+H"}}}));
+    }
+
+    // The last entry of the file: the one that setCommand wrote.
+    QJsonObject LastEntry() const { return FileEntries().last().toObject(); }
+
+    // A key moved from the settings keeps `repeat` of the command's
+    // contribution: the entry that setCommand writes has it, and the table
+    // says so; a command whose contribution does not repeat gets no field.
+    void SetCommandWritesTheRepeatOfTheContribution() {
+        QVERIFY(WriteRepeatingPlugin());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const QJsonArray moved{QJsonObject{{"key", "Ctrl+Alt+J"}}};
+        QVERIFY(Set("delta.go", moved).has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"repeat", true}}));
+        QJsonObject repeating = Binding("Ctrl+Alt+J", "delta.go", "user");
+        repeating.insert("repeat", true);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Get("linux").value("bindings").toArray().contains(repeating),
+            TIMEOUT_MS);
+
+        // The same set again changes nothing.
+        const QByteArray before = FileBytes();
+        QVERIFY(Set("delta.go", moved).has_value());
+        QCOMPARE(FileBytes(), before);
+
+        QVERIFY(Set("delta.still", moved).has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.still"},
+                                           {"key", "Ctrl+Alt+J"}}));
+    }
+
+    // `repeat` of the entry that a call replaces is the user's word, and wins
+    // over the contribution, `false` as well as `true`.
+    void SetCommandKeepsTheRepeatOfTheEntryItReplaces() {
+        QVERIFY(WriteRepeatingPlugin());
+        QVERIFY(SaveFile(QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Q"},
+                                                {"command", "delta.go"},
+                                                {"repeat", false}},
+                                    QJsonObject{{"key", "Ctrl+Alt+W"},
+                                                {"command", "delta.still"},
+                                                {"repeat", true}}}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const QJsonArray moved{QJsonObject{{"key", "Ctrl+Alt+J"}}};
+        QVERIFY(Set("delta.go", moved).has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"repeat", false}}));
+        QVERIFY(Set("delta.still", moved).has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.still"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"repeat", true}}));
+    }
+
+    // The plugins give no args, so a command with args has no contribution to
+    // take `repeat` from.
+    void SetCommandWithArgsTakesNoRepeatFromTheContribution() {
+        QVERIFY(WriteRepeatingPlugin());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        QVERIFY(Set("delta.go", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+J"}}},
+                    {}, QJsonObject{{"n", 1}})
+                    .has_value());
+        QCOMPARE(LastEntry(), (QJsonObject{{"command", "delta.go"},
+                                           {"key", "Ctrl+Alt+J"},
+                                           {"args", QJsonObject{{"n", 1}}}}));
+    }
+
     // The window asks for the keys of a command: those it has now and a new
     // one. roostd writes the new one only (the other is the plugin's already),
     // and the watcher tells both platforms once, as for a hand edit. No file

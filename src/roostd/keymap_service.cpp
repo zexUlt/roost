@@ -582,6 +582,39 @@ Chords ChordsOfTarget(const Resolver& resolve,
     return chords;
 }
 
+// What the entries that a call writes take for `repeat`: the last entry of the
+// file that the call replaces and that has the field (the user's own word, as
+// the file wins over the plugins), else `true` if a contribution of the
+// command for this `when` has it (the plugins give no args, so for a target
+// with args there is none). No answer: the entries get no field.
+std::optional<bool> RepeatOfTarget(const Resolver& resolve,
+                                   const QJsonArray& file,
+                                   const Target& target) {
+    std::optional<bool> repeat;
+    for (const QJsonValue& value : file) {
+        if (!BindsTarget(value, target)) {
+            continue;
+        }
+        const QJsonValue own = value.toObject().value(QStringLiteral("repeat"));
+        if (own.isBool()) {
+            repeat = own.toBool();
+        }
+    }
+    if (repeat || !target.Args.isUndefined()) {
+        return repeat;
+    }
+    for (const EPlatform platform : PLATFORMS) {
+        for (const QJsonValue& value : resolve(platform, std::nullopt)) {
+            const QJsonObject binding = value.toObject();
+            if (IsOfTarget(binding, target) &&
+                binding.value(QStringLiteral("repeat")).toBool()) {
+                return true;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 // The bindings of each platform's table that the plugins give alone.
 using Contributions = std::array<QJsonArray, 2>;
 
@@ -793,6 +826,17 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             }
         }
     }
+    // The entries that are written carry the `repeat` of what they replace or
+    // of the command's contribution: a key moved from the settings keeps
+    // repeating.
+    const std::optional<bool> repeat =
+        RepeatOfTarget(resolve, *current, *target);
+    const auto withRepeat = [&repeat](QJsonObject entry) {
+        if (repeat) {
+            entry.insert(QStringLiteral("repeat"), *repeat);
+        }
+        return entry;
+    };
     // A key that the plugins already give is not written again. An entry
     // is that on each platform it applies to.
     QJsonArray written;
@@ -808,7 +852,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         if (contributedEverywhere) {
             byPlugins.push_back(&item);
         } else {
-            written.append(item.Entry);
+            written.append(withRepeat(item.Entry));
         }
     }
     // The keys that the plugins give and the command must not have.
@@ -848,7 +892,7 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
                                     KeyOf(*item->Chords[index], target->When)));
             }
             if (!held) {
-                result.append(item->Entry);
+                result.append(withRepeat(item->Entry));
             }
         }
     }

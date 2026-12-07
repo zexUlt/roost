@@ -24,6 +24,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -266,6 +267,35 @@ private:
         event.setAccepted(false);
         QCoreApplication::sendEvent(focus, &event);
         return event.isAccepted();
+    }
+
+    // A plugin with no backend whose command `rep.step` has the key Ctrl+Alt+R
+    // with `repeat`, for the next Start.
+    bool AddRepeatingPlugin() {
+        const QDir directory(Daemon_->PluginsPath() + "/rep");
+        QFile manifest(directory.filePath("plugin.json"));
+        return directory.mkpath(".") && manifest.open(QIODevice::WriteOnly) &&
+               manifest.write(R"({
+            "id": "rep", "version": "1", "api": "0",
+            "contributes": {
+                "commands": [{"id": "rep.step", "title": "Step"}],
+                "keybindings": [{"command": "rep.step", "key": "Ctrl+Alt+R",
+                                 "mac": "Ctrl+Alt+R", "repeat": true}]
+            }
+        })") > 0;
+    }
+
+    // Whether the table has a key `key` for `command`.
+    bool TableHas(const QString& key, const QString& command) const {
+        for (const QJsonValue& value :
+             Api_->Keymap().Table().value("bindings").toArray()) {
+            const QJsonObject binding = value.toObject();
+            if (binding.value("key") == key &&
+                binding.value("command") == command) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Waits until everything that was sent to roostd before has been done and
@@ -734,6 +764,45 @@ private slots:
         }
         Release(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
         QTRY_COMPARE_WITH_TIMEOUT(rows.size(), 3, TIMEOUT_MS);
+        QCOMPARE(Counter_.Presses, 0);
+    }
+
+    // The settings window moves the key of a command that repeats: the entry
+    // that roostd writes has the `repeat` of the contribution, and the held
+    // new key runs the command on each auto-repeat. The command is a local one
+    // that counts its runs.
+    void AKeyMovedFromTheSettingsRepeatsLikeTheOneItReplaces() {
+        QVERIFY(AddRepeatingPlugin());
+        QVERIFY(Boot({}));
+        QVERIFY(Focus("otherItem"));
+        std::atomic<int> runs = 0;
+        QObject owner;
+        QVERIFY(Api_->Commands().Register("rep.step", &owner,
+                                          [&runs](const QJsonValue&) {
+                                              ++runs;
+                                              return rpc::Result(QJsonValue());
+                                          }));
+        QVERIFY(TableHas("Ctrl+Alt+R", "rep.step"));
+
+        const QFuture<rpc::Result> set = Api_->Dispatch().Call(
+            "keymap.setCommand",
+            QJsonObject{
+                {"command", "rep.step"},
+                {"entries", QJsonArray{QJsonObject{{"key", "Ctrl+J"},
+                                                   {"mac", "Ctrl+J"}}}}},
+            this);
+        QVERIFY(WaitFor(set));
+        QVERIFY(set.result());
+        QTRY_VERIFY_WITH_TIMEOUT(TableHas("Ctrl+J", "rep.step"), TIMEOUT_MS);
+        QVERIFY(!TableHas("Ctrl+Alt+R", "rep.step"));
+
+        Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
+        for (int i = 0; i < 3; ++i) {
+            Press(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)),
+                  true);
+        }
+        Release(Qt::Key_J, CONTROL_KEY, XKB_J, MAC_J, QString(QChar(0x0A)));
+        QTRY_COMPARE_WITH_TIMEOUT(runs.load(), 4, TIMEOUT_MS);
         QCOMPARE(Counter_.Presses, 0);
     }
 
