@@ -372,7 +372,14 @@ private slots:
     void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt() {
         QFETCH(bool, byShowNormal);
         const auto cycle = [byShowNormal](QQuickWindow* window) {
-            ToggleFullScreen(window);
+            // In and out by the same pair: AppKit's toggle both ways, or
+            // Qt's showFullScreen() and showNormal(), which Qt must see as
+            // a change of its own for showNormal() to do anything.
+            if (byShowNormal) {
+                window->showFullScreen();
+            } else {
+                ToggleFullScreen(window);
+            }
             QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(window).FullScreen,
                                      TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
