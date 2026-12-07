@@ -132,8 +132,15 @@ ApplicationWindow {
         when: root.titleBarStrip
     }
 
+    // The empty part of the strip is the title bar: a press there drags the
+    // window, a double click does what System Settings says for a title bar.
+    // TitleBar takes such presses from AppKit before Qt sees them; the field
+    // and the buttons take their own.
     TitleBar {
         id: titleBar
+
+        strip: root.titleBarStrip ? toolBar : null
+        controls: [field, buttons]
     }
 
     // Hides the system text of the title over the strip and reads where the
@@ -472,39 +479,6 @@ ApplicationWindow {
             // top margin of the window (the column starts at the window's top).
             implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)
             background: Item {
-                // The empty strip is the title bar: a press drags the window
-                // and a second press soon after does what System Settings says
-                // for a double click on a title bar (TitleBar.doubleClick).
-                // The field in front takes its own clicks. AppKit does not
-                // drag by the client area itself (QNSView takes every press
-                // and is opaque), so the press starts the move as ToolBar of
-                // Qt does for a header (QQuickToolBarPrivate::handlePress):
-                // on the press. Round 1 called it once a DragHandler had
-                // seen a drag, and the window did not move (why is a guess).
-                // The second press is told by its own time and place, not by
-                // Qt's double click: AppKit may keep the release of a move.
-                MouseArea {
-                    property real lastPressAt: 0
-                    property point lastPress
-
-                    objectName: "titleBarArea"
-                    anchors.fill: parent
-                    enabled: root.titleBarStrip
-                    acceptedButtons: Qt.LeftButton
-                    onPressed: mouse => {
-                        const now = Date.now();
-                        const near = Math.abs(mouse.x - lastPress.x) <= Qt.styleHints.startDragDistance && Math.abs(mouse.y - lastPress.y) <= Qt.styleHints.startDragDistance;
-                        if (now - lastPressAt <= Qt.styleHints.mouseDoubleClickInterval && near) {
-                            lastPressAt = 0;
-                            titleBar.doubleClick(root);
-                            return;
-                        }
-                        lastPressAt = now;
-                        lastPress = Qt.point(mouse.x, mouse.y);
-                        root.startSystemMove();
-                    }
-                }
-
                 Rectangle {
                     anchors.fill: parent
                     color: Roost.theme.surface
