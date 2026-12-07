@@ -96,7 +96,9 @@ private:
 private slots:
     void init() {
         // A layout is observed in a static of the process: every case starts
-        // on a Latin one.
+        // on a Latin one, told by the presses only (no answer of the OS, as
+        // without OsLayoutWatch).
+        SetOsLayout(ELayoutScript::Unknown);
         SetNonLatinLayout(false);
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
@@ -110,6 +112,7 @@ private slots:
         Config_.reset();
         Socket_.reset();
         Home_.reset();
+        SetOsLayout(ELayoutScript::Unknown);
         SetNonLatinLayout(false);
     }
 
