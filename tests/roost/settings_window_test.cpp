@@ -4020,7 +4020,7 @@ private slots:
             QVERIFY(InPage(*window, reset).right() <=
                     InPage(*window, add).left());
             for (const char* name :
-                 {"keymapKey", "keymapSource", "removeKeyButton"}) {
+                 {"keymapKey", "keymapChanged", "removeKeyButton"}) {
                 for (QQuickItem* item : FindAll(KeyRow(*window, HELLO), name)) {
                     QVERIFY2(!InPage(*window, item)
                                   .intersects(InPage(*window, reset)),
@@ -4032,12 +4032,15 @@ private slots:
             }
         }
 
-        // With the room the title is not cut at its least width: the text
-        // takes what the keys do not need.
+        // With the room the title is not cut: the text has the whole width
+        // it needs (and no more, so that the mark of a changed row stands
+        // right after it).
         ResizeWindow(*window, QSize(1800, 700));
         QQuickItem* title =
             FindAll(KeyRow(*window, HELLO), "keymapTitle").first();
-        QTRY_VERIFY_WITH_TIMEOUT(InPage(*window, title).width() > 180,
+        QTRY_VERIFY_WITH_TIMEOUT(title->implicitWidth() > 0 &&
+                                     std::abs(InPage(*window, title).width() -
+                                              title->implicitWidth()) <= 0.5,
                                  TIMEOUT_MS);
     }
 
