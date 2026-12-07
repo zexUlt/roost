@@ -865,6 +865,50 @@ private slots:
         QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
     }
 
+    // A removal that the file has for a key that another command's entry
+    // holds stays: a repeat of the same set writes nothing and answers
+    // {changed: false}; an unrelated key added leaves it in the file, and when
+    // the other entry goes the key is nobody's.
+    void ARemovalOfAKeyThatAnotherEntryHoldsIsKeptByASet() {
+        const QJsonObject removal{
+            {"command", UNBIND}, {"key", "Ctrl+S"}, {"mac", "Ctrl+S"}};
+        const QJsonObject other{{"key", "Ctrl+S"}, {"command", "beta.new"}};
+        QVERIFY(SaveFile(QJsonArray{removal, other}));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const rpc::Result same = Set("alpha.save", QJsonArray{});
+        QVERIFY(same.has_value());
+        QCOMPARE(same->toObject().value("changed"), QJsonValue(false));
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other}));
+
+        const QJsonObject added{{"command", "alpha.save"},
+                                {"key", "Ctrl+Alt+K"}};
+        const rpc::Result add =
+            Set("alpha.save", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+K"}}});
+        QVERIFY(add.has_value());
+        QVERIFY(add->isNull());
+        QCOMPARE(FileEntries(), (QJsonArray{removal, other, added}));
+
+        QVERIFY(Reset("beta.new").has_value());
+        QCOMPARE(FileEntries(), (QJsonArray{removal, added}));
+        // The table follows the file (the watcher publishes it): Ctrl+S is
+        // nobody's, on both platforms.
+        for (const QString& platform : {QString("linux"), QString("mac")}) {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    for (const QJsonValue& binding :
+                         Get(platform).value("bindings").toArray()) {
+                        if (binding.toObject().value("key") == "Ctrl+S") {
+                            return false;
+                        }
+                    }
+                    return true;
+                }(),
+                TIMEOUT_MS);
+        }
+    }
+
     // Removals that were written twice (by an older roostd) go with one reset.
     void AResetTakesRepeatedRemovals() {
         const QJsonObject removal{

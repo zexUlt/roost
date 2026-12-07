@@ -608,6 +608,15 @@ std::array<std::set<QString>, 2> PairsOfOthers(const Resolver& resolve,
 // The bindings of each platform's table that the plugins give alone.
 using Contributions = std::array<QJsonArray, 2>;
 
+// The pairs (chord, when), by platform, that a removal of the target's key may
+// stay for: held by an entry of another command, and not asked for.
+struct Retained {
+    std::array<std::set<QString>, 2> Held;
+    std::array<std::set<QString>, 2> Wanted;
+    // Out: what the removals that the call dropped from the file removed.
+    mutable std::array<std::set<QString>, 2> Dropped;
+};
+
 // An entry with "command": null whose only effect, on each platform, is to
 // remove contributed bindings of the target (and which removes one on some
 // platform): it was written to unbind the target's own keys. What it removes
@@ -641,11 +650,55 @@ bool UnbindsOnlyTarget(const Resolver& resolve,
     return removed;
 }
 
+// The pairs (chord, when) of the target's contributions that the entry
+// removes, by platform.
+std::array<std::set<QString>, 2> RemovedPairs(
+    const Resolver& resolve, const Contributions& contributions,
+    const QJsonValue& value, const Target& target) {
+    std::array<std::set<QString>, 2> pairs;
+    for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+        const QJsonArray with = resolve(PLATFORMS[index], QJsonArray{value});
+        for (const QJsonValue& binding : contributions[index]) {
+            if (with.contains(binding) ||
+                !IsOfTarget(binding.toObject(), target)) {
+                continue;
+            }
+            if (const auto chord = ParseKeyChord(
+                    binding.toObject().value(QStringLiteral("key")).toString(),
+                    PLATFORMS[index])) {
+                pairs[index].insert(KeyOf(*chord, target.When));
+            }
+        }
+    }
+    return pairs;
+}
+
+// An entry that unbinds the target's keys stays in the file when every key it
+// removes is one that an entry of another command holds and the call does not
+// ask for: the call takes nothing away from it, and does not give it back.
+bool RetainsRemoval(const Resolver& resolve, const Contributions& contributions,
+                    const QJsonValue& value, const Target& target,
+                    const Retained& retained) {
+    const auto pairs = RemovedPairs(resolve, contributions, value, target);
+    bool any = false;
+    for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+        for (const QString& pair : pairs[index]) {
+            if (!retained.Held[index].contains(pair) ||
+                retained.Wanted[index].contains(pair)) {
+                return false;
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
 // The file without what a call for the target replaces: its own entries, and
 // the entries that unbound its keys. One resolve of the plugins for each
 // platform, then one pass over the file.
 QJsonArray WithoutTarget(const Resolver& resolve, const PluginRegistry& plugins,
-                         const QJsonArray& file, const Target& target) {
+                         const QJsonArray& file, const Target& target,
+                         const Retained* retained = nullptr) {
     Contributions contributions;
     for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
         contributions[index] = resolve(PLATFORMS[index], std::nullopt);
@@ -677,6 +730,18 @@ QJsonArray WithoutTarget(const Resolver& resolve, const PluginRegistry& plugins,
         if (!UnbindsOnlyTarget(resolve, contributions, value, takesFileKey,
                                target)) {
             kept.append(value);
+        } else if (retained != nullptr) {
+            if (RetainsRemoval(resolve, contributions, value, target,
+                               *retained)) {
+                kept.append(value);
+            } else {
+                const auto pairs =
+                    RemovedPairs(resolve, contributions, value, target);
+                for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
+                    retained->Dropped[index].insert(pairs[index].begin(),
+                                                    pairs[index].end());
+                }
+            }
         }
         for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
             if (keys[index] && binds[index]) {
@@ -793,8 +858,6 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
                                     const std::optional<QJsonArray>& entries) {
         return ResolveWith(platform, entries, QString()).Bindings;
     };
-    const QJsonArray kept = WithoutTarget(resolve, Plugins_, *current, *target);
-
     // What the plugins give the command, for each platform (a key that lost
     // a conflict to another plugin is not there), whatever the file has: a
     // key that another entry of the file holds now is the command's again
@@ -816,6 +879,16 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             }
         }
     }
+    // A key that another entry of the file gives to another command is not the
+    // command's now: the full set that the caller sees lacks it, but the call
+    // takes nothing away, so it writes no removal for it (it would keep the
+    // key from the command after that entry goes), and a removal that the
+    // file already has for it stays as it is.
+    const std::array<std::set<QString>, 2> heldByOthers =
+        PairsOfOthers(resolve, *current, *target);
+    const Retained retained{heldByOthers, wantedPairs, {}};
+    const QJsonArray kept =
+        WithoutTarget(resolve, Plugins_, *current, *target, &retained);
     // A key that the plugins already give is not written again. An entry
     // is that on each platform it applies to.
     QJsonArray written;
@@ -834,19 +907,17 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             written.append(item.Entry);
         }
     }
-    // The keys that the plugins give and the command must not have. A key that
-    // an entry of the file gives to another command is not the command's now:
-    // the full set that the caller sees lacks it, but it takes nothing away,
-    // so no removal is written for it (it would keep the key from the command
-    // after that entry goes).
-    const std::array<std::set<QString>, 2> heldByOthers =
-        PairsOfOthers(resolve, *current, *target);
+    // The keys that the plugins give and the command must not have, but for
+    // those held by another command's entry (see above).
     Chords removed;
     for (std::size_t index = 0; index < PLATFORMS.size(); ++index) {
         for (const KeyChord& chord : contributed[index]) {
             const QString pair = KeyOf(chord, target->When);
+            // A key held by another entry gets a removal only where the file
+            // had one in an entry that this call rewrites.
             if (!wantedPairs[index].contains(pair) &&
-                !heldByOthers[index].contains(pair)) {
+                (!heldByOthers[index].contains(pair) ||
+                 retained.Dropped[index].contains(pair))) {
                 removed[index].push_back(chord);
             }
         }
@@ -883,9 +954,12 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
             }
         }
     }
-    // Nothing to change: the file, or the lack of it, stays as it is.
-    return result == *current ? rpc::Result(QJsonValue())
-                              : WriteEntries(Path_, result);
+    // Nothing to change: the file, or the lack of it, stays as it is, and no
+    // keymap.changed follows: the answer says so ({changed: false}), a write
+    // answers null.
+    return result == *current
+               ? rpc::Result(QJsonObject{{QStringLiteral("changed"), false}})
+               : WriteEntries(Path_, result);
 }
 
 rpc::Result KeymapService::ResetCommand(const QJsonObject& params) {

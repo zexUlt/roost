@@ -5165,6 +5165,31 @@ Item {
         QVERIFY(EntriesOf(OTHER).isEmpty());
     }
 
+    // The second call of the move (the key of a plugin the other gave up)
+    // changes no file: roostd answers {changed: false}, no table follows, and
+    // the window does not wait for one. The timeout is far above the test's
+    // wait, so only that answer can close the dialog in time.
+    void ConfirmingTheMoveOfAPluginKeyDoesNotWaitForATableThatDoesNotCome() {
+        KeymapEdited_ = true;
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
+        QVERIFY(
+            window->Object->setProperty("keysWriteTimeout", 10 * TIMEOUT_MS));
+        QVERIFY(OpenCapture(*window, HELLO));
+        PressCtrlAlt(*window, Qt::Key_O);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogText(*window, "keyConflict").isEmpty(),
+                                 TIMEOUT_MS);
+        ClickInDialog(*window, "keyConflictConfirm");
+
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        QVERIFY(!KeysWriting(*window));
+        QVERIFY(window->Object->property("keysError").toString().isEmpty());
+        QCOMPARE(HoldersOf(*window, "Ctrl+Alt+O"), 1);
+    }
+
     // "Move key" is off while the write runs, and a disabled item drops the
     // keyboard to the window: a press of the keyboard on it gives the
     // keyboard to Cancel before that (19-ux.md, "Фокус"). The keyboard is
