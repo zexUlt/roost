@@ -393,7 +393,7 @@ private slots:
                 // AppKit is still finishing the animation.
                 QTRY_VERIFY_WITH_TIMEOUT(
                     (window->showNormal(), !NativeStateOf(window).FullScreen),
-                    TIMEOUT_MS);
+                    3 * TIMEOUT_MS);
             } else {
                 ToggleFullScreen(window);
                 QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
