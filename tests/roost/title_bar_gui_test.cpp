@@ -152,22 +152,6 @@ private:
         }
     }
 
-    // The frame of the window once it has stopped changing: the same twice,
-    // a tenth of a second apart.
-    QRectF SettledFrameOf(QWindow* window) {
-        QRectF last = NativeStateOf(window).Frame;
-        const bool settled = QTest::qWaitFor(
-            [&] {
-                QTest::qWait(100);
-                const QRectF now = NativeStateOf(window).Frame;
-                const bool same = now == last;
-                last = now;
-                return same;
-            },
-            TIMEOUT_MS);
-        return settled ? last : QRectF();
-    }
-
     // That there is room to zoom: a window as big as the screen lets would
     // not change by it, and the case would pass or fail for the wrong reason.
     void RequireRoomToZoom() {
@@ -454,7 +438,7 @@ private slots:
         Screenshot("back");
     }
 
-    void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt_data() {
+    void LeavingFullScreenGivesTheWindowBack_data() {
         QTest::addColumn<int>("enter");
         QTest::addColumn<int>("leave");
         QTest::newRow("green button") << int(GreenButton) << int(GreenButton);
@@ -463,141 +447,87 @@ private slots:
             << int(GreenButton) << int(ViewMenu);
     }
 
-    // Where AppKit puts a window after full screen is its own business (on the
-    // macos-15 runner every window, ours or a plain QQuickWindow, comes back
-    // at 0,25), so the frame is not asserted as an absolute: a plain window of
-    // the same frame is taken in and out of full screen the same way, and ours
-    // must come back where it came back. A title bar that moved or resized the
-    // window would differ from it. Besides: the window is windowed again, the
-    // size is as before, the title is hidden and the field is in the row of
-    // the traffic lights.
-    void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt() {
+    // The window goes in and out of full screen the way a person takes it
+    // (the click on the green button, the View menu's item) or by the calls
+    // those end in, and is windowed again: the size as before, the title
+    // hidden, the field in the row of the traffic lights. Where AppKit puts a
+    // window after full screen is its own business and the runner's: in one run
+    // a plain QQuickWindow, taken in and out the same way, came back at 0,-28
+    // in one row and at 0,25 in the next, and ours at 0,-28 in both
+    // (https://github.com/zexUlt/roost/actions/runs/47976398566), so the frame
+    // is not asserted.
+    // The request to leave is made once, after AppKit has said the window
+    // entered (a request during the animation is dropped).
+    void LeavingFullScreenGivesTheWindowBack() {
         QFETCH(int, enter);
         QFETCH(int, leave);
-        // Our window is taken the way a person takes it (the click, the
-        // menu); the control, which has no title bar and no menu, by the
-        // call each of them ends in. A request to leave is made once: a
-        // window that left on the third would pass otherwise.
-        const auto cycle = [this, enter, leave](QQuickWindow* window,
-                                                bool ours) {
-            const auto where = [window, ours] {
-                const NativeWindowState state = NativeStateOf(window);
-                return QStringLiteral(
-                           "%1: frame %2, key %3, visible %4, full screen "
-                           "%5, visibility %6, active %7")
-                    .arg(ours ? "ours" : "plain", Describe(state.Frame))
-                    .arg(state.Key)
-                    .arg(state.Visible)
-                    .arg(state.FullScreen)
-                    .arg(int(window->visibility()))
-                    .arg(window->isActive());
-            };
-            const FullScreenEvents events(window);
-            qInfo("before: %s", qPrintable(where()));
-            if (enter == ShowFullScreen) {
-                window->showFullScreen();
-            } else if (ours) {
-                qInfo("click on the green button at %s",
-                      qPrintable(Describe(Button(EWindowButton::Zoom))));
-                QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
-                qInfo("clicked");
-            } else {
-                ToggleFullScreen(window);
-            }
-            QTRY_VERIFY2_WITH_TIMEOUT(NativeStateOf(window).FullScreen,
-                                      qPrintable(where()), TIMEOUT_MS);
-            QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
-                                      TIMEOUT_MS);
-            // The full screen flag is set when the animation starts; a
-            // request to leave during it is dropped. Wait for its end.
-            QTRY_VERIFY2_WITH_TIMEOUT(events.Entered() == 1,
-                                      qPrintable(where()), TIMEOUT_MS);
-            QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
-                                      MainDisplay().size(), TIMEOUT_MS);
-            if (leave == GreenButton) {
-                ToggleFullScreen(window);
-            } else if (leave == ViewMenu && ours) {
-                QQuickItem* const item = ViewMenuItem("fullScreenMenuItem");
-                QVERIFY(item != nullptr);
-                // The text of the item with the tab and the invisible U+2060
-                // that keeps Qt from giving it a role of the system.
-                const auto shown = [item] {
-                    return item->property("text")
-                        .toString()
-                        .section(u'\t', 0, 0)
-                        .remove(QChar(0x2060));
-                };
-                QTRY_COMPARE_WITH_TIMEOUT(shown(), QString("Exit Full Screen"),
-                                          TIMEOUT_MS);
-                QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
-            } else {
-                window->showNormal();
-            }
-            QTRY_VERIFY2_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
-                                      qPrintable(where()), TIMEOUT_MS);
-            QTRY_VERIFY2_WITH_TIMEOUT(events.Left() == 1, qPrintable(where()),
-                                      TIMEOUT_MS);
-            QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
-                                      TIMEOUT_MS);
-        };
-
         Open();
         if (QTest::currentTestFailed()) {
             return;
         }
         const QRectF start = State().Frame;
         const QSize size = Window()->size();
+        QQuickWindow* const window = Window();
+        const FullScreenEvents events(window);
+        const auto where = [this] {
+            const NativeWindowState state = State();
+            return QStringLiteral(
+                       "frame %1, key %2, visible %3, full screen %4, "
+                       "visibility %5")
+                .arg(Describe(state.Frame))
+                .arg(state.Key)
+                .arg(state.Visible)
+                .arg(state.FullScreen)
+                .arg(int(Window()->visibility()));
+        };
 
-        // Ours first: a click on the green button of a window whose neighbour
-        // had been through full screen hung the runner's window server.
-        cycle(Window(), true);
-        if (QTest::currentTestFailed()) {
-            return;
+        if (enter == ShowFullScreen) {
+            window->showFullScreen();
+        } else {
+            QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
         }
-        const QRectF oursBack = SettledFrameOf(Window());
-        QCOMPARE(oursBack.size(), start.size());
-        QCOMPARE(Window()->visibility(), QWindow::Windowed);
-        QCOMPARE(Window()->size(), size);
+        QTRY_VERIFY2_WITH_TIMEOUT(State().FullScreen, qPrintable(where()),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(events.Entered() == 1, qPrintable(where()),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(State().Frame.size(), MainDisplay().size(),
+                                  TIMEOUT_MS);
+
+        if (leave == GreenButton) {
+            ToggleFullScreen(window);
+        } else if (leave == ViewMenu) {
+            QQuickItem* const item = ViewMenuItem("fullScreenMenuItem");
+            QVERIFY(item != nullptr);
+            // The text of the item with the tab and the invisible U+2060 that
+            // keeps Qt from giving it a role of the system.
+            const auto shown = [item] {
+                return item->property("text")
+                    .toString()
+                    .section(u'\t', 0, 0)
+                    .remove(QChar(0x2060));
+            };
+            QTRY_COMPARE_WITH_TIMEOUT(shown(), QString("Exit Full Screen"),
+                                      TIMEOUT_MS);
+            QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
+        } else {
+            window->showNormal();
+        }
+        QTRY_VERIFY2_WITH_TIMEOUT(!State().FullScreen, qPrintable(where()),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(events.Left() == 1, qPrintable(where()),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
+                                  TIMEOUT_MS);
+
+        qInfo("frame before full screen %s, after %s",
+              qPrintable(Describe(start)), qPrintable(Describe(State().Frame)));
+        QCOMPARE(State().Frame.size(), start.size());
+        QCOMPARE(window->size(), size);
         QTRY_VERIFY_WITH_TIMEOUT(State().TitleHidden, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
         Screenshot("left-full-screen");
-
-        // The control: a plain window of the same frame, as ours was placed.
-        QRectF plainBack;
-        {
-            QQuickWindow plain;
-            plain.resize(size);
-            plain.show();
-            plain.requestActivate();
-            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Visible, TIMEOUT_MS);
-            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(&plain).Key, TIMEOUT_MS);
-            // Placed after it is shown, as ours is (Open).
-            plain.setFramePosition(PLACE.toPoint());
-            QTRY_VERIFY2_WITH_TIMEOUT(
-                Near(NativeStateOf(&plain).Frame.topLeft(), start.topLeft()),
-                qPrintable(Describe(NativeStateOf(&plain).Frame)), TIMEOUT_MS);
-            // Its frame is taller than ours at the same content size (the
-            // runner gave 656 and 628), so its size is compared with its own
-            // before, and the top left with ours.
-            const QSizeF plainSize = NativeStateOf(&plain).Frame.size();
-            cycle(&plain, false);
-            if (QTest::currentTestFailed()) {
-                plain.close();
-                return;
-            }
-            plainBack = SettledFrameOf(&plain);
-            QCOMPARE(plainBack.size(), plainSize);
-            plain.close();
-        }
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        qInfo("frame before full screen %s; back: ours %s, plain window %s",
-              qPrintable(Describe(start)), qPrintable(Describe(oursBack)),
-              qPrintable(Describe(plainBack)));
-        QVERIFY2(Near(oursBack.topLeft(), plainBack.topLeft()),
-                 qPrintable(QStringLiteral("ours %1, plain window %2")
-                                .arg(Describe(oursBack), Describe(plainBack))));
     }
 };
 
