@@ -119,18 +119,16 @@ void KeepKeyEquivalentsOf(NSMenuItem* item) {
     }
 }
 
-// The item and the items of its submenu, deep, with the title of the item for
-// the accessibility API (what VoiceOver reads) without the U+2060 of
-// WithoutRole; an item without one keeps AppKit's own (its title).
+// The item and the items of its submenu, deep, titled without the U+2060 of
+// WithoutRole. Qt has decided the role of the item from its own text by then
+// (QCocoaMenuItem::sync). AppKit gives the title to the accessibility API as
+// it is: an accessibilityTitle set on the same notifications left it with
+// U+2060 there (CI run 48013777336).
 void KeepAccessibleTitlesOf(NSMenuItem* item) {
     NSString* const title = item.title;
     NSString* const joiner = [NSString stringWithFormat:@"%C", static_cast<unichar>(0x2060)];
-    NSString* const spoken = [title stringByReplacingOccurrencesOfString:joiner withString:@""];
-    const bool joined = ![spoken isEqualToString:title];
-    NSString* const current = item.accessibilityTitle;
-    const bool kept = current == nil ? !joined : [current isEqualToString:spoken];
-    if (!kept) {
-        item.accessibilityTitle = joined ? spoken : nil;
+    if ([title containsString:joiner]) {
+        item.title = [title stringByReplacingOccurrencesOfString:joiner withString:@""];
     }
     for (NSMenuItem* child in item.submenu.itemArray) {
         KeepAccessibleTitlesOf(child);

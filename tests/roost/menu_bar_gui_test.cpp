@@ -22,7 +22,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
-#include <QQmlComponent>
 #include <QQmlExtensionPlugin>
 #include <QQmlListReference>
 #include <QQuickItem>
@@ -33,10 +32,6 @@
 #include <QTest>
 #include <QWindow>
 
-#include <execinfo.h>
-
-#include <array>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -212,19 +207,6 @@ QString FocusName(const QQuickItem* focus) {
     }
     return QString::fromLatin1(focus->metaObject()->className()) + u" in ["_s +
            names.join(u", "_s) + u"]"_s;
-}
-
-// The stack of the calling thread, for the log of a case.
-QString Backtrace() {
-    std::array<void*, 48> frames{};
-    const int count = backtrace(frames.data(), int(frames.size()));
-    char** const symbols = backtrace_symbols(frames.data(), count);
-    QStringList lines;
-    for (int i = 0; symbols != nullptr && i < count; ++i) {
-        lines.append(QString::fromLocal8Bit(symbols[i]));
-    }
-    free(symbols);  // NOLINT(cppcoreguidelines-no-malloc)
-    return lines.join(u'\n');
 }
 
 // Where the keyboard went in a window from now on, for the log of a case.
@@ -540,27 +522,6 @@ private slots:
                 TIMEOUT_MS);
         }
         const FocusTrail trail(Window());
-        // Diagnostics: the QML that moves the keyboard while the dialog is
-        // open, from the stack of the script that moved it.
-        std::unique_ptr<QObject> tracer;
-        if (dialog) {
-            QQmlComponent component(Engine_.get());
-            component.setData(R"(import QtQuick
-QtObject {
-    id: tracer
-    required property var win
-    property Connections watcher: Connections {
-        target: tracer.win
-        function onActiveFocusItemChanged() {
-            console.warn("focus moved to " + tracer.win.activeFocusItem + "\n" + new Error().stack);
-        }
-    }
-})",
-                              QUrl());
-            tracer.reset(component.createWithInitialProperties(
-                {{u"win"_s, QVariant::fromValue<QObject*>(Window())}}));
-            QVERIFY2(tracer != nullptr, qPrintable(component.errorString()));
-        }
         QQuickItem* const shown = Item(item);
         QVERIFY(shown != nullptr);
         // The item would run on the press if AppKit had it: enabled (but the
@@ -577,20 +538,8 @@ QtObject {
         const KeyPresses presses(keyCode);
         const QString focusBefore = FocusName(Window()->activeFocusItem());
         const QString movesBefore = trail.Moves();
-        // Diagnostics: what called a run under a dialog.
-        QStringList callers;
-        QObject context;
-        connect(&Api_->Commands(), &api::CommandService::Started, &context,
-                [&callers, dialog](const QString& started) {
-                    if (dialog) {
-                        callers.append(started + u":\n"_s + Backtrace());
-                    }
-                });
         const bool pressed = Keyboard_->Press(keyCode, modifiers, repeats);
         WAIT_FOR_EFFECTS();
-        for (const QString& caller : callers) {
-            qInfo("run under the dialog: %s", qPrintable(caller));
-        }
         const QString seen =
             u"key-downs taken by the application %1 (repeated %2), key "
             u"presses of Qt %3 (repeated %4), runs of %5 %6, of %7 %8, the "
@@ -615,6 +564,13 @@ QtObject {
                      fired->count() == 0,
                  qPrintable(seen));
         QCOMPARE(bugReport->property("visible").toBool(), dialog);
+        // The dialog keeps the keyboard: the panel that the edits before it
+        // named waits for its close (LayoutView.applyPendingFocus; the
+        // keyboard left it in CI runs 48005471126, 48009671226, 48013777336).
+        if (dialog) {
+            QVERIFY2(KeyMatcher::InOverlay(Window()->activeFocusItem()),
+                     qPrintable(seen));
+        }
     }
 
     // ⌘M, which the table does not bind, is the item Minimize's: AppKit runs
@@ -770,7 +726,9 @@ QtObject {
             QVERIFY2(read.Error.isEmpty(), qPrintable(read.Error));
             for (const QString& title : read.Titles) {
                 QVERIFY2(!title.contains(WORD_JOINER),
-                         qPrintable(u"%1: %2"_s.arg(menu, Escaped(title))));
+                         qPrintable(u"%1: %2; AppKit has %3"_s.arg(
+                             menu, Escaped(title),
+                             Describe(NativeMenuItems(menu)))));
             }
             if (menu == u"View"_s) {
                 QVERIFY2(read.Titles.contains(u"Options…"_s),
