@@ -389,11 +389,15 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
                                       MainDisplay().size(), TIMEOUT_MS);
             if (byShowNormal) {
-                // Asked again until it takes: the first ask may land while
-                // AppKit is still finishing the animation.
-                QTRY_VERIFY_WITH_TIMEOUT(
-                    (window->showNormal(), !NativeStateOf(window).FullScreen),
-                    3 * TIMEOUT_MS);
+                // Asked once and given a second to take; the runner dropped
+                // the first ask in some runs, and asking on every poll
+                // flipped the window back and forth.
+                for (int ask = 0; ask < 5 && NativeStateOf(window).FullScreen;
+                     ++ask) {
+                    window->showNormal();
+                    QTest::qWait(1500);
+                }
+                QVERIFY(!NativeStateOf(window).FullScreen);
             } else {
                 ToggleFullScreen(window);
                 QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
