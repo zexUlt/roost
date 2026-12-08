@@ -1039,7 +1039,8 @@ if(APPLE)
         PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(roost_test_gui PUBLIC
         roost_test_helpers Qt6::Quick Qt6::Test
-        "-framework AppKit" "-framework ApplicationServices")
+        "-framework AppKit" "-framework ApplicationServices"
+        "-framework Carbon")
 
     # The title bar of the main window (TitleBar) as a person meets it: the
     # field in the row of the traffic lights, a drag and a double click on the
@@ -1052,6 +1053,19 @@ if(APPLE)
     add_dependencies(title_bar_gui_test roostd fake_tui claude-adapter
         sessions_qml)
     set_tests_properties(title_bar_gui_test PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS gui RESOURCE_LOCK gui_screen)
+
+    # The native menu bar (Main.qml, NativeMenuBar, MenuKeyFilter) as a person
+    # meets it: keys of the keyboard of the system against the key equivalents
+    # of the items, the items and their keys as AppKit and VoiceOver have
+    # them, full screen, a non-Latin layout.
+    roost_add_qt_test(menu_bar_gui_test roost/menu_bar_gui_test.cpp
+        roost_app roost_shell roost_shellplugin roost_qml_api
+        roost_qml_apiplugin roost_test_sessions_window roost_test_gui
+        Qt6::Qml Qt6::Quick)
+    add_dependencies(menu_bar_gui_test roostd fake_tui claude-adapter
+        sessions_qml)
+    set_tests_properties(menu_bar_gui_test PROPERTIES
         SKIP_RETURN_CODE 77 LABELS gui RESOURCE_LOCK gui_screen)
 endif()
 
