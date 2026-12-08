@@ -726,18 +726,14 @@ private slots:
 
     // The lock names another pid, but of a program that is not roostd (the
     // probe of another window holds it for a moment): the old roostd is not
-    // taken for gone, and one that stays still fails the restart.
+    // taken for gone, and one that stays still fails the restart. As above,
+    // the other process is started and the lock read before the restart, so
+    // that the lock names it within the stop wait: else the wait could end
+    // before the lock is written, and the test would not see the lock at all.
     void ALockOfAnotherProgramIsNotTakenForTheNewRoostd() {
         StartOld({"--ignore-term"});
         Boot(true, 400ms);
         WaitRefused();
-        Restart();
-        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
-        QFile file(Lock());
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QList<QByteArray> lines = file.readAll().split('\n');
-        file.close();
-        QVERIFY(lines.size() >= 3);
         // A live process the test started: cleanup stops what the lock names,
         // so the lock must not name the test itself.
         QProcess other;
@@ -748,12 +744,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(other.canReadLine(), TIMEOUT_MS);
         QCOMPARE(other.readLine().trimmed(), QByteArray("ready"));
         QVERIFY(other.processId() > 1);
+        QFile file(Lock());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QList<QByteArray> lines = file.readAll().split('\n');
+        file.close();
+        QVERIFY(lines.size() >= 3);
+        QCOMPARE(lines[0].toLongLong(), Old_->processId());
         lines[0] = QByteArray::number(other.processId());
         // The application name of a window, not of roostd.
         lines[1] = QByteArray("roost");
+        const QByteArray otherLock = lines.join('\n');
         QSignalSpy restarted(Launcher_.get(), &DaemonLauncher::Restarted);
+
+        Restart();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        file.write(lines.join('\n'));
+        file.write(otherLock);
         file.close();
 
         QTRY_VERIFY_WITH_TIMEOUT(Launcher_->Failure().contains("did not exit"),
