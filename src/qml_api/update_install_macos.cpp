@@ -18,10 +18,12 @@
 #include <sys/param.h>
 #include <sys/stdio.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 
+#include "core/protocol.hpp"
 #include "core/update_verify.hpp"
 #include "qml_api/update_install.hpp"
 
@@ -40,6 +42,8 @@ constexpr int QUICK_MS = 30'000;
 constexpr int ATTACH_MS = 120'000;
 constexpr int COPY_MS = 600'000;
 constexpr qsizetype OUTPUT_TAIL = 400;
+// How long the relaunch waits for this window to quit.
+constexpr int RELAUNCH_WAIT_MS = 30'000;
 
 // What a failed tool said, short enough for a line.
 QString tail(const QByteArray& output) {
@@ -479,18 +483,66 @@ std::expected<InstallDone, QString> installPackage(
     return trashOld(request, old);
 }
 
-std::expected<void, QString> relaunch(const QString& target) {
-    // open -n: LaunchServices starts a new instance of the bundle at this path
-    // while this one is still running, with the environment of a launch from
-    // the Finder, as the window is made to run in (login_environment.hpp); the
-    // package smoke test (tools/package_smoke.sh) starts the window the same
-    // way.
-    const auto started = run(OPEN, {QStringLiteral("-n"), target}, QUICK_MS);
-    if (!started) {
+std::expected<void, QString> relaunchAfterExit(const QString& target,
+                                               qint64 waitedPid,
+                                               const QString& open,
+                                               int waitMs) {
+    // What the helper cannot report once this window is gone is checked here.
+    if (!QFileInfo(target).isDir()) {
         return std::unexpected(
-            QStringLiteral("cannot start %1: %2").arg(target, started.error()));
+            QStringLiteral("cannot start %1: no such bundle").arg(target));
+    }
+    // The shell waits in steps of 0.1 s, then opens. `open -n` only when this
+    // window has not quit in time: a second instance gets a Dock item of its
+    // own, which the Dock records among recent apps (#728).
+    static constexpr auto SCRIPT =
+        "pid=$1; target=$2; open=$3; steps=$4\n"
+        "while kill -0 \"$pid\" 2>/dev/null; do\n"
+        "  steps=$((steps - 1))\n"
+        "  if [ \"$steps\" -le 0 ]; then exec \"$open\" -n \"$target\"; fi\n"
+        "  sleep 0.1\n"
+        "done\n"
+        "exec \"$open\" \"$target\"\n";
+    QProcess process;
+    process.setProgram(QStringLiteral("/bin/sh"));
+    process.setArguments({QStringLiteral("-c"), QString::fromLatin1(SCRIPT),
+                          QStringLiteral("roost-relaunch"),
+                          QString::number(waitedPid), target, open,
+                          QString::number(std::max(1, waitMs / 100))});
+    process.setStandardInputFile(QProcess::nullDevice());
+    // What open says when it fails goes beside the other logs, as on Linux
+    // (update_install_appimage.cpp), truncated per start. Without the
+    // directory: /dev/null.
+    const QString log = protocol::LogDirectory(protocol::SocketPath()) +
+                        QStringLiteral("/roost.relaunch.log");
+    if (QFileInfo(log).dir().exists() &&
+        QFile(log).open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        process.setStandardOutputFile(log, QIODevice::Append);
+        process.setStandardErrorFile(log, QIODevice::Append);
+    } else {
+        process.setStandardOutputFile(QProcess::nullDevice());
+        process.setStandardErrorFile(QProcess::nullDevice());
+    }
+    // Its own session: it outlives this window.
+    QProcess::UnixProcessParameters parameters;
+    parameters.flags = QProcess::UnixProcessFlag::CreateNewSession |
+                       QProcess::UnixProcessFlag::CloseFileDescriptors |
+                       QProcess::UnixProcessFlag::ResetSignalHandlers;
+    process.setUnixProcessParameters(parameters);
+    if (!process.startDetached()) {
+        return std::unexpected(QStringLiteral("cannot start %1: %2")
+                                   .arg(target, process.errorString()));
     }
     return {};
+}
+
+std::expected<void, QString> relaunch(const QString& target) {
+    // LaunchServices starts the bundle at this path with the environment of a
+    // launch from the Finder, as the window is made to run in
+    // (login_environment.hpp). Only after this window exits: `open` without -n
+    // would bring this window forward instead.
+    return relaunchAfterExit(target, QCoreApplication::applicationPid(), OPEN,
+                             RELAUNCH_WAIT_MS);
 }
 
 }  // namespace roost
