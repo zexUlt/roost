@@ -464,15 +464,30 @@ private slots:
         // window that left on the third would pass otherwise.
         const auto cycle = [this, enter, leave](QQuickWindow* window,
                                                 bool ours) {
+            const auto where = [window, ours] {
+                const NativeWindowState state = NativeStateOf(window);
+                return QStringLiteral(
+                           "%1: frame %2, key %3, visible %4, full screen "
+                           "%5, visibility %6, active %7")
+                    .arg(ours ? "ours" : "plain", Describe(state.Frame))
+                    .arg(state.Key)
+                    .arg(state.Visible)
+                    .arg(state.FullScreen)
+                    .arg(int(window->visibility()))
+                    .arg(window->isActive());
+            };
+            qInfo("before: %s", qPrintable(where()));
             if (enter == ShowFullScreen) {
                 window->showFullScreen();
             } else if (ours) {
+                qInfo("click on the green button at %s",
+                      qPrintable(Describe(Button(EWindowButton::Zoom))));
                 QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
             } else {
                 ToggleFullScreen(window);
             }
-            QTRY_VERIFY_WITH_TIMEOUT(NativeStateOf(window).FullScreen,
-                                     TIMEOUT_MS);
+            QTRY_VERIFY2_WITH_TIMEOUT(NativeStateOf(window).FullScreen,
+                                      qPrintable(where()), TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
                                       TIMEOUT_MS);
             // The full screen flag is set when the animation starts; a
@@ -492,8 +507,8 @@ private slots:
             } else {
                 window->showNormal();
             }
-            QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
-                                     TIMEOUT_MS);
+            QTRY_VERIFY2_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
+                                      qPrintable(where()), TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
                                       TIMEOUT_MS);
         };
