@@ -492,6 +492,7 @@ private slots:
                     .arg(int(window->visibility()))
                     .arg(window->isActive());
             };
+            const FullScreenEvents events(window);
             qInfo("before: %s", qPrintable(where()));
             if (enter == ShowFullScreen) {
                 window->showFullScreen();
@@ -508,7 +509,9 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::FullScreen,
                                       TIMEOUT_MS);
             // The full screen flag is set when the animation starts; a
-            // request to leave during it is dropped. Wait for the screen.
+            // request to leave during it is dropped. Wait for its end.
+            QTRY_VERIFY2_WITH_TIMEOUT(events.Entered() == 1,
+                                      qPrintable(where()), TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
                                       MainDisplay().size(), TIMEOUT_MS);
             if (leave == GreenButton) {
@@ -516,16 +519,24 @@ private slots:
             } else if (leave == ViewMenu && ours) {
                 QQuickItem* const item = ViewMenuItem("fullScreenMenuItem");
                 QVERIFY(item != nullptr);
-                QTRY_VERIFY_WITH_TIMEOUT(
-                    item->property("text").toString().startsWith(
-                        "Exit Full Screen"),
-                    TIMEOUT_MS);
+                // The text of the item with the tab and the invisible U+2060
+                // that keeps Qt from giving it a role of the system.
+                const auto shown = [item] {
+                    return item->property("text")
+                        .toString()
+                        .section(u'\t', 0, 0)
+                        .remove(QChar(0x2060));
+                };
+                QTRY_COMPARE_WITH_TIMEOUT(shown(), QString("Exit Full Screen"),
+                                          TIMEOUT_MS);
                 QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
             } else {
                 window->showNormal();
             }
             QTRY_VERIFY2_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
                                       qPrintable(where()), TIMEOUT_MS);
+            QTRY_VERIFY2_WITH_TIMEOUT(events.Left() == 1, qPrintable(where()),
+                                      TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
                                       TIMEOUT_MS);
         };

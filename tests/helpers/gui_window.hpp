@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace roost::testing {
@@ -96,6 +97,26 @@ QRectF MainDisplay();
 // Full screen as the green button and the View menu do it, in or out
 // (NSWindow toggleFullScreen:). GUI thread only.
 void ToggleFullScreen(QWindow* window);
+
+// The end of the window's full screen transitions, as AppKit announces them
+// (NSWindowDidEnterFullScreenNotification,
+// NSWindowDidExitFullScreenNotification): the style mask says full screen when
+// the animation starts, and AppKit drops a request to leave that arrives during
+// it, so a request waits for the notification, not for a time. GUI thread only.
+class FullScreenEvents {
+public:
+    explicit FullScreenEvents(QWindow* window);
+    ~FullScreenEvents();
+    FullScreenEvents(const FullScreenEvents&) = delete;
+    FullScreenEvents& operator=(const FullScreenEvents&) = delete;
+
+    int Entered() const;
+    int Left() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> State_;
+};
 
 // AppleActionOnDoubleClick in the domain of this process for one scope: what
 // the double click on a title bar does (Maximize, Minimize, None), whatever

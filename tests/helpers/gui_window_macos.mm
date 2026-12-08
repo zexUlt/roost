@@ -7,6 +7,9 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
+#include <atomic>
+#include <memory>
+
 namespace roost::testing {
 
 namespace {
@@ -117,6 +120,45 @@ QRectF MainDisplay() {
 }
 
 void ToggleFullScreen(QWindow* window) { [NativeWindow(window) toggleFullScreen:nil]; }
+
+struct FullScreenEvents::State {
+    std::atomic<int> Entered = 0;
+    std::atomic<int> Left = 0;
+    NSWindow* Window = nil;
+    id EnterObserver = nil;
+    id ExitObserver = nil;
+};
+
+FullScreenEvents::FullScreenEvents(QWindow* window) : State_(std::make_unique<State>()) {
+    State* const state = State_.get();
+    state->Window = NativeWindow(window);
+    if (state->Window == nil) {
+        return;
+    }
+    NSNotificationCenter* const center = NSNotificationCenter.defaultCenter;
+    state->EnterObserver = [center addObserverForName:NSWindowDidEnterFullScreenNotification
+                                               object:state->Window
+                                                queue:nil
+                                           usingBlock:^(NSNotification*) { ++state->Entered; }];
+    state->ExitObserver = [center addObserverForName:NSWindowDidExitFullScreenNotification
+                                              object:state->Window
+                                               queue:nil
+                                          usingBlock:^(NSNotification*) { ++state->Left; }];
+}
+
+FullScreenEvents::~FullScreenEvents() {
+    NSNotificationCenter* const center = NSNotificationCenter.defaultCenter;
+    if (State_->EnterObserver != nil) {
+        [center removeObserver:State_->EnterObserver];
+    }
+    if (State_->ExitObserver != nil) {
+        [center removeObserver:State_->ExitObserver];
+    }
+}
+
+int FullScreenEvents::Entered() const { return State_->Entered; }
+
+int FullScreenEvents::Left() const { return State_->Left; }
 
 // setObject:forKey: and removeObjectForKey: of the standard defaults write the
 // domain of the application, here the test binary's own; it comes before the
