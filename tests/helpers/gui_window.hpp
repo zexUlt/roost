@@ -16,12 +16,14 @@
 #pragma once
 
 #include <QGuiApplication>
+#include <QList>
 #include <QObject>
 #include <QPointF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
 #include <QString>
+#include <QStringList>
 #include <QTest>
 
 #include <atomic>
@@ -189,6 +191,108 @@ private:
     QQuickWindow* Window_;
     std::atomic<int> Taken_ = 0;
     std::atomic<int> SeenByQt_ = 0;
+};
+
+// The keyboard of the system: key presses posted to the HID event tap
+// (CGEventPost), which reach the application through the window server and
+// -[NSApplication sendEvent:], where AppKit matches the key equivalents of the
+// menu bar, before Qt. Each one is seen as the application takes it from the
+// window server (Qt's native event filter), so that a case waits until a
+// press has been handled, not for a time. GUI thread only.
+class SystemKeyboard {
+public:
+    SystemKeyboard();
+    ~SystemKeyboard();
+    SystemKeyboard(const SystemKeyboard&) = delete;
+    SystemKeyboard& operator=(const SystemKeyboard&) = delete;
+
+    // A press of the physical key `keyCode` (a virtual key code, kVK_* of
+    // Carbon's Events.h) with `modifiers` held, in Qt's names on macOS:
+    // ControlModifier is the Command key, MetaModifier the Control key,
+    // AltModifier Option. The modifier keys go down, the key goes down,
+    // `repeats` key-downs follow as auto-repeat (a key held), each once the
+    // application has taken the one before, the key goes up, the modifiers
+    // up; then until the application has taken the last of them. False when
+    // a key-down or the end did not reach it in time.
+    bool Press(quint16 keyCode, Qt::KeyboardModifiers modifiers,
+               int repeats = 0);
+
+    // What AppKit made of the last key-down the application took: its
+    // characters ignoring the modifiers but Shift.
+    QString LastCharactersIgnoringModifiers() const;
+
+    // The key-downs the application has taken from the window server, and
+    // those of them that are auto-repeat, for the log of a case.
+    int KeyDowns() const;
+    int RepeatedKeyDowns() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> State_;
+};
+
+// An item of a menu of the menu bar as AppKit has it (NSMenuItem).
+struct NativeMenuItem {
+    // The title as AppKit has it, an invisible U+2060 included.
+    QString Title;
+    // The key equivalent: the character AppKit draws in the key column, and
+    // the NSEventModifierFlags drawn before it.
+    QString Key;
+    quint64 Modifiers = 0;
+    bool Hidden = false;
+    // After AppKit has validated the menu ([NSMenu update]).
+    bool Enabled = false;
+    bool Separator = false;
+};
+
+// The items of the menu of the main menu (NSApp.mainMenu) titled
+// `menuTitle`; of the application menu, the first, for an empty title.
+// Nothing without such a menu. GUI thread only.
+QList<NativeMenuItem> NativeMenuItems(const QString& menuTitle);
+
+// The menu where AppKit lists the windows (NSApp.windowsMenu): the title of
+// its item in the main menu ("" without one) and the numbers of the windows
+// it lists (NativeWindowState::Number). GUI thread only.
+struct WindowsMenuState {
+    QString Title;
+    QList<std::int64_t> Windows;
+};
+WindowsMenuState WindowsMenu();
+
+// The titles of the items of the menu of the menu bar titled `menuTitle`, as
+// the accessibility API gives them to VoiceOver (kAXTitleAttribute of the
+// AXMenuItem children of the menu bar item), separators left out; `Error`
+// says why there are none. Asked of AppKit in the process, which answers the
+// requests of the API with the same attributes. GUI thread only.
+struct AccessibleMenu {
+    QStringList Titles;
+    QString Error;
+};
+AccessibleMenu AccessibleMenuOf(const QString& menuTitle);
+
+// Whether this process may use the accessibility API (AXIsProcessTrusted).
+bool AccessibilityTrusted();
+
+// The keyboard input source selected now (kTISPropertyInputSourceID).
+QString CurrentInputSource();
+
+// The keyboard input source `id` (com.apple.keylayout.Russian) selected for
+// one scope, enabled first if it is not; at the end the one selected before
+// is selected again, and the source disabled again if it was. GUI thread
+// only.
+class ScopedInputSource {
+public:
+    explicit ScopedInputSource(const QString& id);
+    ~ScopedInputSource();
+    ScopedInputSource(const ScopedInputSource&) = delete;
+    ScopedInputSource& operator=(const ScopedInputSource&) = delete;
+
+    // Why it could not be selected; empty when it was asked to be.
+    QString Error() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> State_;
 };
 
 // The low level, any thread: one event posted to the HID event tap.

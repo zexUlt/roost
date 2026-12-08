@@ -717,9 +717,9 @@ jobs:
       # tests/plugins/mac_notifier_test.cpp (the macOS notifier),
       # tests/roost/menu_key_filter_test.cpp and tests/roost/menu_items_test.cpp
       # (the native menu bar),
-      # tests/helpers/gui_window.cpp and tests/roost/title_bar_gui_test.cpp
-      # (the GUI tests) are built on macOS only, so they are not in the
-      # compilation database here.
+      # tests/helpers/gui_window.cpp, tests/roost/title_bar_gui_test.cpp and
+      # tests/roost/menu_bar_gui_test.cpp (the GUI tests) are built on macOS
+      # only, so they are not in the compilation database here.
       - name: Naming and the static analyser
         env:
           CTCACHE_DIR: ${{ runner.temp }}/ctcache
@@ -737,6 +737,7 @@ jobs:
             -not -path tests/roost/menu_items_test.cpp \
             -not -path tests/helpers/gui_window.cpp \
             -not -path tests/roost/title_bar_gui_test.cpp \
+            -not -path tests/roost/menu_bar_gui_test.cpp \
             -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do

@@ -290,9 +290,12 @@ Item {
     }
 
     function applyPendingFocus() {
-        // The link editor is modal and keeps the keyboard while it is open:
-        // the panel it edits takes it when the dialog closes.
-        if (linkEditor.visible) {
+        // A popup that takes the keyboard keeps it while it is open (the link
+        // editor, a dialog of the window, the bug report too): the panel takes
+        // it when the popup closes (pendingKeyboard below). Else a panel made
+        // by an edit just before the dialog opened takes the keyboard out of
+        // it, and the keys of the table run under it.
+        if (view.popupOpen()) {
             return;
         }
         const slot = view.slotOf(view.pendingFocus);
@@ -852,6 +855,20 @@ Item {
         node: view.tree
         view: view
         path: []
+    }
+
+    // The panel that waits for the keyboard takes it when the last popup that
+    // took the keyboard has closed: a popup leaves the overlay when it is
+    // hidden (popupOpen).
+    Connections {
+        id: pendingKeyboard
+
+        target: view.Overlay.overlay
+        enabled: view.pendingFocus !== ""
+
+        function onChildrenChanged() {
+            Qt.callLater(view.applyPendingFocus);
+        }
     }
 
     PanelMenu {

@@ -1042,7 +1042,8 @@ if(APPLE)
         PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(roost_test_gui PUBLIC
         roost_test_helpers Qt6::Quick Qt6::Test
-        "-framework AppKit" "-framework ApplicationServices")
+        "-framework AppKit" "-framework ApplicationServices"
+        "-framework Carbon")
 
     # The title bar of the main window (TitleBar) as a person meets it: the
     # field in the row of the traffic lights, a drag and a double click on the
@@ -1055,6 +1056,19 @@ if(APPLE)
     add_dependencies(title_bar_gui_test roostd fake_tui claude-adapter
         sessions_qml)
     set_tests_properties(title_bar_gui_test PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS gui RESOURCE_LOCK gui_screen)
+
+    # The native menu bar (Main.qml, NativeMenuBar, MenuKeyFilter) as a person
+    # meets it: keys of the keyboard of the system against the key equivalents
+    # of the items, the items and their keys as AppKit and VoiceOver have
+    # them, full screen, a non-Latin layout.
+    roost_add_qt_test(menu_bar_gui_test roost/menu_bar_gui_test.cpp
+        roost_app roost_shell roost_shellplugin roost_qml_api
+        roost_qml_apiplugin roost_test_sessions_window roost_test_gui
+        Qt6::Qml Qt6::Quick)
+    add_dependencies(menu_bar_gui_test roostd fake_tui claude-adapter
+        sessions_qml)
+    set_tests_properties(menu_bar_gui_test PROPERTIES
         SKIP_RETURN_CODE 77 LABELS gui RESOURCE_LOCK gui_screen)
 endif()
 
@@ -1238,6 +1252,19 @@ target_compile_definitions(layout_tabs_menu_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(layout_tabs_menu_test roostd fake_tui claude-adapter
+    sessions_qml)
+
+# A panel that an edit names to take the keyboard waits while a popup holds
+# it, and takes it when the popup closes.
+roost_add_qt_test(layout_pending_focus_test roost/layout_pending_focus_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_pending_focus_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_pending_focus_test roostd fake_tui claude-adapter
     sessions_qml)
 
 # The panels are cards and the card of the panel that had the keyboard last

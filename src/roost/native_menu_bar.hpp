@@ -38,7 +38,9 @@ class NativeMenuBar : public QObject {
 public:
     // Keeps AppKit from adding "Enter Full Screen" to the View menu: the
     // window has its own (a default of this run only, in no file). Titles the
-    // item "Settings…" as macOS does (native_menu::UseSettingsTitle).
+    // item "Settings…" as macOS does (native_menu::UseSettingsTitle). Keeps
+    // the U+2060 of withoutRole from what VoiceOver reads
+    // (native_menu::KeepAccessibleTitles).
     explicit NativeMenuBar(QObject* parent = nullptr);
 
     // Makes the menu titled `title` of the application's main menu the menu
@@ -151,6 +153,14 @@ void HideFullScreenItem();
 // item put in a menu later (NSMenuDidAddItemNotification), with the items of
 // its submenus. Qt does not turn it off. Once per process.
 void KeepKeyEquivalents();
+// Takes the U+2060 of WithoutRole out of the AppKit title of an item
+// (NSMenuItem.title), which the accessibility API gives VoiceOver as it is;
+// Qt has found the role of the item by then and does not look again until
+// the item changes, when this runs again. For every item of the
+// main menu now and every item put in a menu or changed later
+// (NSMenuDidAddItemNotification, NSMenuDidChangeItemNotification), with the
+// items of its submenus. Once per process.
+void KeepAccessibleTitles();
 void AdoptWindowsMenu(const QString& title);
 void BringAllToFront();
 void Minimize();

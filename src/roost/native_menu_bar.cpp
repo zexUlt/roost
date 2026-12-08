@@ -181,6 +181,7 @@ NativeMenuBar::NativeMenuBar(QObject* parent) : QObject(parent) {
     if (IsCocoa()) {
         native_menu::HideFullScreenItem();
         native_menu::UseSettingsTitle();
+        native_menu::KeepAccessibleTitles();
     }
 }
 
