@@ -245,8 +245,11 @@ bool MenuKeyFilter::nativeEventFilter(const QByteArray& eventType,
     // NSApp.currentEvent is the event, as when Qt hands a press on from a
     // menu. The event dispatcher's own "NSEvent" comes before it
     // (qcocoaeventdispatcher.mm) and is let be.
-    return eventType == QByteArrayLiteral("mac_generic_NSEvent") &&
-           native_menu::FilterKeyDown(message, Keymap_);
+    // MUTATION: the filter lets every event be.
+    (void)eventType;
+    (void)message;
+    (void)Keymap_;
+    return false;
 }
 
 }  // namespace roost
