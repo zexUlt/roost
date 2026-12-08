@@ -28,10 +28,14 @@ inputs:
   key:
     description: Cache key discriminator — normally the preset name
     required: true
+  # A debug build's objects carry their debug info: one full build of dev or
+  # asan-ubsan does not fit in less, and a cache that does not hold one build
+  # evicts during the build what the next run would hit (ccache --show-stats
+  # then counts cleanups). A release build stays far below and saves less.
   max-size:
     description: Upper bound on the cache
     required: false
-    default: "300M"
+    default: "1G"
 
 outputs:
   cache-primary-key:
