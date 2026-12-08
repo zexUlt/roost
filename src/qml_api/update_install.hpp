@@ -74,6 +74,15 @@ QString installTargetOf(const QString& executableDirectory, bool readOnly);
 // Whether the volume `path` is on is mounted read-only (statfs MNT_RDONLY);
 // false if that cannot be told.
 bool onReadOnlyVolume(const QString& path);
+
+// relaunch() on macOS over what it runs, so that a test starts no real app:
+// starts a detached helper that waits until the process `waitedPid` exits and
+// then runs `open <target>`. If that process still runs after `waitMs`, the
+// helper runs `open -n <target>` instead. Fails at once if `target` is not a
+// directory or the helper cannot start.
+std::expected<void, QString> relaunchAfterExit(const QString& target,
+                                               qint64 waitedPid,
+                                               const QString& open, int waitMs);
 #endif
 
 // Replaces `request.Target` with the release in `request.Package`. A failure

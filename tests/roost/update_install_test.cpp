@@ -44,6 +44,10 @@ const QString OFFERED = QStringLiteral("9.9.9");
 // The offered beta: the short version of its bundle is 9.9.10, its RoostVersion
 // says the rest.
 const QString BETA = QStringLiteral("9.9.10-beta.20990101.0000");
+#ifdef Q_OS_MACOS
+// The limit of a wait for a process or a file, not an estimate of its speed.
+constexpr int TIMEOUT_MS = 10'000;
+#endif
 
 void Write(const QString& path, const QByteArray& content, bool executable) {
     QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
@@ -328,6 +332,8 @@ private:
     std::unique_ptr<QTemporaryDir> Images_;
     std::unique_ptr<QTemporaryDir> Dir_;
     Identity TargetId_;
+    // ROOST_SOCKET as it was before a relaunch case set it.
+    std::optional<QByteArray> SocketBefore_;
 
 private slots:
     void initTestCase() {
@@ -389,6 +395,13 @@ private slots:
             QFile::setPermissions(
                 path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         }
+        // Set by the relaunch cases to a directory of their own.
+        if (SocketBefore_) {
+            qputenv("ROOST_SOCKET", *SocketBefore_);
+        } else {
+            qunsetenv("ROOST_SOCKET");
+        }
+        SocketBefore_.reset();
         Dir_.reset();
     }
 
@@ -946,6 +959,102 @@ private slots:
         QVERIFY(!started);
         QVERIFY2(started.error().contains(Dir_->filePath("nothing/roost.app")),
                  qUtf8Printable(started.error()));
+    }
+
+private:
+#ifdef Q_OS_MACOS
+    // A fake `open` that writes its arguments and whether the waited process
+    // still runs at the moment it is called; a running `sleep` stands for the
+    // window that quits. The relaunch log goes into this case's directory.
+    struct Relaunch {
+        QString Open;
+        QString Opened;
+        QString Log;
+        std::unique_ptr<QProcess> Window;
+    };
+
+    Relaunch StartFakeWindow() {
+        Relaunch fake;
+        const QString run = Dir_->filePath("run");
+        QDir().mkpath(run);
+        if (qEnvironmentVariableIsSet("ROOST_SOCKET")) {
+            SocketBefore_ = qgetenv("ROOST_SOCKET");
+        }
+        qputenv("ROOST_SOCKET", (run + "/roostd.sock").toLocal8Bit());
+        fake.Log = run + "/roost.relaunch.log";
+        fake.Window = std::make_unique<QProcess>();
+        fake.Window->start("/bin/sleep", {"600"});
+        fake.Window->waitForStarted(TIMEOUT_MS);
+        fake.Opened = Dir_->filePath("opened.txt");
+        fake.Open = Dir_->filePath("open");
+        QFile script(fake.Open);
+        if (script.open(QIODevice::WriteOnly)) {
+            script.write(QStringLiteral(
+                             "#!/bin/sh\n"
+                             "if kill -0 %1 2>/dev/null; then s=alive; "
+                             "else s=gone; fi\n"
+                             "echo \"$s $*\" > '%2.tmp' && mv '%2.tmp' '%2'\n")
+                             .arg(fake.Window->processId())
+                             .arg(fake.Opened)
+                             .toUtf8());
+            script.close();
+            script.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                  QFile::ExeOwner);
+        }
+        return fake;
+    }
+
+    static QString ReadAll(const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly)
+                   ? QString::fromUtf8(file.readAll()).trimmed()
+                   : QString();
+    }
+#endif
+
+private slots:
+
+    // The new window starts after the old one exits, without -n: a second
+    // instance beside the old one gets a Dock item of its own (#728).
+    void TheRelaunchOpensTheBundleAfterThisWindowExits() {
+#ifdef Q_OS_MACOS
+        Relaunch fake = StartFakeWindow();
+        QCOMPARE(fake.Window->state(), QProcess::Running);
+        const auto started = relaunchAfterExit(
+            Target(), fake.Window->processId(), fake.Open, 10 * TIMEOUT_MS);
+        QVERIFY2(started, qUtf8Printable(started.error_or(QString())));
+        // The second step of the helper's wait is in the log only after the
+        // first one ended without open: by then a helper that did not wait
+        // would have run it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ReadAll(fake.Log).contains(
+                QStringLiteral("roost-relaunch: waiting for %1 to exit (2)")
+                    .arg(fake.Window->processId())),
+            TIMEOUT_MS);
+        QVERIFY(!QFile::exists(fake.Opened));
+        // Killed and reaped: a zombie still answers kill -0.
+        fake.Window->kill();
+        QVERIFY(fake.Window->waitForFinished(TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(fake.Opened), TIMEOUT_MS);
+        QCOMPARE(ReadAll(fake.Opened), "gone " + Target());
+#endif
+    }
+
+    // A window that does not quit in time: open -n, so that the new version
+    // starts all the same.
+    void AWindowThatDoesNotQuitGetsANewInstance() {
+#ifdef Q_OS_MACOS
+        Relaunch fake = StartFakeWindow();
+        QCOMPARE(fake.Window->state(), QProcess::Running);
+        // Three steps of the wait, so that the helper polls before it gives up.
+        const auto started = relaunchAfterExit(
+            Target(), fake.Window->processId(), fake.Open, 300);
+        QVERIFY2(started, qUtf8Printable(started.error_or(QString())));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(fake.Opened), TIMEOUT_MS);
+        QCOMPARE(ReadAll(fake.Opened), "alive -n " + Target());
+        fake.Window->kill();
+        fake.Window->waitForFinished(TIMEOUT_MS);
+#endif
     }
 };
 
