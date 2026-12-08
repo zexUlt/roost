@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 
@@ -208,6 +209,8 @@ namespace {
 constexpr int KEY_TIMEOUT_MS = 10000;
 // Accessibility answers of the application to its own requests.
 constexpr float ACCESSIBILITY_TIMEOUT_S = 5.0F;
+// How often the menu bar is asked again while it has no items.
+constexpr int ACCESSIBILITY_POLL_MS = 100;
 
 // The modifier keys, in the order a hand puts them down.
 struct ModifierKey {
@@ -266,10 +269,13 @@ NSMenu* MainMenuTitled(const QString& title) {
     return nil;
 }
 
-NSArray* ChildrenOf(AXUIElementRef element) {
+NSArray* ChildrenOf(AXUIElementRef element, AXError* error = nullptr) {
     CFTypeRef value = nullptr;
-    if (AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, &value) != kAXErrorSuccess ||
-        value == nullptr) {
+    const AXError copied = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, &value);
+    if (error != nullptr) {
+        *error = copied;
+    }
+    if (copied != kAXErrorSuccess || value == nullptr) {
         return @[];
     }
     id children = CFBridgingRelease(value);
@@ -299,8 +305,17 @@ AccessibleMenu ReadAccessibleMenu(const QString& menuTitle) {
         return menu;
     }
     id bar = CFBridgingRelease(value);
+    // The bar may answer with no items for a while after the window shows:
+    // asked again until it has some, within the time of a wait.
+    AXError barError = kAXErrorSuccess;
+    NSArray* barItems = ChildrenOf((__bridge AXUIElementRef)bar, &barError);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(KEY_TIMEOUT_MS);
+    while (barItems.count == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ACCESSIBILITY_POLL_MS));
+        barItems = ChildrenOf((__bridge AXUIElementRef)bar, &barError);
+    }
     QStringList bars;
-    for (id barItem in ChildrenOf((__bridge AXUIElementRef)bar)) {
+    for (id barItem in barItems) {
         const QString title = TitleOf((__bridge AXUIElementRef)barItem);
         bars.append(title);
         if (title != menuTitle) {
@@ -319,7 +334,9 @@ AccessibleMenu ReadAccessibleMenu(const QString& menuTitle) {
         }
         return menu;
     }
-    menu.Error = QStringLiteral("no %1 in the menu bar [%2]").arg(menuTitle, bars.join(u", "));
+    menu.Error = QStringLiteral("no %1 in the menu bar [%2], AXError %3")
+                     .arg(menuTitle, bars.join(u", "))
+                     .arg(int(barError));
     return menu;
 }
 
@@ -401,16 +418,27 @@ bool SystemKeyboard::Press(quint16 keyCode, Qt::KeyboardModifiers modifiers, int
             down.append(&key);
         }
     }
-    PostKey(keyCode, true, flags, false);
-    for (int i = 0; i < repeats; ++i) {
-        PostKey(keyCode, true, flags, true);
+    // Each key-down after the one before it was taken: posted at once, the
+    // auto-repeats did not all reach the application (one or both of two lost
+    // in CI run 48001052284), as a held key loses them when the application
+    // falls behind.
+    const auto taken = [state](int downs) {
+        return QTest::qWaitFor([state, downs] { return state->KeyDowns > downs; },
+                               KEY_TIMEOUT_MS);
+    };
+    bool all = true;
+    for (int i = 0; i <= repeats && all; ++i) {
+        const int downs = state->KeyDowns;
+        PostKey(keyCode, true, flags, i > 0);
+        all = taken(downs);
     }
     PostKey(keyCode, false, flags, false);
     for (auto key = down.crbegin(); key != down.crend(); ++key) {
         flags &= ~(*key)->Flag;
         PostKey((*key)->Code, false, flags, false);
     }
-    return QTest::qWaitFor([&ends, before] { return ends() > before; }, KEY_TIMEOUT_MS);
+    return QTest::qWaitFor([&ends, before] { return ends() > before; }, KEY_TIMEOUT_MS) &&
+           all;
 }
 
 QString SystemKeyboard::LastCharactersIgnoringModifiers() const { return State_->Ignoring; }

@@ -210,9 +210,10 @@ public:
     // Carbon's Events.h) with `modifiers` held, in Qt's names on macOS:
     // ControlModifier is the Command key, MetaModifier the Control key,
     // AltModifier Option. The modifier keys go down, the key goes down,
-    // `repeats` key-downs follow as auto-repeat (a key held), the key goes up,
-    // the modifiers up; then until the application has taken the last of
-    // them. False when it did not in time.
+    // `repeats` key-downs follow as auto-repeat (a key held), each once the
+    // application has taken the one before, the key goes up, the modifiers
+    // up; then until the application has taken the last of them. False when
+    // a key-down or the end did not reach it in time.
     bool Press(quint16 keyCode, Qt::KeyboardModifiers modifiers,
                int repeats = 0);
 

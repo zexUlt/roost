@@ -28,6 +28,7 @@
 #include <QQuickWindow>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QStringList>
 #include <QTest>
 #include <QWindow>
 
@@ -189,6 +190,41 @@ private:
     quint16 KeyCode_;
     int All_ = 0;
     int Repeated_ = 0;
+};
+
+// The item with the keyboard, for the log of a case: its class and the names
+// of the items it sits in.
+QString FocusName(const QQuickItem* focus) {
+    if (focus == nullptr) {
+        return u"none"_s;
+    }
+    QStringList names;
+    for (const QQuickItem* item = focus; item != nullptr && names.size() < 4;
+         item = item->parentItem()) {
+        if (!item->objectName().isEmpty()) {
+            names.append(item->objectName());
+        }
+    }
+    return QString::fromLatin1(focus->metaObject()->className()) + u" in ["_s +
+           names.join(u", "_s) + u"]"_s;
+}
+
+// Where the keyboard went in a window from now on, for the log of a case.
+class FocusTrail : public QObject {
+public:
+    explicit FocusTrail(QQuickWindow* window) {
+        connect(window, &QQuickWindow::activeFocusItemChanged, this,
+                [this, window] {
+                    Moves_.append(FocusName(window->activeFocusItem()));
+                });
+    }
+
+    QString Moves() const {
+        return Moves_.isEmpty() ? u"none"_s : Moves_.join(u" -> "_s);
+    }
+
+private:
+    QStringList Moves_;
 };
 
 }  // namespace
@@ -485,6 +521,7 @@ private slots:
                     KeyMatcher::InOverlay(Window()->activeFocusItem()),
                 TIMEOUT_MS);
         }
+        const FocusTrail trail(Window());
         QQuickItem* const shown = Item(item);
         QVERIFY(shown != nullptr);
         // The item would run on the press if AppKit had it: enabled (but the
@@ -499,13 +536,15 @@ private slots:
         const int downs = Keyboard_->KeyDowns();
         const int repeated = Keyboard_->RepeatedKeyDowns();
         const KeyPresses presses(keyCode);
-        QVERIFY(Keyboard_->Press(keyCode, modifiers, repeats));
+        const QString focusBefore = FocusName(Window()->activeFocusItem());
+        const QString movesBefore = trail.Moves();
+        const bool pressed = Keyboard_->Press(keyCode, modifiers, repeats);
         WAIT_FOR_EFFECTS();
-        const QQuickItem* const focus = Window()->activeFocusItem();
         const QString seen =
             u"key-downs taken by the application %1 (repeated %2), key "
             u"presses of Qt %3 (repeated %4), runs of %5 %6, of %7 %8, the "
-            u"item fired %9; focus %10"_s.arg(Keyboard_->KeyDowns() - downs)
+            u"item fired %9; focus at the press %10 (moves before it: %11), "
+            u"all moves %12"_s.arg(Keyboard_->KeyDowns() - downs)
                 .arg(Keyboard_->RepeatedKeyDowns() - repeated)
                 .arg(presses.All())
                 .arg(presses.Repeated())
@@ -514,10 +553,12 @@ private slots:
                 .arg(item)
                 .arg(Ran(item) - itemBefore)
                 .arg(fired->count())
-                .arg(QString::fromLatin1(
-                    focus == nullptr ? "none"
-                                     : focus->metaObject()->className()));
+                .arg(focusBefore, movesBefore, trail.Moves());
         qInfo("%s", qPrintable(seen));
+        // Each key-down reached the application: a press is posted after the
+        // one before it was taken (SystemKeyboard::Press).
+        QVERIFY2(pressed && Keyboard_->KeyDowns() - downs == 1 + repeats,
+                 qPrintable(seen));
         QVERIFY2(Ran(command) - before == runs &&
                      (item == command || Ran(item) == itemBefore) &&
                      fired->count() == 0,
