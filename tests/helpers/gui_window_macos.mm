@@ -13,12 +13,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
-#include <unistd.h>
-
 #include <atomic>
-#include <chrono>
 #include <memory>
-#include <thread>
 
 namespace roost::testing {
 
@@ -207,10 +203,6 @@ namespace {
 
 // The limit of a wait for the application, not a guess of its length.
 constexpr int KEY_TIMEOUT_MS = 10000;
-// Accessibility answers of the application to its own requests.
-constexpr float ACCESSIBILITY_TIMEOUT_S = 5.0F;
-// How often the menu bar is asked again while it has no items.
-constexpr int ACCESSIBILITY_POLL_MS = 100;
 
 // The modifier keys, in the order a hand puts them down.
 struct ModifierKey {
@@ -269,75 +261,25 @@ NSMenu* MainMenuTitled(const QString& title) {
     return nil;
 }
 
-NSArray* ChildrenOf(AXUIElementRef element, AXError* error = nullptr) {
-    CFTypeRef value = nullptr;
-    const AXError copied = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute, &value);
-    if (error != nullptr) {
-        *error = copied;
-    }
-    if (copied != kAXErrorSuccess || value == nullptr) {
-        return @[];
-    }
-    id children = CFBridgingRelease(value);
+// An attribute of an accessibility element of AppKit, as the application
+// answers the accessibility API with it (kAXChildrenAttribute is
+// NSAccessibilityChildrenAttribute, kAXTitleAttribute
+// NSAccessibilityTitleAttribute).
+id AttributeOf(id element, NSString* attribute) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return [element accessibilityAttributeValue:attribute];
+#pragma clang diagnostic pop
+}
+
+NSArray* ChildrenOf(id element) {
+    id children = AttributeOf(element, NSAccessibilityChildrenAttribute);
     return [children isKindOfClass:[NSArray class]] ? children : @[];
 }
 
-QString TitleOf(AXUIElementRef element) {
-    CFTypeRef value = nullptr;
-    if (AXUIElementCopyAttributeValue(element, kAXTitleAttribute, &value) != kAXErrorSuccess ||
-        value == nullptr) {
-        return {};
-    }
-    id title = CFBridgingRelease(value);
+QString TitleOf(id element) {
+    id title = AttributeOf(element, NSAccessibilityTitleAttribute);
     return [title isKindOfClass:[NSString class]] ? QString::fromNSString(title) : QString();
-}
-
-// On a thread that is not the GUI thread: the application answers there.
-AccessibleMenu ReadAccessibleMenu(const QString& menuTitle) {
-    AccessibleMenu menu;
-    id application = CFBridgingRelease(AXUIElementCreateApplication(getpid()));
-    auto* const app = (__bridge AXUIElementRef)application;
-    AXUIElementSetMessagingTimeout(app, ACCESSIBILITY_TIMEOUT_S);
-    CFTypeRef value = nullptr;
-    const AXError error = AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &value);
-    if (error != kAXErrorSuccess || value == nullptr) {
-        menu.Error = QStringLiteral("no menu bar: AXError %1").arg(int(error));
-        return menu;
-    }
-    id bar = CFBridgingRelease(value);
-    // The bar may answer with no items for a while after the window shows:
-    // asked again until it has some, within the time of a wait.
-    AXError barError = kAXErrorSuccess;
-    NSArray* barItems = ChildrenOf((__bridge AXUIElementRef)bar, &barError);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(KEY_TIMEOUT_MS);
-    while (barItems.count == 0 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(ACCESSIBILITY_POLL_MS));
-        barItems = ChildrenOf((__bridge AXUIElementRef)bar, &barError);
-    }
-    QStringList bars;
-    for (id barItem in barItems) {
-        const QString title = TitleOf((__bridge AXUIElementRef)barItem);
-        bars.append(title);
-        if (title != menuTitle) {
-            continue;
-        }
-        for (id list in ChildrenOf((__bridge AXUIElementRef)barItem)) {
-            for (id item in ChildrenOf((__bridge AXUIElementRef)list)) {
-                const QString itemTitle = TitleOf((__bridge AXUIElementRef)item);
-                if (!itemTitle.isEmpty()) {
-                    menu.Titles.append(itemTitle);
-                }
-            }
-        }
-        if (menu.Titles.isEmpty()) {
-            menu.Error = QStringLiteral("no titled items in %1").arg(menuTitle);
-        }
-        return menu;
-    }
-    menu.Error = QStringLiteral("no %1 in the menu bar [%2], AXError %3")
-                     .arg(menuTitle, bars.join(u", "))
-                     .arg(int(barError));
-    return menu;
 }
 
 QString IdOf(TISInputSourceRef source) {
@@ -486,22 +428,38 @@ WindowsMenuState WindowsMenu() {
 }
 
 AccessibleMenu AccessibleMenuOf(const QString& menuTitle) {
-    auto result = std::make_shared<AccessibleMenu>();
-    auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread thread([menuTitle, result, done] {
-        @autoreleasepool {
-            *result = ReadAccessibleMenu(menuTitle);
-        }
-        done->store(true);
-    });
-    // Each request has its own timeout, so the thread ends; this keeps the
-    // GUI thread answering meanwhile.
-    const bool ended = QTest::qWaitFor([&done] { return done->load(); }, 6 * KEY_TIMEOUT_MS);
-    thread.join();
-    if (!ended && result->Error.isEmpty()) {
-        result->Error = QStringLiteral("the accessibility API did not answer in time");
+    // Asked of AppKit in the process, where the requests of the accessibility
+    // API are answered: through the API (AXUIElementCreateApplication of this
+    // process, from a thread of its own) the menu bar answered its children
+    // with kAXErrorFailure in CI (run 48005471126).
+    AccessibleMenu menu;
+    id bar = AttributeOf(NSApp, NSAccessibilityMenuBarAttribute);
+    if (bar == nil) {
+        menu.Error = QStringLiteral("no menu bar");
+        return menu;
     }
-    return *result;
+    QStringList bars;
+    for (id barItem in ChildrenOf(bar)) {
+        const QString title = TitleOf(barItem);
+        bars.append(title);
+        if (title != menuTitle) {
+            continue;
+        }
+        for (id list in ChildrenOf(barItem)) {
+            for (id item in ChildrenOf(list)) {
+                const QString itemTitle = TitleOf(item);
+                if (!itemTitle.isEmpty()) {
+                    menu.Titles.append(itemTitle);
+                }
+            }
+        }
+        if (menu.Titles.isEmpty()) {
+            menu.Error = QStringLiteral("no titled items in %1").arg(menuTitle);
+        }
+        return menu;
+    }
+    menu.Error = QStringLiteral("no %1 in the menu bar [%2]").arg(menuTitle, bars.join(u", "));
+    return menu;
 }
 
 bool AccessibilityTrusted() { return AXIsProcessTrusted(); }

@@ -262,9 +262,8 @@ WindowsMenuState WindowsMenu();
 // The titles of the items of the menu of the menu bar titled `menuTitle`, as
 // the accessibility API gives them to VoiceOver (kAXTitleAttribute of the
 // AXMenuItem children of the menu bar item), separators left out; `Error`
-// says why there are none. Read on a thread of its own, the GUI thread
-// handling events meanwhile: the application answers accessibility requests
-// on it. GUI thread only.
+// says why there are none. Asked of AppKit in the process, which answers the
+// requests of the API with the same attributes. GUI thread only.
 struct AccessibleMenu {
     QStringList Titles;
     QString Error;

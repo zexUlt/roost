@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLoggingCategory>
 #include <QQmlExtensionPlugin>
 #include <QQmlListReference>
 #include <QQuickItem>
@@ -32,6 +33,10 @@
 #include <QTest>
 #include <QWindow>
 
+#include <execinfo.h>
+
+#include <array>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -207,6 +212,19 @@ QString FocusName(const QQuickItem* focus) {
     }
     return QString::fromLatin1(focus->metaObject()->className()) + u" in ["_s +
            names.join(u", "_s) + u"]"_s;
+}
+
+// The stack of the calling thread, for the log of a case.
+QString Backtrace() {
+    std::array<void*, 48> frames{};
+    const int count = backtrace(frames.data(), int(frames.size()));
+    char** const symbols = backtrace_symbols(frames.data(), count);
+    QStringList lines;
+    for (int i = 0; symbols != nullptr && i < count; ++i) {
+        lines.append(QString::fromLocal8Bit(symbols[i]));
+    }
+    free(symbols);  // NOLINT(cppcoreguidelines-no-malloc)
+    return lines.join(u'\n');
 }
 
 // Where the keyboard went in a window from now on, for the log of a case.
@@ -538,8 +556,25 @@ private slots:
         const KeyPresses presses(keyCode);
         const QString focusBefore = FocusName(Window()->activeFocusItem());
         const QString movesBefore = trail.Moves();
+        // Diagnostics: what called a run under a dialog, and Qt's path of the
+        // key there.
+        QStringList callers;
+        QObject context;
+        connect(&Api_->Commands(), &api::CommandService::Started, &context,
+                [&callers, dialog](const QString& started) {
+                    if (dialog) {
+                        callers.append(started + u":\n"_s + Backtrace());
+                    }
+                });
+        if (dialog) {
+            QLoggingCategory::setFilterRules(u"qt.qpa.keys.debug=true"_s);
+        }
         const bool pressed = Keyboard_->Press(keyCode, modifiers, repeats);
         WAIT_FOR_EFFECTS();
+        QLoggingCategory::setFilterRules(QString());
+        for (const QString& caller : callers) {
+            qInfo("run under the dialog: %s", qPrintable(caller));
+        }
         const QString seen =
             u"key-downs taken by the application %1 (repeated %2), key "
             u"presses of Qt %3 (repeated %4), runs of %5 %6, of %7 %8, the "
