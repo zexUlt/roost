@@ -674,13 +674,14 @@ private slots:
     // go (the second window's restart, an auto-start): the old one is gone, so
     // the restart ends without a failure and nothing is started. The lock is
     // made to name another pid while the helper still holds it, so that the
-    // moment between the release and the next poll need not be hit.
+    // moment between the release and the next poll need not be hit. The other
+    // roostd is started and the lock read before the restart: the stop wait
+    // (400 ms) runs from the restart, and a helper that is slow to start (asan,
+    // a loaded runner) would end it with the failure instead.
     void ARoostdOfAnotherPidTakingTheLockEndsTheRestartQuietly() {
         StartOld({"--ignore-term"});
         Boot(true, 400ms);
         WaitRefused();
-        Restart();
-        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         // The other roostd: its own socket, a live process of the test.
         QProcess other;
         other.setProgram(Helper(QString(protocol::DAEMON_APPLICATION_NAME)));
@@ -698,9 +699,13 @@ private slots:
         QCOMPARE(lines[0].toLongLong(), Old_->processId());
         QCOMPARE(lines[1], QByteArray(protocol::DAEMON_APPLICATION_NAME));
         lines[0] = QByteArray::number(other.processId());
+        const QByteArray otherLock = lines.join('\n');
         QSignalSpy restarted(Launcher_.get(), &DaemonLauncher::Restarted);
+
+        Restart();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Marker()), TIMEOUT_MS);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        file.write(lines.join('\n'));
+        file.write(otherLock);
         file.close();
 
         QTRY_VERIFY_WITH_TIMEOUT(!Launcher_->Restarting(), TIMEOUT_MS);
