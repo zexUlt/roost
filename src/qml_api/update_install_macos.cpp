@@ -494,10 +494,15 @@ std::expected<void, QString> relaunchAfterExit(const QString& target,
     }
     // The shell waits in steps of 0.1 s, then opens. `open -n` only when this
     // window has not quit in time: a second instance gets a Dock item of its
-    // own, which the Dock records among recent apps (#728).
+    // own, which the Dock records among recent apps (#728). The first two
+    // steps say in the log that the window was seen running.
     static constexpr auto SCRIPT =
-        "pid=$1; target=$2; open=$3; steps=$4\n"
+        "pid=$1; target=$2; open=$3; steps=$4; step=0\n"
         "while kill -0 \"$pid\" 2>/dev/null; do\n"
+        "  step=$((step + 1))\n"
+        "  if [ \"$step\" -le 2 ]; then\n"
+        "    echo \"roost-relaunch: waiting for $pid to exit ($step)\"\n"
+        "  fi\n"
         "  steps=$((steps - 1))\n"
         "  if [ \"$steps\" -le 0 ]; then exec \"$open\" -n \"$target\"; fi\n"
         "  sleep 0.1\n"

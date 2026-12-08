@@ -330,6 +330,8 @@ private:
     std::unique_ptr<QTemporaryDir> Images_;
     std::unique_ptr<QTemporaryDir> Dir_;
     Identity TargetId_;
+    // ROOST_SOCKET as it was before a relaunch case set it.
+    std::optional<QByteArray> SocketBefore_;
 
 private slots:
     void initTestCase() {
@@ -392,7 +394,12 @@ private slots:
                 path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         }
         // Set by the relaunch cases to a directory of their own.
-        qunsetenv("ROOST_SOCKET");
+        if (SocketBefore_) {
+            qputenv("ROOST_SOCKET", *SocketBefore_);
+        } else {
+            qunsetenv("ROOST_SOCKET");
+        }
+        SocketBefore_.reset();
         Dir_.reset();
     }
 
@@ -960,6 +967,7 @@ private:
     struct Relaunch {
         QString Open;
         QString Opened;
+        QString Log;
         std::unique_ptr<QProcess> Window;
     };
 
@@ -967,7 +975,11 @@ private:
         Relaunch fake;
         const QString run = Dir_->filePath("run");
         QDir().mkpath(run);
+        if (qEnvironmentVariableIsSet("ROOST_SOCKET")) {
+            SocketBefore_ = qgetenv("ROOST_SOCKET");
+        }
         qputenv("ROOST_SOCKET", (run + "/roostd.sock").toLocal8Bit());
+        fake.Log = run + "/roost.relaunch.log";
         fake.Window = std::make_unique<QProcess>();
         fake.Window->start("/bin/sleep", {"600"});
         fake.Window->waitForStarted(TIMEOUT_MS);
@@ -1009,6 +1021,15 @@ private slots:
         const auto started = relaunchAfterExit(
             Target(), fake.Window->processId(), fake.Open, 10 * TIMEOUT_MS);
         QVERIFY2(started, qUtf8Printable(started.error_or(QString())));
+        // The second step of the helper's wait is in the log only after the
+        // first one ended without open: by then a helper that did not wait
+        // would have run it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ReadAll(fake.Log).contains(
+                QStringLiteral("roost-relaunch: waiting for %1 to exit (2)")
+                    .arg(fake.Window->processId())),
+            TIMEOUT_MS);
+        QVERIFY(!QFile::exists(fake.Opened));
         // Killed and reaped: a zombie still answers kill -0.
         fake.Window->kill();
         QVERIFY(fake.Window->waitForFinished(TIMEOUT_MS));
@@ -1022,8 +1043,10 @@ private slots:
     void AWindowThatDoesNotQuitGetsANewInstance() {
 #ifdef Q_OS_MACOS
         Relaunch fake = StartFakeWindow();
+        QCOMPARE(fake.Window->state(), QProcess::Running);
+        // Three steps of the wait, so that the helper polls before it gives up.
         const auto started = relaunchAfterExit(
-            Target(), fake.Window->processId(), fake.Open, 100);
+            Target(), fake.Window->processId(), fake.Open, 300);
         QVERIFY2(started, qUtf8Printable(started.error_or(QString())));
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(fake.Opened), TIMEOUT_MS);
         QCOMPARE(ReadAll(fake.Opened), "alive -n " + Target());
