@@ -119,6 +119,36 @@ void KeepKeyEquivalentsOf(NSMenuItem* item) {
     }
 }
 
+// The item and the items of its submenu, deep, with the title of the item for
+// the accessibility API (what VoiceOver reads) without the U+2060 of
+// WithoutRole; an item without one keeps AppKit's own (its title).
+void KeepAccessibleTitlesOf(NSMenuItem* item) {
+    NSString* const title = item.title;
+    NSString* const joiner = [NSString stringWithFormat:@"%C", static_cast<unichar>(0x2060)];
+    NSString* const spoken = [title stringByReplacingOccurrencesOfString:joiner withString:@""];
+    const bool joined = ![spoken isEqualToString:title];
+    NSString* const current = item.accessibilityTitle;
+    const bool kept = current == nil ? !joined : [current isEqualToString:spoken];
+    if (!kept) {
+        item.accessibilityTitle = joined ? spoken : nil;
+    }
+    for (NSMenuItem* child in item.submenu.itemArray) {
+        KeepAccessibleTitlesOf(child);
+    }
+}
+
+// The item that a notification of NSMenu names (NSMenuItemIndex), nil without
+// one.
+NSMenuItem* ItemOf(NSNotification* notification) {
+    NSMenu* const menu = notification.object;
+    NSNumber* const index = notification.userInfo[@"NSMenuItemIndex"];
+    if (![menu isKindOfClass:[NSMenu class]] || index == nil || index.integerValue < 0 ||
+        index.integerValue >= menu.numberOfItems) {
+        return nil;
+    }
+    return [menu itemAtIndex:index.integerValue];
+}
+
 // Whether the window is one of Qt's, a popup too: the window of the NSView of
 // a QWindow that has its native window.
 bool IsQtWindow(NSWindow* window) {
@@ -150,14 +180,43 @@ void KeepKeyEquivalents() {
                     object:nil
                      queue:nil
                 usingBlock:^(NSNotification* notification) {
-                  NSMenu* const menu = notification.object;
-                  NSNumber* const index = notification.userInfo[@"NSMenuItemIndex"];
-                  if (![menu isKindOfClass:[NSMenu class]] || index == nil ||
-                      index.integerValue < 0 || index.integerValue >= menu.numberOfItems) {
-                      return;
+                  NSMenuItem* const item = ItemOf(notification);
+                  if (item != nil) {
+                      KeepKeyEquivalentsOf(item);
                   }
-                  KeepKeyEquivalentsOf([menu itemAtIndex:index.integerValue]);
                 }];
+}
+
+void KeepAccessibleTitles() {
+    // The observers live as long as the process; once.
+    static NSArray<id<NSObject>>* observers = nil;
+    if (observers != nil) {
+        return;
+    }
+    for (NSMenuItem* item in NSApp.mainMenu.itemArray) {
+        KeepAccessibleTitlesOf(item);
+    }
+    // Any menu (object nil), as KeepKeyEquivalents. Qt sets the title of an
+    // item before it is in a menu and on every sync after
+    // (qcocoamenuitem.mm, QCocoaMenuItem::sync), which AppKit announces as a
+    // change of the item.
+    const auto keep = ^(NSNotification* notification) {
+      NSMenuItem* const item = ItemOf(notification);
+      if (item != nil) {
+          KeepAccessibleTitlesOf(item);
+      }
+    };
+    NSNotificationCenter* const center = NSNotificationCenter.defaultCenter;
+    observers = @[
+        [center addObserverForName:NSMenuDidAddItemNotification
+                            object:nil
+                             queue:nil
+                        usingBlock:keep],
+        [center addObserverForName:NSMenuDidChangeItemNotification
+                            object:nil
+                             queue:nil
+                        usingBlock:keep],
+    ];
 }
 
 void HideFullScreenItem() {

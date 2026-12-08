@@ -22,7 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
-#include <QLoggingCategory>
+#include <QQmlComponent>
 #include <QQmlExtensionPlugin>
 #include <QQmlListReference>
 #include <QQuickItem>
@@ -540,6 +540,27 @@ private slots:
                 TIMEOUT_MS);
         }
         const FocusTrail trail(Window());
+        // Diagnostics: the QML that moves the keyboard while the dialog is
+        // open, from the stack of the script that moved it.
+        std::unique_ptr<QObject> tracer;
+        if (dialog) {
+            QQmlComponent component(Engine_.get());
+            component.setData(R"(import QtQuick
+QtObject {
+    id: tracer
+    required property var win
+    property Connections watcher: Connections {
+        target: tracer.win
+        function onActiveFocusItemChanged() {
+            console.warn("focus moved to " + tracer.win.activeFocusItem + "\n" + new Error().stack);
+        }
+    }
+})",
+                              QUrl());
+            tracer.reset(component.createWithInitialProperties(
+                {{u"win"_s, QVariant::fromValue<QObject*>(Window())}}));
+            QVERIFY2(tracer != nullptr, qPrintable(component.errorString()));
+        }
         QQuickItem* const shown = Item(item);
         QVERIFY(shown != nullptr);
         // The item would run on the press if AppKit had it: enabled (but the
@@ -556,8 +577,7 @@ private slots:
         const KeyPresses presses(keyCode);
         const QString focusBefore = FocusName(Window()->activeFocusItem());
         const QString movesBefore = trail.Moves();
-        // Diagnostics: what called a run under a dialog, and Qt's path of the
-        // key there.
+        // Diagnostics: what called a run under a dialog.
         QStringList callers;
         QObject context;
         connect(&Api_->Commands(), &api::CommandService::Started, &context,
@@ -566,12 +586,8 @@ private slots:
                         callers.append(started + u":\n"_s + Backtrace());
                     }
                 });
-        if (dialog) {
-            QLoggingCategory::setFilterRules(u"qt.qpa.keys.debug=true"_s);
-        }
         const bool pressed = Keyboard_->Press(keyCode, modifiers, repeats);
         WAIT_FOR_EFFECTS();
-        QLoggingCategory::setFilterRules(QString());
         for (const QString& caller : callers) {
             qInfo("run under the dialog: %s", qPrintable(caller));
         }

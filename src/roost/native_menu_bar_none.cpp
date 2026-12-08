@@ -7,6 +7,8 @@ void HideFullScreenItem() {}
 
 void KeepKeyEquivalents() {}
 
+void KeepAccessibleTitles() {}
+
 void AdoptWindowsMenu(const QString& /*title*/) {}
 
 void BringAllToFront() {}
