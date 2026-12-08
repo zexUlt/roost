@@ -220,6 +220,11 @@ public:
     // characters ignoring the modifiers but Shift.
     QString LastCharactersIgnoringModifiers() const;
 
+    // The key-downs the application has taken from the window server, and
+    // those of them that are auto-repeat, for the log of a case.
+    int KeyDowns() const;
+    int RepeatedKeyDowns() const;
+
 private:
     struct State;
     std::unique_ptr<State> State_;

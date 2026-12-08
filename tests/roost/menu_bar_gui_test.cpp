@@ -15,11 +15,13 @@
 // for it takes the screen and the keyboard. With ROOST_TEST_SNAPSHOTS it
 // leaves a picture of the window there when a case fails.
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QQmlExtensionPlugin>
 #include <QQmlListReference>
 #include <QQuickItem>
@@ -27,6 +29,7 @@
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWindow>
 
 #include <memory>
 #include <optional>
@@ -150,6 +153,43 @@ bool WritePlugin(const QDir& plugins, const QString& id,
     return file.open(QIODevice::WriteOnly) &&
            file.write(QJsonDocument(manifest).toJson()) > 0 && file.commit();
 }
+
+// The key presses of the physical key that Qt delivers to a window, for the
+// log of a case: each reaches the window once, whatever item has the focus.
+class KeyPresses : public QObject {
+public:
+    explicit KeyPresses(quint16 keyCode) : KeyCode_(keyCode) {
+        QCoreApplication::instance()->installEventFilter(this);
+    }
+    ~KeyPresses() override {
+        QCoreApplication::instance()->removeEventFilter(this);
+    }
+    KeyPresses(const KeyPresses&) = delete;
+    KeyPresses& operator=(const KeyPresses&) = delete;
+    KeyPresses(KeyPresses&&) = delete;
+    KeyPresses& operator=(KeyPresses&&) = delete;
+
+    int All() const { return All_; }
+    int Repeated() const { return Repeated_; }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::KeyPress &&
+            qobject_cast<QWindow*>(watched) != nullptr) {
+            const auto& press = static_cast<const QKeyEvent&>(*event);
+            if (press.nativeVirtualKey() == KeyCode_) {
+                ++All_;
+                Repeated_ += press.isAutoRepeat() ? 1 : 0;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    quint16 KeyCode_;
+    int All_ = 0;
+    int Repeated_ = 0;
+};
 
 }  // namespace
 
@@ -456,13 +496,32 @@ private slots:
         QVERIFY(fired != nullptr && fired->isValid());
         const int before = Ran(command);
         const int itemBefore = Ran(item);
+        const int downs = Keyboard_->KeyDowns();
+        const int repeated = Keyboard_->RepeatedKeyDowns();
+        const KeyPresses presses(keyCode);
         QVERIFY(Keyboard_->Press(keyCode, modifiers, repeats));
         WAIT_FOR_EFFECTS();
-        QCOMPARE(Ran(command) - before, runs);
-        if (item != command) {
-            QCOMPARE(Ran(item) - itemBefore, 0);
-        }
-        QCOMPARE(fired->count(), 0);
+        const QQuickItem* const focus = Window()->activeFocusItem();
+        const QString seen =
+            u"key-downs taken by the application %1 (repeated %2), key "
+            u"presses of Qt %3 (repeated %4), runs of %5 %6, of %7 %8, the "
+            u"item fired %9; focus %10"_s.arg(Keyboard_->KeyDowns() - downs)
+                .arg(Keyboard_->RepeatedKeyDowns() - repeated)
+                .arg(presses.All())
+                .arg(presses.Repeated())
+                .arg(command)
+                .arg(Ran(command) - before)
+                .arg(item)
+                .arg(Ran(item) - itemBefore)
+                .arg(fired->count())
+                .arg(QString::fromLatin1(
+                    focus == nullptr ? "none"
+                                     : focus->metaObject()->className()));
+        qInfo("%s", qPrintable(seen));
+        QVERIFY2(Ran(command) - before == runs &&
+                     (item == command || Ran(item) == itemBefore) &&
+                     fired->count() == 0,
+                 qPrintable(seen));
         QCOMPARE(bugReport->property("visible").toBool(), dialog);
     }
 
@@ -601,10 +660,13 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(
             Find(u"Help"_s, u"About This Plugin"_s).has_value(),
             qPrintable(Describe(NativeMenuItems(u"Help"_s))), TIMEOUT_MS);
+        // Qt titles the merged "About roost" with the name of the process
+        // (qt_mac_applicationmenu_string, "About %1"): the test binary's here.
         const QList<NativeMenuItem> application = NativeMenuItems(QString());
         QVERIFY2(!Find(QString(), u"Options…"_s) &&
                      !Find(QString(), u"About This Plugin"_s) &&
-                     Find(QString(), u"About roost"_s) &&
+                     Find(QString(),
+                          u"About "_s + QCoreApplication::applicationName()) &&
                      Find(QString(), u"Settings…"_s),
                  qPrintable(Describe(application)));
 

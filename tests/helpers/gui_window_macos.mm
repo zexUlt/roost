@@ -336,6 +336,8 @@ struct SystemKeyboard::State final : QAbstractNativeEventFilter {
     // last modifier, or the release of a key pressed without one.
     int ModifiersReleased = 0;
     int KeysReleased = 0;
+    int KeyDowns = 0;
+    int RepeatedKeyDowns = 0;
     QString Ignoring;
 
     bool nativeEventFilter(const QByteArray& eventType, void* message,
@@ -349,6 +351,8 @@ struct SystemKeyboard::State final : QAbstractNativeEventFilter {
         switch (event.type) {
             case NSEventTypeKeyDown:
                 Ignoring = QString::fromNSString(event.charactersIgnoringModifiers);
+                ++KeyDowns;
+                RepeatedKeyDowns += event.ARepeat ? 1 : 0;
                 break;
             case NSEventTypeKeyUp:
                 if (IsModifierKey(event.keyCode)) {
@@ -410,6 +414,10 @@ bool SystemKeyboard::Press(quint16 keyCode, Qt::KeyboardModifiers modifiers, int
 }
 
 QString SystemKeyboard::LastCharactersIgnoringModifiers() const { return State_->Ignoring; }
+
+int SystemKeyboard::KeyDowns() const { return State_->KeyDowns; }
+
+int SystemKeyboard::RepeatedKeyDowns() const { return State_->RepeatedKeyDowns; }
 
 QList<NativeMenuItem> NativeMenuItems(const QString& menuTitle) {
     QList<NativeMenuItem> items;
