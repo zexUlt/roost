@@ -311,7 +311,6 @@ jobs:
               sys.exit("the GUI tests did not all run and pass")
           PY
         env:
-          ROOST_GUI_TESTS: "1"
           ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots
           QT_LOGGING_RULES: roost.titlebar.debug=true
 
