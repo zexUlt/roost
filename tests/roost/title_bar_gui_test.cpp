@@ -553,6 +553,15 @@ private slots:
 
         Window()->requestActivate();
         QTRY_VERIFY_WITH_TIMEOUT(State().Key, TIMEOUT_MS);
+        // The other window's trip through full screen moved ours on the
+        // runner (to 0,-28, off the screen), and a click on the green button
+        // would land in the menu bar: put it back where it was, as the
+        // control was put.
+        Window()->setFramePosition(start.topLeft().toPoint());
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            Near(State().Frame.topLeft(), start.topLeft()) &&
+                !Button(EWindowButton::Zoom).isEmpty(),
+            qPrintable(Describe(State().Frame)), TIMEOUT_MS);
         cycle(Window(), true);
         if (QTest::currentTestFailed()) {
             return;
