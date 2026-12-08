@@ -288,7 +288,28 @@ jobs:
       # gui-screenshots.
       - name: GUI tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
-        run: ctest --preset dev -L '^gui$' --output-on-failure
+        run: |
+          ctest --preset dev -L '^gui$' --no-tests=error --output-on-failure \
+            --output-junit "$RUNNER_TEMP/gui-tests.xml"
+          # A test that exits with 77 is skipped, and ctest takes a skip for
+          # a pass: without ROOST_GUI_TESTS every case would be skipped and
+          # this step green. Here a skipped test, or none run, is a failure,
+          # and the cases that ran are listed.
+          python3 -I - "$RUNNER_TEMP/gui-tests.xml" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          suite = ET.parse(sys.argv[1]).getroot()
+          tests = int(suite.get("tests", "0"))
+          skipped = int(suite.get("skipped", "0"))
+          failures = int(suite.get("failures", "0"))
+          for case in suite.iter("testcase"):
+              out = case.findtext("system-out") or ""
+              for line in out.splitlines():
+                  if re.match(r"(PASS|FAIL!|SKIP|XFAIL|XPASS)\s*:|Totals:", line):
+                      print(case.get("name"), "|", line)
+          print(f"gui tests: {tests} run, {skipped} skipped, {failures} failed")
+          if tests == 0 or skipped != 0 or failures != 0:
+              sys.exit("the GUI tests did not all run and pass")
+          PY
         env:
           ROOST_GUI_TESTS: "1"
           ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots

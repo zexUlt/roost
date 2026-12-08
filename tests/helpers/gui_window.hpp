@@ -15,12 +15,14 @@
 
 #pragma once
 
+#include <QGuiApplication>
 #include <QObject>
 #include <QPointF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
 #include <QString>
+#include <QTest>
 
 #include <atomic>
 #include <cstdint>
@@ -59,6 +61,9 @@ QRectF ScreenRectOf(const QQuickItem* item);
 struct NativeWindowState {
     // The frame on the screen, title bar included.
     QRectF Frame;
+    // The part of the screen of the window that the menu bar and the Dock
+    // leave (NSScreen.visibleFrame); what zooming fills.
+    QRectF VisibleFrame;
     bool Visible = false;
     bool Key = false;
     bool Zoomed = false;
@@ -102,16 +107,14 @@ public:
     ~ScopedDoubleClickAction();
     ScopedDoubleClickAction(const ScopedDoubleClickAction&) = delete;
     ScopedDoubleClickAction& operator=(const ScopedDoubleClickAction&) = delete;
-
-    // The value the process reads now, as the title bar reads it.
-    static QString Current();
 };
 
 // With ROOST_TEST_SNAPSHOTS set to a directory, saves a picture of the
 // window as the window server shows it (`screencapture -l`, the title bar and
-// its traffic lights included) as <test function>-<step>.png there; without
-// it, does nothing. False when the picture could not be saved. GUI thread
-// only.
+// its traffic lights included) as <test function>[-<data tag>]-<step>.png
+// there; without it, does nothing. False when the picture could not be saved:
+// a picture is for a person who reads a run, so callers warn, never fail on
+// it. GUI thread only.
 bool SaveScreenshot(QWindow* window, const QString& step);
 
 // The mouse of the system. Each gesture runs on a thread of its own, which

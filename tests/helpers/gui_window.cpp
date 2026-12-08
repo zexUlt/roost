@@ -4,6 +4,7 @@
 #include <QEvent>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTextStream>
@@ -21,10 +22,6 @@ constexpr int GESTURE_TIMEOUT_MS = 10000;
 // Between two looks at a state another thread or process changes, inside a
 // wait with a deadline.
 constexpr std::chrono::milliseconds POLL_STEP{10};
-// How often a drag repeats its last move while the window server has not
-// moved the window yet: the press may have reached AppKit's drag after the
-// moves had passed.
-constexpr std::chrono::milliseconds NUDGE_STEP{200};
 // The moves of a drag between the press and the release.
 constexpr int DRAG_STEPS = 10;
 
@@ -84,9 +81,17 @@ bool SaveScreenshot(QWindow* window, const QString& step) {
     if (number == 0) {
         return false;
     }
-    const QString path = QDir(directory).filePath(
-        QStringLiteral("%1-%2.png")
-            .arg(QString::fromLatin1(QTest::currentTestFunction()), step));
+    // The rows of a data-driven case have a picture each.
+    QString name = QString::fromLatin1(QTest::currentTestFunction());
+    if (const char* tag = QTest::currentDataTag();
+        tag != nullptr && *tag != '\0') {
+        name += QLatin1Char('-') + QString::fromLatin1(tag);
+    }
+    name += QLatin1Char('-') + step;
+    name.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")),
+                 QStringLiteral("-"));
+    const QString path =
+        QDir(directory).filePath(name + QStringLiteral(".png"));
     // -x: no sound, -o: no shadow, -l: the window by its number.
     QProcess capture;
     capture.start(QStringLiteral("/usr/sbin/screencapture"),
@@ -186,18 +191,9 @@ bool SystemMouse::Drag(QPointF from, QPointF to) {
         // so; the wait only keeps the release from cutting the drag short.
         if (handled && Taken_ > takenBefore && start.has_value()) {
             const QPointF expected = start->topLeft() + (to - from);
-            auto lastNudge = std::chrono::steady_clock::now();
             WaitUntil([&] {
                 const std::optional<QRectF> frame = ServerFrameOf(number);
-                if (frame.has_value() && Near(frame->topLeft(), expected)) {
-                    return true;
-                }
-                if (std::chrono::steady_clock::now() - lastNudge >=
-                    NUDGE_STEP) {
-                    PostMouseDrag(to);
-                    lastNudge = std::chrono::steady_clock::now();
-                }
-                return false;
+                return frame.has_value() && Near(frame->topLeft(), expected);
             });
         }
         PostMouseUp(to, 1, false);

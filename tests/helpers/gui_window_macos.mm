@@ -53,6 +53,9 @@ NativeWindowState NativeStateOf(QWindow* window) {
         return state;
     }
     state.Frame = FromAppKit(native.frame);
+    if (native.screen != nil) {
+        state.VisibleFrame = FromAppKit(native.screen.visibleFrame);
+    }
     state.Visible = native.isVisible;
     state.Key = native.isKeyWindow;
     state.Zoomed = native.isZoomed;
@@ -124,11 +127,6 @@ ScopedDoubleClickAction::ScopedDoubleClickAction(const QString& action) {
 
 ScopedDoubleClickAction::~ScopedDoubleClickAction() {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:DOUBLE_CLICK_KEY];
-}
-
-QString ScopedDoubleClickAction::Current() {
-    NSString* value = [NSUserDefaults.standardUserDefaults stringForKey:DOUBLE_CLICK_KEY];
-    return value == nil ? QString() : QString::fromNSString(value);
 }
 
 void PostMouseMove(QPointF at) { PostMouse(kCGEventMouseMoved, at, 0, false); }

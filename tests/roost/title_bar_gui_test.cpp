@@ -14,6 +14,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlExtensionPlugin>
+#include <QQmlListReference>
 #include <QQuickItem>
 #include <QTest>
 
@@ -56,6 +57,13 @@ class TitleBarGuiTest : public SessionsWindow {
     Q_OBJECT
 
 private:
+    // How a window goes into full screen and out of it: by the green button
+    // (a click on it for our window, AppKit's toggleFullScreen: for the
+    // control), by Qt's showFullScreen() and showNormal(), or out by the View
+    // menu's Full Screen item, which calls showNormal() when it sees the
+    // window in full screen (Main.qml).
+    enum EWay { GreenButton, ShowFullScreen, ShowNormal, ViewMenu };
+
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
@@ -136,9 +144,67 @@ private:
                 strip.center().y()};
     }
 
+    // A picture for whoever reads the run: when the runner cannot take it,
+    // that is a warning, not a failed case.
     void Screenshot(const QString& step) {
-        QVERIFY2(SaveScreenshot(Window(), step),
-                 qPrintable(QStringLiteral("no picture of %1").arg(step)));
+        if (!SaveScreenshot(Window(), step)) {
+            qWarning("no picture of %s", qPrintable(step));
+        }
+    }
+
+    // That there is room to zoom: a window as big as the screen lets would
+    // not change by it, and the case would pass or fail for the wrong reason.
+    void RequireRoomToZoom() {
+        const NativeWindowState state = State();
+        QVERIFY2(!state.Zoomed &&
+                     state.Frame.width() < state.VisibleFrame.width() &&
+                     state.Frame.height() < state.VisibleFrame.height(),
+                 qPrintable(QStringLiteral("the window %1 is not smaller than "
+                                           "the visible part of the screen %2")
+                                .arg(Describe(state.Frame),
+                                     Describe(state.VisibleFrame))));
+    }
+
+    // Whether the window stays at `frame` (its top left and size) for `ms`
+    // milliseconds, as the window server has it; false at the first change.
+    bool StaysAt(const QRectF& frame, int ms) {
+        const std::int64_t number = State().Number;
+        return !QTest::qWaitFor(
+            [&] {
+                const std::optional<QRectF> now = ServerFrameOf(number);
+                return !now.has_value() ||
+                       !Near(now->topLeft(), frame.topLeft()) ||
+                       now->size() != frame.size();
+            },
+            ms);
+    }
+
+    // The item of the View menu of the bar, by its objectName.
+    QQuickItem* ViewMenuItem(const QString& name) {
+        auto* const loader = Root()->findChild<QObject*>("menuBarLoader");
+        QObject* const bar = loader == nullptr
+                                 ? nullptr
+                                 : loader->property("item").value<QObject*>();
+        if (bar == nullptr) {
+            return nullptr;
+        }
+        const QQmlListReference menus(bar, "menus");
+        for (qsizetype i = 0; i < menus.count(); ++i) {
+            QObject* const menu = menus.at(i);
+            if (menu->objectName() != "menu:View") {
+                continue;
+            }
+            for (int item = 0; item < menu->property("count").toInt(); ++item) {
+                QQuickItem* found = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem*, found),
+                                          Q_ARG(int, item));
+                if (found != nullptr && found->objectName() == name) {
+                    return found;
+                }
+            }
+        }
+        return nullptr;
     }
 
 private slots:
@@ -160,6 +226,9 @@ private slots:
     }
 
     void cleanup() {
+        if (QTest::currentTestFailed() && Mouse_ != nullptr) {
+            Screenshot("failed");
+        }
         Mouse_.reset();
         Teardown();
         Config_.reset();
@@ -219,8 +288,9 @@ private slots:
         QVERIFY(Mouse_->Drag(from, to));
         // The palette opens at the release, after the moves of the drag.
         QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        // And the window stays where it was, not only at this moment.
         QVERIFY2(
-            Near(State().Frame.topLeft(), start.topLeft()),
+            StaysAt(start, 500),
             qPrintable(QStringLiteral("from %1 to %2")
                            .arg(Describe(start), Describe(State().Frame))));
         QCOMPARE(Mouse_->Taken(), 0);
@@ -231,23 +301,35 @@ private slots:
         QTest::addColumn<QString>("action");
         QTest::newRow("zoom") << QStringLiteral("Maximize");
         QTest::newRow("minimize") << QStringLiteral("Minimize");
+        QTest::newRow("none") << QStringLiteral("None");
     }
 
     // A double click on the empty part of the strip does what the setting
-    // "Double-click a window's title bar to" says, set for this process.
+    // "Double-click a window's title bar to" says, set for this process;
+    // with None, nothing: the window is not zoomed, minimized or moved.
     void ADoubleClickOnTheEmptyStripDoesWhatSystemSettingsSay() {
         QFETCH(QString, action);
         const ScopedDoubleClickAction setting(action);
-        QCOMPARE(ScopedDoubleClickAction::Current(), action);
         Open();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(!State().Zoomed);
+        RequireRoomToZoom();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QRectF start = State().Frame;
         QVERIFY(Mouse_->DoubleClick(EmptyStripPoint()));
         qInfo("presses taken by the title bar %d, seen by Qt %d",
               Mouse_->Taken(), Mouse_->SeenByQt());
-        if (action == "Minimize") {
+        if (action == "None") {
+            QVERIFY2(
+                StaysAt(start, 500),
+                qPrintable(QStringLiteral("from %1 to %2")
+                               .arg(Describe(start), Describe(State().Frame))));
+            QVERIFY(!State().Zoomed);
+            QVERIFY(!State().Miniaturized);
+        } else if (action == "Minimize") {
             QTRY_VERIFY_WITH_TIMEOUT(State().Miniaturized, TIMEOUT_MS);
             QVERIFY(!State().Zoomed);
         } else {
@@ -264,8 +346,11 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        RequireRoomToZoom();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         const QRectF start = State().Frame;
-        QVERIFY(!State().Zoomed);
         QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center(),
                               Qt::AltModifier));
         QTRY_VERIFY_WITH_TIMEOUT(State().Zoomed, TIMEOUT_MS);
@@ -353,12 +438,13 @@ private slots:
         Screenshot("back");
     }
 
-    // How a window is left out of full screen: the green button's action
-    // (toggleFullScreen:) or showNormal(), which the View menu's item calls.
     void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt_data() {
-        QTest::addColumn<bool>("byShowNormal");
-        QTest::newRow("green button") << false;
-        QTest::newRow("showNormal") << true;
+        QTest::addColumn<int>("enter");
+        QTest::addColumn<int>("leave");
+        QTest::newRow("green button") << int(GreenButton) << int(GreenButton);
+        QTest::newRow("showNormal") << int(ShowFullScreen) << int(ShowNormal);
+        QTest::newRow("green button, View menu")
+            << int(GreenButton) << int(ViewMenu);
     }
 
     // Where AppKit puts a window after full screen is its own business (on the
@@ -370,13 +456,18 @@ private slots:
     // size is as before, the title is hidden and the field is in the row of
     // the traffic lights.
     void LeavingFullScreenGivesTheWindowBackAsAPlainWindowGetsIt() {
-        QFETCH(bool, byShowNormal);
-        const auto cycle = [byShowNormal](QQuickWindow* window) {
-            // In and out by the same pair: AppKit's toggle both ways, or
-            // Qt's showFullScreen() and showNormal(), which Qt must see as
-            // a change of its own for showNormal() to do anything.
-            if (byShowNormal) {
+        QFETCH(int, enter);
+        QFETCH(int, leave);
+        // Our window is taken the way a person takes it (the click, the
+        // menu); the control, which has no title bar and no menu, by the
+        // call each of them ends in. A request to leave is made once: a
+        // window that left on the third would pass otherwise.
+        const auto cycle = [this, enter, leave](QQuickWindow* window,
+                                                bool ours) {
+            if (enter == ShowFullScreen) {
                 window->showFullScreen();
+            } else if (ours) {
+                QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
             } else {
                 ToggleFullScreen(window);
             }
@@ -388,21 +479,21 @@ private slots:
             // request to leave during it is dropped. Wait for the screen.
             QTRY_COMPARE_WITH_TIMEOUT(NativeStateOf(window).Frame.size(),
                                       MainDisplay().size(), TIMEOUT_MS);
-            if (byShowNormal) {
-                // Asked once and given a second to take; the runner dropped
-                // the first ask in some runs, and asking on every poll
-                // flipped the window back and forth.
-                for (int ask = 0; ask < 5 && NativeStateOf(window).FullScreen;
-                     ++ask) {
-                    window->showNormal();
-                    QTest::qWait(1500);
-                }
-                QVERIFY(!NativeStateOf(window).FullScreen);
-            } else {
+            if (leave == GreenButton) {
                 ToggleFullScreen(window);
-                QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
-                                         TIMEOUT_MS);
+            } else if (leave == ViewMenu && ours) {
+                QQuickItem* const item = ViewMenuItem("fullScreenMenuItem");
+                QVERIFY(item != nullptr);
+                QTRY_VERIFY_WITH_TIMEOUT(
+                    item->property("text").toString().startsWith(
+                        "Exit Full Screen"),
+                    TIMEOUT_MS);
+                QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
+            } else {
+                window->showNormal();
             }
+            QTRY_VERIFY_WITH_TIMEOUT(!NativeStateOf(window).FullScreen,
+                                     TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(window->visibility(), QWindow::Windowed,
                                       TIMEOUT_MS);
         };
@@ -432,7 +523,11 @@ private slots:
             // runner gave 656 and 628), so each size is compared with its own
             // before, and the top left with the other window's.
             const QSizeF plainSize = NativeStateOf(&plain).Frame.size();
-            cycle(&plain);
+            cycle(&plain, false);
+            if (QTest::currentTestFailed()) {
+                plain.close();
+                return;
+            }
             plainBack = NativeStateOf(&plain).Frame;
             QCOMPARE(plainBack.size(), plainSize);
             plain.close();
@@ -443,7 +538,7 @@ private slots:
 
         Window()->requestActivate();
         QTRY_VERIFY_WITH_TIMEOUT(State().Key, TIMEOUT_MS);
-        cycle(Window());
+        cycle(Window(), true);
         if (QTest::currentTestFailed()) {
             return;
         }
