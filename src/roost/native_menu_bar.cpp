@@ -100,7 +100,8 @@ bool TakesARole(QString text) {
 }  // namespace
 
 QString WithoutRole(const QString& text) {
-    if (!TakesARole(text)) {
+    // MUTATION: the text as it is.
+    if (!TakesARole(text) || !text.isNull()) {
         return text;
     }
     // U+2060 WORD JOINER: no width and no glyph, not a space (Qt trims
