@@ -44,8 +44,10 @@ const QString OFFERED = QStringLiteral("9.9.9");
 // The offered beta: the short version of its bundle is 9.9.10, its RoostVersion
 // says the rest.
 const QString BETA = QStringLiteral("9.9.10-beta.20990101.0000");
+#ifdef Q_OS_MACOS
 // The limit of a wait for a process or a file, not an estimate of its speed.
 constexpr int TIMEOUT_MS = 10'000;
+#endif
 
 void Write(const QString& path, const QByteArray& content, bool executable) {
     QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
