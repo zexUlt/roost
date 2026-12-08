@@ -290,6 +290,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
         run: |
           ctest --preset dev -L '^gui$' --no-tests=error --output-on-failure \
+            --test-output-size-passed 1000000 \
             --output-junit "$RUNNER_TEMP/gui-tests.xml"
           # A test that exits with 77 is skipped, and ctest takes a skip for
           # a pass: without ROOST_GUI_TESTS every case would be skipped and
