@@ -153,9 +153,10 @@ void HideFullScreenItem();
 // item put in a menu later (NSMenuDidAddItemNotification), with the items of
 // its submenus. Qt does not turn it off. Once per process.
 void KeepKeyEquivalents();
-// Gives an item whose title has the U+2060 of WithoutRole the title without
-// it for the accessibility API (NSMenuItem.accessibilityTitle), which
-// VoiceOver reads; AppKit gives it the title as it is. For every item of the
+// Takes the U+2060 of WithoutRole out of the AppKit title of an item
+// (NSMenuItem.title), which the accessibility API gives VoiceOver as it is;
+// Qt has found the role of the item by then and does not look again until
+// the item changes, when this runs again. For every item of the
 // main menu now and every item put in a menu or changed later
 // (NSMenuDidAddItemNotification, NSMenuDidChangeItemNotification), with the
 // items of its submenus. Once per process.
