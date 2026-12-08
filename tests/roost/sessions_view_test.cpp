@@ -1350,7 +1350,9 @@ private slots:
 
     void TheHeadFitsTheNarrowestPanel() {
         FailOnWarnings();
-        BootWith(Document({}), 0);
+        // The fake claude lists its four sessions: waiting for none passed
+        // only while the list had not come yet.
+        BootWith(Document({}));
         if (QTest::currentTestFailed()) {
             return;
         }
