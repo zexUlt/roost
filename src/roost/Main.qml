@@ -255,8 +255,32 @@ ApplicationWindow {
                 }
             }
         }
-        onObjectAdded: (index, object) => target.insertItem(first + index, object)
+        onObjectAdded: (index, object) => {
+            target.insertItem(first + index, object);
+            root.syncNativeMenu(target);
+        }
         onObjectRemoved: (index, object) => target.removeItem(object)
+    }
+
+    // Gives every native item of `menu` the state of its item. Qt syncs a
+    // native item with its MenuItem when the MenuItem changes, but not when
+    // Menu.insertItem puts it into a menu that is native already
+    // (QQuickMenuPrivate::maybeCreateAndInsertNativeItem, qquickmenu.cpp): the
+    // items of MenuItems would stay without their text and key, and their
+    // separators would be empty items. A removal syncs every item of the menu
+    // (QQuickMenuPrivate::removeNativeItem calls syncWithNativeMenu), so an
+    // empty item is put in and taken out again; on a bar that is not native
+    // (offscreen) that changes nothing.
+    function syncNativeMenu(menu) {
+        const item = menuSyncItem.createObject(null);
+        menu.addItem(item);
+        menu.removeItem(item);
+    }
+
+    Component {
+        id: menuSyncItem
+
+        MenuItem {}
     }
 
     // A fixed item of the macOS bar for a command of the window, with the
