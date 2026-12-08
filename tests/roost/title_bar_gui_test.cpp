@@ -152,6 +152,22 @@ private:
         }
     }
 
+    // The frame of the window once it has stopped changing: the same twice,
+    // a tenth of a second apart.
+    QRectF SettledFrameOf(QWindow* window) {
+        QRectF last = NativeStateOf(window).Frame;
+        const bool settled = QTest::qWaitFor(
+            [&] {
+                QTest::qWait(100);
+                const QRectF now = NativeStateOf(window).Frame;
+                const bool same = now == last;
+                last = now;
+                return same;
+            },
+            TIMEOUT_MS);
+        return settled ? last : QRectF();
+    }
+
     // That there is room to zoom: a window as big as the screen lets would
     // not change by it, and the case would pass or fail for the wrong reason.
     void RequireRoomToZoom() {
@@ -483,6 +499,7 @@ private slots:
                 qInfo("click on the green button at %s",
                       qPrintable(Describe(Button(EWindowButton::Zoom))));
                 QVERIFY(Mouse_->Click(Button(EWindowButton::Zoom).center()));
+                qInfo("clicked");
             } else {
                 ToggleFullScreen(window);
             }
@@ -520,6 +537,20 @@ private slots:
         const QRectF start = State().Frame;
         const QSize size = Window()->size();
 
+        // Ours first: a click on the green button of a window whose neighbour
+        // had been through full screen hung the runner's window server.
+        cycle(Window(), true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QRectF oursBack = SettledFrameOf(Window());
+        QCOMPARE(oursBack.size(), start.size());
+        QCOMPARE(Window()->visibility(), QWindow::Windowed);
+        QCOMPARE(Window()->size(), size);
+        QTRY_VERIFY_WITH_TIMEOUT(State().TitleHidden, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
+        Screenshot("left-full-screen");
+
         // The control: a plain window of the same frame, as ours was placed.
         QRectF plainBack;
         {
@@ -535,49 +566,27 @@ private slots:
                 Near(NativeStateOf(&plain).Frame.topLeft(), start.topLeft()),
                 qPrintable(Describe(NativeStateOf(&plain).Frame)), TIMEOUT_MS);
             // Its frame is taller than ours at the same content size (the
-            // runner gave 656 and 628), so each size is compared with its own
-            // before, and the top left with the other window's.
+            // runner gave 656 and 628), so its size is compared with its own
+            // before, and the top left with ours.
             const QSizeF plainSize = NativeStateOf(&plain).Frame.size();
             cycle(&plain, false);
             if (QTest::currentTestFailed()) {
                 plain.close();
                 return;
             }
-            plainBack = NativeStateOf(&plain).Frame;
+            plainBack = SettledFrameOf(&plain);
             QCOMPARE(plainBack.size(), plainSize);
             plain.close();
         }
         if (QTest::currentTestFailed()) {
             return;
         }
-
-        Window()->requestActivate();
-        QTRY_VERIFY_WITH_TIMEOUT(State().Key, TIMEOUT_MS);
-        // The other window's trip through full screen moved ours on the
-        // runner (to 0,-28, off the screen), and a click on the green button
-        // would land in the menu bar: put it back where it was, as the
-        // control was put.
-        Window()->setFramePosition(start.topLeft().toPoint());
-        QTRY_VERIFY2_WITH_TIMEOUT(
-            Near(State().Frame.topLeft(), start.topLeft()) &&
-                !Button(EWindowButton::Zoom).isEmpty(),
-            qPrintable(Describe(State().Frame)), TIMEOUT_MS);
-        cycle(Window(), true);
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        qInfo("frame before full screen %s; back: plain window %s, ours %s",
-              qPrintable(Describe(start)), qPrintable(Describe(plainBack)),
-              qPrintable(Describe(State().Frame)));
-        QTRY_VERIFY2_WITH_TIMEOUT(
-            Near(State().Frame.topLeft(), plainBack.topLeft()),
-            qPrintable(Describe(State().Frame)), TIMEOUT_MS);
-        QCOMPARE(State().Frame.size(), start.size());
-        QCOMPARE(Window()->visibility(), QWindow::Windowed);
-        QCOMPARE(Window()->size(), size);
-        QTRY_VERIFY_WITH_TIMEOUT(State().TitleHidden, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(FieldOutOfTheRow(), QString(), TIMEOUT_MS);
-        Screenshot("left-full-screen");
+        qInfo("frame before full screen %s; back: ours %s, plain window %s",
+              qPrintable(Describe(start)), qPrintable(Describe(oursBack)),
+              qPrintable(Describe(plainBack)));
+        QVERIFY2(Near(oursBack.topLeft(), plainBack.topLeft()),
+                 qPrintable(QStringLiteral("ours %1, plain window %2")
+                                .arg(Describe(oursBack), Describe(plainBack))));
     }
 };
 
