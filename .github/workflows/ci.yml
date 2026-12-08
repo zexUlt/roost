@@ -208,6 +208,7 @@ jobs:
           STAMP: ${{ steps.beta.outputs.stamp }}
 
       - name: Build
+        id: build
         if: env.NEEDED == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
 
@@ -273,6 +274,56 @@ jobs:
       - name: Qt is linked dynamically
         if: env.NEEDED == 'true'
         run: tools/check_qt_dynamic.sh build/${{ matrix.preset }}
+
+      # The GUI tests (label gui, tests/helpers/gui_window.hpp): the real window
+      # on the window server of the runner, driven by the mouse of the system
+      # (CGEventPost). The test step skips them (no ROOST_GUI_TESTS); the
+      # runner image lets its processes post events and capture the screen
+      # (Accessibility and ScreenCapture for the runner's agent in TCC,
+      # images/macos/scripts/build/configure-tccdb-macos.sh of
+      # actions/runner-images) and logs a user in, so a window server is there.
+      # They run whatever the test step said, after the steps above, which a
+      # failure here would skip; the title bar logs what it does with a press,
+      # and the pictures the tests take of the window go to the artifact
+      # gui-screenshots.
+      - name: GUI tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        run: |
+          ctest --preset dev -L '^gui$' --no-tests=error --output-on-failure \
+            --test-output-size-passed 1000000 \
+            --output-junit "$RUNNER_TEMP/gui-tests.xml"
+          # A test that exits with 77 is skipped, and ctest takes a skip for
+          # a pass: without ROOST_GUI_TESTS every case would be skipped and
+          # this step green. Here a skipped test, or none run, is a failure,
+          # and the cases that ran are listed.
+          python3 -I - "$RUNNER_TEMP/gui-tests.xml" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          suite = ET.parse(sys.argv[1]).getroot()
+          tests = int(suite.get("tests", "0"))
+          skipped = int(suite.get("skipped", "0"))
+          failures = int(suite.get("failures", "0"))
+          for case in suite.iter("testcase"):
+              out = case.findtext("system-out") or ""
+              for line in out.splitlines():
+                  if re.match(r"(PASS|FAIL!|SKIP|XFAIL|XPASS)\s*:|Totals:", line):
+                      print(case.get("name"), "|", line)
+          print(f"gui tests: {tests} run, {skipped} skipped, {failures} failed")
+          if tests == 0 or skipped != 0 or failures != 0:
+              sys.exit("the GUI tests did not all run and pass")
+          PY
+        env:
+          ROOST_GUI_TESTS: "1"
+          ROOST_TEST_SNAPSHOTS: ${{ runner.temp }}/gui-screenshots
+          QT_LOGGING_RULES: roost.titlebar.debug=true
+
+      - name: Upload the GUI screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-screenshots
+          path: ${{ runner.temp }}/gui-screenshots
+          if-no-files-found: warn
+          retention-days: 7
 
       # The beta: the macOS release build, packaged and checked like a release
       # of package.yml, and handed to job `beta` (the tests ran above). The SDK
@@ -665,7 +716,9 @@ jobs:
       # plugins/notifications/window/desktop_notifier_make_macos.cpp and
       # tests/plugins/mac_notifier_test.cpp (the macOS notifier),
       # tests/roost/menu_key_filter_test.cpp and tests/roost/menu_items_test.cpp
-      # (the native menu bar) are built on macOS only, so they are not in the
+      # (the native menu bar),
+      # tests/helpers/gui_window.cpp and tests/roost/title_bar_gui_test.cpp
+      # (the GUI tests) are built on macOS only, so they are not in the
       # compilation database here.
       - name: Naming and the static analyser
         env:
@@ -682,6 +735,8 @@ jobs:
             -not -path tests/plugins/mac_notifier_test.cpp \
             -not -path tests/roost/menu_key_filter_test.cpp \
             -not -path tests/roost/menu_items_test.cpp \
+            -not -path tests/helpers/gui_window.cpp \
+            -not -path tests/roost/title_bar_gui_test.cpp \
             -not -path tests/sdk/no_macro.c \
             -not -path tests/qml_api/terminal_grid_tree_test.cpp | sort |
             while IFS= read -r file; do

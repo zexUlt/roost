@@ -1026,6 +1026,35 @@ add_dependencies(command_center_test roostd fake_tui claude-adapter sessions_qml
 roost_add_qt_test(title_bar_test roost/title_bar_test.cpp
     roost_shell roost_app Qt6::Qml Qt6::Quick)
 
+# GUI tests (tests/helpers/gui_window.hpp): the real window on the window server
+# of macOS and the mouse of the system, events posted at points of the screen.
+# They take the screen and the pointer, so they run in CI only: without
+# ROOST_GUI_TESTS=1 the binary exits with 77 before it touches a window system,
+# and ctest reports it as skipped. CI runs label `gui` in a step of its own.
+# The screen and the pointer are one for all of them: RESOURCE_LOCK.
+if(APPLE)
+    add_library(roost_test_gui STATIC
+        helpers/gui_window.cpp helpers/gui_window_macos.mm)
+    set_source_files_properties(helpers/gui_window_macos.mm
+        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(roost_test_gui PUBLIC
+        roost_test_helpers Qt6::Quick Qt6::Test
+        "-framework AppKit" "-framework ApplicationServices")
+
+    # The title bar of the main window (TitleBar) as a person meets it: the
+    # field in the row of the traffic lights, a drag and a double click on the
+    # empty strip, a press on the field, the traffic lights, the palette, full
+    # screen.
+    roost_add_qt_test(title_bar_gui_test roost/title_bar_gui_test.cpp
+        roost_app roost_shell roost_shellplugin roost_qml_api
+        roost_qml_apiplugin roost_test_sessions_window roost_test_gui
+        Qt6::Qml Qt6::Quick)
+    add_dependencies(title_bar_gui_test roostd fake_tui claude-adapter
+        sessions_qml)
+    set_tests_properties(title_bar_gui_test PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS gui RESOURCE_LOCK gui_screen)
+endif()
+
 # PaletteModel::BuildEntries on hand-written tables, for both platforms: the
 # mark of captured input and the text of conflicts; pure data.
 roost_add_qt_test(palette_entries_test roost/palette_entries_test.cpp

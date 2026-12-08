@@ -21,6 +21,11 @@ Binaries land in `build/dev/bin/`. To run one test, run its binary
 - Tests open no window: each test binary sets `QT_QPA_PLATFORM=offscreen`
   itself if it is not set. Tests set their own state directory
   (`ROOST_CONFIG`) and do not touch your `~/.config/roost`.
+- GUI tests (label `gui`, macOS only) are the exception: they open the real
+  window and move the system's mouse, so they run in CI only. Without
+  `ROOST_GUI_TESTS=1` they exit at once and ctest reports them as skipped.
+  To run them by hand, on a machine nobody is using:
+  `ROOST_GUI_TESTS=1 ctest --preset dev -L '^gui$'`.
 - Presets (`CMakePresets.json`): `dev` (debug), `asan-ubsan`, `tsan`,
   `tsan-qt` (TSan against a Qt built with TSan, see `tools/build_qt_tsan.sh`),
   `release`. Sanitizers run in CI; you rarely need them locally.
