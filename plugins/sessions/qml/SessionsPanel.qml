@@ -831,6 +831,7 @@ FocusScope {
             draftDirectory = sessionsList.shownDirectory(base.cwd);
             favoriteAt = -1;
             dirCandidates = [];
+            dirCandidatesTruncated = false;
             dirAmbiguous = "";
             sessionsList.probeDirectories(sessionsList.favorites);
             draftTarget = {
@@ -908,6 +909,7 @@ FocusScope {
         newDirectoryField.cursorPosition = text.length;
         newProblem = "";
         dirCandidates = [];
+        dirCandidatesTruncated = false;
         dirAmbiguous = "";
     }
 
@@ -931,23 +933,33 @@ FocusScope {
         sessionsList.completeDirectory(draftDirectory);
     }
 
-    // The answer for `typed`, if the field still holds it. Nothing to add (no
-    // directory matches, or the text names the only one) moves the keyboard to
-    // the next control, as Tab does elsewhere. A longer text replaces the
-    // field. Several matches with nothing to add are listed by the second Tab.
+    // The answer for `typed`, if the field still holds it. A longer text
+    // replaces the field. With nothing to add: the first Tab does nothing, the
+    // second lists the candidates (as bash), the next one, with the text still
+    // the same and the list shown, moves the keyboard to Category; so does a
+    // Tab with no match at all or with the text naming the only directory. An
+    // incomplete answer (`truncated`: the directory is too big to be read
+    // whole) completes nothing and moves nothing: it lists what was found.
     function directoryCompleted(typed, result) {
         if (!newOpen || typed !== draftDirectory || !newDirectoryField.activeFocus) {
             return;
         }
         const names = result.candidates;
-        if (names.length === 0 || (names.length === 1 && result.text === typed)) {
-            newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
+        const listed = dirCandidates.length > 0 || dirCandidatesTruncated;
+        if (result.truncated) {
+            if (listed) {
+                newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
+            } else {
+                dirCandidates = names;
+                dirCandidatesTruncated = true;
+            }
         } else if (result.text !== typed) {
             setDirectory(result.text);
             dirAmbiguous = names.length > 1 ? result.text : "";
+        } else if (names.length === 0 || names.length === 1 || listed) {
+            newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
         } else if (dirAmbiguous === typed) {
             dirCandidates = names;
-            dirCandidatesTruncated = result.truncated;
         } else {
             dirAmbiguous = typed;
         }
@@ -1961,7 +1973,7 @@ FocusScope {
         }
 
         function onDirectoriesProbed(exists) {
-            root.favoriteExists = exists;
+            root.favoriteExists = Object.assign({}, root.favoriteExists, exists);
         }
 
         function onFavoritesChanged() {
@@ -3293,6 +3305,7 @@ FocusScope {
                             root.newProblem = "";
                             root.favoriteAt = -1;
                             root.dirCandidates = [];
+                            root.dirCandidatesTruncated = false;
                             root.dirAmbiguous = "";
                         }
                         onAccepted: root.createFromForm()
@@ -3301,7 +3314,11 @@ FocusScope {
                         // favorite directory.
                         Keys.onPressed: event => {
                             if (event.key === Qt.Key_Tab) {
-                                root.completeDirectory();
+                                // Plain Tab completes; with Ctrl, Alt or Meta it
+                                // does nothing (and is not the window's focus walk).
+                                if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0) {
+                                    root.completeDirectory();
+                                }
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                                 root.pickFavorite(event.key === Qt.Key_Down ? 1 : -1);
@@ -3316,7 +3333,7 @@ FocusScope {
                     Column {
                         objectName: "sessionsNewCandidates"
                         width: parent.width
-                        visible: root.dirCandidates.length > 0
+                        visible: root.dirCandidates.length > 0 || root.dirCandidatesTruncated
 
                         Repeater {
                             model: root.dirCandidates.slice(0, 20)

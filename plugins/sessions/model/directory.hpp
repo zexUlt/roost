@@ -29,9 +29,12 @@ DirectoryCheck CheckDirectory(const QString& typed);
 // directories match, case-sensitively; a name starting with `.` matches only a
 // component that starts with `.`. A path that is not absolute and does not
 // start with `~` has no candidates; the text of an existing directory typed
-// whole, with no `/` after it, is not completed (Tab then leaves the field).
-// At most MAX_SCANNED_ENTRIES entries of the directory are read; `Truncated` is
-// set when there were more. Reads the directory: call it off the GUI thread.
+// whole, with no `/` after it, is not completed (Tab then leaves the field); a
+// bare `~` becomes `~/`.
+// At most MAX_SCANNED_ENTRIES entries of the directory are read, files and
+// directories alike; `Truncated` is set when there were more, and then the
+// result is incomplete: `Text` may not be taken as the only match. Reads the
+// directory: call it off the GUI thread.
 struct DirectoryCompletion {
     QString Text;
     QStringList Candidates;

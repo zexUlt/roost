@@ -57,6 +57,10 @@ DirectoryCompletion CompleteDirectory(const QString& typed) {
     DirectoryCompletion out;
     out.Text = typed;
     const qsizetype slash = typed.lastIndexOf(u'/');
+    if (typed == u'~') {
+        out.Text = QStringLiteral("~/");
+        return out;
+    }
     if (slash < 0) {
         return out;
     }
@@ -67,8 +71,10 @@ DirectoryCompletion CompleteDirectory(const QString& typed) {
         return out;
     }
     const bool hidden = component.startsWith(u'.');
-    QDirIterator it(directory,
-                    QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+    // Every entry counts against the cap, files too; only a directory (a
+    // symlink to one as well) with a matching name is a candidate.
+    QDirIterator it(directory, QDir::AllEntries | QDir::NoDotAndDotDot |
+                                   QDir::Hidden | QDir::System);
     int scanned = 0;
     while (it.hasNext()) {
         if (++scanned > MAX_SCANNED_ENTRIES) {
@@ -78,7 +84,7 @@ DirectoryCompletion CompleteDirectory(const QString& typed) {
         it.next();
         const QString name = it.fileName();
         if (name.startsWith(component, Qt::CaseSensitive) &&
-            (hidden || !name.startsWith(u'.'))) {
+            (hidden || !name.startsWith(u'.')) && it.fileInfo().isDir()) {
             out.Candidates.append(name);
         }
     }

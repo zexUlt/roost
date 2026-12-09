@@ -2294,6 +2294,93 @@ private slots:
                  Dir_->filePath("home/proj/beta/"));
     }
 
+    // The walk of the form: with several matches and nothing to add, the first
+    // Tab does nothing, the second lists them and the third goes to Category;
+    // a bare `~` completes to `~/`; a link to a directory and a name with a
+    // blank are offered; Tab with Ctrl is not ours.
+    void TabWalksOnAfterTheListWasShown() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        const QString home = Dir_->filePath("home");
+        QVERIFY(QDir().mkpath(home + "/proj-old"));
+        QVERIFY(QDir().mkpath(home + "/proj/my dir"));
+        QVERIFY(QDir().mkpath(Dir_->filePath("elsewhere")));
+        QVERIFY(QFile::link(Dir_->filePath("elsewhere"), home + "/proj/linkd"));
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        const auto walk = [&](const QString& typed, const QStringList& names) {
+            RetypeDirectory(typed);
+            Tab();
+            QTRY_COMPARE_WITH_TIMEOUT(
+                PanelOf(LIST)->property("dirAmbiguous").toString(), typed,
+                TIMEOUT_MS);
+            QVERIFY(Candidates().isEmpty());
+            Tab();
+            QTRY_COMPARE_WITH_TIMEOUT(Candidates(), names, TIMEOUT_MS);
+            QVERIFY(DirectoryField()->hasActiveFocus());
+            QCOMPARE(TextOf("sessionsNewDirectory"), typed);
+            // The list is shown and the text is the same: on to Category.
+            Tab();
+            QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(),
+                                     TIMEOUT_MS);
+            BackTab();
+            QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
+                                     TIMEOUT_MS);
+        };
+        walk("~/proj", (QStringList{"proj", "proj-old"}));
+        walk("~/proj/",
+             (QStringList{"alpha", "alps", "beta", "linkd", "my dir"}));
+        TabGives("~", "~/");
+        TabGives("~/proj/li", "~/proj/linkd/");
+        TabGives("~/proj/my", "~/proj/my dir/");
+        // Ctrl+Tab asks for nothing: no answer for its text ever reaches the
+        // field, which is retyped to the same text for the check.
+        RetypeDirectory("~/proj/be");
+        Press(Qt::Key_Tab, Qt::ControlModifier);
+        Press(Qt::Key_Tab, Qt::AltModifier);
+        RetypeDirectory("~/proj/be");
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/beta/"), TIMEOUT_MS);
+    }
+
+    // A directory too big to be read whole completes nothing and moves
+    // nothing: the names found and "and more", then Tab goes on.
+    void ATruncatedAnswerCompletesNothing() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString big = Dir_->filePath("home/big");
+        QVERIFY(QDir().mkpath(big + "/only"));
+        for (int i = 0; i < 5100; ++i) {
+            QSaveFile file(big + "/f" + QString::number(i));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.commit());
+        }
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        RetypeDirectory("~/big/on");
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PanelOf(LIST)->property("dirCandidatesTruncated").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/big/on"));
+        QVERIFY(DirectoryField()->hasActiveFocus());
+        QVERIFY(Part("sessionsNewCandidates")->isVisible());
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/big/on"));
+    }
+
     // The favorites are in the document, picked with the arrows in a window
     // opened later, and a missing one is greyed and skipped.
     void FavoritesArePickedWithTheArrowsAndSurviveTheWindow() {
@@ -2310,7 +2397,7 @@ private slots:
         ToDirectory();
         for (const char* name : {"alpha", "beta", "alps"}) {
             RetypeDirectory(QString("~/proj/") + name);
-            Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+            Press(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
         }
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredDocument().value("favorites").toArray(),
@@ -2318,7 +2405,7 @@ private slots:
             TIMEOUT_MS);
         // A directory that is no directory is not added, and says why.
         RetypeDirectory("~/proj/afile");
-        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        Press(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(Problem().contains("is not a directory"),
                                  TIMEOUT_MS);
         QCOMPARE(StoredDocument().value("favorites").toArray().size(), 3);
@@ -2369,9 +2456,9 @@ private slots:
         TO_NAME();
         ToDirectory();
         RetypeDirectory("~/proj/beta");
-        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        Press(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
         RetypeDirectory("~/proj/alpha");
-        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        Press(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("favorites").toArray(),
                                   (QJsonArray{proj + "/alps"}), TIMEOUT_MS);
     }

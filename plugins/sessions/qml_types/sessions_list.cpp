@@ -4,7 +4,6 @@
 #include <QFileInfo>
 #include <QFuture>
 #include <QPromise>
-#include <QThreadPool>
 
 #include <algorithm>
 #include <memory>
@@ -91,7 +90,20 @@ struct SessionsList::Exposed {
     std::optional<QString> CursorCategory;
 };
 
-SessionsList::SessionsList(QObject* parent) : QAbstractListModel(parent) {}
+SessionsList::SessionsList(QObject* parent)
+    : QAbstractListModel(parent), Pool_(std::make_unique<QThreadPool>()) {
+    Pool_->setMaxThreadCount(2);
+}
+
+SessionsList::~SessionsList() {
+    // ~QThreadPool waits for its tasks, and a read of a hung mount never
+    // returns: the window would not close. A busy pool is leaked on purpose
+    // (the tasks only hold shared state, and the process is ending or the
+    // thread is stuck anyway); an idle one is deleted as usual.
+    if (Pool_->activeThreadCount() > 0) {
+        Pool_.release();
+    }
+}
 
 QStringList SessionsList::sourceRoleNames() {
     return {QStringLiteral("agent"),     QStringLiteral("id"),
@@ -356,14 +368,19 @@ QString SessionsList::toggleFavorite(const QString& typed) {
 }
 
 void SessionsList::completeDirectory(const QString& typed) {
+    if (PendingCompletions_.contains(typed)) {
+        return;
+    }
+    PendingCompletions_.insert(typed);
     auto promise = std::make_shared<QPromise<DirectoryCompletion>>();
     QFuture<DirectoryCompletion> future = promise->future();
     promise->start();
-    QThreadPool::globalInstance()->start([promise, typed] {
+    Pool_->start([promise, typed] {
         promise->addResult(CompleteDirectory(typed));
         promise->finish();
     });
     future.then(this, [this, typed](const DirectoryCompletion& done) {
+        PendingCompletions_.remove(typed);
         emit directoryCompleted(
             typed, {{QStringLiteral("text"), done.Text},
                     {QStringLiteral("candidates"), done.Candidates},
@@ -372,18 +389,31 @@ void SessionsList::completeDirectory(const QString& typed) {
 }
 
 void SessionsList::probeDirectories(const QStringList& paths) {
+    QStringList fresh;
+    for (const QString& path : paths) {
+        if (!PendingProbes_.contains(path)) {
+            PendingProbes_.insert(path);
+            fresh.append(path);
+        }
+    }
+    if (fresh.isEmpty()) {
+        return;
+    }
     auto promise = std::make_shared<QPromise<QVariantMap>>();
     QFuture<QVariantMap> future = promise->future();
     promise->start();
-    QThreadPool::globalInstance()->start([promise, paths] {
+    Pool_->start([promise, fresh] {
         QVariantMap exists;
-        for (const QString& path : paths) {
+        for (const QString& path : fresh) {
             exists.insert(path, QFileInfo(path).isDir());
         }
         promise->addResult(exists);
         promise->finish();
     });
-    future.then(this, [this](const QVariantMap& exists) {
+    future.then(this, [this, fresh](const QVariantMap& exists) {
+        for (const QString& path : fresh) {
+            PendingProbes_.remove(path);
+        }
         emit directoriesProbed(exists);
     });
 }

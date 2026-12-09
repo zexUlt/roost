@@ -32,7 +32,7 @@
       { "command": "sessions.search", "key": "Ctrl+Shift+F", "mac": "Cmd+F", "when": "sessions.list" },
       { "command": "sessions.foldCategory", "key": "Left", "when": "sessions.list" },
       { "command": "sessions.unfoldCategory", "key": "Right", "when": "sessions.list" },
-      { "command": "sessions.toggleFavorite", "key": "Ctrl+Shift+B", "mac": "Cmd+Shift+B", "when": "sessions.list" },
+      { "command": "sessions.toggleFavorite", "key": "Ctrl+Shift+S", "mac": "Cmd+Shift+S", "when": "sessions.list" },
       { "command": "sessions.archive", "key": "Delete", "mac": "Cmd+Backspace", "when": "sessions.list" }
     ],
     "panels": [

@@ -198,6 +198,42 @@ private slots:
         QVERIFY(done.Truncated);
         QCOMPARE(done.Candidates.size(), MAX_SCANNED_ENTRIES);
     }
+
+    // Files count against the cap as well: a directory of a million files is
+    // not read whole.
+    void FilesCountAgainstTheCap() {
+        const QString big = Path("files");
+        QVERIFY(QDir().mkpath(big));
+        for (int i = 0; i < MAX_SCANNED_ENTRIES + 1; ++i) {
+            QFile file(big + "/f" + QString::number(i));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const DirectoryCompletion done = CompleteDirectory(big + "/");
+        QVERIFY(done.Truncated);
+        QVERIFY(done.Candidates.isEmpty());
+    }
+
+    // Files are never candidates; a symlink to a directory is, a symlink to a
+    // file or a broken one is not; a name with a blank completes whole.
+    void SymlinksAndBlanksInNames() {
+        QVERIFY(QDir().mkpath(Path("tree/my dir")));
+        QVERIFY(QFile::link(Path("outside"), Path("tree/link-dir")));
+        QVERIFY(QFile::link(Path("home/file.txt"), Path("tree/link-file")));
+        QVERIFY(QFile::link(Path("missing"), Path("tree/link-broken")));
+        QFile plain(Path("tree/link-plain"));
+        QVERIFY(plain.open(QIODevice::WriteOnly));
+        const DirectoryCompletion all = CompleteDirectory(Path("tree/l"));
+        QCOMPARE(all.Candidates, QStringList{"link-dir"});
+        QCOMPARE(all.Text, Path("tree/link-dir/"));
+        const DirectoryCompletion blank = CompleteDirectory(Path("tree/my"));
+        QCOMPARE(blank.Text, Path("tree/my dir/"));
+    }
+
+    void ABareTildeBecomesTildeSlash() {
+        QCOMPARE(CompleteDirectory("~").Text, QString("~/"));
+        QCOMPARE(CompleteDirectory("~/zz").Text, QString("~/zz"));
+        QCOMPARE(CompleteDirectory("~/n").Text, QString("~/notes/"));
+    }
 };
 
 QTEST_MAIN(SessionsDirectoryTest)

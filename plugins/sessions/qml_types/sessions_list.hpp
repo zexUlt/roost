@@ -7,11 +7,13 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -92,6 +94,7 @@ class SessionsList : public QAbstractListModel {
 
 public:
     explicit SessionsList(QObject* parent = nullptr);
+    ~SessionsList() override;
 
     // The roles of the source this model reads: the fields of sessions.list.
     static QStringList sourceRoleNames();
@@ -282,6 +285,13 @@ private:
     Exposed snapshot() const;
     void announce(const Exposed& before);
 
+    // The pool of the directory reads, private so that a hung mount occupies
+    // at most its two threads and not those of the global pool. Pending* hold
+    // the requests that are on it: a second one for the same text or path is
+    // not queued behind a read that may never return.
+    std::unique_ptr<QThreadPool> Pool_;
+    QSet<QString> PendingCompletions_;
+    QSet<QString> PendingProbes_;
     ListState State_;
     std::vector<Row> Rows_;
     TabCounts Counts_;

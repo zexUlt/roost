@@ -106,13 +106,13 @@ const QString SEARCH_TEXT = QStringLiteral("Cmd+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Cmd+Backspace");
 const QString REMOVE_TEXT = QStringLiteral("Cmd+Shift+Backspace");
 const QString RESPAWN_TEXT = QStringLiteral("Cmd+R");
-const QString FAVORITE_TEXT = QStringLiteral("Cmd+Shift+B");
+const QString FAVORITE_TEXT = QStringLiteral("Cmd+Shift+S");
 #else
 const QString SEARCH_TEXT = QStringLiteral("Ctrl+Shift+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Delete");
 const QString REMOVE_TEXT = QStringLiteral("Ctrl+Shift+Delete");
 const QString RESPAWN_TEXT = QStringLiteral("Ctrl+Shift+R");
-const QString FAVORITE_TEXT = QStringLiteral("Ctrl+Shift+B");
+const QString FAVORITE_TEXT = QStringLiteral("Ctrl+Shift+S");
 #endif
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
@@ -478,6 +478,31 @@ private slots:
     // The single-letter keys of the list are gone: every letter and symbol the
     // list had does nothing. The table has no key of the list that is not an
     // arrow, Delete, or a key with Cmd or Ctrl.
+    // The key of Report a Bug (Cmd+Shift+B, macOS only) is a key of the
+    // window: with the keyboard in the list it opens the dialog, and the key
+    // of the favorite of the form (Cmd+Shift+S) does not shadow it.
+    void TheReportBugKeyOpensTheDialogWithTheKeyboardInTheList() {
+#ifndef Q_OS_MACOS
+        QSKIP(
+            "shell.reportBug has no key on Linux: Ctrl+Shift+B is the "
+            "program's");
+#endif
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheListTheKeyboard();
+        const auto shown = [&] {
+            const QObject* const dialog =
+                Root()->findChild<QObject*>("bugReportDialog");
+            return dialog != nullptr && dialog->property("visible").toBool();
+        };
+        QVERIFY(Root()->findChild<QObject*>("bugReportDialog") != nullptr);
+        QVERIFY(!shown());
+        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(shown(), TIMEOUT_MS);
+    }
+
     void ALetterTypedInTheListDoesNothing() {
         Start(true);
         if (QTest::currentTestFailed()) {
