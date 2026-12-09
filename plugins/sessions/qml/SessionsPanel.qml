@@ -749,6 +749,59 @@ FocusScope {
         return ["Uncategorized"].concat(known, kept, ["New category…"]);
     }
 
+    // The permission modes the form offers per agent, in the order of the Mode
+    // list: `id` is what the document remembers, `flags` go to the agent's
+    // `newSession` after its own `--bg`. The first mode is the agent's own
+    // default: no flags, so its settings apply. An agent that is not here has
+    // no modes, and the form shows no Mode choice for it.
+    readonly property var agentModes: ({
+            "claude": [
+                {
+                    "id": "default",
+                    "title": "Default",
+                    "flags": []
+                },
+                {
+                    "id": "plan",
+                    "title": "Plan",
+                    "flags": ["--permission-mode", "plan"]
+                },
+                {
+                    "id": "acceptEdits",
+                    "title": "Accept edits",
+                    "flags": ["--permission-mode", "acceptEdits"]
+                },
+                {
+                    "id": "auto",
+                    "title": "Auto",
+                    "flags": ["--permission-mode", "auto"]
+                }
+            ]
+        })
+
+    // The modes of the agent: [] for an agent that has none.
+    function modesOf(agent) {
+        return agentModes[agent] ?? [];
+    }
+
+    // The index of the mode the form shows for the agent: the one remembered
+    // in the document (`sessionsList.newModes`), the first when none or one
+    // that is not offered any more. A binding that calls this reads
+    // `newModes` itself, so it runs again when a mode is chosen.
+    function modeIndex(agent) {
+        const modes = modesOf(agent);
+        const chosen = sessionsList.newModes[agent];
+        const index = modes.findIndex(mode => mode.id === chosen);
+        return index < 0 ? 0 : index;
+    }
+
+    // The flags that start the agent in the mode the form shows: none for an
+    // agent without modes and for its first mode.
+    function modeFlags(agent) {
+        const modes = modesOf(agent);
+        return modes.length === 0 ? [] : modes[modeIndex(agent)].flags;
+    }
+
     function openNewForm() {
         if (!newOpen) {
             // A question or a prompt of the list is dropped, not left for the
@@ -862,6 +915,7 @@ FocusScope {
         }
         newStarting = true;
         newProblem = "";
+        const flags = modeFlags(agent);
         startSession(agent, directory.path, task, category, name, (problem, trust) => {
             if (start !== newStart) {
                 // Cancelled meanwhile: the form is not waiting for this.
@@ -888,7 +942,7 @@ FocusScope {
                 newProblem = problem;
                 revealNewProblem();
             }
-        }, true);
+        }, true, flags);
     }
 
     // The reason is under Create: Create from the keyboard moved the keyboard,
@@ -1670,7 +1724,10 @@ FocusScope {
     // not trust and kept the start to run in a terminal, {agent, cwd, home,
     // pending} (`home`: the directory is the home one); the caller asks. The agent is `preferredAgent`, or, unless `exact` (the form: the
     // user chose it), the first that can start a session when it cannot.
-    function startSession(preferredAgent, cwd, task, category, title, done, exact = false) {
+    // `flags` (the mode of the form) go to the agent's `newSession` as they
+    // are; the agent keeps them with a start it refuses for an untrusted
+    // directory, so the terminal that runs it later starts the same.
+    function startSession(preferredAgent, cwd, task, category, title, done, exact = false, flags = []) {
         agentsWithCommand("newSession", agents => {
             if (agents.size === 0) {
                 done("No agent can start a session", null);
@@ -1683,7 +1740,8 @@ FocusScope {
             const agent = agents.has(preferredAgent) ? preferredAgent : agents.values().next().value;
             runCommand(agent, "newSession", {
                 "cwd": cwd,
-                "prompt": task
+                "prompt": task,
+                "flags": flags
             }, (error, result) => {
                 if (error) {
                     // A connection lost under the command: the agent may have
@@ -3070,7 +3128,7 @@ FocusScope {
                             root.newProblem = "";
                             sessionsList.newAgent = root.draftAgent;
                         }
-                        KeyNavigation.tab: newDirectoryField
+                        KeyNavigation.tab: newModeBox
                         KeyNavigation.backtab: newNameField
 
                         // A list of the agents that is not loaded is asked again
@@ -3084,6 +3142,33 @@ FocusScope {
                                 }
                             }
                         }
+                    }
+
+                    Label {
+                        topPadding: 8
+                        visible: root.modesOf(root.draftAgent).length > 0
+                        color: Roost.theme.textSecondary
+                        font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
+                        text: "Mode"
+                    }
+
+                    // The permission mode of the new session. Only for an
+                    // agent that has modes; the choice is kept per agent.
+                    PanelComboBox {
+                        id: newModeBox
+
+                        objectName: "sessionsNewMode"
+                        Accessible.name: "Mode"
+                        width: parent.width
+                        visible: root.modesOf(root.draftAgent).length > 0
+                        model: root.modesOf(root.draftAgent).map(mode => mode.title)
+                        currentIndex: root.modeIndex(root.draftAgent)
+                        onActivated: index => {
+                            root.newProblem = "";
+                            sessionsList.setNewMode(root.draftAgent, root.modesOf(root.draftAgent)[index].id);
+                        }
+                        KeyNavigation.tab: newDirectoryField
+                        KeyNavigation.backtab: newAgentBox
                     }
 
                     Label {
@@ -3106,7 +3191,7 @@ FocusScope {
                         }
                         onAccepted: root.createFromForm()
                         KeyNavigation.tab: newCategoryBox
-                        KeyNavigation.backtab: newAgentBox
+                        KeyNavigation.backtab: newModeBox
                     }
 
                     Label {
@@ -3205,6 +3290,9 @@ FocusScope {
             target: root.Window.window
 
             function onActiveFocusItemChanged() {
+                // A row that has just appeared (Mode) is placed by the layout
+                // of the column: place it before the view is scrolled to it.
+                newFields.forceLayout();
                 newScroll.reveal(root.Window.window.activeFocusItem);
             }
         }

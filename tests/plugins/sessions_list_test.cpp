@@ -405,6 +405,7 @@ private slots:
     void AForeignDocumentInTheMiddleOfOurWriteKeepsOurKeys();
     void AForeignDocumentKeepsUnsentEdits();
     void TheAgentOfTheFormIsKeptInTheViewOfTheInstance();
+    void TheModesOfTheFormAreKeptPerAgentInTheViewOfTheInstance();
     void AForeignDocumentUpdatesKeysWeDidNotTouch();
     void TwoInstancesKeepTheirOwnOpened();
     void AnOldSharedViewSeedsANewInstance();
@@ -1376,6 +1377,44 @@ void SessionsListTest::TheAgentOfTheFormIsKeptInTheViewOfTheInstance() {
     other.setInstanceId("right");
     other.restore(env.Store.toVariantMap());
     QVERIFY(other.newAgent().isEmpty());
+}
+
+// The mode last chosen in the form is kept per agent in the view of the
+// instance: written when it is chosen, read back, absent while none was.
+void SessionsListTest::
+    TheModesOfTheFormAreKeptPerAgentInTheViewOfTheInstance() {
+    Env env;
+    env.List.setInstanceId("left");
+    env.Open({{"a"}}, Doc({{"a", "work"}}));
+    QVERIFY(env.List.newModes().isEmpty());
+    QVERIFY(!ViewOfInstance(env.Store, "left").contains("newModes"));
+
+    QSignalSpy changed(&env.List, &SessionsList::newModesChanged);
+    env.List.setNewMode("claude", "plan");
+    env.List.setNewMode("codex", "auto");
+    Settle();
+    QCOMPARE(changed.size(), 2);
+    QCOMPARE(ViewOfInstance(env.Store, "left").value("newModes").toObject(),
+             (QJsonObject{{"claude", "plan"}, {"codex", "auto"}}));
+
+    // The same mode again writes nothing; an empty one is refused.
+    env.Patches.clear();
+    env.List.setNewMode("claude", "plan");
+    env.List.setNewMode("claude", "");
+    env.List.setNewMode("", "plan");
+    Settle();
+    QCOMPARE(changed.size(), 2);
+    QVERIFY(env.Patches.isEmpty());
+
+    SessionsList again;
+    again.setInstanceId("left");
+    again.restore(env.Store.toVariantMap());
+    QCOMPARE(again.newModes().value("claude").toString(), QString("plan"));
+    QCOMPARE(again.newModes().value("codex").toString(), QString("auto"));
+    SessionsList other;
+    other.setInstanceId("right");
+    other.restore(env.Store.toVariantMap());
+    QVERIFY(other.newModes().isEmpty());
 }
 
 // What we have not written is ours: a document of the store that comes first

@@ -28,6 +28,7 @@ const QString TAB_KEY = QStringLiteral("tab");
 const QString ARCHIVE_KEY = QStringLiteral("archive");
 const QString COMPACT_KEY = QStringLiteral("compact");
 const QString NEW_AGENT_KEY = QStringLiteral("newAgent");
+const QString NEW_MODES_KEY = QStringLiteral("newModes");
 const QString OPENED_KEY = QStringLiteral("opened");
 
 const QString TAB_ALL = QStringLiteral("all");
@@ -188,6 +189,14 @@ bool ListState::Restore(const QJsonObject& document) {
     View_.ViewArchive = view.value(ARCHIVE_KEY).toBool(false);
     Compact_ = view.value(COMPACT_KEY).toBool(false);
     NewAgent_ = view.value(NEW_AGENT_KEY).toString();
+    NewModes_.clear();
+    const QJsonObject modes = view.value(NEW_MODES_KEY).toObject();
+    for (auto it = modes.begin(); it != modes.end(); ++it) {
+        if (!it.key().isEmpty() && it.value().isString() &&
+            !it.value().toString().isEmpty()) {
+            NewModes_.insert(it.key(), it.value().toString());
+        }
+    }
     const QString opened = view.value(OPENED_KEY).toString();
     View_.Opened = IsSessionKey(opened) ? opened : QString();
     Unread_.remove(View_.Opened);
@@ -244,6 +253,13 @@ std::optional<QJsonObject> ListState::BuildDocument(
     // Written only when there is one: a view that never chose has no key.
     if (!NewAgent_.isEmpty()) {
         own.insert(NEW_AGENT_KEY, NewAgent_);
+    }
+    if (!NewModes_.isEmpty()) {
+        QJsonObject modes;
+        for (auto it = NewModes_.begin(); it != NewModes_.end(); ++it) {
+            modes.insert(it.key(), it.value());
+        }
+        own.insert(NEW_MODES_KEY, modes);
     }
     own.insert(OPENED_KEY, View_.Opened);
     // The shared view keeps the views of the other instances next to its own
@@ -437,6 +453,13 @@ bool ListState::SetCompact(bool compact) {
 
 bool ListState::SetNewAgent(const QString& agent) {
     return Saved(Assign(NewAgent_, agent));
+}
+
+bool ListState::SetNewMode(const QString& agent, const QString& mode) {
+    if (agent.isEmpty() || mode.isEmpty()) {
+        return false;
+    }
+    return Saved(Assign(NewModes_[agent], mode));
 }
 
 bool ListState::SetOpened(const QString& key) {

@@ -319,6 +319,7 @@ private:
     QQuickItem* TaskField() { return Part("sessionsNewTask"); }
     QQuickItem* NameField() { return Part("sessionsNewName"); }
     QQuickItem* AgentBox() { return Part("sessionsNewAgent"); }
+    QQuickItem* ModeBox() { return Part("sessionsNewMode"); }
     QQuickItem* DirectoryField() { return Part("sessionsNewDirectory"); }
     QQuickItem* CategoryBox() { return Part("sessionsNewCategory"); }
     QQuickItem* CategoryName() { return Part("sessionsNewCategoryName"); }
@@ -460,11 +461,15 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(NameField()->hasActiveFocus(), TIMEOUT_MS);
     }
 
-    // From the name to the directory: through the agent row, which has the
-    // keyboard on the way.
+    // From the name to the directory: through the agent row and, for an agent
+    // with modes, the mode row, which have the keyboard on the way.
     void ToDirectory() {
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        if (ModeBox()->isVisible()) {
+            Tab();
+            QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
+        }
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
                                  TIMEOUT_MS);
@@ -516,6 +521,28 @@ private:
     // The agent under the cursor of the list.
     QString CursorAgent() {
         return Role(ViewRow(Cursor()), "agent").toString();
+    }
+
+    // The entries of the mode list and the one it shows.
+    QStringList ModeChoices() {
+        return ModeBox()->property("model").toStringList();
+    }
+    QString CurrentMode() {
+        return ModeBox()->property("currentText").toString();
+    }
+
+    // The modes the view of the panel stored as the last ones chosen in the
+    // form, {agent: mode id}.
+    QJsonObject StoredNewModes() {
+        const QJsonObject views = StoredDocument().value("view").toObject();
+        for (auto it = views.begin(); it != views.end(); ++it) {
+            const QJsonObject modes =
+                it.value().toObject().value("newModes").toObject();
+            if (!modes.isEmpty()) {
+                return modes;
+            }
+        }
+        return {};
     }
 
     // The agent the view of the panel stored as the last one chosen in the
@@ -577,6 +604,8 @@ private:
         VerifyShown(NameField(), "name");
         Tab();
         VerifyShown(AgentBox(), "agent");
+        Tab();
+        VerifyShown(ModeBox(), "mode");
         Tab();
         VerifyShown(DirectoryField(), "directory");
         Tab();
@@ -878,6 +907,8 @@ private slots:
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
         Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
+        Tab();
         QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
                                  TIMEOUT_MS);
         Tab();
@@ -899,6 +930,8 @@ private slots:
         BackTab();
         QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
                                  TIMEOUT_MS);
+        BackTab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
         BackTab();
         QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
         BackTab();
@@ -971,6 +1004,7 @@ private slots:
         OPEN_FORM();
         Type("x");
         TO_NAME();
+        Tab();
         Tab();
         Tab();
         Tab();
@@ -1111,6 +1145,133 @@ private slots:
         const int row = ViewRow(static_cast<int>(Ids().indexOf(STARTED)));
         QTRY_COMPARE_WITH_TIMEOUT(Role(row, "category").toString(),
                                   QString("Brand new"), TIMEOUT_MS);
+    }
+
+    // The mode of the form is `--permission-mode` of the `claude --bg` the
+    // adapter runs, after `--bg` and before the prompt; Default sends none, so
+    // claude's own settings apply.
+    void TheModeOfTheFormIsInTheFlagsOfTheStart_data() {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("argv");
+        QTest::newRow("Default")
+            << 0 << "Default" << QString("[--bg][--][Ship it]");
+        QTest::newRow("Plan")
+            << 1 << "Plan"
+            << QString("[--bg][--permission-mode][plan][--][Ship it]");
+        QTest::newRow("Accept edits")
+            << 2 << "Accept edits"
+            << QString("[--bg][--permission-mode][acceptEdits][--][Ship it]");
+        QTest::newRow("Auto")
+            << 3 << "Auto"
+            << QString("[--bg][--permission-mode][auto][--][Ship it]");
+    }
+
+    void TheModeOfTheFormIsInTheFlagsOfTheStart() {
+        QFETCH(int, mode);
+        QFETCH(QString, title);
+        QFETCH(QString, argv);
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ArmStart();
+        OPEN_FORM();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(ModeChoices(),
+                 (QStringList{"Default", "Plan", "Accept edits", "Auto"}));
+        Type("Ship it");
+        TO_NAME();
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
+        if (mode > 0) {
+            PickWithKeys(ModeBox(), mode);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentMode(), title, TIMEOUT_MS);
+
+        Click(CreateButton());
+
+        VerifyListShown();
+        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
+        QCOMPARE(BgRan().value(1), argv);
+    }
+
+    // The choice is kept for the agent in the view of the panel, not for the
+    // draft: a form opened again, in the same window or a new one, shows it,
+    // and starts with it without a touch. An agent with no modes has no Mode
+    // row, and the choice of another agent does not reach its start.
+    void TheModeIsRememberedPerAgent() {
+        FailOnWarnings();
+        QVERIFY(AddOtherAgent());
+        Start({}, true, 0, FORM_CLAUDE, true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OPEN_FORM();
+        QTRY_COMPARE_WITH_TIMEOUT(AgentChoices().size(), 2, TIMEOUT_MS);
+        QCOMPARE(CurrentAgent(), QString("claude"));
+        QVERIFY(StoredNewModes().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(CurrentMode(), QString("Default"));
+        Tab();
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
+        PickWithKeys(ModeBox(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredNewModes(), (QJsonObject{{"claude", "plan"}}), TIMEOUT_MS);
+
+        // The other agent has no modes: no row, and Tab goes from the agent to
+        // the directory.
+        BackTab();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        PickWithKeys(AgentBox(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentAgent(), QString("other"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ModeBox()->isVisible(), TIMEOUT_MS);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        BackTab();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        PickWithKeys(AgentBox(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentAgent(), QString("claude"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentMode(), QString("Plan"), TIMEOUT_MS);
+
+        // Nothing was created: the choice is kept all the same.
+        Press(Qt::Key_Escape);
+        VerifyListShown();
+        OPEN_FORM();
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentAgent(), QString("claude"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentMode(), QString("Plan"), TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        VerifyListShown();
+
+        // And in a new window: it is in the view of the panel.
+        CloseWindow();
+        OpenWindow();
+        WaitForTheListToBeReady();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ArmStart();
+        OPEN_FORM();
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentAgent(), QString("claude"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentMode(), QString("Plan"), TIMEOUT_MS);
+
+        // Create with no touch of the mode: the remembered one starts.
+        Type("Ship it");
+        Click(CreateButton());
+        VerifyListShown();
+        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
+        QCOMPARE(BgRan().value(1),
+                 QString("[--bg][--permission-mode][plan][--][Ship it]"));
     }
 
     void CreateWithATaskAndNoNameLeavesTheTitleToTheAgent() {
