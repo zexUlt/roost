@@ -57,16 +57,16 @@ const QRegularExpression ANSWERED_ONCE(
 // without a name titled by its id.
 constexpr const char* EXPECTED_SESSIONS = R"json([
   {"agent": "claude", "id": "bg-0a1b2c3d", "state": "working",
-   "title": "Fix the flaky test", "cwd": "/work/alpha",
+   "title": "Fix the flaky test", "agentTitle": "Fix the flaky test", "cwd": "/work/alpha",
    "startedAt": 1790150000000},
   {"agent": "claude", "id": "bg-1b2c3d4e", "state": "blocked",
-   "title": "Review the PR", "cwd": "/work/beta",
+   "title": "Review the PR", "agentTitle": "Review the PR", "cwd": "/work/beta",
    "startedAt": 1790150100000},
   {"agent": "claude", "id": "bg-2c3d4e5f", "state": "done",
-   "title": "bg-2c3d4e5f", "cwd": "/work/gamma",
+   "title": "bg-2c3d4e5f", "agentTitle": "bg-2c3d4e5f", "cwd": "/work/gamma",
    "startedAt": 1790150200000},
   {"agent": "claude", "id": "bg-3d4e5f60", "state": "working",
-   "title": "Answer a question", "cwd": "/work/delta",
+   "title": "Answer a question", "agentTitle": "Answer a question", "cwd": "/work/delta",
    "startedAt": 1790150300000}
 ])json";
 

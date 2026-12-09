@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -224,8 +225,22 @@ private:
     QString Stderr() const { return QString::fromUtf8(Content("roostd.log")); }
 
     // The real roostd, the plugin as built and the fixture agent.
-    bool Start() {
+    // `withSessions`: the plugin `sessions` is loaded too, whose document
+    // holds the names the user gave the sessions (a stub: roostd reads only
+    // the document, nothing of the plugin runs).
+    bool Start(bool withSessions = false) {
         Roostd_ = std::make_unique<RoostdProcess>();
+        if (withSessions) {
+            const QString directory = Roostd_->PluginsPath() + "/sessions";
+            QFile manifest(directory + "/plugin.json");
+            if (!QDir().mkpath(directory) ||
+                !manifest.open(QIODevice::WriteOnly) ||
+                manifest.write(
+                    R"({"id":"sessions","version":"1","api":"0"})") <= 0) {
+                return false;
+            }
+            manifest.close();
+        }
         if (!Roostd_->IsValid() ||
             !Roostd_->AddFixturePlugin("fix", FIXTURE_BACKEND_PATH) ||
             !QFile::link(NOTIFICATIONS_PLUGIN_DIR,
@@ -414,6 +429,74 @@ private slots:
                      .toArray()
                      .size(),
                  3);
+    }
+
+    // The list gives a session a name: roostd serves it as the title, so the
+    // desktop notification, ROOST_SESSION_TITLE and ROOST_MESSAGE have it, and
+    // the agent's title is back when the name is cleared.
+    void ASessionNamedInTheListIsNotifiedUnderTheName() {
+        QVERIFY(Start(true));
+        const QString run = QStringLiteral(
+            "echo \"$ROOST_SESSION_TITLE|$ROOST_MESSAGE\" >> '%1'");
+        PutSettings({{"desktop", true},
+                     {"commands",
+                      QJsonArray{QJsonObject{{"name", "rec"},
+                                             {"run", run.arg(Path("rec"))},
+                                             {"events", QJsonArray{"blocked"}}},
+                                 Command("barrier", {"failed"})}}});
+        QSignalSpy notified(Client_.get(), &RpcClient::NotificationReceived);
+        const QFuture<rpc::Result> subscribed = Client_->Request(
+            "bus.subscribe", QJsonObject{{"pattern", "notifications.show"}});
+        QVERIFY(WaitFor(subscribed) && subscribed.result());
+
+        const auto name = [&](const QString& given) {
+            QJsonObject names;
+            if (!given.isEmpty()) {
+                names.insert(AGENT + "/s1", given);
+            }
+            const rpc::Result set =
+                Call("store.set",
+                     QJsonObject{{"plugin", "sessions"},
+                                 {"document", QJsonObject{{"names", names}}}});
+            QVERIFY2(set, qPrintable(MessageOf(set)));
+        };
+        // The titles that the desktop notifications had, in order.
+        const auto shown = [&] {
+            QStringList titles;
+            for (const QList<QVariant>& call : notified) {
+                if (call[0].toString() == "bus.event") {
+                    titles.append(call[1]
+                                      .toJsonValue()
+                                      .toObject()
+                                      .value("payload")
+                                      .toObject()
+                                      .value("title")
+                                      .toString());
+                }
+            }
+            return titles;
+        };
+
+        name("Given name");
+        Reports({Report("s1", "working", "Agent title"),
+                 Report("s1", "blocked", "Agent title")});
+        QTRY_COMPARE_WITH_TIMEOUT(shown(), QStringList{"Given name"},
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("rec"), QStringList{"Given name|Given name needs you"},
+            TIMEOUT_MS);
+
+        // Cleared: the agent's title again.
+        name(QString());
+        Reports({Report("s1", "working", "Agent title"),
+                 Report("s1", "blocked", "Agent title")});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            shown(), (QStringList{"Given name", "Agent title"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("rec"),
+            (QStringList{"Agent title|Agent title needs you",
+                         "Given name|Given name needs you"}),
+            TIMEOUT_MS);
     }
 
     void NothingOfASessionIsRunAsShell() {

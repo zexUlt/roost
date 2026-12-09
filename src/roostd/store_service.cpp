@@ -26,6 +26,7 @@ rpc::Result StoreFailed(const QString& message) {
 }
 
 const QString CHANGED = QStringLiteral("store.changed");
+const QString SESSIONS = QStringLiteral("sessions");
 
 }  // namespace
 
@@ -34,7 +35,13 @@ StoreService::StoreService(Store store, Server& server, PluginHost& plugins,
     : QObject(parent),
       Store_(std::move(store)),
       Server_(server),
-      Plugins_(plugins.Registry()) {
+      Plugins_(plugins.Registry()),
+      Host_(plugins) {
+    if (Plugins_.Find(SESSIONS) != nullptr) {
+        if (const auto document = Store_.Load(SESSIONS)) {
+            Announce(SESSIONS, *document, false);
+        }
+    }
     // The handlers stay with the server; they find the service gone, if it is.
     const QPointer<StoreService> self(this);
     const auto gone = [] {
@@ -140,6 +147,7 @@ rpc::Result StoreService::Set(const QJsonObject& params) {
     if (!saved) {
         return StoreFailed(saved.error());
     }
+    Announce(plugin.toString(), document.toObject());
     Server_.Bus().Publish(CHANGED, changed);
     return QJsonValue();
 }
@@ -175,8 +183,17 @@ rpc::Result StoreService::Patch(const QJsonObject& params) {
     if (!saved) {
         return StoreFailed(saved.error());
     }
+    Announce(plugin.toString(), *document);
     Server_.Bus().Publish(CHANGED, changed);
     return QJsonValue();
+}
+
+void StoreService::Announce(const QString& plugin, const QJsonObject& document,
+                            bool announce) {
+    if (plugin == SESSIONS) {
+        Host_.SetSessionNames(
+            document.value(QStringLiteral("names")).toObject(), announce);
+    }
 }
 
 bool StoreService::HasDocument(const QString& id) const {

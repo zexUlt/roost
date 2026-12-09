@@ -270,6 +270,37 @@ private slots:
         WAIT_FOR_TITLE("terminal2", "No session");
     }
 
+    // A session renamed in the list (the name is in the document of the list,
+    // roostd serves it as the title): the head of a terminal that shows it
+    // takes the name without reopening, and the agent's title again when the
+    // name is cleared.
+    void TheHeadFollowsARenameInTheListAndItsReset() {
+        BootTwoPairs();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenIdIn("list", "terminal", ALPHA);
+        WAIT_FOR_TITLE("terminal", "Fix the flaky test");
+        const auto rename = [&](const QString& name) {
+            return QMetaObject::invokeMethod(
+                ModelOf("list"), "rename",
+                Q_ARG(QVariant, QVariant(QVariantMap{{"agent", "claude"},
+                                                     {"id", ALPHA}})),
+                Q_ARG(QString, name));
+        };
+        QVERIFY(rename("Given name"));
+        WAIT_FOR_TITLE("terminal", "Given name");
+        // The list shows the name too, once.
+        QTRY_COMPARE_WITH_TIMEOUT(ListedTitle("list", ALPHA),
+                                  QString("Given name"), TIMEOUT_MS);
+        QVERIFY(rename("Second name"));
+        WAIT_FOR_TITLE("terminal", "Second name");
+        QVERIFY(rename(QString()));
+        WAIT_FOR_TITLE("terminal", "Fix the flaky test");
+        QTRY_COMPARE_WITH_TIMEOUT(ListedTitle("list", ALPHA),
+                                  QString("Fix the flaky test"), TIMEOUT_MS);
+    }
+
     // The head reads the real model: a rename, a change of state, a change
     // of another session, the session leaving the list and the list being
     // loaded again, in two panels that show the same session.

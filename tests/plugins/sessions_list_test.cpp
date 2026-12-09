@@ -70,6 +70,8 @@ public:
                 return QStringLiteral("/tmp");
             case 4:
                 return item.State;
+            case 6:
+                return item.Title.isEmpty() ? item.Id : item.Title;
             default:
                 return {};
         }

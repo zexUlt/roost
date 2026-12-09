@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -43,6 +44,10 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                                  request
 //   sessions.list                  {sessions, unavailable}: the sessions of
 //                                  every agent, agent by agent in load order,
+//                                  each {agent, id, title, agentTitle, cwd,
+//                                  state, startedAt?}, title being the name
+//                                  the user gave (SetSessionNames) or else the
+//                                  agent's title,
 //                                  and {agent, reason} for each agent whose
 //                                  adapter failed to list them
 //   plugins.list                   {plugins, problems, disabled,
@@ -58,8 +63,9 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //
 //   plugin.backendCrashed {plugin, reason, restartInMs}
 //   plugin.backendGaveUp  {plugin, reason}
-//   session.stateChanged  session, as a backend notifies it with
-//                         session.stateChanged {agent, session} about an
+//   session.stateChanged  session (the fields of sessions.list), also for a
+//                         session whose name changed, as a backend notifies it
+//                         with session.stateChanged {agent, session} about an
 //                         agent of its own plugin
 //   session.removed       {agent, id}, as a backend notifies it with
 //                         session.removed {agent, session: <id>} about an
@@ -134,6 +140,15 @@ public:
     [[nodiscard]] bool ServeBackends(const QString& method,
                                      BackendMethod handler);
 
+    // The names the user gave to sessions (`names` of the `sessions` document,
+    // {"<agent>/<id>": "<name>"}): the sessions roostd serves carry the name
+    // as `title` and the agent's title as `agentTitle`. A name that is new,
+    // changed or dropped makes roostd send session.stateChanged for the
+    // session, listed anew by its adapter, so a reader that has the session
+    // updates without listing (not with announce false: the names of the
+    // start). Entries that are not a key with a non-empty string are ignored.
+    void SetSessionNames(const QJsonObject& names, bool announce = true);
+
     // Null if the plugin has no backend or is not loaded.
     Backend* BackendOf(const QString& pluginId) const;
 
@@ -153,6 +168,11 @@ private:
                                  const QJsonValue& params);
     // Whether the plugin is the one that serves the agent.
     bool ServesAgent(const QString& pluginId, const QString& agent) const;
+    // The session as served: the given name, if any, as the title.
+    QJsonObject Served(const AgentSession& session) const;
+    // Tells the readers of a session with a changed name, as its adapter lists
+    // it now.
+    void AnnounceRenamed(const QString& key);
 
     Server& Server_;
     BackendOptions Options_;
@@ -162,6 +182,7 @@ private:
     // listeners write to them.
     std::unordered_map<QString, std::unique_ptr<BusSubscriptions>> Subscribed_;
     std::unordered_map<QString, BackendMethod> BackendMethods_;
+    QHash<QString, QString> SessionNames_;
     // In load order. Declared after the backends, so gone before them.
     std::vector<std::unique_ptr<AdapterBridge>> Bridges_;
     bool Loaded_ = false;

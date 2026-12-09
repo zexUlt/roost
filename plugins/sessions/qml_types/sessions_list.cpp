@@ -85,9 +85,10 @@ struct SessionsList::Exposed {
 SessionsList::SessionsList(QObject* parent) : QAbstractListModel(parent) {}
 
 QStringList SessionsList::sourceRoleNames() {
-    return {QStringLiteral("agent"), QStringLiteral("id"),
-            QStringLiteral("title"), QStringLiteral("cwd"),
-            QStringLiteral("state"), QStringLiteral("startedAt")};
+    return {QStringLiteral("agent"),     QStringLiteral("id"),
+            QStringLiteral("title"),     QStringLiteral("cwd"),
+            QStringLiteral("state"),     QStringLiteral("startedAt"),
+            QStringLiteral("agentTitle")};
 }
 
 int SessionsList::rowCount(const QModelIndex& parent) const {
@@ -957,7 +958,7 @@ std::vector<SessionEntry> SessionsList::readSource() const {
         if (entry.Agent.isEmpty() || entry.Id.isEmpty()) {
             continue;
         }
-        entry.AgentTitle = read(at, "title").toString();
+        entry.AgentTitle = read(at, "agentTitle").toString();
         entry.State = read(at, "state").toString();
         entry.Cwd = read(at, "cwd").toString();
         entry.StartedAt = read(at, "startedAt").toLongLong();

@@ -88,7 +88,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
             }
             return QtFuture::whenAll(listed.begin(), listed.end())
                 .then(QtFuture::Launch::Sync,
-                      [agents](
+                      [self, agents](
                           const QList<QFuture<Listed>>& done) -> rpc::Result {
                           QJsonArray sessions;
                           QJsonArray unavailable;
@@ -107,7 +107,9 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
                                   continue;
                               }
                               for (const AgentSession& session : *answer) {
-                                  sessions.append(ToJson(session));
+                                  sessions.append(
+                                      self ? self->Served(session)
+                                           : ToServedJson(session, QString()));
                               }
                           }
                           const QJsonObject list{
@@ -342,6 +344,69 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     Server_.Bus().Publish(name, published);
 }
 
+QJsonObject PluginHost::Served(const AgentSession& session) const {
+    return ToServedJson(session,
+                        SessionNames_.value(session.Agent + u'/' + session.Id));
+}
+
+void PluginHost::SetSessionNames(const QJsonObject& names, bool announce) {
+    QHash<QString, QString> next;
+    for (auto it = names.begin(); it != names.end(); ++it) {
+        if (it.key().contains(u'/') && it.value().isString() &&
+            !it.value().toString().isEmpty()) {
+            next.insert(it.key(), it.value().toString());
+        }
+    }
+    if (next == SessionNames_) {
+        return;
+    }
+    QStringList changed;
+    for (auto it = next.cbegin(); it != next.cend(); ++it) {
+        if (SessionNames_.value(it.key()) != it.value()) {
+            changed.append(it.key());
+        }
+    }
+    for (auto it = SessionNames_.cbegin(); it != SessionNames_.cend(); ++it) {
+        if (!next.contains(it.key())) {
+            changed.append(it.key());
+        }
+    }
+    SessionNames_ = std::move(next);
+    if (!announce) {
+        return;
+    }
+    for (const QString& key : changed) {
+        AnnounceRenamed(key);
+    }
+}
+
+void PluginHost::AnnounceRenamed(const QString& key) {
+    const qsizetype slash = key.indexOf(u'/');
+    const QString agent = key.first(slash);
+    const QString id = key.sliced(slash + 1);
+    AdapterBridge* bridge = BridgeOf(agent);
+    if (bridge == nullptr) {
+        return;
+    }
+    using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
+    bridge->ListSessions().then(this, [this, id](const Listed& answer) {
+        if (!answer) {
+            return;
+        }
+        for (const AgentSession& session : *answer) {
+            if (session.Id != id) {
+                continue;
+            }
+            const QString event = QStringLiteral("session.stateChanged");
+            const QJsonObject payload = Served(session);
+            if (Server::EventFitsAFrame(event, payload)) {
+                Server_.Bus().Publish(event, payload);
+            }
+            return;
+        }
+    });
+}
+
 bool PluginHost::ServesAgent(const QString& pluginId,
                              const QString& agent) const {
     const PluginManifest* owner = Registry_.AgentOwner(agent);
@@ -368,7 +433,7 @@ void PluginHost::OnStateChanged(const QString& pluginId,
         return;
     }
     const QString event = QStringLiteral("session.stateChanged");
-    const QJsonObject payload = ToJson(*session);
+    const QJsonObject payload = Served(*session);
     if (!Server::EventFitsAFrame(event, payload)) {
         qWarning(
             "roostd: the backend of %s told a session state too big for "
