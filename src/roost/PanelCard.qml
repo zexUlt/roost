@@ -47,14 +47,8 @@ Item {
     }
 
     // Outside the card: the ring lies on the 3 px around it.
-    Rectangle {
+    PanelRing {
         objectName: "panelCardRing"
-        anchors.fill: parent
-        anchors.margins: -Roost.theme.focusRingWidth
         visible: card.focused && !card.bare
-        radius: Roost.theme.radiusCard + Roost.theme.focusRingWidth
-        color: "transparent"
-        border.width: Roost.theme.focusRingWidth
-        border.color: Roost.theme.focus
     }
 }
