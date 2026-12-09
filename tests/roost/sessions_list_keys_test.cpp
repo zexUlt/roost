@@ -376,6 +376,8 @@ private:
 
 private slots:
     void init() {
+        ConnectedAfterPlugins_ = false;
+        ConnectedAfterPanels_ = false;
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
         Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
@@ -1187,6 +1189,24 @@ private slots:
         Barrier();
         QVERIFY(!Asking());
         QCOMPARE(Commands(), (QStringList{"respawn " + BETA, "stop " + GAMMA}));
+    }
+
+    // The answer of `plugins.list` comes before the window hears that it is
+    // connected: pluginsChanged finds the list not connected and no other
+    // comes, so the list has no handler of the agent's commands and the key
+    // reaches only the window's last-resort one, which asks nothing.
+    void TheListHasTheAgentCommandsWhenThePluginsAnswerBeforeConnected() {
+        ConnectedAfterPlugins_ = true;
+        ConnectedAfterPanels_ = true;
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(BETA);
+        Press(Qt::Key_R, RESPAWN_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
     }
 
     // The same for the remove key of the window: it asks about the row under

@@ -1808,6 +1808,10 @@ FocusScope {
                 }
                 root.readStore();
                 root.loadHelpKeys();
+                // The answer of plugins.list can come inside the hello, before
+                // the window says it is connected: pluginsChanged then finds
+                // the panel not connected, and no other comes.
+                root.registerAgentCommands();
             } else {
                 root.storeGeneration++;
                 sessionsList.storeLost();
