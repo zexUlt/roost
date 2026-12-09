@@ -6,7 +6,7 @@ import Roost.Api
 // The pull requests of one session as a list in a popup (design.md §6, the
 // head of the terminal). `pulls` is the list of the document of the plugin
 // `pulls` for the session ([{number, title, state, draft, url, checks,
-// review}]); the popup sorts it, shows a row for each and summarizes the
+// review, status}]); the popup sorts it, shows a row for each and summarizes the
 // worst state for the button that opens it. Parent it to that button: it
 // opens below it, with its right edge on the button's. Up and Down move the
 // cursor, Enter opens the pull request in the browser (https only) and
@@ -17,6 +17,10 @@ Popup {
 
     // The pull requests of the session, as the document has them.
     property var pulls: []
+    // Why there is no state to show (gh missing or not logged in), the line
+    // `problem` of the document; empty when nothing is wrong. Shown at the
+    // bottom.
+    property string problem: ""
     // The room the popup may take: the panel's width less its margins.
     property real maxWidth: 480
 
@@ -26,6 +30,8 @@ Popup {
     readonly property var rows: {
         const repos = new Set();
         const listed = (pulls ?? []).map(pull => {
+            // The number and the repository are in the address, so they are
+            // there before gh has answered.
             const parts = String(pull.url).split("/");
             repos.add(parts.slice(3, 5).join("/"));
             return {
@@ -71,6 +77,21 @@ Popup {
 
     // The state word and the rank of a pull request.
     function classify(pull) {
+        // No answer of gh for it: `loading…` until the first one, then a word
+        // only if gh answered (an error is `unknown`); without gh the line at
+        // the bottom says why, and the row has no word.
+        if (pull.status === "loading") {
+            return {
+                "word": "loading…",
+                "rank": 7
+            };
+        }
+        if (pull.status === "nogh") {
+            return {
+                "word": "",
+                "rank": 7
+            };
+        }
         if (pull.state === "merged") {
             return {
                 "word": "merged",
@@ -207,117 +228,138 @@ Popup {
         }
     }
 
-    contentItem: ListView {
-        id: list
+    contentItem: ColumnLayout {
+        spacing: 4
 
-        objectName: "pullsList"
-        implicitHeight: Math.max(1, Math.min(root.count, root.maxRows)) * root.rowHeight
-        model: root.rows
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        keyNavigationEnabled: false
-        highlightMoveDuration: 0
-        ScrollBar.vertical: ScrollBar {}
-        Accessible.role: Accessible.List
-        Accessible.name: "Pull requests"
+        ListView {
+            id: list
 
-        Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
-        Keys.onDownPressed: currentIndex = Math.min(count - 1, currentIndex + 1)
-        Keys.onReturnPressed: accept()
-        Keys.onEnterPressed: accept()
+            objectName: "pullsList"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(1, Math.min(root.count, root.maxRows)) * root.rowHeight
+            model: root.rows
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            keyNavigationEnabled: false
+            highlightMoveDuration: 0
+            ScrollBar.vertical: ScrollBar {}
+            Accessible.role: Accessible.List
+            Accessible.name: "Pull requests"
 
-        function accept() {
-            root.openRow(currentIndex);
-            root.close();
-        }
+            Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
+            Keys.onDownPressed: currentIndex = Math.min(count - 1, currentIndex + 1)
+            Keys.onReturnPressed: accept()
+            Keys.onEnterPressed: accept()
 
-        delegate: Item {
-            id: row
-
-            required property int index
-            required property var modelData
-            readonly property color tint: root.wordColor(modelData.word)
-            readonly property string summary: modelData.ref + " " + modelData.title + ", " + modelData.word
-
-            objectName: "pullRow"
-            width: ListView.view.width
-            height: root.rowHeight
-            Accessible.role: Accessible.ListItem
-            Accessible.name: summary
-
-            Rectangle {
-                anchors.fill: parent
-                radius: Roost.theme.radiusControl
-                color: row.ListView.isCurrentItem ? Roost.theme.hoverBackground : "transparent"
+            function accept() {
+                root.openRow(currentIndex);
+                root.close();
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                spacing: 8
+            delegate: Item {
+                id: row
 
-                Image {
-                    objectName: "pullIcon"
-                    Layout.preferredWidth: 16
-                    Layout.preferredHeight: 16
-                    sourceSize: Qt.size(16, 16)
-                    source: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(row.tint.r * 255) + "," + Math.round(row.tint.g * 255) + "," + Math.round(row.tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + root.iconPaths(row.modelData.word) + "</svg>")
+                required property int index
+                required property var modelData
+                readonly property color tint: root.wordColor(modelData.word)
+                readonly property string summary: [modelData.ref + (modelData.title === "" ? "" : " " + modelData.title), modelData.word].filter(part => part !== "").join(", ")
+
+                objectName: "pullRow"
+                width: ListView.view.width
+                height: root.rowHeight
+                Accessible.role: Accessible.ListItem
+                Accessible.name: summary
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Roost.theme.radiusControl
+                    color: row.ListView.isCurrentItem ? Roost.theme.hoverBackground : "transparent"
                 }
 
-                Text {
-                    text: row.modelData.ref
-                    textFormat: Text.PlainText
-                    font: Roost.theme.rowFont
-                    color: Roost.theme.text
-                }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 8
 
-                Text {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: row.modelData.title
-                    textFormat: Text.PlainText
-                    font: Roost.theme.rowFont
-                    color: Roost.theme.text
-                    elide: Text.ElideRight
-                }
+                    Image {
+                        objectName: "pullIcon"
+                        Layout.preferredWidth: 16
+                        Layout.preferredHeight: 16
+                        sourceSize: Qt.size(16, 16)
+                        source: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(row.tint.r * 255) + "," + Math.round(row.tint.g * 255) + "," + Math.round(row.tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + root.iconPaths(row.modelData.word) + "</svg>")
+                    }
 
-                Text {
-                    text: row.modelData.word
-                    textFormat: Text.PlainText
-                    font: Roost.theme.metaFont
-                    color: row.tint
-                }
-            }
+                    Text {
+                        text: row.modelData.ref
+                        textFormat: Text.PlainText
+                        font: Roost.theme.rowFont
+                        color: Roost.theme.text
+                    }
 
-            HoverHandler {
-                id: hover
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: row.modelData.title
+                        textFormat: Text.PlainText
+                        font: Roost.theme.rowFont
+                        color: Roost.theme.text
+                        elide: Text.ElideRight
+                    }
 
-                onHoveredChanged: {
-                    if (hovered) {
-                        list.currentIndex = row.index;
+                    Text {
+                        text: row.modelData.word
+                        textFormat: Text.PlainText
+                        font: Roost.theme.metaFont
+                        color: row.tint
                     }
                 }
-            }
 
-            TapHandler {
-                onTapped: {
-                    list.currentIndex = row.index;
-                    list.accept();
+                HoverHandler {
+                    id: hover
+
+                    onHoveredChanged: {
+                        if (hovered) {
+                            list.currentIndex = row.index;
+                        }
+                    }
                 }
+
+                TapHandler {
+                    onTapped: {
+                        list.currentIndex = row.index;
+                        list.accept();
+                    }
+                }
+
+                ToolTip.visible: hover.hovered && row.modelData.title !== ""
+                ToolTip.text: row.modelData.title
+                ToolTip.delay: 600
             }
 
-            ToolTip.visible: hover.hovered && row.modelData.title !== ""
-            ToolTip.text: row.modelData.title
-            ToolTip.delay: 600
+            Text {
+                anchors.centerIn: parent
+                visible: root.count === 0
+                text: "No pull requests"
+                font: Roost.theme.rowFont
+                color: Roost.theme.textMuted
+            }
         }
 
         Text {
-            anchors.centerIn: parent
-            visible: root.count === 0
-            text: "No pull requests"
-            font: Roost.theme.rowFont
-            color: Roost.theme.textMuted
+            objectName: "pullsProblem"
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.bottomMargin: 4
+            visible: root.problem !== ""
+            text: root.problem
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font: Roost.theme.metaFont
+            color: Roost.theme.attention
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
         }
     }
 }

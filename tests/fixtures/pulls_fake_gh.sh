@@ -11,6 +11,12 @@ if [ -e "$d/hang.$b" ]; then
     echo $$ > "$d/hang.pid"
     exec sleep 600
 fi
+# Held until the test removes hold.<n> (at most 30 s, so that none is left behind).
+i=0
+while [ -e "$d/hold.$b" ] && [ $i -lt 600 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
 # Long enough for a second run of the same pull request to overlap with this one.
 sleep 0.2
 if [ -e "$d/pr.$b.json" ]; then

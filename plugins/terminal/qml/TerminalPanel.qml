@@ -131,10 +131,12 @@ FocusScope {
     }
 
     // The pull requests of the shown session, from the document of the plugin
-    // `pulls` ({"<agent>/<id>": [{number, title, state, draft, url, checks,
-    // review}]}); empty without a session, without that plugin or while the
+    // `pulls` ({"<agent>/<id>": [{number, repo, title, state, draft, url, checks,
+    // review, status}]}); empty without a session, without that plugin or while the
     // session has none.
     property var pulls: ({})
+    // The line `problem` of that document: gh is missing or not logged in.
+    property string pullsProblem: ""
     readonly property var sessionPulls: session ? (pulls[session.agent + "/" + session.id] ?? []) : []
 
     // The popup of the list, PullsPopup of the QML module RoostPulls (the
@@ -145,6 +147,7 @@ FocusScope {
     function readPulls() {
         Roost.store.get("pulls", (error, result) => {
             root.pulls = error ? {} : (result.document.pulls ?? {});
+            root.pullsProblem = error ? "" : (result.document.problem ?? "");
         });
     }
 
@@ -152,6 +155,7 @@ FocusScope {
         try {
             const popup = Qt.createQmlObject("import RoostPulls\nPullsPopup {}", pullsButton, "PullsPopup");
             popup.pulls = Qt.binding(() => root.sessionPulls);
+            popup.problem = Qt.binding(() => root.pullsProblem);
             popup.maxWidth = Qt.binding(() => root.width - 32);
             pullsPopup = popup;
         } catch (error) {
@@ -183,6 +187,7 @@ FocusScope {
         function onChanged(plugin, document) {
             if (plugin === "pulls") {
                 root.pulls = document.pulls ?? {};
+                root.pullsProblem = document.problem ?? "";
             }
         }
     }

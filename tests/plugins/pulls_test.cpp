@@ -283,9 +283,43 @@ private:
                    : QJsonObject();
     }
 
-    // The pull requests of a session of the fixture agent, or an empty list.
-    QJsonArray PullsOf(const QString& id) {
+    // Everything the document lists for a session of the fixture agent: the
+    // answered pull requests (status "ok") and those gh has not answered for.
+    QJsonArray ListedOf(const QString& id) {
         return Pulls().value(AGENT + "/" + id).toArray();
+    }
+
+    // The pull requests of a session that gh answered for, or an empty list.
+    QJsonArray PullsOf(const QString& id) {
+        QJsonArray answered;
+        for (const QJsonValue& pull : ListedOf(id)) {
+            if (pull.toObject().value("status").toString() == "ok") {
+                answered.append(pull);
+            }
+        }
+        return answered;
+    }
+
+    // The `status` of each listed pull request of a session, by number.
+    QMap<int, QString> StatusesOf(const QString& id) {
+        QMap<int, QString> statuses;
+        for (const QJsonValue& pull : ListedOf(id)) {
+            statuses.insert(pull.toObject().value("number").toInt(),
+                            pull.toObject().value("status").toString());
+        }
+        return statuses;
+    }
+
+    // The `problem` line of the document of the plugin, empty if none.
+    QString Problem() {
+        const rpc::Result got =
+            Call("store.get", QJsonObject{{"plugin", PLUGIN}});
+        return got ? got->toObject()
+                         .value("document")
+                         .toObject()
+                         .value("problem")
+                         .toString()
+                   : QString();
     }
 
     // The numbers of PullsOf, in order.
@@ -400,12 +434,14 @@ private slots:
                                   TIMEOUT_MS);
         const QJsonObject second = PullsOf("s1").at(1).toObject();
         QCOMPARE(second, (QJsonObject{{"number", 12},
+                                      {"repo", "o/r"},
                                       {"title", "Title 12"},
                                       {"state", "open"},
                                       {"draft", true},
                                       {"url", UrlOf(12)},
                                       {"checks", "pending"},
-                                      {"review", "approved"}}));
+                                      {"review", "approved"},
+                                      {"status", "ok"}}));
         QVERIFY(PullsOf("s2").isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
@@ -482,7 +518,22 @@ private slots:
                                  TIMEOUT_MS);
         Reports({Report("s1", "working", {UrlOf(3)}),
                  Report("s1", "idle", {UrlOf(3)})});
-        QVERIFY(Pulls().isEmpty());
+        // The number and the link are there without gh, and the document says
+        // why there is no state.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StatusesOf("s1"), (QMap<int, QString>{{3, "nogh"}}), TIMEOUT_MS);
+        QCOMPARE(ListedOf("s1").at(0).toObject(),
+                 (QJsonObject{{"number", 3},
+                              {"repo", "o/r"},
+                              {"title", ""},
+                              {"state", "unknown"},
+                              {"draft", false},
+                              {"url", UrlOf(3)},
+                              {"checks", "none"},
+                              {"review", ""},
+                              {"status", "nogh"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Problem(), "gh is not installed or not on PATH", TIMEOUT_MS);
         // gh is installed: the next look finds the pull request. It is the
         // barrier of the ones before it, which ran without gh or with it, and
         // none of them can have complained again.
@@ -494,6 +545,7 @@ private slots:
             }(),
             TIMEOUT_MS);
         QCOMPARE(Log().count("gh is not installed"), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(Problem().isEmpty(), TIMEOUT_MS);
     }
 
     void AGhThatFailsIsOneLineForEachReasonAndNoPulls() {
@@ -508,7 +560,10 @@ private slots:
                 return GhRuns(4) >= 3 && Log().contains("gh auth login");
             }(),
             TIMEOUT_MS);
-        QVERIFY(Pulls().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StatusesOf("s1"), (QMap<int, QString>{{4, "error"}}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Problem(), "gh is not logged in: run gh auth login", TIMEOUT_MS);
         QCOMPARE(Log().count("gh pr view failed: To get started"), 1);
         QVERIFY(!Log().contains("second line"));
 
@@ -521,6 +576,7 @@ private slots:
                 return NumbersOf("s1") == QList<int>{4};
             }(),
             TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Problem().isEmpty(), TIMEOUT_MS);
     }
 
     void AGhThatHangsIsKilledAfterTheTimeout() {
@@ -533,7 +589,40 @@ private slots:
         const qint64 pid = Content("gh/hang.pid").trimmed().toLongLong(&read);
         QVERIFY(read && pid > 0);
         QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
-        QVERIFY(Pulls().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StatusesOf("s1"), (QMap<int, QString>{{4, "error"}}), TIMEOUT_MS);
+    }
+
+    void ASlowGhLeavesThePullRequestLoadingUntilItAnswers() {
+        PutGh(4, PullJson(4, "OPEN", {Run("COMPLETED", "FAILURE")}));
+        PutGh(5, PullJson(5, "OPEN", {}));
+        // gh answers for 5 at once and for 4 only when the test lets it.
+        QVERIFY(WriteFile(Path("gh/hold.4"), ""));
+        QVERIFY(Start({Session("s1", {UrlOf(4), UrlOf(5)})}));
+
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StatusesOf("s1"), (QMap<int, QString>{{4, "loading"}, {5, "ok"}}),
+            TIMEOUT_MS);
+        const QJsonObject loading = ListedOf("s1").at(1).toObject();
+        QCOMPARE(loading, (QJsonObject{{"number", 4},
+                                       {"repo", "o/r"},
+                                       {"title", ""},
+                                       {"state", "unknown"},
+                                       {"draft", false},
+                                       {"url", UrlOf(4)},
+                                       {"checks", "none"},
+                                       {"review", ""},
+                                       {"status", "loading"}}));
+        QVERIFY(Problem().isEmpty());
+
+        QVERIFY(QFile::remove(Path("gh/hold.4")));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusesOf("s1"),
+                                  (QMap<int, QString>{{4, "ok"}, {5, "ok"}}),
+                                  TIMEOUT_MS);
+        const QJsonObject answered = ListedOf("s1").at(1).toObject();
+        QCOMPARE(answered.value("state").toString(), "open");
+        QCOMPARE(answered.value("checks").toString(), "failing");
+        QCOMPARE(answered.value("title").toString(), "Title 4");
     }
 
     void TheSessionsOfOnePullRequestShareOneGhAndNeverTwoRunAtOnce() {
@@ -542,7 +631,7 @@ private slots:
                       {"--min-age-ms", "1"}));
         QTRY_VERIFY_WITH_TIMEOUT(
             !PullsOf("s1").isEmpty() && !PullsOf("s2").isEmpty(), TIMEOUT_MS);
-        QCOMPARE(PullsOf("s2"), PullsOf("s1"));
+        QTRY_COMPARE_WITH_TIMEOUT(PullsOf("s2"), PullsOf("s1"), TIMEOUT_MS);
 
         // A burst of changes of both: a look may be dropped while one runs,
         // none overlaps another of the pull request.
@@ -620,22 +709,24 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{4}), TIMEOUT_MS);
     }
 
-    void AMergedPullRequestDropsOutAMinuteAfterItsTimeAndIsNotAskedAgain() {
-        // Merged just now, with a grace of 1.5 s; and one merged long ago,
-        // which a restart of the daemon must not bring back.
+    void AMergedPullRequestIsListedWithinTheGraceNotBeyondItAndNotAskedAgain() {
+        // The grace is an hour: one merged just now is within it, one closed
+        // two hours ago is beyond it (what a restart of the daemon must not
+        // bring back). No time passes in the test.
         PutGh(4, PullJson(4, "MERGED", {}, {}, Ago(100)));
-        PutGh(5, PullJson(5, "CLOSED", {}, {}, Ago(3'600'000)));
+        PutGh(5, PullJson(5, "CLOSED", {}, {}, Ago(7'200'000)));
         PutGh(6, PullJson(6, "OPEN", {}));
         QVERIFY(Start({Session("s1", {UrlOf(4), UrlOf(5), UrlOf(6)})},
-                      {"--grace-ms", "1500", "--min-age-ms", "1"}));
+                      {"--grace-ms", "3600000", "--min-age-ms", "1"}));
         QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{6, 4}),
                                   TIMEOUT_MS);
         QCOMPARE(PullsOf("s1").at(1).toObject().value("state").toString(),
                  "merged");
-        // It drops out with no event of the session.
-        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{6}), TIMEOUT_MS);
-        QCOMPARE(Changes().last().value("pulls").toArray().size(), 1);
-        // Looks that follow ask for the open one only.
+        // The closed one was answered for (it is asked about once) and is not
+        // listed at all, not even as one that is loading.
+        QTRY_COMPARE_WITH_TIMEOUT(GhRuns(5), 1, TIMEOUT_MS);
+        // Looks that follow ask for the open one only; its later answer is the
+        // barrier after which the others would have shown.
         const qsizetype merged = GhRuns(4);
         const qsizetype closed = GhRuns(5);
         const qsizetype open = GhRuns(6);
@@ -648,7 +739,18 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(GhRuns(4), merged);
         QCOMPARE(GhRuns(5), closed);
-        QCOMPARE(NumbersOf("s1"), (QList<int>{6}));
+        QCOMPARE(StatusesOf("s1"), (QMap<int, QString>{{4, "ok"}, {6, "ok"}}));
+    }
+
+    void AMergedPullRequestDropsOutWhenItsGraceRunsOut() {
+        // Whether the first answer finds it within the grace or beyond it, it
+        // is gone in the end, with no event of the session.
+        PutGh(4, PullJson(4, "MERGED", {}, {}, Ago(0)));
+        PutGh(6, PullJson(6, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4), UrlOf(6)})},
+                      {"--grace-ms", "1500", "--min-age-ms", "1"}));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusesOf("s1"),
+                                  (QMap<int, QString>{{6, "ok"}}), TIMEOUT_MS);
     }
 
     void ASessionThatIsRemovedLosesItsMarkAndAStaleKeyDoesNotSurviveARestart() {

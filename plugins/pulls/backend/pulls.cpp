@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -55,6 +56,28 @@ QStringList UrlsOf(const QJsonObject& session) {
     }
     return urls;
 }
+
+// owner/name and the number of https://host/owner/name/pull/N.
+struct UrlParts {
+    QString Repo;
+    int Number = 0;
+};
+
+std::optional<UrlParts> PartsOf(const QString& url) {
+    static const QRegularExpression PATTERN(
+        QStringLiteral("^https://[^/]+/([^/]+/[^/]+)/pull/(\\d+)"));
+    const QRegularExpressionMatch match = PATTERN.match(url);
+    if (!match.hasMatch()) {
+        return std::nullopt;
+    }
+    return UrlParts{.Repo = match.captured(1),
+                    .Number = match.captured(2).toInt()};
+}
+
+const QString PROBLEM_NO_GH =
+    QStringLiteral("gh is not installed or not on PATH");
+const QString PROBLEM_NO_LOGIN =
+    QStringLiteral("gh is not logged in: run gh auth login");
 
 }  // namespace
 
@@ -178,6 +201,8 @@ void Pulls::ReadDocument() {
                 Warn(QStringLiteral("cannot read the document: %1")
                          .arg(ReasonOf(response)));
             }
+            Problem_ =
+                document.toObject().value(QStringLiteral("problem")).toString();
             // What an earlier run published: kept until the sessions say
             // whether it is still true.
             const QJsonObject kept =
@@ -341,12 +366,17 @@ void Pulls::RunGh(const QString& url) {
                                "requests are shown"));
         }
         entry.Pull = std::nullopt;
+        entry.Failure = EFailure::NoGh;
+        SetProblem(PROBLEM_NO_GH);
         entry.Checked = true;
         entry.Age.start();
         PublishUrl(url);
         return;
     }
     GhMissingWarned_ = false;
+    if (Problem_ == PROBLEM_NO_GH) {
+        SetProblem({});
+    }
     entry.Running = true;
     ++Running_;
     auto* run =
@@ -362,12 +392,15 @@ void Pulls::RunGh(const QString& url) {
         --Running_;
         done.Checked = true;
         done.Age.start();
+        done.Failure = EFailure::Error;
         if (!result) {
             WarnOnce(url, result.error());
         } else if (result->ExitCode == 0) {
             if (auto pull = ParsePull(result->StandardOutput)) {
                 done.Pull = std::move(pull);
+                done.Failure = EFailure::None;
                 ForgetWarnings(url);
+                SetProblem({});
             } else {
                 WarnOnce(url,
                          QStringLiteral("gh pr view printed something that is "
@@ -375,6 +408,9 @@ void Pulls::RunGh(const QString& url) {
             }
         } else {
             const QString reason = FirstLine(result->StandardError);
+            if (result->StandardError.contains("gh auth login")) {
+                SetProblem(PROBLEM_NO_LOGIN);
+            }
             WarnOnce(url,
                      QStringLiteral("gh pr view failed: %1")
                          .arg(reason.isEmpty() ? QStringLiteral("exit %1").arg(
@@ -414,9 +450,35 @@ void Pulls::PublishSession(const SessionKey& key) {
     }
     std::vector<QJsonObject> shown;
     for (const QString& url : found->second.Urls) {
-        const auto entry = Cache_.find(url);
-        if (entry != Cache_.end() && Shown(entry->second)) {
-            shown.push_back(entry->second.Pull->Pull);
+        const auto parts = PartsOf(url);
+        const QString repo = parts ? parts->Repo : QString();
+        const auto cached = Cache_.find(url);
+        const Entry* entry = cached == Cache_.end() ? nullptr : &cached->second;
+        if (entry != nullptr && entry->Pull) {
+            // Dropped out after its grace: not in the list at all.
+            if (Shown(*entry)) {
+                QJsonObject pull = entry->Pull->Pull;
+                pull.insert(QStringLiteral("repo"), repo);
+                pull.insert(QStringLiteral("status"), QStringLiteral("ok"));
+                shown.push_back(pull);
+            }
+        } else if (parts) {
+            QString status = QStringLiteral("loading");
+            if (entry != nullptr && entry->Checked) {
+                status = entry->Failure == EFailure::NoGh
+                             ? QStringLiteral("nogh")
+                             : QStringLiteral("error");
+            }
+            shown.push_back(
+                {{QStringLiteral("number"), parts->Number},
+                 {QStringLiteral("repo"), repo},
+                 {QStringLiteral("title"), QString()},
+                 {QStringLiteral("state"), QStringLiteral("unknown")},
+                 {QStringLiteral("draft"), false},
+                 {QStringLiteral("url"), url},
+                 {QStringLiteral("checks"), QStringLiteral("none")},
+                 {QStringLiteral("review"), QString()},
+                 {QStringLiteral("status"), status}});
         }
     }
     std::ranges::sort(shown, [](const QJsonObject& a, const QJsonObject& b) {
@@ -480,6 +542,20 @@ void Pulls::SetPulls(const SessionKey& key, const QJsonArray& pulls) {
                      QJsonObject{{QStringLiteral("agent"), key.first},
                                  {QStringLiteral("session"), key.second},
                                  {QStringLiteral("pulls"), pulls}}}});
+}
+
+void Pulls::SetProblem(const QString& problem) {
+    if (problem == Problem_) {
+        return;
+    }
+    Problem_ = problem;
+    SendRequest(QStringLiteral("store.patch"),
+                QJsonObject{{QStringLiteral("patch"),
+                             QJsonObject{{QStringLiteral("problem"),
+                                          problem.isEmpty()
+                                              ? QJsonValue(QJsonValue::Null)
+                                              : QJsonValue(problem)}}}},
+                [](const QJsonObject&) {});
 }
 
 void Pulls::WarnOnce(const QString& url, const QString& cause) {

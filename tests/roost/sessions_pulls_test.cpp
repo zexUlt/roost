@@ -303,7 +303,8 @@ private slots:
         QQuickItem* mark = Mark(ALPHA);
         QVERIFY(mark != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
-        QCOMPARE(mark->property("text").toString(), "#12 failing");
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(),
+                                  "#12 failing", TIMEOUT_MS);
         // Sessions in no git directory have none.
         for (const QString& id : {BETA, GAMMA, DELTA}) {
             QQuickItem* other = Mark(id);
@@ -326,8 +327,8 @@ private slots:
         TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
         QTRY_VERIFY_WITH_TIMEOUT(
             PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
-        QCOMPARE(PullsButton()->property("full").toString(),
-                 "1 \u00b7 1 failing");
+        QTRY_COMPARE_WITH_TIMEOUT(PullsButton()->property("full").toString(),
+                                  "1 \u00b7 1 failing", TIMEOUT_MS);
         QCOMPARE(PullsButton()->property("caption").toString(),
                  "1 \u00b7 1 failing");
 
@@ -360,11 +361,13 @@ private slots:
 
         Click(PullsButton());
         QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
-        QCOMPARE(Rows(),
-                 (QStringList{
-                     "r#12 Title of 12, failing", "r#15 Title of 15, changes",
-                     "zet#94 Title of 94, pending", "r#16 Title of 16, passing",
-                     "r#13 Title of 13, passing", "r#14 Title of 14, draft"}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Rows(),
+            (QStringList{
+                "r#12 Title of 12, failing", "r#15 Title of 15, changes",
+                "zet#94 Title of 94, pending", "r#16 Title of 16, passing",
+                "r#13 Title of 13, passing", "r#14 Title of 14, draft"}),
+            TIMEOUT_MS);
         // The popup opens below the button and ends at its right edge.
         QQuickItem* popup = PullsList()->parentItem();
         const QRectF button = PullsButton()->mapRectToScene(
@@ -381,8 +384,12 @@ private slots:
         children.append(PutPull(13, "r", "OPEN", Succeeded()));
         Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
         ShowAlphaInTerminal();
+        // Both have answered: the button says the worst of them.
         QTRY_VERIFY_WITH_TIMEOUT(
-            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+            PullsButton() != nullptr && PullsButton()->isVisible() &&
+                PullsButton()->property("full").toString() ==
+                    "2 \u00b7 1 failing",
+            TIMEOUT_MS);
 
         // The key of the command, not only the command.
         Press(Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
@@ -422,11 +429,19 @@ private slots:
         QCOMPARE(Sink_->Urls.size(), 1);
     }
 
-    void AMergedPullRequestLeavesTheListAfterTheGrace() {
+    void AMergedPullRequestIsListedWithinTheGraceAndOneBeyondItIsNot() {
+        // The grace is an hour: the one merged just now is within it, the one
+        // merged two hours ago is beyond it. No time passes in the test.
+        const QString now =
+            QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        const QString old =
+            QDateTime::currentDateTimeUtc().addSecs(-7200).toString(
+                Qt::ISODate);
         QJsonArray children;
         children.append(PutPull(12, "r", "OPEN", Failed()));
-        children.append(PutPull(15, "r", "OPEN", Succeeded()));
-        QVERIFY(PullsFlags({"--grace-ms", "3000", "--interval-ms", "300",
+        children.append(PutPull(15, "r", "MERGED", {}, {}, false, now));
+        children.append(PutPull(16, "r", "MERGED", {}, {}, false, old));
+        QVERIFY(PullsFlags({"--grace-ms", "3600000", "--interval-ms", "300",
                             "--min-age-ms", "1"}));
         Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
         ShowAlphaInTerminal();
@@ -435,17 +450,81 @@ private slots:
                 PullsButton()->property("full").toString() ==
                     "2 \u00b7 1 failing",
             TIMEOUT_MS);
+        // The old one was answered for (gh.log has its end), and a later
+        // answer for another pull request is the barrier after it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ReadFile(Work_->filePath("gh/gh.log")).contains("-16\n"),
+            TIMEOUT_MS);
+        PutPull(12, "r", "OPEN", Succeeded());
         Click(PullsButton());
         QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
-        QCOMPARE(Rows().size(), 2);
-
-        // It is merged now: the next poll sees it, and it stays for the grace.
-        PutPull(15, "r", "MERGED", {}, {}, false,
-                QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-        QTRY_COMPARE_WITH_TIMEOUT(Rows().value(1), "#15 Title of 15, merged",
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(),
+                                  (QStringList{"#12 Title of 12, passing",
+                                               "#15 Title of 15, merged"}),
                                   TIMEOUT_MS);
+    }
+
+    void WhileGhIsSlowTheButtonHasTheCountAndTheRowSaysLoading() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        QVERIFY(WriteFile(Work_->filePath("gh/hold.12"), ""));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(PullsButton()->property("full").toString(), "1");
+        Click(PullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), (QStringList{"#12, loading\u2026"}),
+                                  TIMEOUT_MS);
+        // No problem to report: gh has not failed.
+        for (QQuickItem* line : InWindow("pullsProblem")) {
+            QVERIFY(!line->isVisible());
+        }
+        // Enter opens the link before gh answers.
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls,
+                                  QStringList{"https://github.com/o/r/pull/12"},
+                                  TIMEOUT_MS);
+
+        // gh answers: the real state comes in place of the word.
+        QVERIFY(QFile::remove(Work_->filePath("gh/hold.12")));
+        QTRY_COMPARE_WITH_TIMEOUT(PullsButton()->property("full").toString(),
+                                  "1 \u00b7 1 failing", TIMEOUT_MS);
+        RunShowCommand();
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             Rows(), (QStringList{"#12 Title of 12, failing"}), TIMEOUT_MS);
+    }
+
+    void WhenGhIsNotLoggedInTheRowsHaveNoStateAndThePopupSaysWhy() {
+        QJsonArray children;
+        children.append(
+            QJsonObject{{"id", "12"}, {"href", PULL_URL}, {"kind", "pr"}});
+        QVERIFY(WriteFile(Work_->filePath("gh/fail.12"),
+                          "To get started with GitHub CLI, please run:  gh "
+                          "auth login\n"));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        // The button has the count although no pull request has a state.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(PullsButton()->property("full").toString(), "1");
+        Click(PullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), (QStringList{"#12, unknown"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QList<QQuickItem*> lines = InWindow("pullsProblem");
+                return lines.size() == 1 && lines.first()->isVisible() &&
+                       lines.first()->property("text").toString() ==
+                           "gh is not logged in: run gh auth login";
+            }(),
+            TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls, QStringList{PULL_URL},
+                                  TIMEOUT_MS);
     }
 };
 

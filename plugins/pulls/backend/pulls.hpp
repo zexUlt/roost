@@ -63,9 +63,14 @@ struct PullsOptions {
 //   * the event `pulls.changed` {agent, session, pulls}, with `pulls` an empty
 //     list when the session has none, for whoever is subscribed.
 //
-// <pull> is {number, title, state, draft, url, checks, review}, see
-// ParsePull; the list is newest first (the largest number first). A value is
-// published when it differs from the last one published.
+// <pull> is {number, repo, title, state, draft, url, checks, review, status},
+// see ParsePull; the list is newest first (the largest number first). A url
+// that gh has not answered for is published at once with what its address says
+// (number, repo, url), `state` "unknown" and a `status` of "loading" (no look
+// ended yet), "error" (gh failed for it) or "nogh" (gh is not on PATH); gh's
+// answer replaces it with the full pull and `status` "ok". The document also
+// has a top-level `problem` string while gh is missing or not logged in. A
+// value is published when it differs from the last one published.
 //
 // A merged or closed pull request is in the list for Grace after the time
 // GitHub says it was merged or closed, and is not asked about again. A session
@@ -107,9 +112,13 @@ private:
         QStringList Urls;
     };
 
+    // Why a url has no pull request after a look.
+    enum class EFailure { None, Error, NoGh };
+
     // What is known of a pull request.
     struct Entry {
         std::optional<ParsedPull> Pull;
+        EFailure Failure = EFailure::None;
         // Looked at once, with any outcome: Age is since then.
         bool Checked = false;
         bool Queued = false;
@@ -139,6 +148,9 @@ private:
     void PublishUrl(const QString& url);
     void PublishSession(const SessionKey& key);
     void SetPulls(const SessionKey& key, const QJsonArray& pulls);
+    // The line of the document that says why there is nothing to show (empty:
+    // nothing is wrong); published when it changes.
+    void SetProblem(const QString& problem);
     // Publishes again when the earliest merged or closed pull request that is
     // still in a list is due to drop out.
     void ScheduleExpiry();
@@ -164,6 +176,7 @@ private:
     std::map<SessionKey, QJsonArray> Published_;
     std::set<std::pair<QString, QString>> Warned_;
     bool GhMissingWarned_ = false;
+    QString Problem_;
 };
 
 }  // namespace roost::pulls
