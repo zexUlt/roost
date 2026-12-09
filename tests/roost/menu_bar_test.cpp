@@ -532,6 +532,7 @@ private slots:
                               "claude.remove",
                               "claude.respawn",
                               "claude.respawnAll",
+                              "pulls.show",
                               "sessions.pinCategory",
                               "sessions.setCategory",
                               "sessions.rename",

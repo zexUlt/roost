@@ -207,13 +207,13 @@ Popup {
 
     objectName: "commandPalette"
     parent: Overlay.overlay
-    // The card of the prototype's side view (design.md §18): 304
+    // The card of the prototype's side view (design.md §18): 320
     // wide, as tall as its content (the rows of the list included) up to
     // maxHeight; the list scrolls when the rows do not fit. The top is where a
     // card of maxHeight would have it centred, so typing, which changes the
     // number of rows, grows and shrinks the card downward only and the header
     // and the field stay put.
-    width: Math.min(304, parent.width - 2 * Roost.theme.windowMargin)
+    width: Math.min(320, parent.width - 2 * Roost.theme.windowMargin)
     height: Math.round(Math.min(contentItem.implicitHeight + topPadding + bottomPadding, maxHeight))
     x: Math.round((parent.width - width) / 2)
     y: Math.round((parent.height - maxHeight) / 2)

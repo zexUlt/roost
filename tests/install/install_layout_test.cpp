@@ -253,6 +253,10 @@ private:
             plugins + "/notifications/backend/" + NOTIFICATIONS_BACKEND_FILE,
             plugins + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE,
             plugins + "/notifications/qml/NotificationsSettings.qml",
+            plugins + "/pulls/plugin.json",
+            plugins + "/pulls/backend/" + PULLS_BACKEND_FILE,
+            plugins + "/pulls/qml/RoostPulls/qmldir",
+            plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
             plugins + "/sessions/plugin.json",
             plugins + "/sessions/qml/SessionsPanel.qml",
             plugins + "/sessions/qml/RoostSessions/qmldir",
@@ -277,6 +281,7 @@ private:
                 QString("roost.app/Contents/MacOS/") + CODEX_ADAPTER_FILE,
                 QString("roost.app/Contents/MacOS/") +
                     NOTIFICATIONS_BACKEND_FILE,
+                QString("roost.app/Contents/MacOS/") + PULLS_BACKEND_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
@@ -385,11 +390,13 @@ private slots:
 
     void ProgramsAreExecutable() {
         QStringList programs{
-            BinDir() + "/roost", BinDir() + "/roostd",
+            BinDir() + "/roost",
+            BinDir() + "/roostd",
             PluginsDir() + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
             PluginsDir() + "/codex/backend/" + CODEX_ADAPTER_FILE,
             PluginsDir() + "/notifications/backend/" +
-                NOTIFICATIONS_BACKEND_FILE};
+                NOTIFICATIONS_BACKEND_FILE,
+            PluginsDir() + "/pulls/backend/" + PULLS_BACKEND_FILE};
         for (const QString& program : programs) {
             QVERIFY2(QFileInfo(program).isExecutable(), qPrintable(program));
         }
@@ -404,6 +411,8 @@ private slots:
             PluginsDir() + "/codex/backend/" + CODEX_ADAPTER_FILE;
         const QString notifications = PluginsDir() + "/notifications/backend/" +
                                       NOTIFICATIONS_BACKEND_FILE;
+        const QString pulls =
+            PluginsDir() + "/pulls/backend/" + PULLS_BACKEND_FILE;
         const QString library =
             PluginsDir() + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE;
         const QString module = SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE;
@@ -412,6 +421,7 @@ private slots:
             QVERIFY(!QFileInfo(adapter).isSymLink());
             QVERIFY(!QFileInfo(codex).isSymLink());
             QVERIFY(!QFileInfo(notifications).isSymLink());
+            QVERIFY(!QFileInfo(pulls).isSymLink());
             QVERIFY(!QFileInfo(library).isSymLink());
             QVERIFY(!QFileInfo(module).isSymLink());
             QVERIFY(!QFileInfo(logsModule).isSymLink());
@@ -426,6 +436,7 @@ private slots:
             {codex, Path("roost.app/Contents/MacOS/") + CODEX_ADAPTER_FILE},
             {notifications,
              Path("roost.app/Contents/MacOS/") + NOTIFICATIONS_BACKEND_FILE},
+            {pulls, Path("roost.app/Contents/MacOS/") + PULLS_BACKEND_FILE},
             {library, Path("roost.app/Contents/PlugIns/roost/") +
                           NOTIFICATIONS_LIBRARY_FILE},
             {module,
@@ -570,6 +581,11 @@ private slots:
                               : PluginsDir() + "/notifications/backend/" +
                                     NOTIFICATIONS_BACKEND_FILE,
                      ADAPTER_RUN_PATH);
+        CheckRunPath(
+            tool,
+            IS_MACOS ? BinDir() + "/" + PULLS_BACKEND_FILE
+                     : PluginsDir() + "/pulls/backend/" + PULLS_BACKEND_FILE,
+            ADAPTER_RUN_PATH);
         CheckRunPath(tool,
                      IS_MACOS ? Path("roost.app/Contents/PlugIns/roost/") +
                                     NOTIFICATIONS_LIBRARY_FILE
@@ -664,7 +680,7 @@ private slots:
         }
         ids.sort();
         QCOMPARE(ids, (QStringList{"claude", "codex", "logs", "notifications",
-                                   "sessions", "shell", "terminal"}));
+                                   "pulls", "sessions", "shell", "terminal"}));
 
         // The adapter is started from its place in the plugin directory (on
         // macOS a symlink to the one in Contents/MacOS), runs the fake claude.

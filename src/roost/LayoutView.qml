@@ -85,6 +85,8 @@ Item {
     // The bottom area (BottomPanelArea) the layout sits above, or null: its
     // panel is one of those the focus commands go to.
     property Item bottomArea: null
+    // The keyboard is in the bottom area: it has the ring, no card has it.
+    readonly property bool bottomFocused: bottomArea !== null && bottomArea.focused
     // Instance id -> when the panel had the keyboard last (a counter); the
     // tie of the focus by direction goes to the panel with the highest.
     property var focusedAt: ({})
@@ -915,8 +917,23 @@ Item {
         if (slot !== null && slot.visible && slot.width > 0) {
             slot.forceActiveFocus();
         } else if (tries > 0) {
-            Qt.callLater(() => view.focusWhenShown(instance, tries - 1));
+            focusRetry.instance = instance;
+            focusRetry.tries = tries - 1;
+            focusRetry.restart();
         }
+    }
+
+    // The wait of focusWhenShown is in time (about two seconds), not in turns
+    // of the event loop: the layout may take several frames to give the slot
+    // its width.
+    Timer {
+        id: focusRetry
+
+        property string instance: ""
+        property int tries: 0
+
+        interval: 20
+        onTriggered: view.focusWhenShown(instance, tries)
     }
 
     LayoutNode {

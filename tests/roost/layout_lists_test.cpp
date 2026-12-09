@@ -98,15 +98,15 @@ Layout TerminalsBetweenLists() {
 }
 
 // The same, the first list taking the room and the terminals in pixels. The
-// lists are 200 wide or more (their minimum), and the room that is left for
-// the first one is not under it.
+// last list is wider than the least width a list declares, and the room left
+// for the first one is not under it.
 Layout FillListFirst() {
     return {.Root =
                 Split(true,
                       {ListLeaf("list"), TerminalLeaf("terminal", "list"),
                        TerminalLeaf("terminal-2", "list"), ListLeaf("list2")},
-                      {LayoutSize::Rest(), LayoutSize::Px(260),
-                       LayoutSize::Px(150), LayoutSize::Px(240)})};
+                      {LayoutSize::Rest(), LayoutSize::Px(300),
+                       LayoutSize::Px(220), LayoutSize::Px(230)})};
 }
 
 }  // namespace
@@ -720,6 +720,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The panels declare their least widths, and the two lists and two
+        // terminals need more than the window has by default.
+        Window()->resize(Window()->width() + 400, Window()->height());
 
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
@@ -771,9 +774,12 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 260.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
+        // The panels declare their least widths, and the two lists and two
+        // terminals need more than the window has by default.
+        Window()->resize(Window()->width() + 400, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
         // The last terminal is the one that is shown and takes the room.
@@ -782,7 +788,7 @@ private slots:
                                      !SlotByInstance("list2")->isVisible(),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalsFillTheSplit(), TIMEOUT_MS);
-        QCOMPARE(Wide("terminal"), 260.0);
+        QCOMPARE(Wide("terminal"), 300.0);
         Drag(DividerRightOf("terminal"), -60);
         QTRY_VERIFY2_WITH_TIMEOUT(
             Wide("terminal") < 260,
@@ -800,8 +806,8 @@ private slots:
 
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);
         QVERIFY(Wide("list") > 100);

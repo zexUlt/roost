@@ -45,7 +45,6 @@ QString KeyOf(const QString& id) { return "claude/" + id; }
 // in src/roost/Main.qml.
 constexpr int LIST_WIDTH = 320;
 constexpr int WIDTH_STEP = 20;
-constexpr int WIDTH_MIN = 238;
 constexpr int WIDTH_MAX = 560;
 
 // The sessions of a fake `claude` that lists COUNT_MANY of them, all waiting
@@ -144,6 +143,8 @@ private:
 
     int ListWidth() { return static_cast<int>(Slot(LIST)->width()); }
 
+    // The list's least width as the panel declares it: it grows with the font.
+    int WidthMin() { return PanelOf(LIST)->property("minimumWidth").toInt(); }
     // The part of the row's delegate, whatever the row; null if it is not made.
     QQuickItem* InRow(int viewRow, const QString& name) {
         QQuickItem* item = ViewItem(viewRow);
@@ -595,10 +596,10 @@ private slots:
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Comma);
         }
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WidthMin(), TIMEOUT_MS);
         PressListCommand(Qt::Key_Comma);
         WAIT_FOR_EFFECTS();
-        QCOMPARE(ListWidth(), WIDTH_MIN);
+        QCOMPARE(ListWidth(), WidthMin());
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Period);
         }
@@ -1322,7 +1323,7 @@ private slots:
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Comma);
         }
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WidthMin(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             Tabs(),
             (QStringList{QStringLiteral("All %1").arg(COUNT_MANY),
@@ -1359,12 +1360,12 @@ private slots:
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Comma);
         }
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WIDTH_MIN, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WidthMin(), TIMEOUT_MS);
 
         // Whatever is drawn in the head stays inside the panel: the button
         // and the tabs fit.
         const qreal panel = PanelOf(LIST)->width();
-        QCOMPARE(panel, static_cast<qreal>(WIDTH_MIN));
+        QCOMPARE(panel, static_cast<qreal>(WidthMin()));
         const auto right = [&](QQuickItem* item) {
             return item->mapToItem(PanelOf(LIST), QPointF(item->width(), 0))
                 .x();

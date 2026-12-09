@@ -187,8 +187,12 @@ private:
                          .toString();
     }
 
-    // The panel is `width` wide: the list of the pair takes the rest.
+    // The panel is `width` wide (not under what it declares as its least):
+    // the list of the pair takes the rest.
     void NarrowTo(int width) {
+        width =
+            qMax(width,
+                 PanelByInstance("terminal")->property("minimumWidth").toInt());
         const int now = static_cast<int>(SlotByInstance("terminal")->width());
         const int list = static_cast<int>(SlotByInstance("list")->width());
         Shell_->SetLayout(
@@ -695,10 +699,12 @@ private slots:
             ScreenOf("terminal").contains(PtySize("terminal")),
             qPrintable(ScreenReport("terminal")), TIMEOUT_MS);
 
-        // A panel lower than the head: no negative height.
+        // The window as low as it goes (the panel declares the least height
+        // it needs, and the window is not lower than the layout needs): the
+        // grid is not negative.
+        const qreal least = panel->property("minimumHeight").toReal();
         Window()->resize(Window()->width(), 120);
-        QTRY_VERIFY_WITH_TIMEOUT(panel->height() < head->height() + inset,
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->height() <= least + 2, TIMEOUT_MS);
         QVERIFY(terminal->height() >= 0);
     }
 };
