@@ -306,6 +306,30 @@ private slots:
         QVERIFY(titleBox.right() <= box.left());
     }
 
+    // No panel of a layout is without a minimum (the log is a bottom panel,
+    // not a leaf), so the slot of a type that does not exist stands for it: it
+    // has no panel to ask, and goes down to 40.
+    void APanelWithoutAMinimumGoesDownTo40() {
+        BootList(320);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Layout layout;
+        layout.Root =
+            Split(true, {Leaf("list", LIST), Leaf("none", "nobody.nothing")},
+                  {LayoutSize::Rest(), LayoutSize::Px(10)});
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("none") != nullptr &&
+                                     SlotByInstance("none")->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(PanelByInstance("none"), nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("none"), DEFAULT_MINIMUM, TIMEOUT_MS);
+        QCOMPARE(SlotByInstance("none")->property("minimumWidth").toDouble(),
+                 DEFAULT_MINIMUM);
+        QCOMPARE(SlotByInstance("none")->property("minimumHeight").toDouble(),
+                 DEFAULT_MINIMUM);
+    }
+
     // The terminal declares its minimum (the head and its empty state, #688):
     // a slot of 10 px in the layout shows that much, not less.
     void ATerminalGoesDownToItsDeclaredMinimum() {
@@ -322,7 +346,8 @@ private slots:
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         const double declared = Declared("terminal", "minimumWidth");
-        QVERIFY(declared > DEFAULT_MINIMUM);
+        // Its head has the title as wide as the list's.
+        QVERIFY(declared >= LIST_MINIMUM);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), declared, TIMEOUT_MS);
     }
 
@@ -515,6 +540,9 @@ private slots:
                                     Declared("terminal", "minimumHeight"));
         QTRY_COMPARE_WITH_TIMEOUT(view->property("minimumHeight").toDouble(),
                                   row + 12 + row, TIMEOUT_MS);
+        // A head and the empty state under it are more than the 40 of a panel
+        // that says nothing.
+        QVERIFY(row > 2 * DEFAULT_MINIMUM);
         QCOMPARE(view->property("minimumWidth").toDouble(),
                  Declared("list", "minimumWidth") + 12 +
                      Declared("terminal", "minimumWidth"));
@@ -537,6 +565,9 @@ private slots:
             200 + Declared("terminal", "minimumWidth") + 12 + 2 * 16, strip));
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), pairMinimum,
                                   TIMEOUT_MS);
+        // Not less than the two heads (the title of each is as wide as the
+        // list's), the gap and the margins.
+        QVERIFY(pairMinimum >= 2 * LIST_MINIMUM + 12 + 2 * 16);
         Window()->resize(pairMinimum + 20, 600);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->width(), pairMinimum + 20,
                                   TIMEOUT_MS);
@@ -561,6 +592,7 @@ private slots:
         WaitForLayout({{"list", "terminal"}}, false);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), fourMinimum,
                                   TIMEOUT_MS);
+        QVERIFY(fourMinimum >= 4 * LIST_MINIMUM + 3 * 12 + 2 * 16);
         QTRY_VERIFY_WITH_TIMEOUT(Window()->width() >= fourMinimum, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list2") != nullptr &&
                                      SlotByInstance("list2")->isVisible() &&

@@ -42,9 +42,10 @@ FocusScope {
 
     // The narrowest the window may make the list: the width its rows and head
     // are laid out for (the shell reads it, and `<` stops at it too).
-    // Not less than the title needs beside "+ New" (the metrics of a platform
+    // Not less than the wider of the two titles needs beside "+ New" (the
+    // window does not resize when the view changes; the metrics of a platform
     // differ: on Linux "Sessions" is a pixel wider than 200 leaves it, #692).
-    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + title.implicitWidth + 8 + newButton.width + Roost.theme.panelPadding))
+    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + Math.max(titleMetrics.advanceWidth("Sessions"), titleMetrics.advanceWidth("Archive")) + 8 + newButton.width + Roost.theme.panelPadding))
 
     // The lowest it may be: the head whole with room below it, so that the
     // head is never cut by the panel (#698).
@@ -2434,6 +2435,12 @@ FocusScope {
                 // The title takes what the button leaves.
                 width: Math.min(Math.max(title.implicitWidth, inputLabel.implicitWidth), Math.max(0, newButton.x - 8 - x))
                 spacing: 3
+
+                FontMetrics {
+                    id: titleMetrics
+
+                    font: Roost.theme.titleFont
+                }
 
                 Label {
                     id: title
