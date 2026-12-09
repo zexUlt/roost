@@ -431,6 +431,39 @@ private slots:
         Previous("bottom");
     }
 
+    // Only the panel that has the keyboard has the ring (#683): the log panel
+    // of the bottom area shows the ring of the cards while the keyboard is in
+    // it, and then no card does; back in the layout the ring is the card's.
+    void TheLogPanelHasTheRingWhileItHasTheKeyboard() {
+        Boot(ListTwoTerminalsAndOneBelow(),
+             {"list", "top-left", "top-right", "bottom"});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenBottomArea();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto shown = [this](const char* name) {
+            int count = 0;
+            for (const QQuickItem* item :
+                 Root()->findChildren<QQuickItem*>(name)) {
+                count += item->isVisible() ? 1 : 0;
+            }
+            return count;
+        };
+        Focus("list");
+        QTRY_COMPARE_WITH_TIMEOUT(shown("panelCardRing"), 1, TIMEOUT_MS);
+        QCOMPARE(shown("bottomPanelRing"), 0);
+        Go(Qt::Key_Down, BOTTOM);
+        QVERIFY(InBottomPanel());
+        QTRY_COMPARE_WITH_TIMEOUT(shown("bottomPanelRing"), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(shown("panelCardRing"), 0, TIMEOUT_MS);
+        Go(Qt::Key_Up, "list");
+        QTRY_COMPARE_WITH_TIMEOUT(shown("bottomPanelRing"), 0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(shown("panelCardRing"), 1, TIMEOUT_MS);
+    }
+
     // The window does not take Cmd+Left (Ctrl+Left) from a field of text: the
     // caret moves and the keyboard stays in the field.
     void TheKeysOfTheFieldStayTheFieldsInTheNewSessionForm() {

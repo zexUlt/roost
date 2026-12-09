@@ -21,7 +21,7 @@ PanelCard {
     bare: stack.stacked
 
     // The card of the stack: the tabs on top, the shown panel under them.
-    focused: stack.view !== null && stack.view.holdsLastFocused(stack.node)
+    focused: stack.view !== null && stack.view.holdsLastFocused(stack.node) && !stack.view.bottomFocused
 
     // The bar goes to the first tab when it gets one; the tab of the document
     // is set after the buttons are there (delayed), and the user's own choice

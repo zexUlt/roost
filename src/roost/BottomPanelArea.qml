@@ -38,6 +38,22 @@ Item {
     // is out of the window now, and the keyboard is nowhere.
     signal panelItemChanged
 
+    // The keyboard is in the panel of the area: its ring is drawn, and the
+    // rings of the cards of the layout are not (LayoutView.bottomFocused).
+    property bool focused: false
+
+    Connections {
+        target: area.Window.window
+
+        function onActiveFocusItemChanged() {
+            let held = false;
+            for (let item = area.Window.activeFocusItem; area.open && item !== null && !held; item = item.parent) {
+                held = item === area;
+            }
+            area.focused = held;
+        }
+    }
+
     // The room above and below a line of text in the header, and at its ends.
     readonly property int verticalPadding: 4
     readonly property int horizontalPadding: 8
@@ -173,6 +189,14 @@ Item {
             area.panelItemChanged();
         }
         Component.onCompleted: attach()
+    }
+
+    // The ring of the cards, outside the area (it lies on the margin of the
+    // layout above and is cut at the edges of the window).
+    PanelRing {
+        objectName: "bottomPanelRing"
+        frameRadius: 0
+        visible: area.focused
     }
 
     // The divider: the line on top and a few pixels to either side of it.
