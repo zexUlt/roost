@@ -37,7 +37,7 @@ Dialog {
     objectName: "keyCaptureDialog"
     title: "Add key"
     modal: true
-    width: 420
+    width: Math.min(420, Overlay.overlay.width - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding

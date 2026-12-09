@@ -21,8 +21,9 @@ Dialog {
     signal confirmed
 
     objectName: "confirmDialog"
+    parent: Overlay.overlay
     modal: true
-    width: visible ? Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin) : 420
+    width: Math.min(420, parent.width - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding
@@ -47,10 +48,20 @@ Dialog {
     // what the dialog warns about.
     onAboutToShow: cancelButton.forceActiveFocus()
 
-    contentItem: Label {
-        objectName: "confirmText"
-        text: root.text
-        wrapMode: Text.Wrap
+    // The Label is in a ColumnLayout, not the dialog's bare content: a
+    // wrapping Label assigned as the content on its own, with the width
+    // bound to the live width of the overlay, makes Qt report a binding
+    // loop on implicitHeight (text wrapped at a width that depends on the
+    // implicit size that the wrap itself produces); a Layout resolves the
+    // two in one pass instead. BugReportDialog and LinkEditor have no such
+    // loop because their content is already a ColumnLayout.
+    contentItem: ColumnLayout {
+        Label {
+            objectName: "confirmText"
+            Layout.fillWidth: true
+            text: root.text
+            wrapMode: Text.Wrap
+        }
     }
 
     footer: DialogButtonBox {

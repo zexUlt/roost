@@ -259,7 +259,7 @@ private:
         Judge(std::move(problems), QList<Defect>{defect});
     }
 
-    // At the least height of the main window a dialog is cut off by
+    // #740: at the least height of the main window a dialog is cut off by
     // the window, where it is taller than that. Given only when the dialog is
     // taller than the least height. A problem is the defect when it is
     //  - `outside`;
@@ -283,7 +283,7 @@ private:
             return {};
         }
         const char* why =
-            "the dialog is taller than the window at its least height";
+            "#740: the dialog is taller than the window at its least height";
         return {
             .Matches =
                 [tall, lowest](const LayoutProblem& problem) {
@@ -774,6 +774,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Named(Window(), "linkInput_session") != nullptr, TIMEOUT_MS);
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
+        // The header elides even the dialog's first title ("Links of
+        // terminal (terminal.view)"), already too long for the least width;
+        // the defect below must let both titles taken through, not only the
+        // one of the longer name set below it.
+        const QString firstTitle = dialog->property("title").toString();
         const QString longName = "a-list-of-sessions-of-the-second-project";
         const QVariantMap state{
             {"instance", "the-terminal-of-the-second-project"},
@@ -797,12 +802,14 @@ private slots:
         problems += PopupProblems(Window(), dialog);
         // The header elides the title of the panel, by design
         // (`elide: Text.ElideRight` in LinkEditor.qml): it is let through,
-        // that header with that text only, `truncated` only. The labels of the
-        // inputs are not.
+        // that header with either title (the first or the long one above)
+        // only, `truncated` only. The labels of the inputs are not.
         Defect defect = FixedSize(Window(), dialog);
-        defect.ByDesign = [](const LayoutProblem& problem) {
+        defect.ByDesign = [firstTitle,
+                           longTitle = dialog->property("title").toString()](
+                              const LayoutProblem& problem) {
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
-                   problem.Text.startsWith("Links of ");
+                   (problem.Text == firstTitle || problem.Text == longTitle);
         };
         Judge(problems, defect);
     }
@@ -912,9 +919,14 @@ private slots:
         // design when the card is narrow ("the id elides",
         // CommandPalette.qml): it is let through, that line of that row only.
         Defect defect;
-        // The title and the key of that row are elided where the window is
-        // narrower than the card and its margins (the key is cut at 45% of
-        // the row, design 16-keymap.md); at the card's own width they fit.
+        // Below the card's own width (320, CommandPalette.qml) plus the
+        // margin the window's sweep leaves on each side (2 * windowMargin,
+        // 16, design 16-keymap.md and 18-style.md) the card itself is
+        // narrower than 320, and the title and the key of that row (the key
+        // is cut at 45% of the row by design, 16-keymap.md) may elide too;
+        // at the card's own width or wider they fit.
+        constexpr int cardWidth = 320;
+        constexpr int narrowBelow = cardWidth + 2 * 16;
         defect.ByDesign = [longKey](const LayoutProblem& problem) {
             const bool source =
                 problem.Is("paletteSource") && problem.Text == longKey[2];
@@ -922,7 +934,7 @@ private slots:
                 (problem.Is("paletteTitle") && problem.Text == longKey[0]) ||
                 (problem.Is("paletteKey") && problem.Text == longKey[1]);
             return problem.Kind == "truncated" &&
-                   (source || (cut && problem.Width < 360));
+                   (source || (cut && problem.Width < narrowBelow));
         };
         Judge(problems, {defect, FixedSize(Window(), dialog)});
     }
