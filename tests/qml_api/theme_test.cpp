@@ -590,9 +590,10 @@ private slots:
         QVERIFY(buttons != nullptr);
         buttons->setVisible(true);
         // The bar is as high as its row: it takes the buttons in at the next
-        // layout, and not before.
+        // layout, and not before. The field alone makes it taller than a
+        // button, so wait for the room of a button's ring above and below it.
         QTRY_VERIFY_WITH_TIMEOUT(
-            buttons->height() > 0 && bar->height() > buttons->height(),
+            buttons->height() > 0 && bar->height() >= buttons->height() + 8,
             TIMEOUT_MS);
         for (const char* name :
              {"commandCenter", "settingsButton", "reportBugButton"}) {

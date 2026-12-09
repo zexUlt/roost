@@ -149,7 +149,9 @@ ApplicationWindow {
 
         objectName: "titleBar"
         strip: root.titleBarStrip ? toolBar : null
-        controls: [field, buttons]
+        // The palette's card too: its input row lies over the strip, wider
+        // than the field in a narrow window.
+        controls: [field, buttons, commandPalette.contentItem]
         // Qt does not see a taken press, so the palette would stay open on
         // it: it closes as it does on a press outside (CommandPalette.qml).
         onPressed: commandPalette.close()
@@ -1286,6 +1288,7 @@ ApplicationWindow {
         id: commandPalette
 
         lists: layoutView
+        anchorField: field
     }
 
     RestartDialog {

@@ -9,7 +9,7 @@ import Roost.Api
 // the commands; where no list can open a session it reads "Search commands",
 // for that is all the palette has then. It is a button that looks like a field, not a text input: the
 // text is typed in the palette. As high as its text and the step of
-// the rows (`rowGap` above and below), so the strip is thin.
+// the rows (`rowGap` + 2 above and below), so the strip is thin.
 // Light style as ToolbarButton, derived with no mockup (design.md §18): the
 // `inputBackground` of the fields under a hairline of `line`, `radiusControl`,
 // `hoverBackground` under the mouse, the ring of the focus outside with a gap
@@ -37,9 +37,9 @@ Button {
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
-    implicitWidth: 440
-    topPadding: Roost.theme.rowGap
-    bottomPadding: Roost.theme.rowGap
+    implicitWidth: 600
+    topPadding: Roost.theme.rowGap + 2
+    bottomPadding: Roost.theme.rowGap + 2
     leftPadding: 12
     rightPadding: 12
     font: Roost.theme.rowFont
