@@ -223,15 +223,14 @@ private:
                      .Line = shown + ": the layout did not settle"}};
         }
         // The main window has a least height, and what is judged of its
-        // dialogs there (#690) depends on it having been swept.
+        // dialogs there depends on it having been swept.
         return SweepProblems(host, allow, {}, item, shown,
                              {.NeedLeastHeight = host == Window()});
     }
 
     // What a sweep found: a size that was not reached fails; the problems of
-    // each defect that is expected (if any is given) are taken out and expected
-    // to fail; anything else fails, the problems of a defect that is not
-    // expected here too.
+    // each defect (if any is given) are taken out and let through; anything
+    // else fails.
     static void Judge(QList<LayoutProblem> problems,
                       const QList<Defect>& defects = {}) {
         const QList<LayoutProblem> failures = TakeSweepFailures(problems);
@@ -241,76 +240,53 @@ private:
                 TakeIf(problems, defect.ByDesign);
             }
         }
-        QList<QList<LayoutProblem>> known;
+        // Let through, not expected: whether a defect shows depends on the
+        // fonts of the platform (the height of the dialog), so a case that
+        // expected it would XPASS where it does not.
         for (const Defect& defect : defects) {
-            known.append(defect.Matches ? TakeIf(problems, defect.Matches)
-                                        : QList<LayoutProblem>());
-        }
-        QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
-        for (qsizetype i = 0; i < defects.size(); ++i) {
-            if (defects[i].Matches) {
-                QEXPECT_FAIL("", defects[i].Why, Continue);
-                QVERIFY2(known[i].isEmpty(), qPrintable(Lines(known[i])));
+            if (defect.Matches) {
+                TakeIf(problems, defect.Matches);
             }
         }
+        QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
     }
 
     static void Judge(QList<LayoutProblem> problems, const Defect& defect) {
         Judge(std::move(problems), QList<Defect>{defect});
     }
 
-    // #690: a dialog has a fixed size, and at the least width of the main
-    // window it is cut off by the window, where it is wider than that; at the
-    // least height of the window it is cut off in the same way, where it is
-    // taller. Given only when the dialog is wider or
-    // taller than the least size. A problem is the defect when it is
+    // #740: at the least height of the main window a dialog is cut off by
+    // the window, where it is taller than that. Given only when the dialog is
+    // taller than the least height. A problem is the defect when it is
     //  - `outside`;
     //  - of an item within the box of the dialog (its popupItem), so the item
     //    is not where it is for what it does but for where the dialog is; on a
     //    side where the window cuts it at the top or the bottom it may be
     //    beyond the box too: a dialog is kept to the height of the window, and
     //    what does not fit is below it;
-    //  - cut by an edge of the window, and by nothing else: it goes beyond the
-    //    left or the right edge, at the least width and with the dialog wider
-    //    than that, or beyond the top or the bottom edge, at the least height
-    //    and with the dialog taller than that (the limit it breaks on that
-    //    side is the edge of the window itself, not a clip inside the dialog),
-    //    and on every other side it is within what is shown.
+    //  - cut by the top or the bottom edge of the window, at the least height
+    //    (the limit it breaks on that side is the edge of the window itself,
+    //    not a clip inside the dialog), and on every other side it is within
+    //    what is shown.
     // An item that is outside the box of the dialog, or cut by a clip of its
     // own, or by an edge that the dialog does not have to be cut by, is not the
     // defect and fails the case.
     static Defect FixedSize(QQuickWindow* host, QObject* dialog) {
-        const int least = host->minimumWidth();
         const int lowest = host->minimumHeight();
-        const bool wide = dialog->property("width").toInt() > least;
         const bool tall =
             lowest > 0 && dialog->property("height").toInt() > lowest;
-        if (!wide && !tall) {
+        if (!tall) {
             return {};
         }
         const char* why =
-            wide && tall
-                ? "#690: the dialog is wider than the window at its least "
-                  "width and taller than it at its least height"
-            : wide ? "#690: the dialog is wider than the window at its least "
-                     "width"
-                   : "#690: the dialog is taller than the window at its least "
-                     "height";
+            "#740: the dialog is taller than the window at its least height";
         return {
             .Matches =
-                [wide, tall, least, lowest](const LayoutProblem& problem) {
+                [tall, lowest](const LayoutProblem& problem) {
                     constexpr double tolerance = 0.5;
                     const QRectF& box = problem.Box;
                     const QRectF& shown = problem.Shown;
                     const QRectF& card = problem.Scope;
-                    const bool cutRight =
-                        wide && problem.Width == least &&
-                        box.right() > shown.right() + tolerance &&
-                        std::abs(shown.right() - problem.Width) <= tolerance;
-                    const bool cutLeft =
-                        wide && problem.Width == least &&
-                        box.left() < shown.left() - tolerance &&
-                        std::abs(shown.left()) <= tolerance;
                     const bool cutBottom =
                         tall && problem.Height == lowest &&
                         box.bottom() > shown.bottom() + tolerance &&
@@ -324,11 +300,9 @@ private:
                            (cutTop || box.top() >= card.top() - tolerance) &&
                            (cutBottom ||
                             box.bottom() <= card.bottom() + tolerance) &&
-                           (cutRight || cutLeft || cutBottom || cutTop) &&
-                           (cutRight ||
-                            box.right() <= shown.right() + tolerance) &&
-                           (cutLeft ||
-                            box.left() >= shown.left() - tolerance) &&
+                           (cutBottom || cutTop) &&
+                           box.right() <= shown.right() + tolerance &&
+                           box.left() >= shown.left() - tolerance &&
                            (cutBottom ||
                             box.bottom() <= shown.bottom() + tolerance) &&
                            (cutTop || box.top() >= shown.top() - tolerance);
@@ -355,36 +329,6 @@ private:
             }
         }
         return {};
-    }
-
-    // #691: the row of a command with a long key (the title and the key of the
-    // row are elided). The key of claude.remove is too long for the card on
-    // every platform (Cmd+Shift+Backspace on macOS, Ctrl+Shift+Delete
-    // elsewhere, plugins/claude/plugin.json). A problem is the defect when it
-    // is `truncated`, of the title or of the key of that row (paletteTitle or
-    // paletteKey, with the text of that row); a row of another command, or
-    // another item of the row, is not and fails the case.
-    //
-    // The source line of that row ("claude · claude.remove") is elided by
-    // design when the card is narrow ("the id elides", CommandPalette.qml): it
-    // is let through, that line of that row only, `truncated` only.
-    static Defect LongKey(const QStringList& texts) {
-        const auto source = [line = texts[2]](const LayoutProblem& problem) {
-            return problem.Kind == "truncated" && problem.Is("paletteSource") &&
-                   problem.Text == line;
-        };
-        return {.Matches =
-                    [texts](const LayoutProblem& problem) {
-                        return problem.Kind == "truncated" &&
-                               ((problem.Is("paletteTitle") &&
-                                 problem.Text == texts[0]) ||
-                                (problem.Is("paletteKey") &&
-                                 problem.Text == texts[1]));
-                    },
-                .Why =
-                    "#691: the title and the key of a row with a long key "
-                    "are elided",
-                .ByDesign = source};
     }
 
     // Asks the question of the Restart dialog of the window of `host`: the
@@ -756,7 +700,7 @@ private slots:
         }
         QObject* const dialog = AskRestart(Window());
         QVERIFY(dialog != nullptr && IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog));
     }
 
     void TheRestartDialogFitsAtEveryWidthOfTheSettingsWindow() {
@@ -826,6 +770,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Named(Window(), "linkInput_session") != nullptr, TIMEOUT_MS);
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
+        // The header elides even the dialog's first title ("Links of
+        // terminal (terminal.view)"), already too long for the least width;
+        // the defect below must let both titles taken through, not only the
+        // one of the longer name set below it.
+        const QString firstTitle = dialog->property("title").toString();
         const QString longName = "a-list-of-sessions-of-the-second-project";
         const QVariantMap state{
             {"instance", "the-terminal-of-the-second-project"},
@@ -849,13 +798,14 @@ private slots:
         problems += PopupProblems(Window(), dialog);
         // The header elides the title of the panel, by design
         // (`elide: Text.ElideRight` in LinkEditor.qml): it is let through,
-        // that header with that text only, `truncated` only. The labels of the
-        // inputs are not.
+        // that header with either title (the first or the long one above)
+        // only, `truncated` only. The labels of the inputs are not.
         Defect defect = FixedSize(Window(), dialog);
-        defect.ByDesign = [title = dialog->property("title").toString()](
+        defect.ByDesign = [firstTitle,
+                           longTitle = dialog->property("title").toString()](
                               const LayoutProblem& problem) {
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
-                   problem.Text == title;
+                   (problem.Text == firstTitle || problem.Text == longTitle);
         };
         Judge(problems, defect);
     }
@@ -892,8 +842,7 @@ private slots:
         // The folder is a path with no space, which the text wraps at its
         // slashes and hyphens: the check, which breaks at white space, takes
         // the path for a word that does not fit.
-        Judge(PopupProblems(Window(), dialog, {"sessionsTrustText"}),
-              FixedSize(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog, {"sessionsTrustText"}));
     }
 
     // Delete "<title>"? (sessions_commands_test: the key of the command on the
@@ -928,10 +877,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
-        // The heading elides the title of a session, by design: the heading
-        // is a line, and the question below it says what goes.
-        Judge(PopupProblems(Window(), dialog, {"sessionsQuestionTitle"}),
-              FixedSize(Window(), dialog));
+        // The heading wraps the title of a session, so nothing is cut.
+        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
     }
 
     // The palette (palette_test: the command shell.palette), with every
@@ -962,7 +909,28 @@ private slots:
         QVERIFY(field->setProperty("text", ">no command has these words"));
         QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, TIMEOUT_MS);
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, {LongKey(longKey), FixedSize(Window(), dialog)});
+        // The source line of that row ("claude · claude.remove") is elided by
+        // design when the card is narrow ("the id elides",
+        // CommandPalette.qml): it is let through, that line of that row only.
+        Defect defect;
+        // Below the card's own width (320, CommandPalette.qml) plus the
+        // margin the window's sweep leaves on each side (2 * windowMargin,
+        // 16, design 16-keymap.md and 18-style.md) the card itself is
+        // narrower than 320, and the title and the key of that row (the key
+        // is cut at 45% of the row by design, 16-keymap.md) may elide too;
+        // at the card's own width or wider they fit.
+        constexpr int cardWidth = 320;
+        constexpr int narrowBelow = cardWidth + 2 * 16;
+        defect.ByDesign = [longKey](const LayoutProblem& problem) {
+            const bool source =
+                problem.Is("paletteSource") && problem.Text == longKey[2];
+            const bool cut =
+                (problem.Is("paletteTitle") && problem.Text == longKey[0]) ||
+                (problem.Is("paletteKey") && problem.Text == longKey[1]);
+            return problem.Kind == "truncated" &&
+                   (source || (cut && problem.Width < narrowBelow));
+        };
+        Judge(problems, {defect, FixedSize(Window(), dialog)});
     }
 
     // The list of a FormComboBox of the settings window (the Theme box of the
