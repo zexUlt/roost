@@ -360,24 +360,22 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(top->height(), 76.0, TIMEOUT_MS);
     }
 
-    // The head of the terminal in a narrow panel: the label goes, the button
-    // of the lists stays, and the title keeps its 80 px.
+    // The head of the terminal in a narrow panel: the label goes, and the
+    // title keeps its 80 px.
     void TheLabelOfTheTerminalGoesWhenTheHeadIsNarrow() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
         }
         Focus("terminal");
-        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal", "terminalFocusLabel") &&
-                                     Shown("terminal", "listsButton"),
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal", "terminalFocusLabel"),
                                  TIMEOUT_MS);
         // The head has no button "Commands" any more: the palette opens from
         // the field of the window.
         QVERIFY(LabelOf("terminal", "commandsButton") == nullptr);
-        // The button of the lists (before the title) and the room the head
-        // keeps for the title (80), with the padding on both sides: the width
-        // at which the label does not fit, with a little to spare. The label
-        // needs its own width more.
+        // Where the title starts and the room the head keeps for it (80), with
+        // the padding on both sides: the width at which the label does not fit,
+        // with a little to spare. The label needs its own width more.
         const qreal lead = LabelOf("terminal", "terminalHeading")->x();
         const int narrow =
             static_cast<int>(lead + 2 * Theme::panelPadding() + 80 + 24);
@@ -385,7 +383,6 @@ private slots:
         Focus("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("terminal", "terminalFocusLabel"),
                                  TIMEOUT_MS);
-        QVERIFY(Shown("terminal", "listsButton"));
         QVERIFY(LabelOf("terminal", "terminalTitle")->width() >= 80);
 
         // Wide: the label is back.

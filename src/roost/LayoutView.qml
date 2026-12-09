@@ -15,13 +15,35 @@ Item {
     property var tree: null
     // How narrow and how low the layout may get: what the root node needs
     // (design.md §6); the window takes it as its own minimum.
-    readonly property real minimumWidth: rootNode.minWidth
+    readonly property real minimumWidth: rootNode.minWidth + view.stripRoom
     readonly property real minimumHeight: rootNode.minHeight
     // The lists of sessions are hidden: collapsed, not closed. Read-only; the
     // command `layout.toggleLists` hides them and shows them again.
     readonly property bool listsHidden: view.tree !== null && view.tree.listsHidden === true
     // The panel types that are lists of sessions, as Shell works them out.
     property var listTypes: []
+    // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
+    // of the layout where the lists were (the end when the first hidden list
+    // comes after the first shown panel in the document), the gap of the
+    // cards between it and them. `stripRoom` is what it takes off the layout.
+    readonly property int stripWidth: 28
+    readonly property int stripRoom: view.listsHidden ? view.stripWidth + Roost.theme.panelGap : 0
+    readonly property bool stripAtEnd: {
+        const leaves = [];
+        const walk = node => {
+            if (node.kind === "leaf") {
+                leaves.push(node);
+            }
+            for (const child of node.children ?? []) {
+                walk(child);
+            }
+        };
+        if (view.tree !== null) {
+            walk(view.tree);
+        }
+        const isList = leaf => view.listTypes.includes(leaf.panel);
+        return leaves.findIndex(isList) > leaves.findIndex(leaf => !isList(leaf));
+    }
     // Instance id -> its PanelSlot; replaced as a whole when a slot comes or
     // goes, so that a binding that reads it follows.
     property var slots: ({})
@@ -848,10 +870,61 @@ Item {
         });
     }
 
+    // The hidden lists, collapsed: the button that shows them is all it has.
+    Item {
+        id: listsStrip
+
+        objectName: "listsStrip"
+        visible: view.listsHidden
+        width: view.stripWidth
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: view.stripAtEnd ? undefined : parent.left
+        anchors.right: view.stripAtEnd ? parent.right : undefined
+        Accessible.role: Accessible.Pane
+        Accessible.name: "Hidden session lists"
+
+        ListsToggle {
+            id: stripButton
+
+            objectName: "listsStripButton"
+            listsShown: false
+            anchors.horizontalCenter: parent.horizontalCenter
+            // The middle of the 76 high head of a list.
+            y: 38 - height / 2
+        }
+    }
+
+    // With the keyboard the list comes back with it (the button of the strip
+    // has the keyboard when it shows them); a click leaves the keyboard where it
+    // is.
+    onListsHiddenChanged: {
+        if (!view.listsHidden && stripButton.visualFocus) {
+            const list = view.firstLeaf(view.tree, view.listTypes);
+            if (list !== null) {
+                view.lastFocused = list.instance;
+                view.focusWhenShown(list.instance, 100);
+            }
+        }
+    }
+
+    // The keyboard goes to the slot once it is visible again (the layout shows
+    // the lists a moment after the state changes); `tries` bounds the wait.
+    function focusWhenShown(instance, tries) {
+        const slot = view.slotOf(instance);
+        if (slot !== null && slot.visible && slot.width > 0) {
+            slot.forceActiveFocus();
+        } else if (tries > 0) {
+            Qt.callLater(() => view.focusWhenShown(instance, tries - 1));
+        }
+    }
+
     LayoutNode {
         id: rootNode
 
         anchors.fill: parent
+        anchors.leftMargin: view.stripAtEnd ? 0 : view.stripRoom
+        anchors.rightMargin: view.stripAtEnd ? view.stripRoom : 0
         node: view.tree
         view: view
         path: []

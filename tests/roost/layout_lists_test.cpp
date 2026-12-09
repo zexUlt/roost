@@ -542,9 +542,11 @@ private slots:
             TerminalOf("terminal")->property("session").toMap().value("id"),
             QVariant(id));
         QCOMPARE(TerminalOf("terminal")->status(), QString("open"));
-        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->width() >=
-                                     terminalWidth + listWidth + list2Width,
-                                 TIMEOUT_MS);
+        // The strip (28 and the gap of 12) takes some of it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance("terminal")->width() >=
+                terminalWidth + listWidth + list2Width - 40,
+            TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
 
         Toggle("terminal");

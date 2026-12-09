@@ -5,6 +5,7 @@
 // change as the fake `claude` lists them anew (the file next to it, polled by
 // the adapter), so that the head sees the changes of the real model.
 
+#include <QAccessible>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -91,7 +92,44 @@ private:
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier, at);
     }
 
+    // What a screen reader says of the item.
+    static QString AccessibleName(QQuickItem* item) {
+        const QAccessibleInterface* const accessible =
+            item == nullptr ? nullptr
+                            : QAccessible::queryAccessibleInterface(item);
+        return accessible == nullptr ? QString()
+                                     : accessible->text(QAccessible::Name);
+    }
+
+    // An item of the window's own (the strip), not of a panel.
+    QQuickItem* Strip(const char* name) {
+        return Root()->findChild<QQuickItem*>(name);
+    }
+
+    // The button of the list in the panel of `list`.
+    QQuickItem* ButtonOf(const QString& list) {
+        return HeadItem(list, "listsButton");
+    }
+
+    // A click of the mouse on the button of the strip, once it is there.
+    void ClickStrip() {
+        QTRY_VERIFY_WITH_TIMEOUT(Strip("listsStripButton") != nullptr &&
+                                     Strip("listsStripButton")->isVisible() &&
+                                     Strip("listsStripButton")->width() > 1,
+                                 TIMEOUT_MS);
+        const QQuickItem* button = Strip("listsStripButton");
+        QTest::mouseClick(
+            Window(), Qt::LeftButton, Qt::NoModifier,
+            button
+                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
+                .toPoint());
+    }
+
     bool Shown(const QString& instance) {
+        if (instance.startsWith("listsStrip")) {
+            const QQuickItem* strip = Strip(qPrintable(instance));
+            return strip != nullptr && strip->isVisible() && strip->width() > 1;
+        }
         const QQuickItem* slot = SlotByInstance(instance);
         return slot != nullptr && slot->isVisible() && slot->width() > 1;
     }
@@ -383,7 +421,9 @@ private slots:
         WAIT_FOR_META("terminal", "working · /work/alpha");
     }
 
-    void ListsHidesAndShowsEveryListThroughTheCommand() {
+    // The button of the list hides every list into the strip; the button of
+    // the strip brings them back with their width. The terminal head has none.
+    void ListsHideIntoAStripAndShowFromIt() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
@@ -391,41 +431,87 @@ private slots:
         OpenIdIn("list", "terminal", ALPHA);
         QVERIFY(!Root()->property("listsHidden").toBool());
         QVERIFY(Shown("list") && Shown("list2"));
+        QVERIFY(!Shown("listsStrip"));
         const qreal width = SlotByInstance("terminal")->width();
+        const qreal listWidth = SlotByInstance("list")->width();
 
-        Click("terminal", "listsButton");
+        Click("list", "listsButton");
         QTRY_VERIFY_WITH_TIMEOUT(Root()->property("listsHidden").toBool(),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!SlotByInstance("list")->isVisible() &&
                                      !SlotByInstance("list2")->isVisible(),
                                  TIMEOUT_MS);
         QVERIFY(Shell_->CurrentLayout().ListsHidden);
-        // The terminal has taken the room of the lists: the buttons are where
-        // they stay, and the next click lands on one.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Shown("listsStrip") && Shown("listsStripButton"), TIMEOUT_MS);
+        QCOMPARE(Strip("listsStrip")->width(), 28.0);
+        QVERIFY(HeadItem("terminal", "listsButton") == nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->width() > width,
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(StoredLayout().value("listsHidden"),
                                   QJsonValue(true), TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "lists-hidden"));
 
-        // The same button brings them back.
-        Click("terminal", "listsButton");
+        // The button of the strip brings them back, and the list is as wide
+        // as it was.
+        ClickStrip();
         QTRY_VERIFY_WITH_TIMEOUT(!Root()->property("listsHidden").toBool(),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown("listsStrip"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), listWidth,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("terminal")->width(), width,
+                                  TIMEOUT_MS);
         QVERIFY(!Shell_->CurrentLayout().ListsHidden);
+    }
+
+    // Tab reaches the button in the list and in the strip, a click does not
+    // take the keyboard; both have a name for the reader of the screen.
+    void BothButtonsTakeTabAndHaveNames() {
+        BootTwoPairs();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QQuickItem* const inList = ButtonOf("list");
+        QVERIFY(inList != nullptr);
+        QCOMPARE(inList->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::TabFocus));
+        QCOMPARE(inList->property("text").toString(), QString("Hide lists"));
+        Click("list", "listsButton");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("listsStripButton"), TIMEOUT_MS);
+        const QQuickItem* const inStrip = Strip("listsStripButton");
+        QCOMPARE(inStrip->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::TabFocus));
+        QCOMPARE(inStrip->property("text").toString(), QString("Show lists"));
+        // Both have a name for the reader of the screen.
+        QVERIFY(!AccessibleName(ButtonOf("list")).isEmpty());
+        QVERIFY(!AccessibleName(Strip("listsStripButton")).isEmpty());
+        QVERIFY(!AccessibleName(Strip("listsStrip")).isEmpty());
+
+        // Enter on the button of the strip shows the lists, and the keyboard
+        // goes to the list. (Tab reaches it by the policy checked above; a Tab
+        // in the window would type into the terminal that has the keyboard.)
+        Strip("listsStripButton")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Strip("listsStripButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!Root()->property("listsHidden").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
     }
 
     // The button of the head runs its command as a person's: through
     // `runByPerson`, so that a failure is in the strip and the next command of
     // a person takes an old one away (the service says `Started`).
-    void TheButtonsOfTheHeadRunTheirCommandAsAPersons() {
+    void TheButtonOfTheListRunsItsCommandAsAPersons() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
         }
         QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
-        Click("terminal", "listsButton");
+        Click("list", "listsButton");
         QTRY_COMPARE_WITH_TIMEOUT(started.size(), 1, TIMEOUT_MS);
         QCOMPARE(started.at(0).at(0).toString(), QString("layout.toggleLists"));
         QCOMPARE(started.size(), 1);
@@ -439,7 +525,7 @@ private slots:
             return;
         }
         QVERIFY(HeadItem("terminal", "terminalHead") != nullptr);
-        QVERIFY(HeadItem("terminal", "listsButton") != nullptr);
+        QVERIFY(HeadItem("terminal", "listsButton") == nullptr);
         QVERIFY(HeadItem("terminal", "commandsButton") == nullptr);
     }
 
@@ -454,7 +540,7 @@ private slots:
         terminal->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
 
-        Click("terminal", "listsButton");
+        Click("list", "listsButton");
         QTRY_VERIFY_WITH_TIMEOUT(Root()->property("listsHidden").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(terminal->hasActiveFocus());
@@ -473,78 +559,6 @@ private slots:
         }
         QVERIFY2(ScreenOf("terminal").contains(TYPED_WORLD),
                  qPrintable(ScreenReport("terminal")));
-    }
-
-    // A click on a button of another terminal panel hides nothing and leaves
-    // the keyboard where it was. The focus policy is checked by itself too:
-    // the default one of a Button on Linux takes the focus at a click, on
-    // macOS it does not.
-    void AClickOnAButtonOfAnotherPanelLeavesTheKeyboardAlone() {
-        BootTwoTerminals();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        const TerminalItem* const first = TerminalOf("terminal");
-        const TerminalItem* const second = TerminalOf("terminal2");
-        // "Lists" has no list to hide: the click changes nothing.
-        const Layout before = Shell_->CurrentLayout();
-        Click("terminal2", "listsButton");
-        // The barrier: the click on the field is handled after the click on
-        // the button, so the refusal (if any) has been handled by then.
-        QObject* palette = Root()->findChild<QObject*>("commandPalette");
-        QVERIFY(palette != nullptr);
-        ClickTheField();
-        QTRY_VERIFY_WITH_TIMEOUT(palette->property("opened").toBool(),
-                                 TIMEOUT_MS);
-        QVERIFY(Shell_->CurrentLayout() == before);
-        QVERIFY(!Root()->property("listsHidden").toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal") && Shown("terminal2"),
-                                 TIMEOUT_MS);
-
-        // The palette closes, and the keyboard is back in the panel it came
-        // from, not in the one whose button was clicked.
-        Press(Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!palette->property("opened").toBool(),
-                                 TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(first->hasActiveFocus(), TIMEOUT_MS);
-        QVERIFY(!second->hasActiveFocus());
-
-        // The second line: the button takes no focus by its policy.
-        QCOMPARE(HeadItem("terminal2", "listsButton")
-                     ->property("focusPolicy")
-                     .toInt(),
-                 static_cast<int>(Qt::NoFocus));
-    }
-
-    // The mouse on "Lists" of a window that has no list: refused, nothing
-    // changes, the window and the panels live on and the stored layout has no
-    // hidden state. That the hidden state survives a restart is the case of
-    // layout_lists_test (TheHiddenStateSurvivesARestartOfTheWindowAndRoostd).
-    void ListsInAWindowWithoutAListDoesNothing() {
-        BootTwoTerminals();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        const Layout before = Shell_->CurrentLayout();
-        const int slotCount = SlotCount();
-        for (int click = 0; click < 2; ++click) {
-            Click("terminal", "listsButton");
-        }
-        // The barrier: the click on the field is handled after the clicks on
-        // the button, so the refusals (if any) have been handled by then.
-        QObject* palette = Root()->findChild<QObject*>("commandPalette");
-        QVERIFY(palette != nullptr);
-        ClickTheField();
-        QTRY_VERIFY_WITH_TIMEOUT(palette->property("opened").toBool(),
-                                 TIMEOUT_MS);
-        QVERIFY(Shell_->CurrentLayout() == before);
-        QVERIFY(!Shell_->CurrentLayout().ListsHidden);
-        QVERIFY(!Root()->property("listsHidden").toBool());
-        QCOMPARE(SlotCount(), slotCount);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown("terminal") && Shown("terminal2"),
-                                 TIMEOUT_MS);
-        QVERIFY(!StoredLayout().contains("listsHidden"));
-        QCOMPARE(TitleOf("terminal"), QString("No session"));
     }
 
     // Markup and a line break in a title or a cwd are text on one line, as
@@ -572,9 +586,8 @@ private slots:
     }
 
     // In a narrow panel the title keeps 80 px or more and is cut with an
-    // ellipsis; the button of the lists stays (it is the visible way back for
-    // the lists), at the left of the title; the meta is cut in the middle.
-    void ANarrowPanelKeepsTheTitleAndTheListsButton() {
+    // ellipsis; the meta is cut in the middle.
+    void ANarrowPanelKeepsTheTitle() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
@@ -587,11 +600,8 @@ private slots:
         WAIT_FOR_TITLE("terminal",
                        "A title that is much too long for the head");
         // Wide: the button.
-        QVERIFY(Visible("terminal", "listsButton"));
 
         NarrowTo(220);
-        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
-                                 TIMEOUT_MS);
         const QQuickItem* title = HeadItem("terminal", "terminalTitle");
         QVERIFY(title->isVisible());
         QVERIFY2(title->width() >= 80,
@@ -603,23 +613,12 @@ private slots:
         QVERIFY(SaveSnapshot(Window(), "narrow-220"));
 
         NarrowTo(180);
-        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
-                                 TIMEOUT_MS);
         QVERIFY2(title->width() >= 80,
                  qPrintable(QString::number(title->width())));
-        const QQuickItem* lists = HeadItem("terminal", "listsButton");
-        // A picture, not the word.
-        const QQuickItem* const icon =
-            lists->findChild<QQuickItem*>("buttonIcon");
-        QVERIFY(icon != nullptr && icon->isVisible());
-        QVERIFY(lists->x() + lists->width() <=
-                HeadItem("terminal", "terminalHeading")->x());
         QVERIFY(SaveSnapshot(Window(), "narrow-180"));
 
         // Wide again.
         NarrowTo(640);
-        QTRY_VERIFY_WITH_TIMEOUT(Visible("terminal", "listsButton"),
-                                 TIMEOUT_MS);
     }
 
     // A large font of the interface: the two lines stay inside the head and
@@ -685,12 +684,12 @@ private slots:
 
         // The lists go: more columns, and the PTY has them.
         const int columns = terminal->columns();
-        Click("terminal", "listsButton");
+        Click("list", "listsButton");
         QTRY_VERIFY_WITH_TIMEOUT(terminal->columns() > columns, TIMEOUT_MS);
         QTRY_VERIFY2_WITH_TIMEOUT(
             ScreenOf("terminal").contains(PtySize("terminal")),
             qPrintable(ScreenReport("terminal")), TIMEOUT_MS);
-        Click("terminal", "listsButton");
+        ClickStrip();
         QTRY_COMPARE_WITH_TIMEOUT(terminal->columns(), columns, TIMEOUT_MS);
         QTRY_VERIFY2_WITH_TIMEOUT(
             ScreenOf("terminal").contains(PtySize("terminal")),

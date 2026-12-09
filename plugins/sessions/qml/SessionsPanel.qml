@@ -2419,11 +2419,21 @@ FocusScope {
             // The title, and under it the label of the keyboard while the
             // panel has it. The label keeps its place when it is not shown, so
             // that the title does not move.
+            // Hides the session lists of the window; the strip they collapse
+            // into has the same button to show them.
+            ListsToggle {
+                id: listsToggle
+
+                objectName: "listsButton"
+                x: Roost.theme.panelPadding
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
             Column {
                 id: titleColumn
 
                 objectName: "sessionsTitleColumn"
-                x: 20
+                x: listsToggle.x + listsToggle.width + 8
                 anchors.verticalCenter: parent.verticalCenter
                 // The title takes what the button leaves.
                 width: Math.min(Math.max(title.implicitWidth, inputLabel.implicitWidth), Math.max(0, newButton.x - 8 - x))

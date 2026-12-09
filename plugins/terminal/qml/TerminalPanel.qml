@@ -265,25 +265,8 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
-        // Where the title starts: after the button of the lists.
-        readonly property real headingX: listsButton.x + listsButton.width + 8
-
-        // Hides or shows the session lists of the window. At the left, as an
-        // icon, so that it stays in a narrow head: it is the visible way back
-        // for the lists (19-ux.md, "Скрытое возвращается несколькими
-        // путями"). Tabler Icons, icons/outline/layout-sidebar.svg.
-        HeadButton {
-            id: listsButton
-
-            objectName: "listsButton"
-            anchors.left: parent.left
-            anchors.leftMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Lists"
-            tip: "Show or hide the session lists"
-            paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
-            onClicked: root.runCommand("layout.toggleLists")
-        }
+        // Where the title starts: as in the head of a list.
+        readonly property real headingX: 20
 
         Column {
             id: heading
@@ -353,74 +336,6 @@ FocusScope {
                 color: Roost.theme.focus
                 text: "Input in terminal"
             }
-        }
-    }
-
-    function runCommand(command) {
-        if (Roost.commands !== null) {
-            Roost.commands.runByPerson(command);
-        }
-    }
-
-    // A quiet button of the head: no fill, `hoverBackground` under the mouse,
-    // 34 high, `radiusControl`. Not FormButton of the shell: a plugin does not
-    // import it, and it takes the focus. With `paths` it is a square with a
-    // picture of Tabler Icons (THIRD_PARTY_LICENSES) instead of the word; the
-    // word is still its name for the reader of the screen. The picture is an
-    // SVG of strokes made here with the colour of the text, as the IconButton
-    // of the settings window (QtQuick.Effects and QtQuick.Shapes, which would
-    // tint a file, are not in the Linux package); `paths` is the inside of the
-    // icon's 24 by 24 <svg>.
-    component HeadButton: Button {
-        id: control
-
-        property string tip: ""
-        property string paths: ""
-        readonly property bool pictured: paths !== ""
-        readonly property color textColor: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(textColor.r * 255) + "," + Math.round(textColor.g * 255) + "," + Math.round(textColor.b * 255) + ')" stroke-opacity="' + textColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
-
-        implicitHeight: 34
-        leftPadding: pictured ? 0 : 12
-        rightPadding: pictured ? 0 : 12
-        Accessible.name: text
-        focusPolicy: Qt.NoFocus
-        font: Roost.theme.rowFont
-        ToolTip.visible: hovered && tip !== ""
-        ToolTip.text: tip
-        ToolTip.delay: 600
-
-        contentItem: Item {
-            implicitWidth: control.pictured ? 16 : label.implicitWidth
-            implicitHeight: control.pictured ? 16 : label.implicitHeight
-
-            Text {
-                id: label
-
-                anchors.fill: parent
-                visible: !control.pictured
-                text: control.text
-                font: control.font
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                color: control.textColor
-            }
-
-            Image {
-                objectName: "buttonIcon"
-                anchors.fill: parent
-                visible: control.pictured
-                source: control.pictured ? "data:image/svg+xml;utf8," + encodeURIComponent(control.svg) : ""
-                sourceSize: Qt.size(16, 16)
-                fillMode: Image.PreserveAspectFit
-            }
-        }
-
-        background: Rectangle {
-            implicitWidth: control.pictured ? 34 : 64
-            radius: Roost.theme.radiusControl
-            color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
         }
     }
 
