@@ -1777,6 +1777,59 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window, "least"));
     }
 
+    // The same for the strip of the main window (#682): its text is whole
+    // (not truncated, as wide as its words need) and the buttons do not cover
+    // it, at the default and at the least width of the window.
+    void TheStripTextIsNotSqueezedByItsButtons() {
+        ServeRelease();
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StripShown(), TIMEOUT_MS);
+        const auto find = [this](const char* name) {
+            return Strip()->findChild<QQuickItem*>(name);
+        };
+        QQuickItem* const text = find("updateText");
+        QQuickItem* const install = find("updateInstallButton");
+        QQuickItem* const link = find("updateLinkButton");
+        QQuickItem* const dismiss = find("updateDismissButton");
+        QVERIFY(text != nullptr);
+        QVERIFY(install != nullptr);
+        QVERIFY(link != nullptr);
+        QVERIFY(dismiss != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(install->isVisible() && link->isVisible(),
+                                 TIMEOUT_MS);
+        QQuickWindow* const window = Window();
+        QTRY_VERIFY_WITH_TIMEOUT(window->isExposed(), TIMEOUT_MS);
+
+        const auto box = [](QQuickItem* item) {
+            return QRectF(item->mapToScene(QPointF(0, 0)),
+                          QSizeF(item->width(), item->height()));
+        };
+        const auto check = [&](const char* where) {
+            QTRY_VERIFY2_WITH_TIMEOUT(Strip()->width() == window->width() &&
+                                          text->width() > 0 &&
+                                          install->width() > 0,
+                                      where, TIMEOUT_MS);
+            QVERIFY2(!text->property("truncated").toBool(), where);
+            QVERIFY2(text->width() >= text->implicitWidth() ||
+                         text->property("lineCount").toInt() > 1,
+                     where);
+            // The text is not squeezed to a few letters.
+            QVERIFY2(text->width() >= 100, where);
+            for (QQuickItem* button : {install, link, dismiss}) {
+                QVERIFY2(!box(text).intersects(box(button)), where);
+                QVERIFY2(box(Strip()).contains(box(button)), where);
+            }
+        };
+        check("default size");
+        window->setWidth(window->minimumWidth());
+        QTRY_COMPARE_WITH_TIMEOUT(window->width(), window->minimumWidth(),
+                                  TIMEOUT_MS);
+        check("least width");
+    }
+
     // No newer release: the row is not there.
     void TheUpdatesPageHasNoOfferWithoutANewerRelease() {
         Serve(200, Release("v0.0.1"));

@@ -226,15 +226,14 @@ private slots:
                                   {"startedAt", qint64{1790153871692}},
                                   {"pid", 77}});
         QVERIFY2(session, qPrintable(Why(session)));
-        QCOMPARE(*session, (AgentSession{
-                               .Agent = "claude",
-                               .Id = "s1",
-                               .Title = "fix the build",
-                               .WorkingDirectory = "/src/roost",
-                               .State = EAgentState::Blocked,
-                               .StartedAt = 1790153871692,
-                               .Detail = "",
-                           }));
+        QCOMPARE(*session, (AgentSession{.Agent = "claude",
+                                         .Id = "s1",
+                                         .Title = "fix the build",
+                                         .WorkingDirectory = "/src/roost",
+                                         .State = EAgentState::Blocked,
+                                         .StartedAt = 1790153871692,
+                                         .Detail = "",
+                                         .Prs = {}}));
     }
 
     void ASessionNeedsOnlyAnIdAndAState() {
@@ -246,7 +245,8 @@ private slots:
                                          .WorkingDirectory = "",
                                          .State = EAgentState::Done,
                                          .StartedAt = 0,
-                                         .Detail = ""}));
+                                         .Detail = "",
+                                         .Prs = {}}));
     }
 
     void EveryStateIsKnown_data() {
@@ -269,15 +269,14 @@ private slots:
     }
 
     void ASessionGoesToJsonAndBack() {
-        const AgentSession session{
-            .Agent = "claude",
-            .Id = "s1",
-            .Title = "t",
-            .WorkingDirectory = "/w",
-            .State = EAgentState::Working,
-            .StartedAt = 5,
-            .Detail = "",
-        };
+        const AgentSession session{.Agent = "claude",
+                                   .Id = "s1",
+                                   .Title = "t",
+                                   .WorkingDirectory = "/w",
+                                   .State = EAgentState::Working,
+                                   .StartedAt = 5,
+                                   .Detail = "",
+                                   .Prs = {}};
         QCOMPARE(ToJson(session), (QJsonObject{{"agent", "claude"},
                                                {"id", "s1"},
                                                {"title", "t"},
@@ -297,12 +296,31 @@ private slots:
                              .WorkingDirectory = "",
                              .State = EAgentState::Blocked,
                              .StartedAt = 0,
-                             .Detail = "awaiting decision"};
+                             .Detail = "awaiting decision",
+                             .Prs = {}};
         QCOMPARE(ToJson(session).value("detail"),
                  QJsonValue("awaiting decision"));
         QCOMPARE(SessionFromJson("claude", ToJson(session)).value(), session);
         session.Detail.clear();
         QVERIFY(!ToJson(session).contains("detail"));
+    }
+
+    void ThePullRequestsGoToJsonAndBackAndNotWithoutAny() {
+        AgentSession session{.Agent = "claude",
+                             .Id = "s1",
+                             .Title = "",
+                             .WorkingDirectory = "",
+                             .State = EAgentState::Working,
+                             .StartedAt = 0,
+                             .Detail = "",
+                             .Prs = {"https://github.com/o/r/pull/7",
+                                     "https://github.com/o/r/pull/9"}};
+        QCOMPARE(ToJson(session).value("prs"),
+                 QJsonValue(QJsonArray{"https://github.com/o/r/pull/7",
+                                       "https://github.com/o/r/pull/9"}));
+        QCOMPARE(SessionFromJson("claude", ToJson(session)).value(), session);
+        session.Prs.clear();
+        QVERIFY(!ToJson(session).contains("prs"));
     }
 
     void BadSessionsAreRefused_data() {
@@ -336,6 +354,8 @@ private slots:
         QTest::newRow("startedAt fractional")
             << with("startedAt", 1.5) << "startedAt";
         QTest::newRow("detail as number") << with("detail", 5) << "detail";
+        QTest::newRow("prs as string") << with("prs", "x") << "prs";
+        QTest::newRow("a pr as number") << with("prs", QJsonArray{1}) << "prs";
     }
 
     void BadSessionsAreRefused() {

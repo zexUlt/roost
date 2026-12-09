@@ -130,6 +130,69 @@ FocusScope {
         return oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "));
     }
 
+    // The pull requests of the shown session, from the document of the plugin
+    // `pulls` ({"<agent>/<id>": [{number, repo, title, state, draft, url, checks,
+    // review, status}]}); empty without a session, without that plugin or while the
+    // session has none.
+    property var pulls: ({})
+    // The line `problem` of that document: gh is missing or not logged in.
+    property string pullsProblem: ""
+    readonly property var sessionPulls: session ? (pulls[session.agent + "/" + session.id] ?? []) : []
+
+    // The popup of the list, PullsPopup of the QML module RoostPulls (the
+    // plugin `pulls`); null while that plugin is off, and then the button is
+    // not there. It hangs under the button of the head.
+    property var pullsPopup: null
+
+    function readPulls() {
+        Roost.store.get("pulls", (error, result) => {
+            root.pulls = error ? {} : (result.document.pulls ?? {});
+            root.pullsProblem = error ? "" : (result.document.problem ?? "");
+        });
+    }
+
+    function makePullsPopup() {
+        try {
+            const popup = Qt.createQmlObject("import RoostPulls\nPullsPopup {}", pullsButton, "PullsPopup");
+            popup.pulls = Qt.binding(() => root.sessionPulls);
+            popup.problem = Qt.binding(() => root.pullsProblem);
+            popup.maxWidth = Qt.binding(() => root.width - 32);
+            pullsPopup = popup;
+        } catch (error) {
+            // The plugin `pulls` being off is a normal state, not a warning.
+            console.info("terminal: no pull requests popup: " + error);
+        }
+    }
+
+    // The command pulls.show: the list of the pull requests of the shown
+    // session; nothing without any.
+    function showPulls() {
+        if (pullsPopup !== null && pullsPopup.count > 0 && !pullsPopup.visible) {
+            pullsPopup.open();
+        }
+    }
+
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            if (Roost.connected) {
+                root.readPulls();
+            }
+        }
+    }
+
+    Connections {
+        target: Roost.store
+
+        function onChanged(plugin, document) {
+            if (plugin === "pulls") {
+                root.pulls = document.pulls ?? {};
+                root.pullsProblem = document.problem ?? "";
+            }
+        }
+    }
+
     Connections {
         target: Roost.sessions
 
@@ -167,6 +230,11 @@ FocusScope {
             Roost.commands.registerCommand("terminal.wordLeft", () => terminal.sendText("\x1bb"));
             Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
             Roost.commands.registerCommand("terminal.paste", () => terminal.pasteClipboard());
+            Roost.commands.registerCommand("pulls.show", () => showPulls());
+        }
+        makePullsPopup();
+        if (Roost.connected) {
+            readPulls();
         }
         registerSessionCommands();
         refreshAll();
@@ -292,7 +360,7 @@ FocusScope {
 
             anchors.left: parent.left
             anchors.leftMargin: head.headingX
-            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
+            anchors.right: pullsButton.visible ? pullsButton.left : inputLabel.visible ? inputLabel.left : parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
 
@@ -316,6 +384,42 @@ FocusScope {
                 color: Roost.theme.textSecondary
                 // The end of a path is the part that tells.
                 elide: Text.ElideMiddle
+            }
+        }
+
+        // The pull requests of the session: `7 · 1 failing` in the colour of
+        // the worst state, in the compact form (`7 ✗`) when the head is too
+        // narrow for the title and the words. It opens the list (PullsPopup)
+        // below it, and is not there while the session has no pull request.
+        // Tabler Icons, icons/outline/git-pull-request.svg.
+        HeadButton {
+            id: pullsButton
+
+            objectName: "pullsButton"
+            readonly property var popup: root.pullsPopup
+            readonly property var worst: popup ? popup.worst : null
+            readonly property string full: popup ? popup.count + (worst ? " \u00b7 " + worst.count + " " + worst.word : "") : ""
+            readonly property string compact: popup ? popup.count + (worst ? " " + popup.worstGlyph : "") : ""
+            // Room for the title (`titleMin`), the icon and the full words.
+            readonly property bool narrow: head.width - head.headingX - inputLabel.titleMin - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
+
+            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
+            anchors.rightMargin: Roost.theme.panelPadding
+            anchors.verticalCenter: parent.verticalCenter
+            visible: popup !== null && popup.count > 0
+            text: "Pull requests"
+            caption: narrow ? compact : full
+            accent: worst ? popup.worstColor : "transparent"
+            tip: "Show the pull requests of the session"
+            Accessible.name: "Pull requests: " + full
+            paths: '<path d="M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M6 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M18 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M6 8l0 8"/><path d="M11 6h5a2 2 0 0 1 2 2v8"/><path d="M14 9l-3 -3l3 -3"/>'
+            onClicked: root.showPulls()
+
+            TextMetrics {
+                id: fullMetrics
+
+                font: Roost.theme.rowFont
+                text: pullsButton.full
             }
         }
 
@@ -376,13 +480,17 @@ FocusScope {
 
         property string tip: ""
         property string paths: ""
+        // Words after the icon, and the colour they and the icon have instead
+        // of the grey ones (transparent: none).
+        property string caption: ""
+        property color accent: "transparent"
         readonly property bool pictured: paths !== ""
-        readonly property color textColor: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        readonly property color textColor: accent.a > 0 ? accent : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
         readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(textColor.r * 255) + "," + Math.round(textColor.g * 255) + "," + Math.round(textColor.b * 255) + ')" stroke-opacity="' + textColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
 
         implicitHeight: 34
-        leftPadding: pictured ? 0 : 12
-        rightPadding: pictured ? 0 : 12
+        leftPadding: pictured && caption === "" ? 0 : 10
+        rightPadding: pictured && caption === "" ? 0 : 10
         Accessible.name: text
         focusPolicy: Qt.NoFocus
         font: Roost.theme.rowFont
@@ -391,7 +499,7 @@ FocusScope {
         ToolTip.delay: 600
 
         contentItem: Item {
-            implicitWidth: control.pictured ? 16 : label.implicitWidth
+            implicitWidth: control.pictured ? 16 + (control.caption === "" ? 0 : 6 + captionLabel.implicitWidth) : label.implicitWidth
             implicitHeight: control.pictured ? 16 : label.implicitHeight
 
             Text {
@@ -409,16 +517,32 @@ FocusScope {
 
             Image {
                 objectName: "buttonIcon"
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: 16
                 visible: control.pictured
                 source: control.pictured ? "data:image/svg+xml;utf8," + encodeURIComponent(control.svg) : ""
                 sourceSize: Qt.size(16, 16)
                 fillMode: Image.PreserveAspectFit
             }
+
+            Text {
+                id: captionLabel
+
+                objectName: "buttonCaption"
+                anchors.left: parent.left
+                anchors.leftMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                visible: control.pictured && control.caption !== ""
+                text: control.caption
+                font: control.font
+                color: control.textColor
+            }
         }
 
         background: Rectangle {
-            implicitWidth: control.pictured ? 34 : 64
+            implicitWidth: control.pictured && control.caption === "" ? 34 : control.pictured ? 0 : 64
             radius: Roost.theme.radiusControl
             color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
         }
