@@ -557,7 +557,11 @@ void Adapter::AddDetails(Listing& listing) {
                          qUtf8Printable(session.Id), qUtf8Printable(problem));
             }
         }
-        details.insert(session.Id, {session.State, session.Detail});
+        // An empty result is not kept: the file may appear later, and the next
+        // poll reads it again while the session stays in the state.
+        if (!session.Detail.isEmpty()) {
+            details.insert(session.Id, {session.State, session.Detail});
+        }
     }
     Details_ = std::move(details);
 }

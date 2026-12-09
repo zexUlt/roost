@@ -736,14 +736,18 @@ private slots:
         QCOMPARE(sentS2.value("detail"),
                  QJsonValue("migration plan drafted, awaiting decision"));
 
-        // The file changes while the state stays: not read again, and a file
-        // that turns up later for a session without one is not looked for.
+        // A detail that was read is kept while the state stays, even if the
+        // file changes. A session that had none (no file, broken file) is read
+        // again on the next polls, so a file that turns up later is picked up.
         PutState("s2", StateJson("something else", QJsonValue::Null));
         PutState("s4", StateJson("late", QJsonValue::Null));
-        QVERIFY(WaitForRuns(3));
+        PutState("s5", StateJson("", "finished late"));
+        QTRY_COMPARE_WITH_TIMEOUT(Row("s4").value("detail"), QJsonValue("late"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Row("s5").value("detail"),
+                                  QJsonValue("finished late"), TIMEOUT_MS);
         QCOMPARE(Row("s2").value("detail"),
                  QJsonValue("migration plan drafted, awaiting decision"));
-        QVERIFY(!Row("s4").contains("detail"));
 
         // A new state is a new read.
         Put("agents.json", Agents({Entry("s1", "working"), Entry("s2", "done"),
