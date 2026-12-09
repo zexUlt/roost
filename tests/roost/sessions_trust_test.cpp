@@ -359,7 +359,16 @@ private:
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
                                  TIMEOUT_MS);
+        // Tab completes the path first: "~" becomes "~/" and stays in the
+        // field, the next Tab moves on.
         Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryBox()->hasActiveFocus() ||
+                DirectoryField()->property("text").toString().endsWith(u'/'),
+            TIMEOUT_MS);
+        if (!CategoryBox()->hasActiveFocus()) {
+            Tab();
+        }
         QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(), TIMEOUT_MS);
     }
 
