@@ -927,8 +927,15 @@ private slots:
             const bool cut =
                 (problem.Is("paletteTitle") && problem.Text == longKey[0]) ||
                 (problem.Is("paletteKey") && problem.Text == longKey[1]);
+            // The card keeps the left edge of the field (the input row lies
+            // over it), so in a window that narrow it is narrower still: its
+            // hint and the lines of its rows may elide.
+            const bool tiny =
+                problem.Width < narrowBelow &&
+                (problem.Is("paletteHint") || problem.Is("paletteSource") ||
+                 problem.Is("paletteTitle") || problem.Is("paletteKey"));
             return problem.Kind == "truncated" &&
-                   (source || (cut && problem.Width < narrowBelow));
+                   (source || tiny || (cut && problem.Width < narrowBelow));
         };
         Judge(problems, {defect, FixedSize(Window(), dialog)});
     }

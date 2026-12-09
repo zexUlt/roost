@@ -49,7 +49,8 @@ Popup {
     }
     // The least the card is wide, whatever the field: rows are unreadable
     // below it; at that width the card is wider than the field, on its left
-    // edge.
+    // edge. A window too narrow for it makes the card narrower: the left edge
+    // stays the field's, where the input row lies over the field.
     readonly property int leastWidth: 320
     // The height of the input row: that of the field.
     readonly property int inputHeight: anchorField !== null ? anchorRect.height : 40
@@ -238,11 +239,12 @@ Popup {
     // included) up to maxHeight; the list scrolls when the rows do not fit.
     // The top is the field's, so typing, which changes the number of rows,
     // grows and shrinks the card downward only. With no field: a card of 320
-    // at the top of the window. Never wider than
-    // the window less the margins.
-    width: Math.min(anchorField !== null ? Math.max(leastWidth, anchorRect.width) : leastWidth, parent.width - 2 * Roost.theme.windowMargin)
+    // at the top of the window. Never wider than the window less the margins
+    // (with a field: less its left edge and a margin, so the input row never
+    // leaves the field's place).
+    width: anchorField !== null ? Math.max(0, Math.min(Math.max(leastWidth, anchorRect.width), parent.width - anchorRect.x - Roost.theme.windowMargin)) : Math.min(leastWidth, parent.width - 2 * Roost.theme.windowMargin)
     height: Math.round(Math.min(contentItem.implicitHeight + topPadding + bottomPadding, maxHeight))
-    x: anchorField !== null ? Math.max(Roost.theme.windowMargin, Math.min(anchorRect.x, parent.width - width - Roost.theme.windowMargin)) : Math.round((parent.width - width) / 2)
+    x: anchorField !== null ? anchorRect.x : Math.round((parent.width - width) / 2)
     y: anchorField !== null ? anchorRect.y : Roost.theme.windowMargin
     padding: 0
     // Modal, as a quick open: a press outside the card closes it, like Escape

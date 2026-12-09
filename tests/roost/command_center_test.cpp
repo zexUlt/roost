@@ -22,6 +22,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "roost/title_bar.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -418,8 +419,7 @@ private slots:
                                std::abs(input.x() - strip.x()) <= 1 &&
                                std::abs(input.width() - strip.width()) <= 1;
                     }
-                    return sameRow && input.left() <= strip.left() + 1 &&
-                           input.right() >= strip.right() - 1;
+                    return sameRow && std::abs(input.x() - strip.x()) <= 1;
                 }(),
                 qPrintable(at + QStringLiteral(": the input is not over the "
                                                "field (%1x%2 at %3,%4)")
@@ -587,6 +587,55 @@ private slots:
         // With nothing open the signal is no harm.
         QVERIFY(QMetaObject::invokeMethod(bar, "pressed"));
         QVERIFY(!IsOpen());
+    }
+
+    // In a window so narrow that the card is wider than the field, the input
+    // row lies over the strip right of the field: that part is the card's, not
+    // the empty strip, so a press there neither closes the palette nor drags
+    // the window.
+    void TheInputRowOverTheStripIsNoEmptyPartOfTheBar() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        auto* const bar = Root()->findChild<TitleBar*>("titleBar");
+        QVERIFY(bar != nullptr);
+        Window()->setMinimumWidth(0);
+        ResizeTo(440);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenWith("");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SceneRect(Field()).right() > SceneRect(Strip()).right() + 8 &&
+                SceneRect(Field()).height() > 20,
+            TIMEOUT_MS);
+        const QRectF input = SceneRect(Field());
+        const QRectF strip = SceneRect(Strip());
+        const QRectF toolBar = SceneRect(Bar());
+        const qreal y = input.center().y();
+        const qreal to = std::min(input.right(), toolBar.right()) - 1;
+        // Points of the strip right of the field, inside the input row, that
+        // are the bar's when the palette is closed.
+        QList<QPointF> points;
+        Close();
+        for (int x = static_cast<int>(strip.right()) + 1; x < to; ++x) {
+            if (bar->PartAt(QPointF(x, y), {}) == StripPart::Empty) {
+                points.append(QPointF(x, y));
+            }
+        }
+        QVERIFY(!points.isEmpty());
+        OpenWith("");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const QPointF& point : points) {
+            QVERIFY2(bar->PartAt(point, {}) == StripPart::Control,
+                     qPrintable(QString::number(point.x())));
+        }
     }
 
     // The palette shows what the list shows: the name the user gave to a
