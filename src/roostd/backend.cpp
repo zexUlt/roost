@@ -257,12 +257,17 @@ void Backend::Dispatch(const QByteArray& line) {
 
 void Backend::Answer(const QJsonValue& id, const QString& method,
                      const QJsonValue& params) {
-    const rpc::Result result =
+    QFuture<rpc::Result> answer =
         RequestHandler_
             ? RequestHandler_(method, params)
-            : std::unexpected(rpc::Error::FromCode(
+            : rpc::Ready(std::unexpected(rpc::Error::FromCode(
                   rpc::EErrorCode::MethodNotFound,
-                  QStringLiteral("Method not found: %1").arg(method)));
+                  QStringLiteral("Method not found: %1").arg(method))));
+    answer.then(this,
+                [this, id](const rpc::Result& result) { Respond(id, result); });
+}
+
+void Backend::Respond(const QJsonValue& id, const rpc::Result& result) {
     QJsonObject response{
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), id},

@@ -59,12 +59,15 @@ struct NotifierOptions {
 // not; the other is absent (a null of a patch deletes the key).
 //
 // An event is a session whose state changes into blocked, done or failed. The
-// adapters take the baseline themselves and send session.stateChanged only for
-// a change, so a session not seen before is a change, and a session first
-// reported as blocked notifies. The same state again notifies nothing (an
-// adapter may repeat it for a new title). session.removed forgets the session,
-// and session.adapterStarted forgets the sessions of the restarted agents, so
-// that a state kept from before the restart does not swallow the next change.
+// adapters take the baseline themselves and send no session.stateChanged for
+// it, so this backend reads it with sessions.list at its start and after each
+// session.adapterStarted. A session not seen before is a change, and a session
+// first reported as blocked notifies, unless the baseline lists it in that
+// state: the event is then for a new title or cwd. An event that comes before
+// the answer with the baseline counts as a change. The same state again
+// notifies nothing. session.removed forgets the session, and
+// session.adapterStarted forgets the sessions of the restarted agents, so that
+// a state kept from before the restart does not swallow the next change.
 // A command runs for an event that is in `events` and in its own `events`
 // unless it is not `enabled`.
 //
@@ -141,6 +144,9 @@ private:
                      Answer answer);
     void OnResponse(const QJsonObject& response);
     void OnBusEvent(const QJsonObject& params);
+    // Asks sessions.list for the states of the sessions now and keeps those of
+    // the sessions no event has told of in Baseline_.
+    void RequestBaseline();
     void OnStateChanged(const QJsonObject& session);
     void OnRemoved(const QJsonObject& removed);
     void OnAdapterStarted(const QJsonObject& started);
@@ -171,6 +177,10 @@ private:
     std::optional<QJsonValue> SettingsRead_;
     // The last state of each session, by (agent, id).
     std::map<std::pair<QString, QString>, QString> States_;
+    // The state each session had in the list at the start or after the restart
+    // of its adapter, until an event tells of it: the same state in the first
+    // event is for a new title, not a change.
+    std::map<std::pair<QString, QString>, QString> Baseline_;
     CommandRunner Runner_;
 };
 

@@ -1086,13 +1086,16 @@ private slots:
         QCOMPARE(ListedById().value("a1").value("title").toString(),
                  "Agent title");
 
-        // The same names again, and a name of a session no agent serves,
-        // tell no one: the next event is the barrier.
-        SetNames({{"nobody/x", "Ghost"}});
-        SetNames({{"nobody/x", "Ghost"}});
-        SetNames({{"alpha/a2", "Barrier"}});
+        // The same names of a served session again, and a name of a session
+        // no agent serves, tell no one: the next event is the barrier.
+        SetNames({{"alpha/a1", "Again"}});
         QTRY_COMPARE_WITH_TIMEOUT(events.size(), 4, TIMEOUT_MS);
-        QCOMPARE(events[3].value("id").toString(), "a2");
+        QCOMPARE(events[3].value("title").toString(), "Again");
+        SetNames({{"alpha/a1", "Again"}});
+        SetNames({{"alpha/a1", "Again"}, {"nobody/x", "Ghost"}});
+        SetNames({{"alpha/a1", "Again"}, {"alpha/a2", "Barrier"}});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 5, TIMEOUT_MS);
+        QCOMPARE(events[4].value("id").toString(), "a2");
     }
 
     void TheStateTheAdapterTellsCarriesTheName() {
