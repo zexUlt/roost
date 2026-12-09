@@ -45,7 +45,7 @@ FocusScope {
     // Not less than the wider of the two titles needs beside "+ New" (the
     // window does not resize when the view changes; the metrics of a platform
     // differ: on Linux "Sessions" is a pixel wider than 200 leaves it, #692).
-    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + Math.max(titleMetrics.advanceWidth("Sessions"), titleMetrics.advanceWidth("Archive")) + 8 + newButton.width + Roost.theme.panelPadding))
+    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + Math.max(title.implicitWidth, otherTitle.implicitWidth) + 8 + newButton.width + Roost.theme.panelPadding))
 
     // The lowest it may be: the head whole with room below it, so that the
     // head is never cut by the panel (#698).
@@ -2436,12 +2436,6 @@ FocusScope {
                 width: Math.min(Math.max(title.implicitWidth, inputLabel.implicitWidth), Math.max(0, newButton.x - 8 - x))
                 spacing: 3
 
-                FontMetrics {
-                    id: titleMetrics
-
-                    font: Roost.theme.titleFont
-                }
-
                 Label {
                     id: title
 
@@ -2483,6 +2477,16 @@ FocusScope {
                         text: "Input in list"
                     }
                 }
+            }
+
+            // The other title, to measure it as the real title is laid out
+            // (the minimum width holds both).
+            Label {
+                id: otherTitle
+
+                visible: false
+                font: Roost.theme.titleFont
+                text: sessionsList.viewArchive ? "Sessions" : "Archive"
             }
 
             PanelButton {
