@@ -928,10 +928,10 @@ private slots:
                 (problem.Is("paletteTitle") && problem.Text == longKey[0]) ||
                 (problem.Is("paletteKey") && problem.Text == longKey[1]);
             // The card keeps the left edge of the field (the input row lies
-            // over it), so in a window that narrow it is narrower still: its
-            // hint and the lines of its rows may elide.
+            // over it), so it may be narrower than 320 (the scope is the
+            // card): its hint and the lines of its rows may elide.
             const bool tiny =
-                problem.Width < narrowBelow &&
+                problem.Scope.width() < cardWidth &&
                 (problem.Is("paletteHint") || problem.Is("paletteSource") ||
                  problem.Is("paletteTitle") || problem.Is("paletteKey"));
             return problem.Kind == "truncated" &&

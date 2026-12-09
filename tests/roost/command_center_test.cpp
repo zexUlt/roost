@@ -419,7 +419,8 @@ private slots:
                                std::abs(input.x() - strip.x()) <= 1 &&
                                std::abs(input.width() - strip.width()) <= 1;
                     }
-                    return sameRow && std::abs(input.x() - strip.x()) <= 1;
+                    return sameRow && std::abs(input.x() - strip.x()) <= 1 &&
+                           input.right() >= strip.right() - 1;
                 }(),
                 qPrintable(at + QStringLiteral(": the input is not over the "
                                                "field (%1x%2 at %3,%4)")
@@ -594,6 +595,9 @@ private slots:
     // the empty strip, so a press there neither closes the palette nor drags
     // the window.
     void TheInputRowOverTheStripIsNoEmptyPartOfTheBar() {
+#ifndef Q_OS_MACOS
+        QSKIP("the title bar strip is macOS only");
+#endif
         Boot();
         if (QTest::currentTestFailed()) {
             return;
