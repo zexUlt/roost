@@ -106,11 +106,13 @@ const QString SEARCH_TEXT = QStringLiteral("Cmd+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Cmd+Backspace");
 const QString REMOVE_TEXT = QStringLiteral("Cmd+Shift+Backspace");
 const QString RESPAWN_TEXT = QStringLiteral("Cmd+R");
+const QString FAVORITE_TEXT = QStringLiteral("Cmd+Shift+S");
 #else
 const QString SEARCH_TEXT = QStringLiteral("Ctrl+Shift+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Delete");
 const QString REMOVE_TEXT = QStringLiteral("Ctrl+Shift+Delete");
 const QString RESPAWN_TEXT = QStringLiteral("Ctrl+Shift+R");
+const QString FAVORITE_TEXT = QStringLiteral("Ctrl+Shift+S");
 #endif
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
@@ -473,6 +475,31 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
+    // The key of Report a Bug (Cmd+Shift+B, macOS only) is a key of the
+    // window: with the keyboard in the list it opens the dialog, and the key
+    // of the favorite of the form (Cmd+Shift+S) does not shadow it.
+    void TheReportBugKeyOpensTheDialogWithTheKeyboardInTheList() {
+#ifndef Q_OS_MACOS
+        QSKIP(
+            "shell.reportBug has no key on Linux: Ctrl+Shift+B is the "
+            "program's");
+#endif
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        GiveTheListTheKeyboard();
+        const auto shown = [&] {
+            const QObject* const dialog =
+                Root()->findChild<QObject*>("bugReportDialog");
+            return dialog != nullptr && dialog->property("visible").toBool();
+        };
+        QVERIFY(Root()->findChild<QObject*>("bugReportDialog") != nullptr);
+        QVERIFY(!shown());
+        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(shown(), TIMEOUT_MS);
+    }
+
     // The single-letter keys of the list are gone: every letter and symbol the
     // list had does nothing. The table has no key of the list that is not an
     // arrow, Delete, or a key with Cmd or Ctrl.
@@ -504,9 +531,11 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
         QVERIFY(StoredDocument().value("pinned").toArray().isEmpty());
         QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
-        // The table: no key of the list is a letter or a symbol.
-        const QStringList allowed = {
-            "Down", "Up", "Left", "Right", "Delete", SEARCH_TEXT, ARCHIVE_TEXT};
+        // The table: no key of the list is a letter or a symbol (the favorite
+        // key of the form has a window modifier).
+        const QStringList allowed = {"Down",       "Up",         "Left",
+                                     "Right",      "Delete",     SEARCH_TEXT,
+                                     ARCHIVE_TEXT, FAVORITE_TEXT};
         for (const QJsonValue& entry :
              Api_->Keymap().Table().value("bindings").toArray()) {
             const QJsonObject binding = entry.toObject();

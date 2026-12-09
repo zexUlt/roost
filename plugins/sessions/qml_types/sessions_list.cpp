@@ -1,6 +1,12 @@
 #include "sessions/qml_types/sessions_list.hpp"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QFuture>
+#include <QPromise>
+
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 #include "sessions/model/agent_icon.hpp"
@@ -76,6 +82,7 @@ struct SessionsList::Exposed {
     bool Compact = false;
     QString NewAgent;
     QMap<QString, QString> NewModes;
+    QStringList Favorites;
     TabCounts Counts;
     QStringList Known;
     QString CursorKey;
@@ -83,7 +90,20 @@ struct SessionsList::Exposed {
     std::optional<QString> CursorCategory;
 };
 
-SessionsList::SessionsList(QObject* parent) : QAbstractListModel(parent) {}
+SessionsList::SessionsList(QObject* parent)
+    : QAbstractListModel(parent), Pool_(std::make_unique<QThreadPool>()) {
+    Pool_->setMaxThreadCount(2);
+}
+
+SessionsList::~SessionsList() {
+    // ~QThreadPool waits for its tasks, and a read of a hung mount never
+    // returns: the window would not close. A busy pool is leaked on purpose
+    // (the tasks only hold shared state, and the process is ending or the
+    // thread is stuck anyway); an idle one is deleted as usual.
+    if (Pool_->activeThreadCount() > 0) {
+        Pool_.release();
+    }
+}
 
 QStringList SessionsList::sourceRoleNames() {
     return {QStringLiteral("agent"),     QStringLiteral("id"),
@@ -333,6 +353,60 @@ QVariantMap SessionsList::newModes() const {
 
 void SessionsList::setNewMode(const QString& agent, const QString& mode) {
     edit([&] { return State_.SetNewMode(agent, mode); });
+}
+
+QStringList SessionsList::favorites() const { return State_.Favorites(); }
+
+QString SessionsList::toggleFavorite(const QString& typed) {
+    const DirectoryCheck check = CheckDirectory(typed);
+    const QString path = QDir::cleanPath(check.Path);
+    if (check.Problem.isEmpty() || State_.Favorites().contains(path)) {
+        edit([&] { return State_.ToggleFavorite(path); });
+        return {};
+    }
+    return check.Problem;
+}
+
+void SessionsList::completeDirectory(const QString& typed) {
+    if (PendingCompletions_.contains(typed)) {
+        return;
+    }
+    PendingCompletions_.insert(typed);
+    auto promise = std::make_shared<QPromise<DirectoryCompletion>>();
+    QFuture<DirectoryCompletion> future = promise->future();
+    promise->start();
+    Pool_->start([promise, typed] {
+        promise->addResult(CompleteDirectory(typed));
+        promise->finish();
+    });
+    future.then(this, [this, typed](const DirectoryCompletion& done) {
+        PendingCompletions_.remove(typed);
+        emit directoryCompleted(
+            typed, {{QStringLiteral("text"), done.Text},
+                    {QStringLiteral("candidates"), done.Candidates},
+                    {QStringLiteral("truncated"), done.Truncated}});
+    });
+}
+
+void SessionsList::probeDirectories(const QStringList& paths) {
+    // One task per path: a hung mount hides only its own answer.
+    for (const QString& path : paths) {
+        if (PendingProbes_.contains(path)) {
+            continue;
+        }
+        PendingProbes_.insert(path);
+        auto promise = std::make_shared<QPromise<bool>>();
+        QFuture<bool> future = promise->future();
+        promise->start();
+        Pool_->start([promise, path] {
+            promise->addResult(QFileInfo(path).isDir());
+            promise->finish();
+        });
+        future.then(this, [this, path](bool exists) {
+            PendingProbes_.remove(path);
+            emit directoriesProbed({{path, exists}});
+        });
+    }
 }
 
 QVariantMap SessionsList::counts() const {
@@ -996,6 +1070,7 @@ SessionsList::Exposed SessionsList::snapshot() const {
     out.Compact = State_.Compact();
     out.NewAgent = State_.NewAgent();
     out.NewModes = State_.NewModes();
+    out.Favorites = State_.Favorites();
     out.Counts = Counts_;
     out.Known = Known_;
     out.CursorKey = CursorKey_;
@@ -1044,6 +1119,9 @@ void SessionsList::announce(const Exposed& before) {
     }
     if (now.NewModes != before.NewModes) {
         emit newModesChanged();
+    }
+    if (now.Favorites != before.Favorites) {
+        emit favoritesChanged();
     }
     if (!(now.Counts == before.Counts)) {
         emit countsChanged();
