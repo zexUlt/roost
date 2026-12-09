@@ -127,6 +127,9 @@ void Notifier::Start() {
                         }
                     });
     }
+    // The baseline: the states the sessions have now, so that an event that
+    // repeats the state of a session for a new title or cwd is no change.
+    RequestBaseline();
     SendRequest(QStringLiteral("store.get"), QJsonObject{},
                 [this](const QJsonObject& response) {
                     const QJsonValue document =
@@ -204,6 +207,45 @@ void Notifier::OnBusEvent(const QJsonObject& params) {
     }
 }
 
+void Notifier::RequestBaseline() {
+    const auto removed = std::make_shared<RemovedSet>();
+    BaselinesInFlight_.push_back(removed);
+    SendRequest(QStringLiteral("sessions.list"), QJsonObject{},
+                [this, removed](const QJsonObject& response) {
+                    std::erase(BaselinesInFlight_, removed);
+                    const QJsonValue sessions =
+                        response.value(QStringLiteral("result"))
+                            .toObject()
+                            .value(QStringLiteral("sessions"));
+                    if (!sessions.isArray()) {
+                        Warn(QStringLiteral("cannot read the sessions: %1")
+                                 .arg(ReasonOf(response)));
+                        return;
+                    }
+                    for (const QJsonValue& value : sessions.toArray()) {
+                        const QJsonObject session = value.toObject();
+                        const auto key = std::pair{
+                            session.value(QStringLiteral("agent")).toString(),
+                            session.value(QStringLiteral("id")).toString()};
+                        const QString state =
+                            session.value(QStringLiteral("state")).toString();
+                        // A session an event has told of since is known
+                        // better than the list, which may be older.
+                        // A session removed since the request was sent is
+                        // gone, whatever the list says. An agent the list
+                        // shows as unavailable has no state here and gets no
+                        // baseline: it is not asked again before its next
+                        // session.adapterStarted.
+                        if (!key.second.isEmpty() && !state.isEmpty() &&
+                            !States_.contains(key) && !removed->contains(key)) {
+                            Baseline_.insert_or_assign(key, state);
+                        }
+                    }
+                    Note(QStringLiteral("read the baseline of %1 sessions")
+                             .arg(sessions.toArray().size()));
+                });
+}
+
 void Notifier::OnStateChanged(const QJsonObject& session) {
     Session seen{
         .Agent = session.value(QStringLiteral("agent")).toString(),
@@ -217,12 +259,23 @@ void Notifier::OnStateChanged(const QJsonObject& session) {
         return;
     }
     const auto key = std::pair{seen.Agent, seen.Id};
-    // The adapters send session.stateChanged only for a change (the first
-    // list of an adapter is the baseline and sends nothing), so a session seen
-    // for the first time is a change too. The same state again is not: an
-    // adapter may repeat it for a new title.
+    // The adapters send session.stateChanged for a change (the first list of
+    // an adapter is the baseline and sends nothing), so a session not seen
+    // before is a change too, except one that the baseline lists in this state:
+    // that event is for a new title or cwd. The same state again is not a
+    // change either. An event that came before the answer with the baseline is
+    // taken for a change.
     const auto known = States_.find(key);
-    if (known != States_.end() && known->second == seen.State) {
+    const auto baseline = Baseline_.find(key);
+    const bool unchanged =
+        known != States_.end()
+            ? known->second == seen.State
+            : baseline != Baseline_.end() && baseline->second == seen.State;
+    if (baseline != Baseline_.end()) {
+        Baseline_.erase(baseline);
+    }
+    if (unchanged) {
+        States_.insert_or_assign(key, seen.State);
         return;
     }
     States_.insert_or_assign(key, seen.State);
@@ -240,12 +293,23 @@ void Notifier::OnAdapterStarted(const QJsonObject& started) {
         std::erase_if(States_, [&id](const auto& entry) {
             return entry.first.first == id;
         });
+        std::erase_if(Baseline_, [&id](const auto& entry) {
+            return entry.first.first == id;
+        });
     }
+    // The sessions as they are after the restart are the new baseline.
+    RequestBaseline();
 }
 
 void Notifier::OnRemoved(const QJsonObject& removed) {
-    States_.erase({removed.value(QStringLiteral("agent")).toString(),
-                   removed.value(QStringLiteral("id")).toString()});
+    const auto key =
+        std::pair{removed.value(QStringLiteral("agent")).toString(),
+                  removed.value(QStringLiteral("id")).toString()};
+    States_.erase(key);
+    Baseline_.erase(key);
+    for (const auto& inFlight : BaselinesInFlight_) {
+        inFlight->insert(key);
+    }
 }
 
 void Notifier::ApplyDocument(const QJsonObject& document) {

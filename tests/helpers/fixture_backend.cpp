@@ -22,6 +22,8 @@
 //   fixture.split    sends the answer in two writes 50 ms apart, after a
 //                    notification
 //   fixture.ask      sends roostd a request and returns its answer
+//   fixture.askAndCrash  sends roostd a request with id "ask" and exits with
+//                    code 3 without waiting for the answer
 //   fixture.hang     never answers
 //   fixture.badError answers with an error that is not an object
 //   fixture.empty    answers with neither a result nor an error
@@ -229,6 +231,10 @@ void Run(const QJsonValue& id, const QString& command, const QJsonValue& args,
             {{"jsonrpc", "2.0"}, {"id", "ask"}, {"method", "roostd.anything"}});
         const QJsonObject reply = ReadMessage();
         Answer(id, reply);
+    } else if (command == "fixture.askAndCrash") {
+        Send(
+            {{"jsonrpc", "2.0"}, {"id", "ask"}, {"method", "roostd.anything"}});
+        std::_Exit(3);
     } else if (command == "fixture.hang") {
         // No answer.
     } else if (command == "fixture.stall") {

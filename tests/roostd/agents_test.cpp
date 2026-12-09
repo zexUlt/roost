@@ -17,17 +17,19 @@
 #include "core/frame.hpp"
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
+#include "core/store.hpp"
 #include "roostd/adapter_bridge.hpp"
 #include "roostd/backend.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
+#include "roostd/store_service.hpp"
 
 using namespace roost;
 using namespace std::chrono_literals;
 
 namespace {
 
-constexpr int TIMEOUT_MS = 5000;
+constexpr int TIMEOUT_MS = 10000;
 
 template <typename TValue>
 bool WaitFor(const QFuture<TValue>& future, int timeoutMs = TIMEOUT_MS) {
@@ -158,9 +160,48 @@ private:
         QVERIFY(!crashed.result());
     }
 
+    // The names the user gave sessions are the `names` of the document of the
+    // plugin `sessions`, which the store service hands to the host.
+    QString ConfigPath() const { return Dir_->filePath("config"); }
+
+    bool StartWithStore() {
+        if (!Start()) {
+            return false;
+        }
+        Service_ = std::make_unique<StoreService>(Store(ConfigPath()), *Server_,
+                                                  *Host_);
+        return true;
+    }
+
+    // What the user's list does to the document: writes the document with
+    // `names`.
+    void SetNames(const QJsonObject& names) {
+        const QFuture<rpc::Result> set = Client_->Request(
+            "store.set",
+            QJsonObject{{"plugin", "sessions"},
+                        {"document", QJsonObject{{"names", names}}}});
+        QVERIFY(WaitFor(set));
+        QVERIFY(set.result().has_value());
+    }
+
+    // The sessions that sessions.list gives, by id.
+    QMap<QString, QJsonObject> ListedById() {
+        QMap<QString, QJsonObject> byId;
+        const rpc::Result listed = ListSessions();
+        if (listed) {
+            for (const QJsonValue& session :
+                 listed->toObject().value("sessions").toArray()) {
+                byId.insert(session.toObject().value("id").toString(),
+                            session.toObject());
+            }
+        }
+        return byId;
+    }
+
     std::unique_ptr<QTemporaryDir> Dir_;
     std::unique_ptr<Server> Server_;
     std::unique_ptr<PluginHost> Host_;
+    std::unique_ptr<StoreService> Service_;
     std::unique_ptr<RpcClient> Client_;
 
 private slots:
@@ -171,6 +212,7 @@ private slots:
 
     void cleanup() {
         Client_.reset();
+        Service_.reset();
         Host_.reset();
         Server_.reset();
     }
@@ -399,16 +441,19 @@ private slots:
                                    QJsonObject{{"agent", "alpha"},
                                                {"id", "a1"},
                                                {"title", ""},
+                                               {"agentTitle", ""},
                                                {"cwd", ""},
                                                {"state", "working"}},
                                    QJsonObject{{"agent", "alpha"},
                                                {"id", "a2"},
                                                {"title", ""},
+                                               {"agentTitle", ""},
                                                {"cwd", ""},
                                                {"state", "blocked"}},
                                    QJsonObject{{"agent", "gamma"},
                                                {"id", "g1"},
                                                {"title", ""},
+                                               {"agentTitle", ""},
                                                {"cwd", ""},
                                                {"state", "done"}},
                                }},
@@ -721,6 +766,7 @@ private slots:
                                 {"payload", QJsonObject{{"agent", "claude"},
                                                         {"id", "s1"},
                                                         {"title", "t"},
+                                                        {"agentTitle", "t"},
                                                         {"cwd", ""},
                                                         {"state", "blocked"}}},
                             }));
@@ -993,6 +1039,106 @@ private slots:
         QCOMPARE(unavailable.size(), 1);
         QCOMPARE(unavailable[0].toObject().value("reason").toString(),
                  QString("roostd stopped the backend of one"));
+    }
+
+    // The agent's title of "a1" is "Agent title", of "a2" "Other".
+    void AddNamedAgent() {
+        AddPlugin("sessions", {});
+        AddPlugin("one", {"alpha"});
+        SetAnswers(
+            "one",
+            {{"agent.listSessions",
+              QJsonObject{{"alpha", Result(QJsonArray{
+                                        QJsonObject{{"id", "a1"},
+                                                    {"state", "working"},
+                                                    {"title", "Agent title"}},
+                                        QJsonObject{{"id", "a2"},
+                                                    {"state", "idle"},
+                                                    {"title", "Other"}},
+                                    })}}}});
+    }
+
+    void TheListCarriesTheNameAndTheAgentsTitle() {
+        AddNamedAgent();
+        // The document is there before roostd starts.
+        QVERIFY(Store(ConfigPath())
+                    .Save("sessions",
+                          {{"names", QJsonObject{{"alpha/a1", "Given"}}}}));
+        QVERIFY(StartWithStore());
+        const QMap<QString, QJsonObject> listed = ListedById();
+        QCOMPARE(listed.value("a1").value("title").toString(), "Given");
+        QCOMPARE(listed.value("a1").value("agentTitle").toString(),
+                 "Agent title");
+        // A session without a name has the agent's title as both.
+        QCOMPARE(listed.value("a2").value("title").toString(), "Other");
+        QCOMPARE(listed.value("a2").value("agentTitle").toString(), "Other");
+    }
+
+    void ARenameAndItsResetAreEventsOfTheSession() {
+        AddNamedAgent();
+        QVERIFY(StartWithStore());
+        QList<QJsonObject> events;
+        QVERIFY(Server_->Bus().Subscribe(
+            "session.stateChanged",
+            [&](const QString&, const QJsonValue& payload) {
+                events.append(payload.toObject());
+            }));
+
+        SetNames({{"alpha/a1", "Given"}});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 1, TIMEOUT_MS);
+        QCOMPARE(events[0].value("id").toString(), "a1");
+        QCOMPARE(events[0].value("title").toString(), "Given");
+        QCOMPARE(events[0].value("agentTitle").toString(), "Agent title");
+        QCOMPARE(events[0].value("state").toString(), "working");
+        QCOMPARE(ListedById().value("a1").value("title").toString(), "Given");
+
+        // A change of the name.
+        SetNames({{"alpha/a1", "Second"}});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 2, TIMEOUT_MS);
+        QCOMPARE(events[1].value("title").toString(), "Second");
+
+        // Clearing the name gives the agent's title back.
+        SetNames({});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 3, TIMEOUT_MS);
+        QCOMPARE(events[2].value("title").toString(), "Agent title");
+        QCOMPARE(events[2].value("agentTitle").toString(), "Agent title");
+        QCOMPARE(ListedById().value("a1").value("title").toString(),
+                 "Agent title");
+
+        // The same names of a served session again, and a name of a session
+        // no agent serves, tell no one: the next event is the barrier.
+        SetNames({{"alpha/a1", "Again"}});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 4, TIMEOUT_MS);
+        QCOMPARE(events[3].value("title").toString(), "Again");
+        SetNames({{"alpha/a1", "Again"}});
+        SetNames({{"alpha/a1", "Again"}, {"nobody/x", "Ghost"}});
+        SetNames({{"alpha/a1", "Again"}, {"alpha/a2", "Barrier"}});
+        QTRY_COMPARE_WITH_TIMEOUT(events.size(), 5, TIMEOUT_MS);
+        QCOMPARE(events[4].value("id").toString(), "a2");
+    }
+
+    void TheStateTheAdapterTellsCarriesTheName() {
+        AddNamedAgent();
+        QVERIFY(Store(ConfigPath())
+                    .Save("sessions",
+                          {{"names", QJsonObject{{"alpha/a1", "Given"}}}}));
+        QVERIFY(StartWithStore());
+        QList<QJsonObject> events;
+        QVERIFY(Server_->Bus().Subscribe(
+            "session.stateChanged",
+            [&](const QString&, const QJsonValue& payload) {
+                events.append(payload.toObject());
+            }));
+        Notify("one",
+               {Notification(
+                   "session.stateChanged",
+                   QJsonObject{{"agent", "alpha"},
+                               {"session", QJsonObject{{"id", "a1"},
+                                                       {"state", "blocked"},
+                                                       {"title", "New"}}}})});
+        QCOMPARE(events.size(), 1);
+        QCOMPARE(events[0].value("title").toString(), "Given");
+        QCOMPARE(events[0].value("agentTitle").toString(), "New");
     }
 
     void WithoutTheHostThereIsNoList() {

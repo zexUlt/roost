@@ -160,6 +160,7 @@ void Backend::SetRequestHandler(RequestHandler handler) {
 void Backend::Launch() {
     Buffer_.clear();
     BreakReason_.clear();
+    ++Launches_;
     Uptime_.start();
     Process_->setProgram(Command_.front());
     Process_->setArguments(Command_.mid(1));
@@ -257,12 +258,23 @@ void Backend::Dispatch(const QByteArray& line) {
 
 void Backend::Answer(const QJsonValue& id, const QString& method,
                      const QJsonValue& params) {
-    const rpc::Result result =
+    QFuture<rpc::Result> answer =
         RequestHandler_
             ? RequestHandler_(method, params)
-            : std::unexpected(rpc::Error::FromCode(
+            : rpc::Ready(std::unexpected(rpc::Error::FromCode(
                   rpc::EErrorCode::MethodNotFound,
-                  QStringLiteral("Method not found: %1").arg(method)));
+                  QStringLiteral("Method not found: %1").arg(method))));
+    // An answer that comes after the process died, or after a restart,
+    // belongs to a request the process never sent: its ids start over.
+    answer.then(this,
+                [this, id, launch = Launches_](const rpc::Result& result) {
+                    if (launch == Launches_ && IsRunning()) {
+                        Respond(id, result);
+                    }
+                });
+}
+
+void Backend::Respond(const QJsonValue& id, const rpc::Result& result) {
     QJsonObject response{
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), id},

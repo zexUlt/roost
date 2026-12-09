@@ -45,6 +45,11 @@ struct AgentSession {
 // {agent, id, title, cwd, state, startedAt?, detail?}, state in lowercase.
 QJsonObject ToJson(const AgentSession& session);
 
+// The session as roostd serves it (sessions.list, session.stateChanged): the
+// row of ToJson with `title` being the name the user gave, if there is one,
+// and `agentTitle` always the agent's own title.
+QJsonObject ToServedJson(const AgentSession& session, const QString& name);
+
 // A session as an adapter sends it: {id, state, title?, cwd?, startedAt?,
 // detail?}.
 // Unknown keys are ignored.
