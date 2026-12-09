@@ -574,6 +574,17 @@ target_compile_definitions(notifications_test PRIVATE
     NOTIFICATIONS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/notifications")
 add_dependencies(notifications_test roostd fixture_backend notifications-backend)
 
+# The pulls plugin: the real roostd, the real backend, a fixture agent, a real
+# git repository and a fake gh first in PATH (never the real one).
+roost_add_qt_test(pulls_test plugins/pulls_test.cpp roost_test_helpers
+    pulls_backend_lib)
+target_compile_definitions(pulls_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    FAKE_GH_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pulls_fake_gh.sh"
+    PULLS_PLUGIN_DIR="${PROJECT_BINARY_DIR}/roost-plugins/pulls")
+add_dependencies(pulls_test roostd fixture_backend pulls-backend)
+
 # The Linux notifier of the notifications plugin (D-Bus,
 # org.freedesktop.Notifications): what needs no session bus (its own private
 # bus, if dbus-daemon is installed). Built where Qt6::DBus is.
@@ -871,6 +882,20 @@ target_compile_definitions(sessions_signs_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(sessions_signs_test roostd fake_tui claude-adapter sessions_qml)
+
+# The pull request of a session's branch in the list and in the terminal head
+# (plugin pulls): the real roostd and backend, a real repository, a fake gh.
+roost_add_qt_test(sessions_pulls_test roost/sessions_pulls_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(sessions_pulls_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FAKE_GH_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pulls_fake_gh.sh"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(sessions_pulls_test roostd fake_tui claude-adapter pulls-backend
+    sessions_qml)
 
 # Roost.theme: the default tokens against the old literals, and the elements of
 # the window and of the sessions panel against the tokens.
@@ -1658,6 +1683,7 @@ target_compile_definitions(install_layout_test PRIVATE
     CLAUDE_ADAPTER_FILE="$<TARGET_FILE_NAME:claude-adapter>"
     CODEX_ADAPTER_FILE="$<TARGET_FILE_NAME:codex-adapter>"
     NOTIFICATIONS_BACKEND_FILE="$<TARGET_FILE_NAME:notifications-backend>"
+    PULLS_BACKEND_FILE="$<TARGET_FILE_NAME:pulls-backend>"
     NOTIFICATIONS_LIBRARY_FILE="$<TARGET_FILE_NAME:notifications_library>"
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
     LOGS_MODULE_FILE="$<TARGET_FILE_NAME:logs_qml>"

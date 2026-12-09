@@ -1,0 +1,16 @@
+{
+  "id": "pulls",
+  "name": "Pull requests",
+  "version": "0.1.0",
+  "api": "0",
+  "native": { "qt": "6.8", "qmlImportPath": "qml" },
+  "backend": { "command": ["backend/pulls-backend"] },
+  "contributes": {
+    "commands": [
+      { "id": "pulls.show", "title": "Show Pull Requests", "menu": "Session", "menuGroup": "session", "menuTitle": "Show Pull Requests" }
+    ],
+    "keybindings": [
+      { "command": "pulls.show", "key": "Ctrl+Shift+O", "mac": "Cmd+Shift+O" }
+    ]
+  }
+}

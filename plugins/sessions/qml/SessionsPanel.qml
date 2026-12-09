@@ -1994,6 +1994,88 @@ FocusScope {
         }
     }
 
+    // The pull requests of the sessions: the document of the plugin `pulls`,
+    // {"<agent>/<id>": [{number, title, state, draft, url, checks, review}]}.
+    // The mark shows their count and the worst state; a click opens the list,
+    // PullsPopup of the plugin (the head of the terminal has the same). Without
+    // that plugin, or while it has nothing, there is no mark.
+    Item {
+        id: pullsFeed
+
+        visible: false
+
+        property var map: ({})
+        // The line `problem` of the document: gh is missing or not logged in.
+        property string problem: ""
+        // A PullsPopup that is never opened: its ordering and state words are
+        // the ones of the list, so the mark does not repeat them. Null while
+        // the plugin `pulls` is off.
+        property var helper: null
+
+        function read() {
+            Roost.store.get("pulls", (error, result) => {
+                pullsFeed.map = error ? {} : (result.document.pulls ?? {});
+                pullsFeed.problem = error ? "" : (result.document.problem ?? "");
+            });
+        }
+
+        function makePopup(parent) {
+            try {
+                return Qt.createQmlObject("import RoostPulls\nPullsPopup {}", parent, "PullsPopup");
+            } catch (error) {
+                // The plugin `pulls` being off is a normal state, not a warning.
+                console.info("sessions: no pull requests popup: " + error);
+                return null;
+            }
+        }
+
+        // The mark of a session: {text, color}, null without pull requests.
+        // `7 PR`, and when some are in trouble the worst state with their
+        // number: `7 PR · 1 failing` (failing, changes, pending).
+        function summary(key) {
+            const list = map[key] ?? [];
+            if (helper === null || list.length === 0) {
+                return null;
+            }
+            const ranks = list.map(pull => helper.classify(pull));
+            const worst = ranks.reduce((a, b) => a.rank <= b.rank ? a : b);
+            const trouble = worst.rank <= 2;
+            const count = ranks.filter(one => one.rank === worst.rank).length;
+            return {
+                "text": list.length + " PR" + (trouble ? " \u00b7 " + count + " " + worst.word : ""),
+                "color": trouble ? helper.wordColor(worst.word) : Roost.theme.textSecondary
+            };
+        }
+
+        Component.onCompleted: {
+            helper = makePopup(pullsFeed);
+            if (Roost.connected) {
+                read();
+            }
+        }
+
+        Connections {
+            target: Roost
+
+            function onConnectedChanged() {
+                if (Roost.connected) {
+                    pullsFeed.read();
+                }
+            }
+        }
+
+        Connections {
+            target: Roost.store
+
+            function onChanged(plugin, document) {
+                if (plugin === "pulls") {
+                    pullsFeed.map = document.pulls ?? {};
+                    pullsFeed.problem = document.problem ?? "";
+                }
+            }
+        }
+    }
+
     Rectangle {
         objectName: "sessionsBackground"
         anchors.fill: parent
@@ -2722,6 +2804,9 @@ FocusScope {
             // The signs of a row (design.md §18), each on its own:
             // the cursor, an unread session, a session that waits.
             readonly property bool isCursor: index === list.currentIndex
+            // The mark of the pull requests of the session (plugin pulls), or null.
+            readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
+            readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
             readonly property bool isWaiting: !isHeader && (model.state === "blocked" || model.state === "needs_input")
             // The second line of a session; in the compact view only under the
@@ -2975,7 +3060,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width
+                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -2993,6 +3078,42 @@ FocusScope {
                     color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
                     font: Roost.theme.smallFont
                     text: row.isHeader ? "" : root.oneLine(root.stateWord(row.model.state) + " · " + row.model.cwd)
+                }
+            }
+
+            // The pull requests of the session: `7 PR · 1 failing`; a click
+            // opens their list under the mark.
+            Label {
+                id: pullMark
+
+                // Made on the first click, a child of the mark.
+                property var popup: null
+
+                objectName: "sessionPull"
+                visible: !row.isHeader && row.pull !== null
+                anchors.right: parent.right
+                anchors.rightMargin: row.isUnread ? 26 : 12
+                y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
+                textFormat: Text.PlainText
+                font: Roost.theme.smallFont
+                color: row.pull === null ? Roost.theme.textSecondary : row.pull.color
+                text: row.pull === null ? "" : row.pull.text
+                Accessible.name: "Pull requests " + text
+
+                TapHandler {
+                    onTapped: {
+                        if (pullMark.popup === null) {
+                            const popup = pullsFeed.makePopup(pullMark);
+                            if (popup === null) {
+                                return;
+                            }
+                            popup.pulls = Qt.binding(() => pullsFeed.map[row.pullsKey] ?? []);
+                            popup.problem = Qt.binding(() => pullsFeed.problem);
+                            popup.maxWidth = Qt.binding(() => root.width - 32);
+                            pullMark.popup = popup;
+                        }
+                        pullMark.popup.open();
+                    }
                 }
             }
 

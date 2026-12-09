@@ -80,6 +80,10 @@ QJsonObject ToJson(const AgentSession& session) {
     if (!session.Detail.isEmpty()) {
         json.insert(QStringLiteral("detail"), session.Detail);
     }
+    if (!session.Prs.isEmpty()) {
+        json.insert(QStringLiteral("prs"),
+                    QJsonArray::fromStringList(session.Prs));
+    }
     return json;
 }
 
@@ -135,6 +139,23 @@ std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
         return std::unexpected(
             QStringLiteral("the detail of session %1 must be a string")
                 .arg(session.Id));
+    }
+    const QJsonValue prs = object.value(QStringLiteral("prs"));
+    if (!prs.isUndefined()) {
+        if (!prs.isArray()) {
+            return std::unexpected(
+                QStringLiteral("prs of session %1 must be an array of strings")
+                    .arg(session.Id));
+        }
+        for (const QJsonValue& url : prs.toArray()) {
+            if (!url.isString()) {
+                return std::unexpected(
+                    QStringLiteral("prs of session %1 must be an "
+                                   "array of strings")
+                        .arg(session.Id));
+            }
+            session.Prs.append(url.toString());
+        }
     }
     return session;
 }
