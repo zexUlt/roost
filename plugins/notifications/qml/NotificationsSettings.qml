@@ -145,6 +145,11 @@ Item {
             "sample": "My session needs you"
         },
         {
+            "name": "ROOST_DETAIL",
+            "help": "the longer text the agent gave for the event; empty if it gave none",
+            "sample": "Allow Bash: rm -rf build?"
+        },
+        {
             "name": "ROOST_SESSION_TITLE",
             "help": "the title of the session",
             "sample": "My session"
