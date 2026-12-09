@@ -600,6 +600,56 @@ private slots:
                  QJsonValue("s3"));
     }
 
+    // A change of the title or the cwd with the same state is one
+    // session.stateChanged with the whole new row (design.md §7); a listing
+    // that repeats the row sends nothing. The end of the next listing is the
+    // barrier: it follows the changes of its run in the same stream.
+    void ATitleOrACwdThatChangesIsSentWithTheWholeRow_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("cwd");
+        QTest::newRow("a rename") << "Renamed" << "/work/one";
+        QTest::newRow("a new cwd") << "First" << "/work/two";
+        QTest::newRow("both") << "Renamed" << "/work/two";
+    }
+
+    void ATitleOrACwdThatChangesIsSentWithTheWholeRow() {
+        QFETCH(QString, name);
+        QFETCH(QString, cwd);
+        const auto entry = [](const QString& title, const QString& where) {
+            QJsonObject json = Entry("s1", "working");
+            json.insert("name", title);
+            json.insert("cwd", where);
+            return json;
+        };
+        Put("agents.json", Agents({entry("First", "/work/one")}));
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QTRY_VERIFY_WITH_TIMEOUT(Listed() >= 2, TIMEOUT_MS);
+        QCOMPARE(Notifications().size(), 0);
+
+        Put("agents.json", Agents({entry(name, cwd)}));
+        QTRY_COMPARE_WITH_TIMEOUT(Notifications().size(), 1, TIMEOUT_MS);
+        QCOMPARE(Notifications()[0],
+                 (QJsonObject{
+                     {"jsonrpc", "2.0"},
+                     {"method", "session.stateChanged"},
+                     {"params", QJsonObject{{"agent", "claude"},
+                                            {"session",
+                                             QJsonObject{
+                                                 {"id", "s1"},
+                                                 {"state", "working"},
+                                                 {"title", name},
+                                                 {"cwd", cwd},
+                                             }}}},
+                 }));
+
+        // The same listing again: two ends of listings after the change, and
+        // still the one event.
+        const qsizetype listed = Listed();
+        QTRY_VERIFY_WITH_TIMEOUT(Listed() >= listed + 2, TIMEOUT_MS);
+        QCOMPARE(Notifications().size(), 1);
+    }
+
     // design.md §7: the end of a listing follows its changes, so a
     // window that hears it has the whole listing.
     void TheEndOfAListingIsSentAfterItsChanges() {
