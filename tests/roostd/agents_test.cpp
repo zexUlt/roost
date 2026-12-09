@@ -191,6 +191,7 @@ private slots:
                                .WorkingDirectory = "/src/roost",
                                .State = EAgentState::Blocked,
                                .StartedAt = 1790153871692,
+                               .Detail = "",
                            }));
     }
 
@@ -202,7 +203,8 @@ private slots:
                                          .Title = "",
                                          .WorkingDirectory = "",
                                          .State = EAgentState::Done,
-                                         .StartedAt = 0}));
+                                         .StartedAt = 0,
+                                         .Detail = ""}));
     }
 
     void EveryStateIsKnown_data() {
@@ -232,6 +234,7 @@ private slots:
             .WorkingDirectory = "/w",
             .State = EAgentState::Working,
             .StartedAt = 5,
+            .Detail = "",
         };
         QCOMPARE(ToJson(session), (QJsonObject{{"agent", "claude"},
                                                {"id", "s1"},
@@ -248,7 +251,10 @@ private slots:
     void ADetailGoesToJsonAndBackAndNotWithoutOne() {
         AgentSession session{.Agent = "claude",
                              .Id = "s1",
+                             .Title = "",
+                             .WorkingDirectory = "",
                              .State = EAgentState::Blocked,
+                             .StartedAt = 0,
                              .Detail = "awaiting decision"};
         QCOMPARE(ToJson(session).value("detail"),
                  QJsonValue("awaiting decision"));

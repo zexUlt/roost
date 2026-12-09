@@ -299,24 +299,28 @@ private slots:
              .Title = "Fix the flaky test",
              .WorkingDirectory = "/work/alpha",
              .State = "working",
-             .StartedAt = 1790150000000},
+             .StartedAt = 1790150000000,
+             .Detail = ""},
             {.Id = "bg-1b2c3d4e",
              .Title = "Review the PR",
              .WorkingDirectory = "/work/beta",
              .State = "blocked",
-             .StartedAt = 1790150100000},
+             .StartedAt = 1790150100000,
+             .Detail = ""},
             // No name: the id is the title.
             {.Id = "bg-2c3d4e5f",
              .Title = "bg-2c3d4e5f",
              .WorkingDirectory = "/work/gamma",
              .State = "done",
-             .StartedAt = 1790150200000},
+             .StartedAt = 1790150200000,
+             .Detail = ""},
             // Done, but busy with a new turn.
             {.Id = "bg-3d4e5f60",
              .Title = "Answer a question",
              .WorkingDirectory = "/work/delta",
              .State = "working",
-             .StartedAt = 1790150300000},
+             .StartedAt = 1790150300000,
+             .Detail = ""},
         };
         QCOMPARE(listing->Sessions, expected);
     }
@@ -445,10 +449,21 @@ private slots:
     }
 
     void ADetailGoesToJsonOnlyIfThereIsOne() {
-        QCOMPARE(ToJson({.Id = "s1", .State = "blocked", .Detail = "wait"})
+        QCOMPARE(ToJson({.Id = "s1",
+                         .Title = "",
+                         .WorkingDirectory = "",
+                         .State = "blocked",
+                         .StartedAt = 0,
+                         .Detail = "wait"})
                      .value("detail"),
                  QJsonValue("wait"));
-        QVERIFY(!ToJson({.Id = "s1", .State = "blocked"}).contains("detail"));
+        QVERIFY(!ToJson({.Id = "s1",
+                         .Title = "",
+                         .WorkingDirectory = "",
+                         .State = "blocked",
+                         .StartedAt = 0,
+                         .Detail = ""})
+                     .contains("detail"));
     }
 
     void ReadDetailTakesDetailThenTheResultOfADoneSession_data() {
@@ -508,7 +523,8 @@ private slots:
                          .Title = "t",
                          .WorkingDirectory = "/w",
                          .State = "done",
-                         .StartedAt = 5}),
+                         .StartedAt = 5,
+                         .Detail = ""}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "done"},
                               {"title", "t"},
@@ -518,7 +534,8 @@ private slots:
                          .Title = "s1",
                          .WorkingDirectory = "",
                          .State = "idle",
-                         .StartedAt = 0}),
+                         .StartedAt = 0,
+                         .Detail = ""}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "idle"},
                               {"title", "s1"},
@@ -591,7 +608,8 @@ private slots:
                                                .Title = "s1",
                                                .WorkingDirectory = "",
                                                .State = "idle",
-                                               .StartedAt = 0})}));
+                                               .StartedAt = 0,
+                                               .Detail = ""})}));
     }
 
     void AttachRunsClaudeAttach() {
