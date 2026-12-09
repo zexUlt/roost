@@ -48,7 +48,7 @@ Dialog {
     objectName: "bugReportDialog"
     title: "Report a Bug"
     modal: true
-    width: 520
+    width: Math.min(520, (Overlay.overlay ? Overlay.overlay.width : 520) - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding
@@ -128,6 +128,8 @@ Dialog {
         }
 
         Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
             text: "The zip will contain about.txt, description.txt and:"
             visible: !root.done
         }
@@ -138,6 +140,8 @@ Dialog {
                 required property var modelData
 
                 objectName: "fileEntry"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.Wrap
                 text: "  " + modelData.text
                 visible: !root.done
             }
@@ -244,7 +248,10 @@ Dialog {
             visible: root.done
         }
 
-        RowLayout {
+        // A Flow: at a narrow window the second button goes to the next line.
+        Flow {
+            Layout.fillWidth: true
+            spacing: 8
             visible: root.done
 
             FormButton {

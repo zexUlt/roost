@@ -2048,7 +2048,7 @@ FocusScope {
 
         objectName: "sessionsTrustDialog"
         modal: true
-        width: 420
+        width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
         padding: Roost.theme.panelPadding
@@ -2128,7 +2128,7 @@ FocusScope {
 
         objectName: "sessionsQuestionDialog"
         modal: true
-        width: 420
+        width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
         padding: Roost.theme.panelPadding

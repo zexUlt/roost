@@ -22,7 +22,7 @@ Dialog {
 
     objectName: "confirmDialog"
     modal: true
-    width: 420
+    width: visible ? Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin) : 420
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding
