@@ -1272,6 +1272,44 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
         QCOMPARE(BgRan().value(1),
                  QString("[--bg][--permission-mode][plan][--][Ship it]"));
+
+        // The other agent starts while Plan is remembered for claude: its
+        // start carries no mode flag.
+        OpenFormWithOtherChosen(true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(CreateButton()->property("enabled").toBool(),
+                                 TIMEOUT_MS);
+        Click(CreateButton());
+        VerifyListShown();
+        QTRY_COMPARE_WITH_TIMEOUT(OtherRuns().size(), 1, TIMEOUT_MS);
+        QCOMPARE(BgRan().size(), 2);
+        QVERIFY(!QJsonDocument(OtherRuns().value(0))
+                     .toJson()
+                     .contains("permission-mode"));
+    }
+
+    // A stored id that the form does not offer (any more) shows the first
+    // mode, and the start sends no flag.
+    void AnUnknownStoredModeShowsDefaultAndSendsNoFlag() {
+        FailOnWarnings();
+        Start({{"view",
+                QJsonObject{{"newModes",
+                             QJsonObject{{"claude", "bypassPermissions"}}}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ArmStart();
+        OPEN_FORM();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CurrentMode(), QString("Default"),
+                                  TIMEOUT_MS);
+        Type("Ship it");
+        Click(CreateButton());
+        VerifyListShown();
+        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
+        QCOMPARE(BgRan().value(1), QString("[--bg][--][Ship it]"));
     }
 
     void CreateWithATaskAndNoNameLeavesTheTitleToTheAgent() {

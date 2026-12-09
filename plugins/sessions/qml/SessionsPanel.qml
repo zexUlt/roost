@@ -3162,7 +3162,11 @@ FocusScope {
                         width: parent.width
                         visible: root.modesOf(root.draftAgent).length > 0
                         model: root.modesOf(root.draftAgent).map(mode => mode.title)
-                        currentIndex: root.modeIndex(root.draftAgent)
+                        // Reads `model` itself: a new model resets the index of
+                        // a ComboBox to 0, and this runs again after it, so the
+                        // result does not depend on which binding ran first.
+                        // `modeFlags` takes the index from the same function.
+                        currentIndex: model.length < 0 ? -1 : root.modeIndex(root.draftAgent)
                         onActivated: index => {
                             root.newProblem = "";
                             sessionsList.setNewMode(root.draftAgent, root.modesOf(root.draftAgent)[index].id);
