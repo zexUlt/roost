@@ -94,6 +94,7 @@ smoke() {
     env -i "HOME=$dir/home" "CFFIXED_USER_HOME=$dir/home" "TMPDIR=$dir/" \
         "PATH=$dir/bin:/usr/bin:/bin" "SHELL=$dir/no-such-shell" \
         "ROOST_SOCKET=$dir/run/roostd.sock" "ROOST_CONFIG=$dir/config" \
+        "ROOST_CLAUDE_JOBS_DIR=$dir/jobs" \
         "QT_QPA_PLATFORM=$qpa" "QML_DISABLE_DISK_CACHE=1" \
         "$app/Contents/MacOS/roost" --smoke-sessions >"$dir/window.out" 2>&1 </dev/null &
     pid=$!

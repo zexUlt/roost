@@ -44,6 +44,9 @@ struct AdapterOptions {
         std::chrono::milliseconds NewSession{120'000};
     };
     CommandTimeouts Timeouts;
+    // Where Claude Code keeps <id>/state.json of each background session
+    // (~/.claude/jobs); empty reads none, so no session has a detail.
+    QString JobsDir;
 };
 
 // The Claude adapter (design.md §7): lists Claude Code's background sessions
@@ -51,7 +54,7 @@ struct AdapterOptions {
 // at a time, and answers roostd from the last run:
 //
 //   agent.listSessions {agent: "claude"} -> [{id, state, title, cwd,
-//     startedAt?}]
+//     startedAt?, detail?}]
 //   agent.attachCommand {agent: "claude", session} -> {program, args} that
 //     runs `<Program> attach <session>`, or null for a session it does not
 //     list; for a pending id (see newSession) -> {program, args, cwd} of the
@@ -154,6 +157,10 @@ private:
         std::function<std::optional<jsonrpc::Result>(const RunOutput&)>
             onFailure = {});
     void OnPolled(std::expected<Listing, QString> listing);
+    // Sets Detail of the sessions of a listing that are blocked, done or
+    // failed: read from state.json when the session came into that state, kept
+    // from the last listing while it stays.
+    void AddDetails(Listing& listing);
     // Sends one JSON-RPC notification to roostd.
     void Notify(const QString& method, const QJsonObject& params);
     // The answer now if a run has finished, else once the first one does.
@@ -196,6 +203,9 @@ private:
     // The ids of Pending_, oldest first.
     QStringList PendingOrder_;
     std::vector<Waiting> Waiting_;
+    // The state a detail was read in and the detail, by session id, for the
+    // sessions of the last successful run that are blocked, done or failed.
+    QHash<QString, std::pair<QString, QString>> Details_;
     // Warnings already logged: the same one comes with every run.
     QSet<QString> Warned_;
 };

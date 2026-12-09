@@ -233,6 +233,7 @@ private slots:
                                .WorkingDirectory = "/src/roost",
                                .State = EAgentState::Blocked,
                                .StartedAt = 1790153871692,
+                               .Detail = "",
                            }));
     }
 
@@ -244,7 +245,8 @@ private slots:
                                          .Title = "",
                                          .WorkingDirectory = "",
                                          .State = EAgentState::Done,
-                                         .StartedAt = 0}));
+                                         .StartedAt = 0,
+                                         .Detail = ""}));
     }
 
     void EveryStateIsKnown_data() {
@@ -274,6 +276,7 @@ private slots:
             .WorkingDirectory = "/w",
             .State = EAgentState::Working,
             .StartedAt = 5,
+            .Detail = "",
         };
         QCOMPARE(ToJson(session), (QJsonObject{{"agent", "claude"},
                                                {"id", "s1"},
@@ -285,6 +288,21 @@ private slots:
         AgentSession unknownStart = session;
         unknownStart.StartedAt = 0;
         QVERIFY(!ToJson(unknownStart).contains("startedAt"));
+    }
+
+    void ADetailGoesToJsonAndBackAndNotWithoutOne() {
+        AgentSession session{.Agent = "claude",
+                             .Id = "s1",
+                             .Title = "",
+                             .WorkingDirectory = "",
+                             .State = EAgentState::Blocked,
+                             .StartedAt = 0,
+                             .Detail = "awaiting decision"};
+        QCOMPARE(ToJson(session).value("detail"),
+                 QJsonValue("awaiting decision"));
+        QCOMPARE(SessionFromJson("claude", ToJson(session)).value(), session);
+        session.Detail.clear();
+        QVERIFY(!ToJson(session).contains("detail"));
     }
 
     void BadSessionsAreRefused_data() {
@@ -317,6 +335,7 @@ private slots:
             << with("startedAt", -5) << "startedAt";
         QTest::newRow("startedAt fractional")
             << with("startedAt", 1.5) << "startedAt";
+        QTest::newRow("detail as number") << with("detail", 5) << "detail";
     }
 
     void BadSessionsAreRefused() {
