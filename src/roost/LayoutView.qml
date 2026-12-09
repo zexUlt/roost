@@ -63,6 +63,8 @@ Item {
     // The bottom area (BottomPanelArea) the layout sits above, or null: its
     // panel is one of those the focus commands go to.
     property Item bottomArea: null
+    // The keyboard is in the bottom area: it has the ring, no card has it.
+    readonly property bool bottomFocused: bottomArea !== null && bottomArea.focused
     // Instance id -> when the panel had the keyboard last (a counter); the
     // tie of the focus by direction goes to the panel with the highest.
     property var focusedAt: ({})

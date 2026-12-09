@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtCore
 import Roost.Api
 import RoostSessions
@@ -2137,7 +2138,7 @@ FocusScope {
 
         objectName: "sessionsTrustDialog"
         modal: true
-        width: 420
+        width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
         padding: Roost.theme.panelPadding
@@ -2217,7 +2218,7 @@ FocusScope {
 
         objectName: "sessionsQuestionDialog"
         modal: true
-        width: 420
+        width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
         padding: Roost.theme.panelPadding
@@ -2235,7 +2236,7 @@ FocusScope {
             text: questionDialog.title
             font: Roost.theme.headingFont
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             padding: Roost.theme.panelPadding
             bottomPadding: 0
         }
@@ -2265,11 +2266,15 @@ FocusScope {
             }
         }
 
-        contentItem: Label {
-            objectName: "sessionsQuestionText"
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            text: root.questionShown === null ? "" : root.questionShown.text
+        // A Layout, not a bare wrapping Label: that one loops on implicitHeight.
+        contentItem: ColumnLayout {
+            Label {
+                objectName: "sessionsQuestionText"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: root.questionShown === null ? "" : root.questionShown.text
+            }
         }
 
         footer: DialogButtonBox {

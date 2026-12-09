@@ -21,8 +21,9 @@ Dialog {
     signal confirmed
 
     objectName: "confirmDialog"
+    parent: Overlay.overlay
     modal: true
-    width: 420
+    width: Math.min(420, parent.width - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding
@@ -47,10 +48,14 @@ Dialog {
     // what the dialog warns about.
     onAboutToShow: cancelButton.forceActiveFocus()
 
-    contentItem: Label {
-        objectName: "confirmText"
-        text: root.text
-        wrapMode: Text.Wrap
+    // A bare wrapping Label as contentItem gave a binding loop on implicitHeight; a Layout does not.
+    contentItem: ColumnLayout {
+        Label {
+            objectName: "confirmText"
+            Layout.fillWidth: true
+            text: root.text
+            wrapMode: Text.Wrap
+        }
     }
 
     footer: DialogButtonBox {

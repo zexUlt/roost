@@ -98,7 +98,7 @@ Item {
 
             objectName: "panelCard"
             bare: root.stacked
-            focused: root.view.holdsLastFocused(root.node)
+            focused: root.view.holdsLastFocused(root.node) && !root.view.bottomFocused
 
             PanelSlot {
                 id: slot
