@@ -129,6 +129,8 @@ private:
     // urls changed.
     bool Upsert(const SessionKey& key, const QStringList& urls);
     void Forget(const SessionKey& key);
+    // Drops what is cached for urls that no session lists any more.
+    void PruneCache();
     // Asks about the urls of the session and publishes what is known.
     void Refresh(const SessionKey& key, std::chrono::milliseconds maxAge);
     void Ensure(const QString& url, std::chrono::milliseconds maxAge);

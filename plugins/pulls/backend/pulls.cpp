@@ -262,11 +262,29 @@ bool Pulls::Upsert(const SessionKey& key, const QStringList& urls) {
         return false;
     }
     found->second.Urls = urls;
+    PruneCache();
     return true;
+}
+
+void Pulls::PruneCache() {
+    std::set<QString> listed;
+    for (const auto& [key, tracked] : Sessions_) {
+        listed.insert(tracked.Urls.begin(), tracked.Urls.end());
+    }
+    // A url that is asked about now is left to finish.
+    std::erase_if(Cache_, [&](const auto& cached) {
+        const auto& [url, entry] = cached;
+        if (listed.contains(url) || entry.Running || entry.Queued) {
+            return false;
+        }
+        ForgetWarnings(url);
+        return true;
+    });
 }
 
 void Pulls::Forget(const SessionKey& key) {
     Sessions_.erase(key);
+    PruneCache();
     SetPulls(key, {});
 }
 

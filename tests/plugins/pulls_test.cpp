@@ -606,6 +606,20 @@ private slots:
             Changes().last().value("pulls").toArray().isEmpty(), TIMEOUT_MS);
     }
 
+    void AnAddressNoSessionListsAnyMoreIsForgottenNotKept() {
+        PutGh(4, PullJson(4, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}));
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{4}), TIMEOUT_MS);
+        QCOMPARE(GhRuns(4), 1);
+        Reports({Report("s1", "working", {})});
+        QTRY_VERIFY_WITH_TIMEOUT(PullsOf("s1").isEmpty(), TIMEOUT_MS);
+        // Listed again at once: a kept answer would be shown without a run
+        // of gh, a forgotten one is asked for.
+        Reports({Report("s1", "working", {UrlOf(4)})});
+        QTRY_COMPARE_WITH_TIMEOUT(GhRuns(4), 2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{4}), TIMEOUT_MS);
+    }
+
     void AMergedPullRequestDropsOutAMinuteAfterItsTimeAndIsNotAskedAgain() {
         // Merged just now, with a grace of 1.5 s; and one merged long ago,
         // which a restart of the daemon must not bring back.

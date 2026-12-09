@@ -1,11 +1,13 @@
 // The pull requests of a session in the window (the plugin `pulls`):
-// the mark in the row of the sessions list and in the head of the terminal, and
-// what a click and the command pulls.open do. The real roostd with the real
+// the mark in the row of the sessions list, and in the head of the terminal the
+// button with the count and the worst state and the popup of the list (rows,
+// keyboard, the command pulls.show). The real roostd with the real
 // plugin, the state.json of a session with its pull requests and a fake `gh`
 // first in the PATH of the daemon (never the real one); the window is
 // helpers/sessions_window.hpp. A web address is not opened: the test takes the
 // handler of the scheme https.
 
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -14,8 +16,10 @@
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QUrl>
 
 #include <memory>
@@ -117,8 +121,150 @@ private:
                               : row->findChild<QQuickItem*>("sessionPull");
     }
 
-    QQuickItem* HeadMark() {
-        return PanelOf(TERMINAL)->findChild<QQuickItem*>("terminalPull");
+    QQuickItem* PullsButton() {
+        return PanelOf(TERMINAL)->findChild<QQuickItem*>("pullsButton");
+    }
+
+    QQuickItem* TerminalItem() {
+        return PanelOf(TERMINAL)->findChild<QQuickItem*>("terminal");
+    }
+
+    // The items called `name` under `item`, in the order of the tree: the
+    // delegates of the popup are not QObject children of anything the test
+    // can name.
+    static void Collect(QQuickItem* item, const QString& name,
+                        QList<QQuickItem*>& found) {
+        for (QQuickItem* child : item->childItems()) {
+            if (child->objectName() == name) {
+                found.append(child);
+            }
+            Collect(child, name, found);
+        }
+    }
+
+    QList<QQuickItem*> InWindow(const QString& name) {
+        QList<QQuickItem*> found;
+        Collect(Window()->contentItem(), name, found);
+        return found;
+    }
+
+    QObject* PullsPopup() {
+        return PanelOf(TERMINAL)->findChild<QObject*>("pullsPopup");
+    }
+
+    bool PopupOpen() {
+        return PullsPopup() != nullptr &&
+               PullsPopup()->property("opened").toBool();
+    }
+
+    // What the rows of the popup say, top to bottom.
+    QStringList Rows() {
+        QStringList summaries;
+        for (QQuickItem* row : InWindow("pullRow")) {
+            summaries.append(row->property("summary").toString());
+        }
+        return summaries;
+    }
+
+    QQuickItem* PullsList() {
+        const QList<QQuickItem*> lists = InWindow("pullsList");
+        return lists.isEmpty() ? nullptr : lists.first();
+    }
+
+    // The command as the palette runs it.
+    void RunShowCommand() {
+        const QFuture<rpc::Result> ran =
+            Api_->Commands().RunByPerson(QStringLiteral("pulls.show"));
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+    }
+
+    // Gives the pulls backend the flags, as the manifest of a plugin that
+    // starts it with them: the plugin directory of the case is a real one
+    // that links what the built one has.
+    bool PullsFlags(const QStringList& flags) {
+        const QDir built(QStringLiteral(ROOST_PLUGINS_DIR "/pulls"));
+        const QString link = Dir_->filePath("plugins/pulls");
+        QFile::remove(link);
+        if (!QDir().mkpath(link) ||
+            !QFile::link(built.filePath("backend"), link + "/backend") ||
+            !QFile::link(built.filePath("qml"), link + "/qml")) {
+            return false;
+        }
+        QFile manifest(built.filePath("plugin.json"));
+        if (!manifest.open(QIODevice::ReadOnly)) {
+            return false;
+        }
+        QJsonObject json = QJsonDocument::fromJson(manifest.readAll()).object();
+        QJsonObject backend = json.value("backend").toObject();
+        QJsonArray command = backend.value("command").toArray();
+        for (const QString& flag : flags) {
+            command.append(flag);
+        }
+        backend.insert("command", command);
+        json.insert("backend", backend);
+        QSaveFile out(link + "/plugin.json");
+        return out.open(QIODevice::WriteOnly) &&
+               out.write(QJsonDocument(json).toJson()) >= 0 && out.commit();
+    }
+
+    // The pull request `number` of the repository `repo`, as `gh` prints it
+    // (the fake looks it up by the number), and its entry among the children
+    // of a state.json.
+    QJsonObject PutPull(int number, const QString& repo, const QString& state,
+                        const QJsonArray& rollup, const QString& review = {},
+                        bool draft = false, const QString& mergedAt = {}) {
+        const QString url =
+            QString("https://github.com/o/%1/pull/%2").arg(repo).arg(number);
+        const QJsonObject pull{
+            {"number", number},
+            {"title", QString("Title of %1").arg(number)},
+            {"state", state},
+            {"isDraft", draft},
+            {"url", url},
+            {"reviewDecision", review},
+            {"mergedAt", mergedAt.isEmpty() ? QJsonValue() : mergedAt},
+            {"statusCheckRollup", rollup}};
+        WriteFile(Work_->filePath(QString("gh/pr.%1.json").arg(number)),
+                  QJsonDocument(pull).toJson());
+        return QJsonObject{
+            {"id", QString::number(number)}, {"href", url}, {"kind", "pr"}};
+    }
+
+    // The first session has these pull requests among its children.
+    bool Children(const QJsonArray& children) {
+        QFile fake(QStringLiteral(FAKE_GH_PATH));
+        if (!fake.open(QIODevice::ReadOnly) ||
+            !QDir().mkpath(Dir_->filePath("bin")) ||
+            !WriteFile(Dir_->filePath("bin/gh"), fake.readAll(), true) ||
+            !QDir().mkpath(Dir_->filePath("jobs/" + ALPHA)) ||
+            !WriteFile(
+                Dir_->filePath("jobs/" + ALPHA + "/state.json"),
+                QJsonDocument(QJsonObject{{"children", children}}).toJson())) {
+            return false;
+        }
+        return WriteFile(
+            AgentsPath(),
+            ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")));
+    }
+
+    static QJsonArray Failed() {
+        return {
+            QJsonObject{{"status", "COMPLETED"}, {"conclusion", "FAILURE"}}};
+    }
+    static QJsonArray Running() {
+        return {QJsonObject{{"status", "IN_PROGRESS"}, {"conclusion", ""}}};
+    }
+    static QJsonArray Succeeded() {
+        return {
+            QJsonObject{{"status", "COMPLETED"}, {"conclusion", "SUCCESS"}}};
+    }
+
+    // Opens the session in the terminal, with the keyboard in the terminal.
+    void ShowAlphaInTerminal() {
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalItem() != nullptr, TIMEOUT_MS);
+        TerminalItem()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
     }
 
     void Click(QQuickItem* item) {
@@ -126,13 +272,6 @@ private:
             Window(), Qt::LeftButton, Qt::NoModifier,
             item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
                 .toPoint());
-    }
-
-    // The command as the palette runs it.
-    void RunOpenCommand() {
-        const QFuture<rpc::Result> ran =
-            Api_->Commands().RunByPerson(QStringLiteral("pulls.open"));
-        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
     }
 
     std::unique_ptr<QTemporaryDir> Work_;
@@ -144,6 +283,7 @@ private slots:
         Prepare();
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
+        QVERIFY(QDir().mkpath(Work_->filePath("gh")));
         GhDir_ = std::make_unique<ScopedEnv>("GH_FAKE_DIR",
                                              Work_->filePath("gh").toUtf8());
         Sink_ = std::make_unique<UrlSink>();
@@ -176,32 +316,136 @@ private slots:
                                   TIMEOUT_MS);
     }
 
-    void TheHeadOfTheTerminalShowsItAndTheCommandOpensIt() {
+    void
+    TheButtonOfTheHeadShowsTheCountAndTheWorstStateAndIsAbsentWithoutPulls() {
         Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
         QQuickItem* mark = Mark(ALPHA);
         QVERIFY(mark != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
 
-        // The session is open: its head has the mark.
         TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
         QTRY_VERIFY_WITH_TIMEOUT(
-            HeadMark() != nullptr && HeadMark()->isVisible(), TIMEOUT_MS);
-        QCOMPARE(HeadMark()->property("text").toString(), "#12 failing");
-        RunOpenCommand();
-        QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls, QStringList{PULL_URL},
-                                  TIMEOUT_MS);
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(PullsButton()->property("full").toString(),
+                 "1 \u00b7 1 failing");
+        QCOMPARE(PullsButton()->property("caption").toString(),
+                 "1 \u00b7 1 failing");
 
-        // The click on the mark of the head does the same.
-        Click(HeadMark());
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Sink_->Urls, (QStringList{PULL_URL, PULL_URL}), TIMEOUT_MS);
-
-        // A session without one: no mark, and the command opens nothing (it
-        // has run when its answer is in).
+        // A session without one: no button, and the command does nothing.
         TapRow(static_cast<int>(Ids().indexOf(BETA)));
-        QTRY_VERIFY_WITH_TIMEOUT(!HeadMark()->isVisible(), TIMEOUT_MS);
-        RunOpenCommand();
-        QCOMPARE(Sink_->Urls.size(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!PullsButton()->isVisible(), TIMEOUT_MS);
+        RunShowCommand();
+        QVERIFY(!PopupOpen());
+        QVERIFY(Sink_->Urls.isEmpty());
+    }
+
+    void ThePopupListsTheRowsWorstFirstWithTheRepositoryWhenTheyDiffer() {
+        QJsonArray children;
+        auto add = [&children](const QJsonObject& child) {
+            children.append(child);
+        };
+        add(PutPull(13, "r", "OPEN", Succeeded()));
+        add(PutPull(14, "r", "OPEN", {}, {}, true));
+        add(PutPull(94, "zet", "OPEN", Running()));
+        add(PutPull(12, "r", "OPEN", Failed()));
+        add(PutPull(15, "r", "OPEN", Succeeded(), "CHANGES_REQUESTED"));
+        add(PutPull(16, "r", "OPEN", Succeeded()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible() &&
+                PullsButton()->property("full").toString() ==
+                    "6 \u00b7 1 failing",
+            TIMEOUT_MS);
+
+        Click(PullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QCOMPARE(Rows(),
+                 (QStringList{
+                     "r#12 Title of 12, failing", "r#15 Title of 15, changes",
+                     "zet#94 Title of 94, pending", "r#16 Title of 16, passing",
+                     "r#13 Title of 13, passing", "r#14 Title of 14, draft"}));
+        // The popup opens below the button and ends at its right edge.
+        QQuickItem* popup = PullsList()->parentItem();
+        const QRectF button = PullsButton()->mapRectToScene(
+            QRectF(0, 0, PullsButton()->width(), PullsButton()->height()));
+        const QRectF card = popup->mapRectToScene(
+            QRectF(0, 0, popup->width(), popup->height()));
+        QVERIFY(card.top() >= button.bottom());
+        QVERIFY(qAbs(card.right() - button.right()) < 8);
+    }
+
+    void TheCommandOpensTheListWithTheCursorOnTheFirstRowAndTheKeysDriveIt() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+
+        // The key of the command, not only the command.
+        Press(Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsList() != nullptr && PullsList()->hasActiveFocus(),
+            TIMEOUT_MS);
+        QCOMPARE(PullsList()->property("currentIndex").toInt(), 0);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(PullsList()->property("currentIndex").toInt(),
+                                  1, TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QCOMPARE(PullsList()->property("currentIndex").toInt(), 1);
+        Press(Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(PullsList()->property("currentIndex").toInt(),
+                                  0, TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(PullsList()->property("currentIndex").toInt(),
+                                  1, TIMEOUT_MS);
+
+        // Enter opens the pull request of the row and closes the list; the
+        // keyboard is back in the terminal.
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls,
+                                  QStringList{"https://github.com/o/r/pull/13"},
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PopupOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
+
+        // Escape closes without opening, and the keyboard goes back too.
+        RunShowCommand();
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PullsList()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!PopupOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(Sink_->Urls.size(), 1);
+    }
+
+    void AMergedPullRequestLeavesTheListAfterTheGrace() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        children.append(PutPull(15, "r", "OPEN", Succeeded()));
+        QVERIFY(PullsFlags({"--grace-ms", "3000", "--interval-ms", "300",
+                            "--min-age-ms", "1"}));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr &&
+                PullsButton()->property("full").toString() ==
+                    "2 \u00b7 1 failing",
+            TIMEOUT_MS);
+        Click(PullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        QCOMPARE(Rows().size(), 2);
+
+        // It is merged now: the next poll sees it, and it stays for the grace.
+        PutPull(15, "r", "MERGED", {}, {}, false,
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows().value(1), "#15 Title of 15, merged",
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Rows(), (QStringList{"#12 Title of 12, failing"}), TIMEOUT_MS);
     }
 };
 

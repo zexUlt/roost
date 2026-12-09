@@ -255,6 +255,8 @@ private:
             plugins + "/notifications/qml/NotificationsSettings.qml",
             plugins + "/pulls/plugin.json",
             plugins + "/pulls/backend/" + PULLS_BACKEND_FILE,
+            plugins + "/pulls/qml/RoostPulls/qmldir",
+            plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
             plugins + "/sessions/plugin.json",
             plugins + "/sessions/qml/SessionsPanel.qml",
             plugins + "/sessions/qml/RoostSessions/qmldir",

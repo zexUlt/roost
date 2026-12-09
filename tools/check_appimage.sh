@@ -270,7 +270,8 @@ for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
     plugins/notifications/plugin.json plugins/notifications/backend/notifications-backend \
     plugins/notifications/lib/libnotifications.so \
     plugins/notifications/qml/NotificationsSettings.qml \
-    plugins/pulls/plugin.json plugins/pulls/backend/pulls-backend; do
+    plugins/pulls/plugin.json plugins/pulls/backend/pulls-backend \
+    plugins/pulls/qml/RoostPulls/qmldir plugins/pulls/qml/RoostPulls/PullsPopup.qml; do
     [ -e "$appdir/usr/lib/roost/$file" ] || fail "usr/lib/roost/$file is missing"
 done
 # linuxdeploy --library leaves a copy of each such module in usr/lib
