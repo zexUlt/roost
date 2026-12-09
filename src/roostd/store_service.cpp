@@ -26,6 +26,7 @@ rpc::Result StoreFailed(const QString& message) {
 }
 
 const QString CHANGED = QStringLiteral("store.changed");
+const QString SESSIONS = QStringLiteral("sessions");
 
 }  // namespace
 
@@ -34,7 +35,13 @@ StoreService::StoreService(Store store, Server& server, PluginHost& plugins,
     : QObject(parent),
       Store_(std::move(store)),
       Server_(server),
-      Plugins_(plugins.Registry()) {
+      Plugins_(plugins.Registry()),
+      Host_(plugins) {
+    if (Plugins_.Find(SESSIONS) != nullptr) {
+        if (const auto document = Store_.Load(SESSIONS)) {
+            Announce(SESSIONS, *document, false);
+        }
+    }
     // The handlers stay with the server; they find the service gone, if it is.
     const QPointer<StoreService> self(this);
     const auto gone = [] {
@@ -74,24 +81,22 @@ StoreService::StoreService(Store store, Server& server, PluginHost& plugins,
 
     // The backend of a plugin gets the same two methods for its own document.
     const auto own = [self](auto method) {
-        return [self, method](
-                   const QString& pluginId,
-                   const QJsonValue& params) -> QFuture<rpc::Result> {
+        return [self, method](const QString& pluginId,
+                              const QJsonValue& params) -> rpc::Result {
             if (!self) {
-                return rpc::Ready(
-                    Fail(rpc::EErrorCode::InternalError,
-                         QStringLiteral("the store is not available")));
+                return Fail(rpc::EErrorCode::InternalError,
+                            QStringLiteral("the store is not available"));
             }
             QJsonObject given = params.toObject();
             const QJsonValue plugin = given.value(QStringLiteral("plugin"));
             if (!plugin.isUndefined() && plugin != QJsonValue(pluginId)) {
-                return rpc::Ready(InvalidParams(
+                return InvalidParams(
                     QStringLiteral("a backend reaches the document of its own "
                                    "plugin only: leave out plugin or give %1")
-                        .arg(pluginId)));
+                        .arg(pluginId));
             }
             given.insert(QStringLiteral("plugin"), pluginId);
-            return rpc::Ready((self.data()->*method)(given));
+            return (self.data()->*method)(given);
         };
     };
     const bool servingGet = plugins.ServeBackends(QStringLiteral("store.get"),
@@ -142,6 +147,7 @@ rpc::Result StoreService::Set(const QJsonObject& params) {
     if (!saved) {
         return StoreFailed(saved.error());
     }
+    Announce(plugin.toString(), document.toObject());
     Server_.Bus().Publish(CHANGED, changed);
     return QJsonValue();
 }
@@ -177,8 +183,17 @@ rpc::Result StoreService::Patch(const QJsonObject& params) {
     if (!saved) {
         return StoreFailed(saved.error());
     }
+    Announce(plugin.toString(), *document);
     Server_.Bus().Publish(CHANGED, changed);
     return QJsonValue();
+}
+
+void StoreService::Announce(const QString& plugin, const QJsonObject& document,
+                            bool announce) {
+    if (plugin == SESSIONS) {
+        Host_.SetSessionNames(
+            document.value(QStringLiteral("names")).toObject(), announce);
+    }
 }
 
 bool StoreService::HasDocument(const QString& id) const {

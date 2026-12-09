@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -223,13 +224,44 @@ private:
     // What roostd and its backends wrote to stderr (roostd --log).
     QString Stderr() const { return QString::fromUtf8(Content("roostd.log")); }
 
+    // What the fixture agent answers to agent.listSessions, if `listed` has
+    // sessions: the file agent.json of the plugin "fix" is rewritten.
+    bool PutListing(const QJsonArray& listed) {
+        if (listed.isEmpty()) {
+            return true;
+        }
+        QFile file(Roostd_->PluginsPath() + "/fix/agent.json");
+        const QJsonObject answers{
+            {"agent.listSessions",
+             QJsonObject{{AGENT, QJsonObject{{"result", listed}}}}}};
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+               file.write(QJsonDocument(answers).toJson()) > 0;
+    }
+
     // The real roostd, the plugin as built and the fixture agent.
-    bool Start() {
+    // `withSessions`: the plugin `sessions` is loaded too, whose document
+    // holds the names the user gave the sessions (a stub: roostd reads only
+    // the document, nothing of the plugin runs).
+    // `listed`: the sessions of the fixture agent as the agent lists them
+    // before the notifier starts (null: the default s1, idle): its baseline.
+    bool Start(bool withSessions = false, const QJsonArray& listed = {}) {
         Roostd_ = std::make_unique<RoostdProcess>();
+        if (withSessions) {
+            const QString directory = Roostd_->PluginsPath() + "/sessions";
+            QFile manifest(directory + "/plugin.json");
+            if (!QDir().mkpath(directory) ||
+                !manifest.open(QIODevice::WriteOnly) ||
+                manifest.write(
+                    R"({"id":"sessions","version":"1","api":"0"})") <= 0) {
+                return false;
+            }
+            manifest.close();
+        }
         if (!Roostd_->IsValid() ||
             !Roostd_->AddFixturePlugin("fix", FIXTURE_BACKEND_PATH) ||
             !QFile::link(NOTIFICATIONS_PLUGIN_DIR,
                          Roostd_->PluginsPath() + "/notifications") ||
+            !PutListing(listed) ||
             !Roostd_->Start(ROOSTD_PATH, {"--log", Path("roostd.log")})) {
             return false;
         }
@@ -241,7 +273,8 @@ private:
         }
         // roostd has read what the backend asked for at its start, in order,
         // before it answers anything else the backend says: from now on the
-        // backend is subscribed, and a state it is told is seen.
+        // backend is subscribed, and a state it is told is seen. The answer
+        // with the sessions comes later (see WaitForTheBaseline).
         bool answered = false;
         for (int i = 0; i < 100 && !answered; ++i) {
             answered = Test().has_value();
@@ -250,6 +283,19 @@ private:
             }
         }
         return answered;
+    }
+
+    // The backend has read the answer to its sessions.list: the baseline is
+    // in. roostd answers that request apart from the others, so it may come
+    // after what the backend is told next.
+    bool WaitForTheBaseline() {
+        for (int i = 0; i < TIMEOUT_MS / 20; ++i) {
+            if (Stderr().contains("read the baseline of")) {
+                return true;
+            }
+            QTest::qWait(20);
+        }
+        return false;
     }
 
     rpc::Result Call(const QString& method, const QJsonValue& params) {
@@ -414,6 +460,111 @@ private slots:
                      .toArray()
                      .size(),
                  3);
+    }
+
+    // The list gives a session a name: roostd serves it as the title, so the
+    // desktop notification, ROOST_SESSION_TITLE and ROOST_MESSAGE have it, and
+    // the agent's title is back when the name is cleared.
+    void ASessionNamedInTheListIsNotifiedUnderTheName() {
+        QVERIFY(Start(true));
+        const QString run = QStringLiteral(
+            "echo \"$ROOST_SESSION_TITLE|$ROOST_MESSAGE\" >> '%1'");
+        PutSettings({{"desktop", true},
+                     {"commands",
+                      QJsonArray{QJsonObject{{"name", "rec"},
+                                             {"run", run.arg(Path("rec"))},
+                                             {"events", QJsonArray{"blocked"}}},
+                                 Command("barrier", {"failed"})}}});
+        QSignalSpy notified(Client_.get(), &RpcClient::NotificationReceived);
+        const QFuture<rpc::Result> subscribed = Client_->Request(
+            "bus.subscribe", QJsonObject{{"pattern", "notifications.show"}});
+        QVERIFY(WaitFor(subscribed) && subscribed.result());
+
+        const auto name = [&](const QString& given) {
+            QJsonObject names;
+            if (!given.isEmpty()) {
+                names.insert(AGENT + "/s1", given);
+            }
+            const rpc::Result set =
+                Call("store.set",
+                     QJsonObject{{"plugin", "sessions"},
+                                 {"document", QJsonObject{{"names", names}}}});
+            QVERIFY2(set, qPrintable(MessageOf(set)));
+        };
+        // The titles that the desktop notifications had, in order.
+        const auto shown = [&] {
+            QStringList titles;
+            for (const QList<QVariant>& call : notified) {
+                if (call[0].toString() == "bus.event") {
+                    titles.append(call[1]
+                                      .toJsonValue()
+                                      .toObject()
+                                      .value("payload")
+                                      .toObject()
+                                      .value("title")
+                                      .toString());
+                }
+            }
+            return titles;
+        };
+
+        name("Given name");
+        Reports({Report("s1", "working", "Agent title"),
+                 Report("s1", "blocked", "Agent title")});
+        QTRY_COMPARE_WITH_TIMEOUT(shown(), QStringList{"Given name"},
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("rec"), QStringList{"Given name|Given name needs you"},
+            TIMEOUT_MS);
+
+        // Cleared: the agent's title again.
+        name(QString());
+        Reports({Report("s1", "working", "Agent title"),
+                 Report("s1", "blocked", "Agent title")});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            shown(), (QStringList{"Given name", "Agent title"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("rec"),
+            (QStringList{"Agent title|Agent title needs you",
+                         "Given name|Given name needs you"}),
+            TIMEOUT_MS);
+    }
+
+    // A session that sat in blocked before the notifier started, then got a
+    // name: roostd tells its state again for the new title, which is no change.
+    // A session that is new after the baseline and blocked still notifies.
+    void ARenameOfASessionKnownInTheBaselineNotifiesNothing() {
+        QVERIFY(Start(
+            true, QJsonArray{QJsonObject{{"id", "s1"}, {"state", "blocked"}}}));
+        QVERIFY(WaitForTheBaseline());
+        const QString run =
+            QStringLiteral("echo \"$ROOST_SESSION_ID\" >> '%1'");
+        PutSettings({{"commands",
+                      QJsonArray{QJsonObject{{"name", "rec"},
+                                             {"run", run.arg(Path("rec"))},
+                                             {"events", QJsonArray{"blocked"}}},
+                                 Command("barrier", {"failed"})}}});
+        QSignalSpy notified(Client_.get(), &RpcClient::NotificationReceived);
+        const QFuture<rpc::Result> subscribed = Client_->Request(
+            "bus.subscribe", QJsonObject{{"pattern", "session.stateChanged"}});
+        QVERIFY(WaitFor(subscribed) && subscribed.result());
+
+        const rpc::Result set = Call(
+            "store.set",
+            QJsonObject{
+                {"plugin", "sessions"},
+                {"document", QJsonObject{{"names", QJsonObject{{AGENT + "/s1",
+                                                                "Given"}}}}}});
+        QVERIFY2(set, qPrintable(MessageOf(set)));
+        // roostd has told the rename, before the backend tells anything.
+        QTRY_VERIFY_WITH_TIMEOUT(notified.size() >= 1, TIMEOUT_MS);
+
+        Reports({Report("fresh", "blocked", "Fresh")});
+        Reports({Report("b", "working"), Report("b", "failed")});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Results().contains("barrier") && Results().contains("rec"),
+            TIMEOUT_MS);
+        QCOMPARE(Lines("rec"), (QStringList{"fresh"}));
     }
 
     void NothingOfASessionIsRunAsShell() {

@@ -583,10 +583,9 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(StoredOpened(), "claude/" + TRUSTED,
                                   TIMEOUT_MS);
-        // The head is the new session's title (the agent's own, as the
-        // sessions.list of the daemon has it) now.
-        QTRY_COMPARE_WITH_TIMEOUT(HeadTitle(), QString("Agent's own name"),
-                                  TIMEOUT_MS);
+        // The head is the name the draft gave the session, as the list has
+        // it (the daemon serves the name as the title), not the agent's own.
+        QTRY_COMPARE_WITH_TIMEOUT(HeadTitle(), QString("Shipped"), TIMEOUT_MS);
         // The refused run and the terminal's run are the same command, in the
         // same directory.
         QCOMPARE(BgRan().size(), 4);

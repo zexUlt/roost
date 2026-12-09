@@ -24,9 +24,9 @@ namespace roost::api {
 
 // The sessions of all agents (sessions.list, design.md §4), kept as rows: one
 // QJsonObject per session with the fields roostd gives it, {agent, id, title,
-// cwd, state, startedAt?}. The model roles of Roost.sessions are these keys
-// (FIELDS). A row is identified by (agent, id); the rows keep the order of
-// roostd's answer, and a session that is new is appended.
+// cwd, state, startedAt?, agentTitle}. The model roles of Roost.sessions are
+// these keys (FIELDS). A row is identified by (agent, id); the rows keep the
+// order of roostd's answer, and a session that is new is appended.
 //
 // Kept fresh by the session.stateChanged events, which carry a whole row, and
 // the session.removed events {agent, id}, which drop one. Refresh replaces all
@@ -60,11 +60,14 @@ class SessionService : public QObject {
     Q_OBJECT
 
 public:
-    // The keys of a row, startedAt being the one that may be absent.
+    // The keys of a row, startedAt being the one that may be absent. `title`
+    // is the name the user gave the session, else the agent's title, which
+    // `agentTitle` always is.
     static inline const QStringList FIELDS = {
-        QStringLiteral("agent"), QStringLiteral("id"),
-        QStringLiteral("title"), QStringLiteral("cwd"),
-        QStringLiteral("state"), QStringLiteral("startedAt")};
+        QStringLiteral("agent"),     QStringLiteral("id"),
+        QStringLiteral("title"),     QStringLiteral("cwd"),
+        QStringLiteral("state"),     QStringLiteral("startedAt"),
+        QStringLiteral("agentTitle")};
 
     // The delays are those of the retry above (ApiOptions).
     SessionService(IoThread& io, BusService& bus,
