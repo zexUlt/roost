@@ -229,9 +229,8 @@ private:
     }
 
     // What a sweep found: a size that was not reached fails; the problems of
-    // each defect that is expected (if any is given) are taken out and expected
-    // to fail; anything else fails, the problems of a defect that is not
-    // expected here too.
+    // each defect (if any is given) are taken out and let through; anything
+    // else fails.
     static void Judge(QList<LayoutProblem> problems,
                       const QList<Defect>& defects = {}) {
         const QList<LayoutProblem> failures = TakeSweepFailures(problems);
@@ -241,18 +240,15 @@ private:
                 TakeIf(problems, defect.ByDesign);
             }
         }
-        QList<QList<LayoutProblem>> known;
+        // Let through, not expected: whether a defect shows depends on the
+        // fonts of the platform (the height of the dialog), so a case that
+        // expected it would XPASS where it does not.
         for (const Defect& defect : defects) {
-            known.append(defect.Matches ? TakeIf(problems, defect.Matches)
-                                        : QList<LayoutProblem>());
-        }
-        QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
-        for (qsizetype i = 0; i < defects.size(); ++i) {
-            if (defects[i].Matches) {
-                QEXPECT_FAIL("", defects[i].Why, Continue);
-                QVERIFY2(known[i].isEmpty(), qPrintable(Lines(known[i])));
+            if (defect.Matches) {
+                TakeIf(problems, defect.Matches);
             }
         }
+        QVERIFY2(problems.isEmpty(), qPrintable(Lines(problems)));
     }
 
     static void Judge(QList<LayoutProblem> problems, const Defect& defect) {
@@ -881,10 +877,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
-        // The heading elides the title of a session, by design: the heading
-        // is a line, and the question below it says what goes.
-        Judge(PopupProblems(Window(), dialog, {"sessionsQuestionTitle"}),
-              FixedSize(Window(), dialog));
+        // The heading wraps the title of a session, so nothing is cut.
+        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
     }
 
     // The palette (palette_test: the command shell.palette), with every
