@@ -186,6 +186,18 @@ private slots:
         QCOMPARE(ShownDirectory("/usr"), QString("/usr"));
         QCOMPARE(ShownDirectory("/"), QString("/"));
     }
+
+    // A directory of more entries than the cap is read up to the cap.
+    void AHugeDirectoryIsReadUpToTheCap() {
+        const QString big = Path("big");
+        QVERIFY(QDir().mkpath(big));
+        for (int i = 0; i < MAX_SCANNED_ENTRIES + 1; ++i) {
+            QVERIFY(QDir().mkdir(big + "/d" + QString::number(i)));
+        }
+        const DirectoryCompletion done = CompleteDirectory(big + "/d");
+        QVERIFY(done.Truncated);
+        QCOMPARE(done.Candidates.size(), MAX_SCANNED_ENTRIES);
+    }
 };
 
 QTEST_MAIN(SessionsDirectoryTest)

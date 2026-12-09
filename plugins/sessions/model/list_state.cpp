@@ -18,6 +18,7 @@ const QString NAMES_KEY = QStringLiteral("names");
 const QString ARCHIVED_KEY = QStringLiteral("archived");
 const QString COLORS_KEY = QStringLiteral("colors");
 const QString PINNED_KEY = QStringLiteral("pinned");
+const QString FAVORITES_KEY = QStringLiteral("favorites");
 const QString FOLDED_KEY = QStringLiteral("folded");
 const QString UNREAD_KEY = QStringLiteral("unread");
 const QString STATES_KEY = QStringLiteral("states");
@@ -181,6 +182,7 @@ bool ListState::Restore(const QJsonObject& document) {
 
     View_ = ViewState();
     View_.Pinned = DedupedKeepLast(ReadStrings(document.value(PINNED_KEY)));
+    Favorites_ = DedupedKeepLast(ReadStrings(document.value(FAVORITES_KEY)));
     const QStringList folded = ReadStrings(document.value(FOLDED_KEY));
     View_.Folded = QSet<QString>(folded.begin(), folded.end());
     const QJsonObject view = ViewOf(document, Instance_);
@@ -280,6 +282,7 @@ std::optional<QJsonObject> ListState::BuildDocument(
     document.insert(ARCHIVED_KEY, ToArray(Sorted(Archived_)));
     document.insert(COLORS_KEY, colors);
     document.insert(PINNED_KEY, ToArray(View_.Pinned));
+    document.insert(FAVORITES_KEY, ToArray(Favorites_));
     document.insert(FOLDED_KEY, ToArray(Sorted(View_.Folded)));
     document.insert(UNREAD_KEY, ToArray(Sorted(Unread_)));
     document.insert(STATES_KEY, WriteStrings(States_));
@@ -429,6 +432,16 @@ bool ListState::TogglePin(const QString& category) {
 
 bool ListState::ToggleFold(const QString& category) {
     return Saved(Toggle(View_.Folded, category));
+}
+
+bool ListState::ToggleFavorite(const QString& path) {
+    if (path.isEmpty()) {
+        return false;
+    }
+    if (Favorites_.removeAll(path) == 0) {
+        Favorites_.append(path);
+    }
+    return Saved(true);
 }
 
 bool ListState::UnfoldAll() {

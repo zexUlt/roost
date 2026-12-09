@@ -1,6 +1,7 @@
 #include "sessions/model/directory.hpp"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 
 namespace roost::sessions {
@@ -50,6 +51,57 @@ DirectoryCheck CheckDirectory(const QString& typed) {
         return {path, path + QStringLiteral(" cannot be entered")};
     }
     return {path, {}};
+}
+
+DirectoryCompletion CompleteDirectory(const QString& typed) {
+    DirectoryCompletion out;
+    out.Text = typed;
+    const qsizetype slash = typed.lastIndexOf(u'/');
+    if (slash < 0) {
+        return out;
+    }
+    const QString base = typed.left(slash + 1);
+    const QString component = typed.mid(slash + 1);
+    const QString directory = Expanded(base);
+    if (!QDir::isAbsolutePath(directory)) {
+        return out;
+    }
+    const bool hidden = component.startsWith(u'.');
+    QDirIterator it(directory,
+                    QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+    int scanned = 0;
+    while (it.hasNext()) {
+        if (++scanned > MAX_SCANNED_ENTRIES) {
+            out.Truncated = true;
+            break;
+        }
+        it.next();
+        const QString name = it.fileName();
+        if (name.startsWith(component, Qt::CaseSensitive) &&
+            (hidden || !name.startsWith(u'.'))) {
+            out.Candidates.append(name);
+        }
+    }
+    out.Candidates.sort();
+    if (out.Candidates.isEmpty()) {
+        return out;
+    }
+    QString common = out.Candidates.first();
+    for (const QString& name : std::as_const(out.Candidates)) {
+        qsizetype same = 0;
+        while (same < common.size() && same < name.size() &&
+               common.at(same) == name.at(same)) {
+            ++same;
+        }
+        common.truncate(same);
+    }
+    if (out.Candidates.size() == 1 && common != component) {
+        common += u'/';
+    }
+    if (common.size() > component.size()) {
+        out.Text = base + common;
+    }
+    return out;
 }
 
 QString ShownDirectory(const QString& path) {

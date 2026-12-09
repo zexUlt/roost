@@ -1,6 +1,13 @@
 #include "sessions/qml_types/sessions_list.hpp"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QFuture>
+#include <QPromise>
+#include <QThreadPool>
+
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 #include "sessions/model/agent_icon.hpp"
@@ -76,6 +83,7 @@ struct SessionsList::Exposed {
     bool Compact = false;
     QString NewAgent;
     QMap<QString, QString> NewModes;
+    QStringList Favorites;
     TabCounts Counts;
     QStringList Known;
     QString CursorKey;
@@ -333,6 +341,51 @@ QVariantMap SessionsList::newModes() const {
 
 void SessionsList::setNewMode(const QString& agent, const QString& mode) {
     edit([&] { return State_.SetNewMode(agent, mode); });
+}
+
+QStringList SessionsList::favorites() const { return State_.Favorites(); }
+
+QString SessionsList::toggleFavorite(const QString& typed) {
+    const DirectoryCheck check = CheckDirectory(typed);
+    const QString path = QDir::cleanPath(check.Path);
+    if (check.Problem.isEmpty() || State_.Favorites().contains(path)) {
+        edit([&] { return State_.ToggleFavorite(path); });
+        return {};
+    }
+    return check.Problem;
+}
+
+void SessionsList::completeDirectory(const QString& typed) {
+    auto promise = std::make_shared<QPromise<DirectoryCompletion>>();
+    QFuture<DirectoryCompletion> future = promise->future();
+    promise->start();
+    QThreadPool::globalInstance()->start([promise, typed] {
+        promise->addResult(CompleteDirectory(typed));
+        promise->finish();
+    });
+    future.then(this, [this, typed](const DirectoryCompletion& done) {
+        emit directoryCompleted(
+            typed, {{QStringLiteral("text"), done.Text},
+                    {QStringLiteral("candidates"), done.Candidates},
+                    {QStringLiteral("truncated"), done.Truncated}});
+    });
+}
+
+void SessionsList::probeDirectories(const QStringList& paths) {
+    auto promise = std::make_shared<QPromise<QVariantMap>>();
+    QFuture<QVariantMap> future = promise->future();
+    promise->start();
+    QThreadPool::globalInstance()->start([promise, paths] {
+        QVariantMap exists;
+        for (const QString& path : paths) {
+            exists.insert(path, QFileInfo(path).isDir());
+        }
+        promise->addResult(exists);
+        promise->finish();
+    });
+    future.then(this, [this](const QVariantMap& exists) {
+        emit directoriesProbed(exists);
+    });
 }
 
 QVariantMap SessionsList::counts() const {
@@ -996,6 +1049,7 @@ SessionsList::Exposed SessionsList::snapshot() const {
     out.Compact = State_.Compact();
     out.NewAgent = State_.NewAgent();
     out.NewModes = State_.NewModes();
+    out.Favorites = State_.Favorites();
     out.Counts = Counts_;
     out.Known = Known_;
     out.CursorKey = CursorKey_;
@@ -1044,6 +1098,9 @@ void SessionsList::announce(const Exposed& before) {
     }
     if (now.NewModes != before.NewModes) {
         emit newModesChanged();
+    }
+    if (now.Favorites != before.Favorites) {
+        emit favoritesChanged();
     }
     if (!(now.Counts == before.Counts)) {
         emit countsChanged();

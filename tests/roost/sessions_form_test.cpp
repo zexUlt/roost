@@ -1004,10 +1004,11 @@ private slots:
         OPEN_FORM();
         Type("x");
         TO_NAME();
+        // Tab in the directory field completes first and moves on when it has
+        // nothing to complete, after the thread that lists: wait for it.
+        ToDirectory();
         Tab();
-        Tab();
-        Tab();
-        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(), TIMEOUT_MS);
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(CreateButton()->hasActiveFocus(), TIMEOUT_MS);
         Press(Qt::Key_Escape);
@@ -2200,6 +2201,179 @@ private slots:
         QCOMPARE(BgRan().value(0), Canonical(blank));
         QVERIFY(BgRan().value(0).endsWith(u' '));
         QCOMPARE(Runs(), 1);
+    }
+
+    // The directories of a tree under HOME for the cases of Tab: alpha, alps
+    // and beta, a hidden one and a file.
+    void MakeTree() {
+        const QString proj = Dir_->filePath("home/proj");
+        for (const char* name : {"alpha", "alps", "beta", ".hidden"}) {
+            QVERIFY(QDir().mkpath(proj + "/" + name));
+        }
+        QSaveFile plain(proj + "/afile");
+        QVERIFY(plain.open(QIODevice::WriteOnly) && plain.commit());
+    }
+
+    QStringList Candidates() {
+        return PanelOf(LIST)->property("dirCandidates").toStringList();
+    }
+
+    // Retypes the field, presses Tab and waits for the text the completion
+    // gives.
+    void TabGives(const QString& typed, const QString& expected) {
+        RetypeDirectory(typed);
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"), expected,
+                                  TIMEOUT_MS);
+        QVERIFY(DirectoryField()->hasActiveFocus());
+    }
+
+    // Retypes the field, presses Tab and waits for the keyboard to move on to
+    // Category: nothing was to complete. Then back to the field.
+    void TabLeaves(const QString& typed) {
+        RetypeDirectory(typed);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), typed);
+        BackTab();
+        QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    // Tab completes the last component as bash does.
+    void TabCompletesTheDirectoryAsBashDoes() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        const auto barrier = [&](const QString& text) {
+            QTRY_COMPARE_WITH_TIMEOUT(
+                PanelOf(LIST)->property("dirAmbiguous").toString(), text,
+                TIMEOUT_MS);
+        };
+
+        // One match: the whole name and a slash.
+        TabGives("~/proj/be", "~/proj/beta/");
+        // Several: their common prefix, then the list on the second Tab.
+        TabGives("~/proj/a", "~/proj/alp");
+        QVERIFY(Candidates().isEmpty());
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(Candidates(), (QStringList{"alpha", "alps"}),
+                                  TIMEOUT_MS);
+        QVERIFY(Part("sessionsNewCandidates")->isVisible());
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alp"));
+        QVERIFY(DirectoryField()->hasActiveFocus());
+        // Typing takes the list away.
+        Type("h");
+        QTRY_VERIFY_WITH_TIMEOUT(Candidates().isEmpty(), TIMEOUT_MS);
+        // Nothing to add: the first Tab only remembers, the second lists. No
+        // hidden directory is offered, and no file.
+        RetypeDirectory("~/proj/");
+        Tab();
+        barrier("~/proj/");
+        QVERIFY(Candidates().isEmpty());
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Candidates(), (QStringList{"alpha", "alps", "beta"}), TIMEOUT_MS);
+        // A dot asks for the hidden ones.
+        TabGives("~/proj/.", "~/proj/.hidden/");
+        // Case-sensitive, and a file is no match: nothing to complete, so Tab
+        // leaves the field.
+        TabLeaves("~/proj/Be");
+        TabLeaves("~/proj/af");
+        // A text that names the only match is complete: Tab leaves too.
+        TabLeaves("~/proj/beta");
+        // An absolute path completes as well.
+        TabGives(Dir_->filePath("home/proj/be"),
+                 Dir_->filePath("home/proj/beta/"));
+    }
+
+    // The favorites are in the document, picked with the arrows in a window
+    // opened later, and a missing one is greyed and skipped.
+    void FavoritesArePickedWithTheArrowsAndSurviveTheWindow() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        const QString proj = QDir::homePath() + "/proj";
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        for (const char* name : {"alpha", "beta", "alps"}) {
+            RetypeDirectory(QString("~/proj/") + name);
+            Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredDocument().value("favorites").toArray(),
+            (QJsonArray{proj + "/alpha", proj + "/beta", proj + "/alps"}),
+            TIMEOUT_MS);
+        // A directory that is no directory is not added, and says why.
+        RetypeDirectory("~/proj/afile");
+        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(Problem().contains("is not a directory"),
+                                 TIMEOUT_MS);
+        QCOMPARE(StoredDocument().value("favorites").toArray().size(), 3);
+
+        // beta goes from the disk; it stays a favorite.
+        QVERIFY(QDir(proj + "/beta").removeRecursively());
+        Press(Qt::Key_Escape);
+        VerifyListShown();
+        CloseWindow();
+        OpenWindow();
+        WaitForTheListToBeReady();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        const auto favorite = [&](int index) {
+            const QList<QQuickItem*> shown = ItemsNamed("sessionsNewFavorite");
+            return index < shown.size()
+                       ? shown.at(index)->property("text").toString()
+                       : QString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(favorite(1), QString("~/proj/beta (missing)"),
+                                  TIMEOUT_MS);
+        QCOMPARE(favorite(0), QString("~/proj/alpha"));
+        QCOMPARE(favorite(2), QString("~/proj/alps"));
+        // Down picks the first, then skips the missing one; Up goes back.
+        Press(Qt::Key_Down);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alpha"));
+        Press(Qt::Key_Down);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alps"));
+        Press(Qt::Key_Down);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alps"));
+        Press(Qt::Key_Up);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alpha"));
+        // The picked directory is the one that starts.
+        ArmStart();
+        Press(Qt::Key_Return);
+        VerifyListShown();
+        QTRY_COMPARE_WITH_TIMEOUT(BgRan().size(), 2, TIMEOUT_MS);
+        QCOMPARE(Canonical(BgRan().value(0)), Canonical(proj + "/alpha"));
+
+        // The key on a favorite removes it; the missing one too.
+        OPEN_FORM();
+        Type("Again");
+        TO_NAME();
+        ToDirectory();
+        RetypeDirectory("~/proj/beta");
+        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        RetypeDirectory("~/proj/alpha");
+        Press(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(StoredDocument().value("favorites").toArray(),
+                                  (QJsonArray{proj + "/alps"}), TIMEOUT_MS);
     }
 
     void TheAgentRowListsTheAgentsThatCanStartInTheOrderOfThePlugins() {

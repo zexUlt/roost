@@ -106,11 +106,13 @@ const QString SEARCH_TEXT = QStringLiteral("Cmd+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Cmd+Backspace");
 const QString REMOVE_TEXT = QStringLiteral("Cmd+Shift+Backspace");
 const QString RESPAWN_TEXT = QStringLiteral("Cmd+R");
+const QString FAVORITE_TEXT = QStringLiteral("Cmd+Shift+B");
 #else
 const QString SEARCH_TEXT = QStringLiteral("Ctrl+Shift+F");
 const QString ARCHIVE_TEXT = QStringLiteral("Delete");
 const QString REMOVE_TEXT = QStringLiteral("Ctrl+Shift+Delete");
 const QString RESPAWN_TEXT = QStringLiteral("Ctrl+Shift+R");
+const QString FAVORITE_TEXT = QStringLiteral("Ctrl+Shift+B");
 #endif
 constexpr Qt::KeyboardModifiers PALETTE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
@@ -504,9 +506,11 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
         QVERIFY(StoredDocument().value("pinned").toArray().isEmpty());
         QVERIFY(StoredDocument().value("folded").toArray().isEmpty());
-        // The table: no key of the list is a letter or a symbol.
-        const QStringList allowed = {
-            "Down", "Up", "Left", "Right", "Delete", SEARCH_TEXT, ARCHIVE_TEXT};
+        // The table: no key of the list is a letter or a symbol (the favorite
+        // key of the form has a window modifier).
+        const QStringList allowed = {"Down",       "Up",         "Left",
+                                     "Right",      "Delete",     SEARCH_TEXT,
+                                     ARCHIVE_TEXT, FAVORITE_TEXT};
         for (const QJsonValue& entry :
              Api_->Keymap().Table().value("bindings").toArray()) {
             const QJsonObject binding = entry.toObject();

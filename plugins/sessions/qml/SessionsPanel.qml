@@ -677,6 +677,19 @@ FocusScope {
     // The directory of the session as typed (`~` allowed), prefilled with the
     // default of the cursor; checked when Create is pressed.
     property string draftDirectory: ""
+    // The favorite directory the arrows picked into the field (an index into
+    // `sessionsList.favorites`), -1 when the text was typed. `favoriteExists`
+    // is {path: exists}, the answer of `probeDirectories`: a favorite that is
+    // `false` there is greyed and cannot be picked; one not answered yet is
+    // taken as existing.
+    property int favoriteAt: -1
+    property var favoriteExists: ({})
+    // Tab in the field: the directories that complete the typed component,
+    // shown under the field after the second Tab, and the text for which
+    // several matched with nothing to add (the next Tab lists them).
+    property var dirCandidates: []
+    property bool dirCandidatesTruncated: false
+    property string dirAmbiguous: ""
     // The agent of the session under the cursor when the form opens: the default of `draftAgent`. The directory of the cursor goes
     // to `draftDirectory`.
     property var draftTarget: null
@@ -816,6 +829,10 @@ FocusScope {
             draftNewCategory = false;
             draftNewName = "";
             draftDirectory = sessionsList.shownDirectory(base.cwd);
+            favoriteAt = -1;
+            dirCandidates = [];
+            dirAmbiguous = "";
+            sessionsList.probeDirectories(sessionsList.favorites);
             draftTarget = {
                 "agent": base.agent
             };
@@ -881,6 +898,58 @@ FocusScope {
             list.forceActiveFocus();
         } else {
             list.focus = true;
+        }
+    }
+
+    // The text of the Directory field is now `text`, with the cursor at its
+    // end; what was picked or listed for the old text is dropped.
+    function setDirectory(text) {
+        draftDirectory = text;
+        newDirectoryField.cursorPosition = text.length;
+        newProblem = "";
+        dirCandidates = [];
+        dirAmbiguous = "";
+    }
+
+    // Up and Down in the field: the next (step 1) or previous (-1) favorite
+    // that exists goes into the field; at the end of the list nothing moves.
+    function pickFavorite(step) {
+        const favorites = sessionsList.favorites;
+        let at = favoriteAt < 0 && step < 0 ? favorites.length - 1 : favoriteAt + step;
+        while (at >= 0 && at < favorites.length && favoriteExists[favorites[at]] === false) {
+            at += step;
+        }
+        if (at >= 0 && at < favorites.length) {
+            setDirectory(sessionsList.shownDirectory(favorites[at]));
+            favoriteAt = at;
+        }
+    }
+
+    // Tab in the field asks for the completion; `onDirectoryCompleted` acts on
+    // the answer, which comes from another thread.
+    function completeDirectory() {
+        sessionsList.completeDirectory(draftDirectory);
+    }
+
+    // The answer for `typed`, if the field still holds it. Nothing to add (no
+    // directory matches, or the text names the only one) moves the keyboard to
+    // the next control, as Tab does elsewhere. A longer text replaces the
+    // field. Several matches with nothing to add are listed by the second Tab.
+    function directoryCompleted(typed, result) {
+        if (!newOpen || typed !== draftDirectory || !newDirectoryField.activeFocus) {
+            return;
+        }
+        const names = result.candidates;
+        if (names.length === 0 || (names.length === 1 && result.text === typed)) {
+            newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
+        } else if (result.text !== typed) {
+            setDirectory(result.text);
+            dirAmbiguous = names.length > 1 ? result.text : "";
+        } else if (dirAmbiguous === typed) {
+            dirCandidates = names;
+            dirCandidatesTruncated = result.truncated;
+        } else {
+            dirAmbiguous = typed;
         }
     }
 
@@ -1024,6 +1093,13 @@ FocusScope {
         if (name === "help" && helpOpen) {
             // The help takes every key; the key of the command closes it.
             helpOpen = false;
+            return "";
+        }
+        if (name === "toggleFavorite") {
+            // Only the form has a directory: the key does nothing elsewhere.
+            if (newOpen && !helpOpen) {
+                newProblem = sessionsList.toggleFavorite(draftDirectory);
+            }
             return "";
         }
         if (newOpen || helpOpen) {
@@ -1873,6 +1949,25 @@ FocusScope {
             } else {
                 root.storeGeneration++;
                 sessionsList.storeLost();
+            }
+        }
+    }
+
+    Connections {
+        target: sessionsList
+
+        function onDirectoryCompleted(typed, result) {
+            root.directoryCompleted(typed, result);
+        }
+
+        function onDirectoriesProbed(exists) {
+            root.favoriteExists = exists;
+        }
+
+        function onFavoritesChanged() {
+            root.favoriteAt = -1;
+            if (root.newOpen) {
+                sessionsList.probeDirectories(sessionsList.favorites);
             }
         }
     }
@@ -3196,10 +3291,81 @@ FocusScope {
                         onTextEdited: {
                             root.draftDirectory = text;
                             root.newProblem = "";
+                            root.favoriteAt = -1;
+                            root.dirCandidates = [];
+                            root.dirAmbiguous = "";
                         }
                         onAccepted: root.createFromForm()
-                        KeyNavigation.tab: newCategoryBox
+                        // Tab completes the path as bash does; with nothing to
+                        // complete it moves on to Category. The arrows pick a
+                        // favorite directory.
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Tab) {
+                                root.completeDirectory();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                                root.pickFavorite(event.key === Qt.Key_Down ? 1 : -1);
+                                event.accepted = true;
+                            }
+                        }
                         KeyNavigation.backtab: newModeBox
+                    }
+
+                    // The directories that complete the typed component, after
+                    // the second Tab; at most 20 are shown.
+                    Column {
+                        objectName: "sessionsNewCandidates"
+                        width: parent.width
+                        visible: root.dirCandidates.length > 0
+
+                        Repeater {
+                            model: root.dirCandidates.slice(0, 20)
+
+                            Label {
+                                required property string modelData
+
+                                width: parent.width
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                                color: Roost.theme.textSecondary
+                                font: Roost.theme.metaFont
+                                text: modelData + "/"
+                            }
+                        }
+
+                        Label {
+                            width: parent.width
+                            visible: root.dirCandidates.length > 20 || root.dirCandidatesTruncated
+                            color: Roost.theme.textMuted
+                            font: Roost.theme.metaFont
+                            text: root.dirCandidatesTruncated ? "and more: only the first 5000 entries are read" : "and " + (root.dirCandidates.length - 20) + " more"
+                        }
+                    }
+
+                    // The favorite directories, picked with Up and Down in the
+                    // field; one that no longer exists is greyed and skipped.
+                    Column {
+                        objectName: "sessionsNewFavorites"
+                        width: parent.width
+                        visible: sessionsList.favorites.length > 0
+
+                        Repeater {
+                            model: sessionsList.favorites
+
+                            Label {
+                                required property string modelData
+                                required property int index
+                                readonly property bool missing: root.favoriteExists[modelData] === false
+
+                                objectName: "sessionsNewFavorite"
+                                width: parent.width
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                                color: missing ? Roost.theme.textMuted : (index === root.favoriteAt ? Roost.theme.text : Roost.theme.textSecondary)
+                                font: index === root.favoriteAt ? Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold) : Roost.theme.metaFont
+                                text: sessionsList.shownDirectory(modelData) + (missing ? " (missing)" : "")
+                            }
+                        }
                     }
 
                     Label {

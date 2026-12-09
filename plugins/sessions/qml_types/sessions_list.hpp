@@ -74,6 +74,9 @@ class SessionsList : public QAbstractListModel {
     // The mode last chosen in the form for each agent, {agent: mode id}, kept
     // in the view. An agent that never chose has no entry.
     Q_PROPERTY(QVariantMap newModes READ newModes NOTIFY newModesChanged)
+    // The favorite directories for a new session, absolute paths, in the order
+    // they were added, kept in the document and shared by all windows.
+    Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
     // {all, active, unread}: the sessions of the archive view, before the tab
     // and the query.
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
@@ -121,6 +124,7 @@ public:
     void setNewAgent(const QString& agent);
     QVariantMap newModes() const;
     Q_INVOKABLE void setNewMode(const QString& agent, const QString& mode);
+    QStringList favorites() const;
     QVariantMap counts() const;
     QStringList knownCategories() const;
     int cursorRow() const;
@@ -206,6 +210,17 @@ public:
     // home directory as `~`.
     Q_INVOKABLE QVariantMap checkDirectory(const QString& typed) const;
     Q_INVOKABLE QString shownDirectory(const QString& path) const;
+    // Adds the directory typed in the form to the favorites, or removes it when
+    // it is one (a favorite that no longer exists can be removed, not added).
+    // Returns why it cannot be added, "" when done.
+    Q_INVOKABLE QString toggleFavorite(const QString& typed);
+    // The completion of `typed` (CompleteDirectory) and the existence of the
+    // directories `paths` are read on the thread pool, not in the window's
+    // thread: a slow or hung mount must not freeze it. The answers come as
+    // signals, with the question they answer: {text, candidates, truncated}
+    // and {path: exists}.
+    Q_INVOKABLE void completeDirectory(const QString& typed);
+    Q_INVOKABLE void probeDirectories(const QStringList& paths);
 
 signals:
     void instanceIdChanged();
@@ -222,6 +237,9 @@ signals:
     void compactChanged();
     void newAgentChanged();
     void newModesChanged();
+    void favoritesChanged();
+    void directoryCompleted(const QString& typed, const QVariantMap& result);
+    void directoriesProbed(const QVariantMap& exists);
     void countsChanged();
     void knownCategoriesChanged();
     void cursorChanged();
