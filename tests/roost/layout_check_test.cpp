@@ -414,7 +414,6 @@ private slots:
             return IsSqueezedUpdateText(problem, main, own);
         });
         QVERIFY2(strip.isEmpty(), qPrintable(Lines(strip)));
-        QEXPECT_FAIL("", "#682: the update strip at the least width", Continue);
         QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
     }
 
