@@ -38,11 +38,15 @@ struct AgentSession {
     // What a blocked, done or failed session waits for or did; empty if the
     // adapter does not tell.
     QString Detail;
+    // https URLs of the pull requests of the session, from the adapter; empty
+    // if it tells none.
+    QStringList Prs;
 
     bool operator==(const AgentSession&) const = default;
 };
 
-// {agent, id, title, cwd, state, startedAt?, detail?}, state in lowercase.
+// {agent, id, title, cwd, state, startedAt?, detail?, prs?}, state in
+// lowercase.
 QJsonObject ToJson(const AgentSession& session);
 
 // The session as roostd serves it (sessions.list, session.stateChanged): the
@@ -51,7 +55,7 @@ QJsonObject ToJson(const AgentSession& session);
 QJsonObject ToServedJson(const AgentSession& session, const QString& name);
 
 // A session as an adapter sends it: {id, state, title?, cwd?, startedAt?,
-// detail?}.
+// detail?, prs?}.
 // Unknown keys are ignored.
 std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                                                      const QJsonValue& value);

@@ -1055,12 +1055,15 @@ ApplicationWindow {
                 }
             }
 
-            RowLayout {
+            // The text has the width of the strip to itself, the buttons are
+            // under it (as on the Updates page): next to them it got no width
+            // at the least width of the window.
+            ColumnLayout {
                 id: updateRow
 
                 anchors.fill: parent
                 anchors.margins: 4
-                spacing: 8
+                spacing: 4
 
                 UpdateStatus {
                     objectName: "updateText"
@@ -1068,37 +1071,52 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
 
-                FormButton {
-                    objectName: "updateInstallButton"
-                    primary: true
-                    visible: Roost.updates.canInstall
-                    // Not off while the install runs: a press then asks for
-                    // nothing (install), and the button keeps the keyboard
-                    // focus a disabled one would lose.
-                    text: "Install and restart"
-                    onClicked: Roost.updates.install()
-                }
+                // Wraps when the buttons do not fit one line; its least width
+                // is the widest button, so none is cut.
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Math.max(installButton.implicitWidth, linkButton.implicitWidth, dismissButton.implicitWidth)
+                    Layout.preferredWidth: 0
+                    spacing: 8
 
-                FormButton {
-                    objectName: "updateLinkButton"
-                    visible: Roost.updates.url !== ""
-                    flat: true
-                    text: "Release page"
-                    onClicked: {
-                        const page = Roost.updates.url;
-                        root.releaseOpened(page);
-                        if (root.opensUrls) {
-                            Qt.openUrlExternally(page);
+                    FormButton {
+                        id: installButton
+
+                        objectName: "updateInstallButton"
+                        primary: true
+                        visible: Roost.updates.canInstall
+                        // Not off while the install runs: a press then asks for
+                        // nothing (install), and the button keeps the keyboard
+                        // focus a disabled one would lose.
+                        text: "Install and restart"
+                        onClicked: Roost.updates.install()
+                    }
+
+                    FormButton {
+                        id: linkButton
+
+                        objectName: "updateLinkButton"
+                        visible: Roost.updates.url !== ""
+                        flat: true
+                        text: "Release page"
+                        onClicked: {
+                            const page = Roost.updates.url;
+                            root.releaseOpened(page);
+                            if (root.opensUrls) {
+                                Qt.openUrlExternally(page);
+                            }
                         }
                     }
-                }
 
-                FormButton {
-                    objectName: "updateDismissButton"
-                    flat: true
-                    enabled: !Roost.updates.installBusy
-                    text: "Dismiss"
-                    onClicked: Roost.updates.dismiss()
+                    FormButton {
+                        id: dismissButton
+
+                        objectName: "updateDismissButton"
+                        flat: true
+                        enabled: !Roost.updates.installBusy
+                        text: "Dismiss"
+                        onClicked: Roost.updates.dismiss()
+                    }
                 }
             }
         }
