@@ -588,10 +588,12 @@ private slots:
 
     void AGhThatHangsIsKilledAfterTheTimeout() {
         QVERIFY(WriteFile(Path("gh/hang.4"), ""));
-        QVERIFY(
-            Start({Session("s1", {UrlOf(4)})}, {"--gh-timeout-ms", "3000"}));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--gh-timeout-ms", "600"}));
 
-        QTRY_VERIFY_WITH_TIMEOUT(Log().contains("did not finish in 3000 ms"),
+        // The pid is written before gh.log gets its line.
+        QTRY_VERIFY_WITH_TIMEOUT(!Content("gh/hang.pid").trimmed().isEmpty(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Log().contains("did not finish in 600 ms"),
                                  TIMEOUT_MS);
         bool read = false;
         const qint64 pid = Content("gh/hang.pid").trimmed().toLongLong(&read);
@@ -747,6 +749,25 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(GhRuns(4), merged);
         QCOMPARE(StatusesOf("s1"), (QMap<int, QString>{{4, "ok"}, {6, "ok"}}));
+    }
+
+    void AClosedPullRequestBeyondTheGraceIsNotAskedAgainOnEveryEvent() {
+        PutGh(5, PullJson(5, "CLOSED", {}, {}, Ago(7'200'000)));
+        PutGh(6, PullJson(6, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(5), UrlOf(6)})},
+                      {"--grace-ms", "3600000", "--min-age-ms", "1",
+                       "--interval-ms", "600000"}));
+        QTRY_COMPARE_WITH_TIMEOUT(GhRuns(5), 1, TIMEOUT_MS);
+        // The end of a later run of the open one is the barrier after which
+        // a run of the closed one would have started.
+        const qsizetype open = GhEnds(6);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                Reports({Report("s1", "working", {UrlOf(5), UrlOf(6)})});
+                return GhEnds(6) > open + 1;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(GhRuns(5), 1);
     }
 
     void AClosedPullRequestThatIsReopenedIsListedAsOpenAgain() {

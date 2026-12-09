@@ -6,9 +6,13 @@ if [ "$1 $2" != "pr view" ] || [ "$4" != "--json" ]; then
 fi
 # The pull request is told by the number at the end of its url.
 b="${3##*/}"
-echo "+$b $5" >> "$d/gh.log"
+# The pid of a hanging gh is written before the log line: a test that sees the
+# line finds the pid.
 if [ -e "$d/hang.$b" ]; then
     echo $$ > "$d/hang.pid"
+fi
+echo "+$b $5" >> "$d/gh.log"
+if [ -e "$d/hang.$b" ]; then
     exec sleep 600
 fi
 # Held until the test removes hold.<n> (at most 30 s, so that none is left behind).

@@ -341,6 +341,11 @@ void Pulls::Ensure(const QString& url, std::chrono::milliseconds maxAge) {
         entry.Pull &&
         entry.Pull->Pull.value(QStringLiteral("state")).toString() ==
             QStringLiteral("merged");
+    // A closed one that is not shown any more is looked at on the interval
+    // only, not on every event of a session.
+    if (entry.Pull && entry.Pull->EndedAt > 0 && !Shown(entry)) {
+        maxAge = std::max(maxAge, Options_.Interval);
+    }
     if (entry.Checked && (merged || entry.Age.elapsed() < maxAge.count())) {
         PublishUrl(url);
         return;
