@@ -39,18 +39,32 @@ Item {
     signal panelItemChanged
 
     // The keyboard is in the panel of the area: its ring is drawn, and the
-    // rings of the cards of the layout are not (LayoutView.bottomFocused).
+    // rings of the cards of the layout are not (LayoutView.bottomFocused). It
+    // is held like the ring of a card: a popup, the palette or an inactive
+    // window take the keyboard away without moving it, so only an item of the
+    // area sets it and only a panel of the layout (or a closed area) clears it.
     property bool focused: false
+
+    onOpenChanged: {
+        if (!open) {
+            focused = false;
+        }
+    }
 
     Connections {
         target: area.Window.window
 
         function onActiveFocusItemChanged() {
-            let held = false;
-            for (let item = area.Window.activeFocusItem; area.open && item !== null && !held; item = item.parent) {
-                held = item === area;
+            for (let item = area.Window.activeFocusItem; item !== null; item = item.parent) {
+                if (item === area) {
+                    area.focused = area.open;
+                    return;
+                }
+                if (item.objectName === "panelSlot") {
+                    area.focused = false;
+                    return;
+                }
             }
-            area.focused = held;
         }
     }
 
@@ -191,11 +205,12 @@ Item {
         Component.onCompleted: attach()
     }
 
-    // The ring of the cards, outside the area (it lies on the margin of the
-    // layout above and is cut at the edges of the window).
+    // The ring of the cards, inside the frame of the area over the body: the
+    // strips below and the edges of the window would cut it outside.
     PanelRing {
         objectName: "bottomPanelRing"
         frameRadius: 0
+        inside: true
         visible: area.focused
     }
 
