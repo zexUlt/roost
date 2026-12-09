@@ -22,6 +22,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <unistd.h>
@@ -2339,15 +2340,26 @@ private slots:
         TabGives("~", "~/");
         TabGives("~/proj/li", "~/proj/linkd/");
         TabGives("~/proj/my", "~/proj/my dir/");
-        // Ctrl+Tab asks for nothing: no answer for its text ever reaches the
-        // field, which is retyped to the same text for the check.
+        // Ctrl+Tab and Alt+Tab ask for nothing: no answer for their text is
+        // ever emitted. The barrier is a plain Tab on another text, queued
+        // after them; its answer is waited for, and the field must never have
+        // held the completion of the first text.
+        QObject* const model =
+            PanelOf(LIST)->findChild<QObject*>("sessionsModel");
+        QVERIFY(model != nullptr);
+        QSignalSpy answers(model,
+                           SIGNAL(directoryCompleted(QString, QVariantMap)));
         RetypeDirectory("~/proj/be");
         Press(Qt::Key_Tab, Qt::ControlModifier);
         Press(Qt::Key_Tab, Qt::AltModifier);
-        RetypeDirectory("~/proj/be");
-        Tab();
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
-                                  QString("~/proj/beta/"), TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/be"));
+        TabGives("~/proj/li", "~/proj/linkd/");
+        QVERIFY(!answers.isEmpty());
+        for (const QList<QVariant>& answer : answers) {
+            QVERIFY2(answer.at(0).toString() != "~/proj/be",
+                     "Ctrl+Tab or Alt+Tab asked for a completion");
+        }
+        QVERIFY(PanelOf(LIST)->property("dirAmbiguous").toString().isEmpty());
     }
 
     // A directory too big to be read whole completes nothing and moves

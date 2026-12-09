@@ -475,9 +475,6 @@ private slots:
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }
 
-    // The single-letter keys of the list are gone: every letter and symbol the
-    // list had does nothing. The table has no key of the list that is not an
-    // arrow, Delete, or a key with Cmd or Ctrl.
     // The key of Report a Bug (Cmd+Shift+B, macOS only) is a key of the
     // window: with the keyboard in the list it opens the dialog, and the key
     // of the favorite of the form (Cmd+Shift+S) does not shadow it.
@@ -503,6 +500,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(shown(), TIMEOUT_MS);
     }
 
+    // The single-letter keys of the list are gone: every letter and symbol the
+    // list had does nothing. The table has no key of the list that is not an
+    // arrow, Delete, or a key with Cmd or Ctrl.
     void ALetterTypedInTheListDoesNothing() {
         Start(true);
         if (QTest::currentTestFailed()) {

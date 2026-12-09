@@ -389,33 +389,24 @@ void SessionsList::completeDirectory(const QString& typed) {
 }
 
 void SessionsList::probeDirectories(const QStringList& paths) {
-    QStringList fresh;
+    // One task per path: a hung mount hides only its own answer.
     for (const QString& path : paths) {
-        if (!PendingProbes_.contains(path)) {
-            PendingProbes_.insert(path);
-            fresh.append(path);
+        if (PendingProbes_.contains(path)) {
+            continue;
         }
-    }
-    if (fresh.isEmpty()) {
-        return;
-    }
-    auto promise = std::make_shared<QPromise<QVariantMap>>();
-    QFuture<QVariantMap> future = promise->future();
-    promise->start();
-    Pool_->start([promise, fresh] {
-        QVariantMap exists;
-        for (const QString& path : fresh) {
-            exists.insert(path, QFileInfo(path).isDir());
-        }
-        promise->addResult(exists);
-        promise->finish();
-    });
-    future.then(this, [this, fresh](const QVariantMap& exists) {
-        for (const QString& path : fresh) {
+        PendingProbes_.insert(path);
+        auto promise = std::make_shared<QPromise<bool>>();
+        QFuture<bool> future = promise->future();
+        promise->start();
+        Pool_->start([promise, path] {
+            promise->addResult(QFileInfo(path).isDir());
+            promise->finish();
+        });
+        future.then(this, [this, path](bool exists) {
             PendingProbes_.remove(path);
-        }
-        emit directoriesProbed(exists);
-    });
+            emit directoriesProbed({{path, exists}});
+        });
+    }
 }
 
 QVariantMap SessionsList::counts() const {
