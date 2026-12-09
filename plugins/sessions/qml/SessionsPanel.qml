@@ -42,7 +42,9 @@ FocusScope {
 
     // The narrowest the window may make the list: the width its rows and head
     // are laid out for (the shell reads it, and `<` stops at it too).
-    readonly property int minimumWidth: 200
+    // 200 for the rows and the head as before, plus what the button of the
+    // lists takes from the title (34 and its gaps).
+    readonly property int minimumWidth: 238
 
     // The view of the list, for the titles of the window's menu items of
     // sessions.toggleCompact and sessions.toggleArchive (they say what the

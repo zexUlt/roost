@@ -444,7 +444,7 @@ private slots:
         QVERIFY(Shell_->CurrentLayout().ListsHidden);
         QTRY_VERIFY_WITH_TIMEOUT(
             Shown("listsStrip") && Shown("listsStripButton"), TIMEOUT_MS);
-        QCOMPARE(Strip("listsStrip")->width(), 28.0);
+        QCOMPARE(Strip("listsStrip")->width(), 42.0);
         QVERIFY(HeadItem("terminal", "listsButton") == nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->width() > width,
                                  TIMEOUT_MS);

@@ -294,7 +294,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             LabelOf("list", "sessionsTitleColumn")->parentItem()->height() > 76,
             TIMEOUT_MS);
-        for (const int width : {320, 280, 240, 200}) {
+        for (const int width : {320, 280, 260, 238}) {
             ListWidthTo(width);
             Focus("list");
             QTRY_VERIFY_WITH_TIMEOUT(
@@ -321,7 +321,7 @@ private slots:
         QVERIFY(wasShown);
         QVERIFY(wasHidden);
         // Narrow: no label; wide again: it is back.
-        ListWidthTo(200);
+        ListWidthTo(238);
         Focus("list");
         QTRY_VERIFY_WITH_TIMEOUT(!Shown("list", "sessionsFocusLabel"),
                                  TIMEOUT_MS);

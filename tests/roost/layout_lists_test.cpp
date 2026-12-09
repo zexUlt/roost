@@ -105,8 +105,8 @@ Layout FillListFirst() {
                 Split(true,
                       {ListLeaf("list"), TerminalLeaf("terminal", "list"),
                        TerminalLeaf("terminal-2", "list"), ListLeaf("list2")},
-                      {LayoutSize::Rest(), LayoutSize::Px(300),
-                       LayoutSize::Px(150), LayoutSize::Px(200)})};
+                      {LayoutSize::Rest(), LayoutSize::Px(260),
+                       LayoutSize::Px(150), LayoutSize::Px(240)})};
 }
 
 }  // namespace
@@ -542,10 +542,10 @@ private slots:
             TerminalOf("terminal")->property("session").toMap().value("id"),
             QVariant(id));
         QCOMPARE(TerminalOf("terminal")->status(), QString("open"));
-        // The strip (28 and the gap of 12) takes some of it.
+        // The strip (42 and the gap of 12) takes some of it.
         QTRY_VERIFY_WITH_TIMEOUT(
             SlotByInstance("terminal")->width() >=
-                terminalWidth + listWidth + list2Width - 40,
+                terminalWidth + listWidth + list2Width - 54,
             TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
 
@@ -771,9 +771,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 260.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 200.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
         // The last terminal is the one that is shown and takes the room.
@@ -782,7 +782,7 @@ private slots:
                                      !SlotByInstance("list2")->isVisible(),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalsFillTheSplit(), TIMEOUT_MS);
-        QCOMPARE(Wide("terminal"), 300.0);
+        QCOMPARE(Wide("terminal"), 260.0);
         Drag(DividerRightOf("terminal"), -60);
         QTRY_VERIFY2_WITH_TIMEOUT(
             Wide("terminal") < 260,
@@ -800,7 +800,7 @@ private slots:
 
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 200.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);

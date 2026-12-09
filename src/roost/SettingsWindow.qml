@@ -1734,7 +1734,7 @@ ApplicationWindow {
         contentItem: Image {
             objectName: "buttonIcon"
             source: "data:image/svg+xml;utf8," + encodeURIComponent(iconButton.svg)
-            sourceSize: Qt.size(16, 16)
+            sourceSize: Qt.size(16 * Screen.devicePixelRatio, 16 * Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
         }
     }

@@ -45,7 +45,7 @@ QString KeyOf(const QString& id) { return "claude/" + id; }
 // in src/roost/Main.qml.
 constexpr int LIST_WIDTH = 320;
 constexpr int WIDTH_STEP = 20;
-constexpr int WIDTH_MIN = 200;
+constexpr int WIDTH_MIN = 238;
 constexpr int WIDTH_MAX = 560;
 
 // The sessions of a fake `claude` that lists COUNT_MANY of them, all waiting

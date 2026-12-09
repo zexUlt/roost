@@ -26,7 +26,7 @@ Item {
     // of the layout where the lists were (the end when the first hidden list
     // comes after the first shown panel in the document), the gap of the
     // cards between it and them. `stripRoom` is what it takes off the layout.
-    readonly property int stripWidth: 28
+    readonly property int stripWidth: 42
     readonly property int stripRoom: view.listsHidden ? view.stripWidth + Roost.theme.panelGap : 0
     readonly property bool stripAtEnd: {
         const leaves = [];
@@ -890,7 +890,7 @@ Item {
             objectName: "listsStripButton"
             listsShown: false
             anchors.horizontalCenter: parent.horizontalCenter
-            // The middle of the 76 high head of a list.
+            // The middle of the 76 high head of a list (the button is 34 high).
             y: 38 - height / 2
         }
     }
