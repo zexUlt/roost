@@ -392,6 +392,9 @@ protected:
     // inside the hello, before Connected. Nobody hears the first Connected;
     // it is said once more after the plugins.
     bool ConnectedAfterPlugins_ = false;
+    // With ConnectedAfterPlugins_: the panels are made before the window hears
+    // Connected, as for a window that is already open when roostd comes back.
+    bool ConnectedAfterPanels_ = false;
     // The type of the list panel OpenWindow waits for.
     QString ListType_ = LIST;
     bool SpySelected_ = false;
