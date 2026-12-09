@@ -333,11 +333,17 @@ void SessionsWindow::OpenWindow() {
     if (PluginsFirst_ || ConnectedAfterPlugins_) {
         QTRY_VERIFY_WITH_TIMEOUT(Api_->Plugins().IsLoaded(), TIMEOUT_MS);
     }
-    if (unheard) {
+    const auto sayConnected = [&] {
         QVERIFY(Api_->IsConnected());
         QVERIFY(!Singleton_->connected());
         unheard.reset();
         emit Api_->Connected();
+    };
+    if (unheard && !ConnectedAfterPanels_) {
+        sayConnected();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
     }
     Natives_ = std::make_unique<roost::sdk_host::NativePlugins>(*Api_);
     Loader_ = std::make_unique<PluginLoader>(*Engine_, Api_->Plugins(),
@@ -354,6 +360,12 @@ void SessionsWindow::OpenWindow() {
         PanelOf(ListType_) != nullptr &&
             (WithoutTerminal_ || PanelOf(TERMINAL) != nullptr),
         TIMEOUT_MS);
+    if (unheard) {
+        sayConnected();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
     QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
                               QString("connected"), TIMEOUT_MS);
     auto* window = qobject_cast<QQuickWindow*>(Root());
