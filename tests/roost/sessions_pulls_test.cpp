@@ -7,6 +7,7 @@
 // helpers/sessions_window.hpp. A web address is not opened: the test takes the
 // handler of the scheme https.
 
+#include <QAccessible>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -26,6 +27,8 @@
 
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -298,13 +301,20 @@ private slots:
         Work_.reset();
     }
 
-    void TheRowOfASessionWithAPullRequestShowsItAndAClickOpensIt() {
+    void TheRowOfASessionWithAPullRequestShowsTheCountAndAClickOpensTheList() {
         Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
         QQuickItem* mark = Mark(ALPHA);
         QVERIFY(mark != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(),
-                                  "#12 failing", TIMEOUT_MS);
+                                  "1 PR \u00b7 1 failing", TIMEOUT_MS);
+        QCOMPARE(mark->property("color").value<QColor>(),
+                 Singleton_->theme()->stateFailed());
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(mark);
+        QVERIFY(accessible != nullptr);
+        QCOMPARE(accessible->text(QAccessible::Name),
+                 "Pull requests 1 PR \u00b7 1 failing");
         // Sessions in no git directory have none.
         for (const QString& id : {BETA, GAMMA, DELTA}) {
             QQuickItem* other = Mark(id);
@@ -312,9 +322,49 @@ private slots:
             QVERIFY(!other->isVisible());
         }
 
+        // The click opens the list under the mark, and not the browser.
         Click(mark);
-        QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls, QStringList{PULL_URL},
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), (QStringList{"#12, failing"}),
                                   TIMEOUT_MS);
+        QVERIFY(Sink_->Urls.isEmpty());
+        QQuickItem* popup = PullsList()->parentItem();
+        const QRectF markRect =
+            mark->mapRectToScene(QRectF(0, 0, mark->width(), mark->height()));
+        const QRectF card = popup->mapRectToScene(
+            QRectF(0, 0, popup->width(), popup->height()));
+        QVERIFY(card.top() >= markRect.bottom());
+        QVERIFY(qAbs(card.right() - markRect.right()) < 8);
+    }
+
+    void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
+        QJsonArray children;
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        children.append(PutPull(14, "r", "OPEN", {}, {}, true));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        // Nothing in trouble: the count alone, in the quiet colour.
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), "2 PR",
+                                  TIMEOUT_MS);
+        QCOMPARE(mark->property("color").value<QColor>(),
+                 Singleton_->theme()->textSecondary());
+    }
+
+    void TheMarkNamesTheWorstTroubleWithItsCountAndItsColour() {
+        QJsonArray children;
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        children.append(PutPull(94, "zet", "OPEN", Running()));
+        children.append(
+            PutPull(15, "r", "OPEN", Succeeded(), "CHANGES_REQUESTED"));
+        children.append(PutPull(16, "r", "OPEN", Running()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        // Changes requested outranks pending: one of four, not two.
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(),
+                                  "4 PR \u00b7 1 changes", TIMEOUT_MS);
+        QCOMPARE(mark->property("color").value<QColor>(),
+                 Singleton_->theme()->attention());
     }
 
     void
