@@ -111,11 +111,7 @@ private:
 
     // `claude agents` lists the sessions of the fixture with `changes[id]`
     // laid over the entry of each session, and without those in `gone`; the
-    // file is replaced whole. The adapter tells roostd of a new session, of a
-    // changed `state` and of a removed one, not of a changed name or cwd
-    // alone (design.md §7): an entry changed here carries
-    // a `state` that differs from the one listed before, and its whole row
-    // reaches the model with it.
+    // file is replaced whole.
     bool List(const QMap<QString, QJsonObject>& changes,
               const QStringList& gone = {}) const {
         QJsonArray listed;

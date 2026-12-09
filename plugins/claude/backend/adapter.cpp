@@ -495,12 +495,19 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
                 qWarning("claude-adapter: %s", qUtf8Printable(warning));
             }
         }
-        QHash<QString, QString> states;
+        QHash<QString, Session> known;
         QStringList ids;
         for (const Session& session : listing->Sessions) {
-            states.insert(session.Id, session.State);
+            known.insert(session.Id, session);
             ids.append(session.Id);
-            if (Known_ && Known_->value(session.Id) != session.State) {
+            // A new session, or one whose state, title or cwd changed.
+            const auto before = Known_
+                                    ? Known_->constFind(session.Id)
+                                    : QHash<QString, Session>::const_iterator();
+            if (Known_ &&
+                (before == Known_->cend() || before->State != session.State ||
+                 before->Title != session.Title ||
+                 before->WorkingDirectory != session.WorkingDirectory)) {
                 Notify(QStringLiteral("session.stateChanged"),
                        QJsonObject{
                            {QStringLiteral("agent"), AGENT},
@@ -511,7 +518,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         if (Known_) {
             // After the changes of this run, in the order of the last listing.
             for (const QString& id : std::as_const(KnownIds_)) {
-                if (!states.contains(id)) {
+                if (!known.contains(id)) {
                     Notify(QStringLiteral("session.removed"),
                            QJsonObject{
                                {QStringLiteral("agent"), AGENT},
@@ -524,7 +531,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         Notify(QStringLiteral("session.listed"),
                QJsonObject{{QStringLiteral("agent"), AGENT}});
         KnownIds_ = std::move(ids);
-        Known_ = std::move(states);
+        Known_ = std::move(known);
         Last_ = std::move(listing->Sessions);
     }
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
