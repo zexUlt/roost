@@ -1,9 +1,10 @@
 // The pulls plugin: the real roostd with the real backend, a fixture agent that
-// lists sessions and reports their changes, a real git repository in a
-// temporary directory and a fake `gh` script first in PATH. Nothing here runs
+// lists sessions (with the urls of their pull requests) and reports their
+// changes, and a fake `gh` script first in PATH. Nothing here runs
 // the real `gh` or touches the network: every test puts its own PATH, in which
 // the fake is the only `gh` (and in the test of a missing `gh` there is none).
 
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -16,6 +17,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QTimer>
 
 #include <memory>
@@ -53,16 +55,25 @@ QString MessageOf(const rpc::Result& result) {
     return result ? QString() : result.error().Message;
 }
 
+QString UrlOf(int number) {
+    return QString("https://github.com/o/r/pull/%1").arg(number);
+}
+
+QJsonArray Urls(const QStringList& prs) {
+    return QJsonArray::fromStringList(prs);
+}
+
 // What the fixture backend sends roostd as the change of a session.
 QJsonObject Report(const QString& id, const QString& state,
-                   const QString& cwd) {
+                   const QStringList& prs) {
     return {
         {"jsonrpc", "2.0"},
         {"method", "session.stateChanged"},
         {"params", QJsonObject{{"agent", AGENT},
                                {"session", QJsonObject{{"id", id},
                                                        {"title", id},
-                                                       {"cwd", cwd},
+                                                       {"cwd", "/"},
+                                                       {"prs", Urls(prs)},
                                                        {"state", state}}}}}};
 }
 
@@ -72,8 +83,12 @@ QJsonObject Removal(const QString& id) {
             {"params", QJsonObject{{"agent", AGENT}, {"session", id}}}};
 }
 
-QJsonObject Session(const QString& id, const QString& cwd) {
-    return {{"id", id}, {"title", id}, {"cwd", cwd}, {"state", "idle"}};
+QJsonObject Session(const QString& id, const QStringList& prs) {
+    return {{"id", id},
+            {"title", id},
+            {"cwd", "/"},
+            {"state", "idle"},
+            {"prs", Urls(prs)}};
 }
 
 bool WriteFile(const QString& path, const QByteArray& content,
@@ -100,19 +115,32 @@ bool IsRunning(qint64 pid) {
     return !state.isEmpty() && !state.startsWith('Z');
 }
 
-// What `gh pr view --json` prints for a pull request of the number, in the
-// state, with the checks and the review decision.
+// What `gh pr view --json` prints for the pull request of the number, in the
+// state, with the checks and the review decision; `endedAt` is its mergedAt
+// and closedAt.
 QByteArray PullJson(int number, const QString& state, const QJsonArray& checks,
-                    const QString& review = {}) {
+                    const QString& review = {}, const QString& endedAt = {}) {
     return QJsonDocument(
                QJsonObject{
                    {"number", number},
+                   {"title", QString("Title %1").arg(number)},
                    {"state", state},
-                   {"url",
-                    QString("https://github.com/o/r/pull/%1").arg(number)},
+                   {"isDraft", number % 2 == 0},
+                   {"url", UrlOf(number)},
                    {"reviewDecision", review},
+                   {"mergedAt",
+                    state == "MERGED" ? QJsonValue(endedAt) : QJsonValue()},
+                   {"closedAt",
+                    endedAt.isEmpty() ? QJsonValue() : QJsonValue(endedAt)},
                    {"statusCheckRollup", checks}})
         .toJson(QJsonDocument::Compact);
+}
+
+// An ISO time of GitHub, `ago` milliseconds back.
+QString Ago(qint64 ago) {
+    return QDateTime::fromMSecsSinceEpoch(
+               QDateTime::currentMSecsSinceEpoch() - ago, QTimeZone::utc())
+        .toString(Qt::ISODate);
 }
 
 QJsonObject Run(const QString& status, const QString& conclusion) {
@@ -125,15 +153,15 @@ QJsonObject Context(const QString& state) {
     return {{"__typename", "StatusContext"}, {"state", state}};
 }
 
-// The fake `gh` (tests/fixtures/pulls_fake_gh.sh): `gh pr view <branch> --json
-// <fields>`, the only call the plugin makes. What it does is told by files of
-// $GH_FAKE_DIR:
-//   pr.<branch>.json   printed, exit 0
-//   fail.<branch>      its text on stderr, exit 4
-//   hang.<branch>      never ends (its pid in hang.pid)
-//   none of them       "no pull requests found", exit 1, as gh says
-// gh.log gets "+<branch> <directory> <fields>" when a run starts and
-// "-<branch>" when it ends, so that runs that overlap show.
+// The fake `gh` (tests/fixtures/pulls_fake_gh.sh): `gh pr view <url> --json
+// <fields>`, the only call the plugin makes; <n> is the number at the end of
+// the url. What it does is told by files of $GH_FAKE_DIR:
+//   pr.<n>.json   printed, exit 0
+//   fail.<n>      its text on stderr, exit 4
+//   hang.<n>      never ends (its pid in hang.pid)
+//   none of them  "Could not resolve to a PullRequest", exit 1
+// gh.log gets "+<n> <fields>" when a run starts and "-<n>" when it ends, so
+// that runs that overlap show.
 QByteArray FakeGh() {
     QFile file(QStringLiteral(FAKE_GH_PATH));
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -161,36 +189,15 @@ private:
             .split(u'\n', Qt::SkipEmptyParts);
     }
 
-    // How many times gh was run for the branch.
-    qsizetype GhRuns(const QString& branch) const {
-        return GhLog().filter(QRegularExpression("^\\+" + branch + " ")).size();
+    // How many times gh was run for the pull request of the number.
+    qsizetype GhRuns(int number) const {
+        return GhLog()
+            .filter(QRegularExpression(QString("^\\+%1 ").arg(number)))
+            .size();
     }
 
-    // A real git repository in `name` of the test directory, on `branch`, with
-    // one commit and a directory `sub`. Its path as git says it.
-    QString MakeRepo(const QString& name, const QString& branch) {
-        const QString dir = Path(name);
-        if (!QDir().mkpath(dir + "/sub")) {
-            return {};
-        }
-        for (const QStringList& arguments :
-             {QStringList{"init", "-q"},
-              QStringList{"checkout", "-q", "-b", branch},
-              QStringList{"-c", "user.name=t", "-c", "user.email=t@t", "commit",
-                          "-q", "--allow-empty", "-m", "x"}}) {
-            QProcess git;
-            git.setWorkingDirectory(dir);
-            git.start(RealGit_, arguments);
-            if (!git.waitForFinished(TIMEOUT_MS) || git.exitCode() != 0) {
-                qWarning() << "git" << arguments << git.readAllStandardError();
-                return {};
-            }
-        }
-        return QFileInfo(dir).canonicalFilePath();
-    }
-
-    void PutGh(const QString& branch, const QByteArray& json) {
-        QVERIFY(WriteFile(Path("gh/pr." + branch + ".json"), json));
+    void PutGh(int number, const QByteArray& json) {
+        QVERIFY(WriteFile(Path(QString("gh/pr.%1.json").arg(number)), json));
     }
 
     // The fixture agent lists these from now on.
@@ -276,9 +283,18 @@ private:
                    : QJsonObject();
     }
 
-    // The pull request of a session of the fixture agent, or an empty object.
-    QJsonObject PullOf(const QString& id) {
-        return Pulls().value(AGENT + "/" + id).toObject();
+    // The pull requests of a session of the fixture agent, or an empty list.
+    QJsonArray PullsOf(const QString& id) {
+        return Pulls().value(AGENT + "/" + id).toArray();
+    }
+
+    // The numbers of PullsOf, in order.
+    QList<int> NumbersOf(const QString& id) {
+        QList<int> numbers;
+        for (const QJsonValue& pull : PullsOf(id)) {
+            numbers.append(pull.toObject().value("number").toInt());
+        }
+        return numbers;
     }
 
     // The payloads of pulls.changed that came, in order.
@@ -292,11 +308,9 @@ private:
         return changes;
     }
 
-    QByteArray RealGit_;
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<ScopedEnv> Path_;
     std::unique_ptr<ScopedEnv> GhDir_;
-    std::unique_ptr<ScopedEnv> GitConfig_;
     std::unique_ptr<RoostdProcess> Roostd_;
     std::unique_ptr<RpcClient> Client_;
     QList<QJsonObject> Events_;
@@ -307,15 +321,8 @@ private slots:
         QVERIFY(Work_->isValid());
         QVERIFY(QDir().mkpath(Path("gh")));
         QVERIFY(QDir().mkpath(Path("bin")));
-        RealGit_ = QStandardPaths::findExecutable("git").toUtf8();
-        QVERIFY2(!RealGit_.isEmpty(), "the test needs git");
-        // A git of the test's own that nothing of the user's configuration
-        // reaches, and a gh that is the fake: the real one is never run.
-        QVERIFY(WriteFile(Path("bin/git"),
-                          "#!/bin/sh\nexec '" + RealGit_ + "' \"$@\"\n", true));
+        // A gh that is the fake: the real one is never run.
         QVERIFY(WriteFile(Path("bin/gh"), FakeGh(), true));
-        GitConfig_ =
-            std::make_unique<ScopedEnv>("GIT_CONFIG_GLOBAL", "/dev/null");
         GhDir_ =
             std::make_unique<ScopedEnv>("GH_FAKE_DIR", Path("gh").toUtf8());
         Path_ = std::make_unique<ScopedEnv>(
@@ -329,7 +336,6 @@ private slots:
         Roostd_.reset();
         Path_.reset();
         GhDir_.reset();
-        GitConfig_.reset();
     }
 
     // The summary of the checks of gh, over both kinds of entry it has.
@@ -361,92 +367,121 @@ private slots:
     void TheChecksAreSummedUpOverBothKindsOfEntry() {
         QFETCH(QJsonArray, rollup);
         QFETCH(QString, checks);
-        const auto pull = pulls::ParsePull(
-            PullJson(7, "MERGED", rollup, "CHANGES_REQUESTED"), "feature");
-        QVERIFY(pull);
-        QCOMPARE(pull->value("checks").toString(), checks);
-        QCOMPARE(pull->value("state").toString(), "merged");
-        QCOMPARE(pull->value("review").toString(), "changes_requested");
-        QVERIFY(!pulls::ParsePull("not json", "feature"));
-        QVERIFY(!pulls::ParsePull("{\"number\": 0}", "feature"));
+        const auto parsed = pulls::ParsePull(PullJson(
+            7, "MERGED", rollup, "CHANGES_REQUESTED", "2026-12-09T18:18:00Z"));
+        QVERIFY(parsed);
+        QCOMPARE(parsed->Pull.value("checks").toString(), checks);
+        QCOMPARE(parsed->Pull.value("state").toString(), "merged");
+        QCOMPARE(parsed->Pull.value("review").toString(), "changes_requested");
+        QCOMPARE(parsed->Pull.value("title").toString(), "Title 7");
+        QCOMPARE(parsed->Pull.value("draft").toBool(), false);
+        QCOMPARE(parsed->EndedAt,
+                 QDateTime(QDate(2026, 12, 9), QTime(18, 18), QTimeZone::utc())
+                     .toMSecsSinceEpoch());
+        const auto open = pulls::ParsePull(PullJson(8, "OPEN", {}));
+        QVERIFY(open);
+        QCOMPARE(open->EndedAt, 0);
+        QCOMPARE(open->Pull.value("draft").toBool(), true);
+        QVERIFY(!pulls::ParsePull("not json"));
+        QVERIFY(!pulls::ParsePull("{\"number\": 0}"));
     }
 
-    void ASessionInAWorktreeWithAPullRequestGetsItsMark() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature",
-              PullJson(12, "OPEN",
-                       {Run("COMPLETED", "SUCCESS"), Context("PENDING")},
-                       "APPROVED"));
+    void ASessionGetsAListOfItsPullRequestsNewestFirst() {
+        PutGh(12, PullJson(12, "OPEN",
+                           {Run("COMPLETED", "SUCCESS"), Context("PENDING")},
+                           "APPROVED"));
+        PutGh(30, PullJson(30, "OPEN", {Run("COMPLETED", "FAILURE")}));
+        PutGh(7, PullJson(7, "OPEN", {}));
         // The session never changes state: it is in the first listing only.
-        QVERIFY(Start({Session("s1", repo)}));
+        QVERIFY(Start({Session("s1", {UrlOf(12), UrlOf(30), UrlOf(7)}),
+                       Session("s2", {})}));
 
-        const QJsonObject expected{{"number", 12},
-                                   {"state", "open"},
-                                   {"url", "https://github.com/o/r/pull/12"},
-                                   {"checks", "pending"},
-                                   {"review", "approved"},
-                                   {"branch", "feature"}};
-        QTRY_COMPARE_WITH_TIMEOUT(PullOf("s1"), expected, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!Changes().isEmpty(), TIMEOUT_MS);
-        QCOMPARE(Changes().first(),
-                 (QJsonObject{
-                     {"agent", AGENT}, {"session", "s1"}, {"pull", expected}}));
-        // gh was asked in the worktree, for the branch and the fields of the
-        // contract.
-        QCOMPARE(GhLog().first(),
-                 QString("+feature %1 %2").arg(repo, pulls::GH_FIELDS));
-        QVERIFY(!Log().contains("pulls:"));
-    }
-
-    void ABranchWithoutAPullRequestAndADirectoryOutsideGitHaveNoMark() {
-        const QString repo = MakeRepo("repo", "lonely");
-        QVERIFY(!repo.isEmpty());
-        QVERIFY(QDir().mkpath(Path("plain")));
-        QVERIFY(Start({Session("s1", repo), Session("s2", Path("plain")),
-                       Session("s3", Path("missing")), Session("s4", "")},
-                      {"--min-age-ms", "1"}));
-        // The second run of the branch starts only after the first one is
-        // done and was handled (one gh at a time for a branch), so its start
-        // is the barrier: asked until it comes.
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{30, 12, 7}),
+                                  TIMEOUT_MS);
+        const QJsonObject second = PullsOf("s1").at(1).toObject();
+        QCOMPARE(second, (QJsonObject{{"number", 12},
+                                      {"title", "Title 12"},
+                                      {"state", "open"},
+                                      {"draft", true},
+                                      {"url", UrlOf(12)},
+                                      {"checks", "pending"},
+                                      {"review", "approved"}}));
+        QVERIFY(PullsOf("s2").isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "working", repo)});
-                return GhRuns("lonely") >= 2;
+                for (const QJsonObject& change : Changes()) {
+                    if (change.value("session").toString() == "s1" &&
+                        change.value("pulls").toArray().size() == 3) {
+                        return change.value("agent").toString() == AGENT;
+                    }
+                }
+                return false;
             }(),
             TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(GhLog().contains("-lonely"), TIMEOUT_MS);
-        QVERIFY(Pulls().isEmpty());
-        QVERIFY(Changes().isEmpty());
-        // "No pull request" is no failure, and what is no worktree is no
-        // concern: nothing to say.
+        // gh was asked for the url, with the fields of the contract.
+        QVERIFY(GhLog().contains("+30 " + pulls::GH_FIELDS));
         QVERIFY(!Log().contains("pulls:"));
-        // Only the branch of a worktree was asked about.
-        QCOMPARE(GhRuns("lonely"), GhLog().filter("+lonely").size());
-        QVERIFY(
-            GhLog().filter(QRegularExpression("^\\+(?!lonely )")).isEmpty());
     }
 
-    void WithoutGhThereIsNoMarkAndOneLineOfComplaint() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(3, "OPEN", {}));
-        // PATH with git and without any gh.
+    void APullRequestThatFailsLeavesTheOthersAndIsOneLineOfComplaint() {
+        PutGh(5, PullJson(5, "OPEN", {}));
+        QVERIFY(WriteFile(Path("gh/fail.6"),
+                          "HTTP 502 from the server\nsecond line\n"));
+        QVERIFY(Start({Session("s1", {UrlOf(5), UrlOf(6)})},
+                      {"--min-age-ms", "1"}));
+
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{5}), TIMEOUT_MS);
+        // Every look ends with its "-6" line in gh.log, and the next one starts
+        // only after the result of this one was handled.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                Reports({Report("s1", "working", {UrlOf(5), UrlOf(6)})});
+                return GhRuns(6) >= 3 && Log().contains("HTTP 502");
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(NumbersOf("s1"), (QList<int>{5}));
+        QCOMPARE(Log().count("gh pr view failed: HTTP 502"), 1);
+        QVERIFY(!Log().contains("second line"));
+
+        // It recovers: the pull request comes, and the last value of a url
+        // stays while gh fails.
+        QFile::remove(Path("gh/fail.6"));
+        PutGh(6, PullJson(6, "OPEN", {}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            [&] {
+                Reports({Report("s1", "idle", {UrlOf(5), UrlOf(6)})});
+                return NumbersOf("s1");
+            }(),
+            (QList<int>{6, 5}), TIMEOUT_MS);
+        QVERIFY(WriteFile(Path("gh/fail.6"), "HTTP 502 from the server\n"));
+        QFile::remove(Path("gh/pr.6.json"));
+        const qsizetype before = GhRuns(6);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                Reports({Report("s1", "working", {UrlOf(5), UrlOf(6)})});
+                return GhRuns(6) > before + 1;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(NumbersOf("s1"), (QList<int>{6, 5}));
+    }
+
+    void WithoutGhThereAreNoPullsAndOneLineOfComplaint() {
+        PutGh(3, PullJson(3, "OPEN", {}));
+        // A PATH without any gh, with what the fake gh runs for when it is put
+        // there.
         QDir().mkpath(Path("nogh"));
-        QVERIFY(WriteFile(Path("nogh/git"),
-                          "#!/bin/sh\nexec '" + RealGit_ + "' \"$@\"\n", true));
-        // What the fake gh runs, for when it is put there.
         for (const QString tool : {"sleep", "cat"}) {
             QVERIFY(QFile::link(QStandardPaths::findExecutable(tool),
                                 Path("nogh/" + tool)));
         }
-        ScopedEnv onlyGit("PATH", Path("nogh").toUtf8());
+        ScopedEnv onlyTools("PATH", Path("nogh").toUtf8());
         QVERIFY(QStandardPaths::findExecutable("gh").isEmpty());
-        QVERIFY(Start({Session("s1", repo)}, {"--min-age-ms", "1"}));
+        QVERIFY(Start({Session("s1", {UrlOf(3)})}, {"--min-age-ms", "1"}));
 
         QTRY_VERIFY_WITH_TIMEOUT(Log().contains("gh is not installed"),
                                  TIMEOUT_MS);
-        Reports({Report("s1", "working", repo), Report("s1", "idle", repo)});
+        Reports({Report("s1", "working", {UrlOf(3)}),
+                 Report("s1", "idle", {UrlOf(3)})});
         QVERIFY(Pulls().isEmpty());
         // gh is installed: the next look finds the pull request. It is the
         // barrier of the ones before it, which ran without gh or with it, and
@@ -454,50 +489,43 @@ private slots:
         QVERIFY(WriteFile(Path("nogh/gh"), FakeGh(), true));
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "working", repo)});
-                return !PullOf("s1").isEmpty();
+                Reports({Report("s1", "working", {UrlOf(3)})});
+                return !PullsOf("s1").isEmpty();
             }(),
             TIMEOUT_MS);
         QCOMPARE(Log().count("gh is not installed"), 1);
     }
 
-    void AGhThatFailsIsOneLineForEachReasonAndNoMark() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        QVERIFY(WriteFile(Path("gh/fail.feature"),
+    void AGhThatFailsIsOneLineForEachReasonAndNoPulls() {
+        QVERIFY(WriteFile(Path("gh/fail.4"),
                           "To get started with GitHub CLI, please run:  gh "
                           "auth login\nsecond line\n"));
-        QVERIFY(Start({Session("s1", repo)}, {"--min-age-ms", "1"}));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--min-age-ms", "1"}));
 
-        // Every look ends with its "-feature" line in gh.log, and the next one
-        // starts only after the result of this one was handled.
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "working", repo)});
-                return GhRuns("feature") >= 3 &&
-                       Log().contains("gh auth login");
+                Reports({Report("s1", "working", {UrlOf(4)})});
+                return GhRuns(4) >= 3 && Log().contains("gh auth login");
             }(),
             TIMEOUT_MS);
         QVERIFY(Pulls().isEmpty());
         QCOMPARE(Log().count("gh pr view failed: To get started"), 1);
         QVERIFY(!Log().contains("second line"));
 
-        // Logged in: the mark comes, and a later failure is told again.
-        QFile::remove(Path("gh/fail.feature"));
-        PutGh("feature", PullJson(5, "OPEN", {}));
+        // Logged in: the pull request comes.
+        QFile::remove(Path("gh/fail.4"));
+        PutGh(4, PullJson(4, "OPEN", {}));
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "idle", repo)});
-                return PullOf("s1").value("number").toInt() == 5;
+                Reports({Report("s1", "idle", {UrlOf(4)})});
+                return NumbersOf("s1") == QList<int>{4};
             }(),
             TIMEOUT_MS);
     }
 
     void AGhThatHangsIsKilledAfterTheTimeout() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        QVERIFY(WriteFile(Path("gh/hang.feature"), ""));
-        QVERIFY(Start({Session("s1", repo)}, {"--gh-timeout-ms", "600"}));
+        QVERIFY(WriteFile(Path("gh/hang.4"), ""));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--gh-timeout-ms", "600"}));
 
         QTRY_VERIFY_WITH_TIMEOUT(Log().contains("did not finish in 600 ms"),
                                  TIMEOUT_MS);
@@ -508,23 +536,21 @@ private slots:
         QVERIFY(Pulls().isEmpty());
     }
 
-    void TheSessionsOfOneBranchShareOneGhAndNeverTwoRunAtOnce() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(9, "OPEN", {}));
-        QVERIFY(Start({Session("s1", repo), Session("s2", repo + "/sub")},
+    void TheSessionsOfOnePullRequestShareOneGhAndNeverTwoRunAtOnce() {
+        PutGh(9, PullJson(9, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(9)}), Session("s2", {UrlOf(9)})},
                       {"--min-age-ms", "1"}));
         QTRY_VERIFY_WITH_TIMEOUT(
-            !PullOf("s1").isEmpty() && !PullOf("s2").isEmpty(), TIMEOUT_MS);
-        QCOMPARE(PullOf("s2"), PullOf("s1"));
+            !PullsOf("s1").isEmpty() && !PullsOf("s2").isEmpty(), TIMEOUT_MS);
+        QCOMPARE(PullsOf("s2"), PullsOf("s1"));
 
         // A burst of changes of both: a look may be dropped while one runs,
-        // none overlaps another of the branch.
+        // none overlaps another of the pull request.
         for (int i = 0; i < 5; ++i) {
-            Reports({Report("s1", "working", repo),
-                     Report("s2", "working", repo + "/sub")});
+            Reports({Report("s1", "working", {UrlOf(9)}),
+                     Report("s2", "working", {UrlOf(9)})});
         }
-        QTRY_VERIFY_WITH_TIMEOUT(GhRuns("feature") >= 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(GhRuns(9) >= 2, TIMEOUT_MS);
         // Wait for the last started run to end, then read the log.
         QTRY_VERIFY_WITH_TIMEOUT(GhLog().last().startsWith("-"), TIMEOUT_MS);
         int open = 0;
@@ -535,84 +561,103 @@ private slots:
     }
 
     void AChangeOfStateAsksAgainAndThePullRequestFollows() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(4, "OPEN", {Run("IN_PROGRESS", "")}));
+        PutGh(4, PullJson(4, "OPEN", {Run("IN_PROGRESS", "")}));
         // The poll is far away: only the change of state can bring news.
-        QVERIFY(Start({Session("s1", repo)}, {"--min-age-ms", "1"}));
-        QTRY_COMPARE_WITH_TIMEOUT(PullOf("s1").value("checks").toString(),
-                                  "pending", TIMEOUT_MS);
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--min-age-ms", "1"}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PullsOf("s1").at(0).toObject().value("checks").toString(),
+            "pending", TIMEOUT_MS);
 
-        PutGh("feature", PullJson(4, "OPEN", {Run("COMPLETED", "SUCCESS")}));
+        PutGh(4, PullJson(4, "OPEN", {Run("COMPLETED", "SUCCESS")}));
         QTRY_COMPARE_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "idle", repo)});
-                return PullOf("s1").value("checks").toString();
+                Reports({Report("s1", "idle", {UrlOf(4)})});
+                return PullsOf("s1")
+                    .at(0)
+                    .toObject()
+                    .value("checks")
+                    .toString();
             }(),
             "passing", TIMEOUT_MS);
-        PutGh("feature", PullJson(4, "MERGED", {Run("COMPLETED", "SUCCESS")}));
-        QTRY_COMPARE_WITH_TIMEOUT(
-            [&] {
-                Reports({Report("s1", "working", repo)});
-                return PullOf("s1").value("state").toString();
-            }(),
-            "merged", TIMEOUT_MS);
     }
 
     void ThePollAsksAgainWithoutAnyChange() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(4, "OPEN", {}));
-        QVERIFY(Start({Session("s1", repo)}, {"--interval-ms", "400"}));
-        QTRY_COMPARE_WITH_TIMEOUT(PullOf("s1").value("state").toString(),
-                                  "open", TIMEOUT_MS);
-        PutGh("feature", PullJson(4, "CLOSED", {}));
-        QTRY_COMPARE_WITH_TIMEOUT(PullOf("s1").value("state").toString(),
-                                  "closed", TIMEOUT_MS);
+        PutGh(4, PullJson(4, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--interval-ms", "400"}));
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{4}), TIMEOUT_MS);
+        PutGh(4, PullJson(4, "OPEN", {Run("COMPLETED", "FAILURE")}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PullsOf("s1").at(0).toObject().value("checks").toString(),
+            "failing", TIMEOUT_MS);
     }
 
-    void AMovedBranchLosesTheMarkOfTheOldOne() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(4, "OPEN", {}));
-        QVERIFY(Start({Session("s1", repo)}, {"--min-age-ms", "1"}));
-        QTRY_VERIFY_WITH_TIMEOUT(!PullOf("s1").isEmpty(), TIMEOUT_MS);
+    void ASessionThatLosesAPullRequestFromItsListLosesItsMark() {
+        PutGh(4, PullJson(4, "OPEN", {}));
+        PutGh(5, PullJson(5, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4), UrlOf(5)})}));
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{5, 4}),
+                                  TIMEOUT_MS);
 
-        QProcess git;
-        git.setWorkingDirectory(repo);
-        git.start(RealGit_, {"checkout", "-q", "-b", "other"});
-        QVERIFY(git.waitForFinished(TIMEOUT_MS) && git.exitCode() == 0);
+        Reports({Report("s1", "working", {UrlOf(4)})});
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{4}), TIMEOUT_MS);
+        Reports({Report("s1", "working", {})});
+        QTRY_VERIFY_WITH_TIMEOUT(PullsOf("s1").isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Changes().last().value("pulls").toArray().isEmpty(), TIMEOUT_MS);
+    }
+
+    void AMergedPullRequestDropsOutAMinuteAfterItsTimeAndIsNotAskedAgain() {
+        // Merged just now, with a grace of 1.5 s; and one merged long ago,
+        // which a restart of the daemon must not bring back.
+        PutGh(4, PullJson(4, "MERGED", {}, {}, Ago(100)));
+        PutGh(5, PullJson(5, "CLOSED", {}, {}, Ago(3'600'000)));
+        PutGh(6, PullJson(6, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4), UrlOf(5), UrlOf(6)})},
+                      {"--grace-ms", "1500", "--min-age-ms", "1"}));
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{6, 4}),
+                                  TIMEOUT_MS);
+        QCOMPARE(PullsOf("s1").at(1).toObject().value("state").toString(),
+                 "merged");
+        // It drops out with no event of the session.
+        QTRY_COMPARE_WITH_TIMEOUT(NumbersOf("s1"), (QList<int>{6}), TIMEOUT_MS);
+        QCOMPARE(Changes().last().value("pulls").toArray().size(), 1);
+        // Looks that follow ask for the open one only.
+        const qsizetype merged = GhRuns(4);
+        const qsizetype closed = GhRuns(5);
+        const qsizetype open = GhRuns(6);
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                Reports({Report("s1", "working", repo)});
-                return PullOf("s1").isEmpty();
+                Reports(
+                    {Report("s1", "working", {UrlOf(4), UrlOf(5), UrlOf(6)})});
+                return GhRuns(6) > open + 1;
             }(),
             TIMEOUT_MS);
+        QCOMPARE(GhRuns(4), merged);
+        QCOMPARE(GhRuns(5), closed);
+        QCOMPARE(NumbersOf("s1"), (QList<int>{6}));
     }
 
     void ASessionThatIsRemovedLosesItsMarkAndAStaleKeyDoesNotSurviveARestart() {
-        const QString repo = MakeRepo("repo", "feature");
-        QVERIFY(!repo.isEmpty());
-        PutGh("feature", PullJson(4, "OPEN", {}));
-        QVERIFY(Start({Session("s1", repo), Session("s2", repo)}));
+        PutGh(4, PullJson(4, "OPEN", {}));
+        QVERIFY(Start({Session("s1", {UrlOf(4)}), Session("s2", {UrlOf(4)})}));
         QTRY_VERIFY_WITH_TIMEOUT(
-            !PullOf("s1").isEmpty() && !PullOf("s2").isEmpty(), TIMEOUT_MS);
+            !PullsOf("s1").isEmpty() && !PullsOf("s2").isEmpty(), TIMEOUT_MS);
 
         Reports({Removal("s2")});
-        QTRY_VERIFY_WITH_TIMEOUT(PullOf("s2").isEmpty(), TIMEOUT_MS);
-        QVERIFY(!PullOf("s1").isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(PullsOf("s2").isEmpty(), TIMEOUT_MS);
+        QVERIFY(!PullsOf("s1").isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
                 const auto changes = Changes();
                 return !changes.isEmpty() &&
                        changes.last().value("session").toString() == "s2" &&
-                       changes.last().value("pull").isNull();
+                       changes.last().value("pulls").toArray().isEmpty();
             }(),
             TIMEOUT_MS);
 
         // The daemon restarts and s1 is gone while it was down: the document
-        // of the earlier run says it still has a pull request, and the
-        // listing says it does not exist.
+        // of the earlier run says it still has pull requests, and the listing
+        // says it does not exist.
         Client_.reset();
         QVERIFY(Roostd_->Stop());
         SetSessions({});

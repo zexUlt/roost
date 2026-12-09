@@ -23,11 +23,14 @@ struct Session {
     // What a blocked, done or failed session waits for or did, from its
     // state.json (see ReadDetail); empty if unknown.
     QString Detail;
+    // https URLs of the pull requests in `children` of its state.json.
+    QStringList Prs;
 
     bool operator==(const Session&) const = default;
 };
 
-// {id, state, title, cwd, startedAt?, detail?}, as agent.listSessions answers.
+// {id, state, title, cwd, startedAt?, detail?, prs?}, as agent.listSessions
+// answers.
 QJsonObject ToJson(const Session& session);
 
 // The line of ~/.claude/jobs/<id>/state.json (jobsDir/<id>/state.json) that
@@ -38,6 +41,11 @@ QJsonObject ToJson(const Session& session);
 // Claude Code.
 QString ReadDetail(const QString& jobsDir, const QString& id,
                    const QString& state, QString& problem);
+
+// The https URLs of "children" of jobsDir/<id>/state.json whose "kind" is "pr",
+// in file order. Empty if the file is missing or broken, or the id is no
+// directory name.
+QStringList ReadPrs(const QString& jobsDir, const QString& id);
 
 struct Listing {
     // Background sessions in the order Claude Code lists them.

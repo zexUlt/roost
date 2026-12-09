@@ -496,6 +496,9 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
             }
         }
         AddDetails(*listing);
+        for (Session& session : listing->Sessions) {
+            session.Prs = ReadPrs(Options_.JobsDir, session.Id);
+        }
         QHash<QString, Session> known;
         QStringList ids;
         for (const Session& session : listing->Sessions) {
@@ -508,7 +511,8 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
             if (Known_ &&
                 (before == Known_->cend() || before->State != session.State ||
                  before->Title != session.Title ||
-                 before->WorkingDirectory != session.WorkingDirectory)) {
+                 before->WorkingDirectory != session.WorkingDirectory ||
+                 before->Prs != session.Prs)) {
                 Notify(QStringLiteral("session.stateChanged"),
                        QJsonObject{
                            {QStringLiteral("agent"), AGENT},

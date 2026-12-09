@@ -52,7 +52,36 @@ QJsonObject ToJson(const Session& session) {
     if (!session.Detail.isEmpty()) {
         json.insert(QStringLiteral("detail"), session.Detail);
     }
+    if (!session.Prs.isEmpty()) {
+        json.insert(QStringLiteral("prs"),
+                    QJsonArray::fromStringList(session.Prs));
+    }
     return json;
+}
+
+QStringList ReadPrs(const QString& jobsDir, const QString& id) {
+    if (jobsDir.isEmpty() || id.isEmpty() || id.contains(u'/') ||
+        id.startsWith(u'.')) {
+        return {};
+    }
+    QFile file(jobsDir + u'/' + id + QStringLiteral("/state.json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    QStringList prs;
+    for (const QJsonValue& child :
+         document.object().value(QStringLiteral("children")).toArray()) {
+        const QJsonObject object = child.toObject();
+        const QString href = object.value(QStringLiteral("href")).toString();
+        if (object.value(QStringLiteral("kind")).toString() ==
+                QStringLiteral("pr") &&
+            href.startsWith(QStringLiteral("https://")) &&
+            !prs.contains(href)) {
+            prs.append(href);
+        }
+    }
+    return prs;
 }
 
 QString ReadDetail(const QString& jobsDir, const QString& id,

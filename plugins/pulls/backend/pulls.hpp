@@ -4,11 +4,13 @@
 #include <QByteArrayView>
 #include <QElapsedTimer>
 #include <QFuture>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "common/json_rpc.hpp"
+#include "pulls/backend/pull_info.hpp"
 
 namespace roost::pulls {
 
@@ -29,19 +32,21 @@ namespace jsonrpc = plugin::jsonrpc;
 struct PullsOptions {
     // How often every session is looked at again.
     std::chrono::milliseconds Interval{300'000};
-    // A change of state of a session looks at its branch again only if the
-    // last look is older than this.
+    // A change of state of a session looks at its pull requests again only if
+    // the last look is older than this.
     std::chrono::milliseconds MinAge{30'000};
-    // A `gh` or `git` that runs longer is killed.
+    // A `gh` that runs longer is killed.
     std::chrono::milliseconds GhTimeout{30'000};
-    std::chrono::milliseconds GitTimeout{10'000};
-    // `gh` runs at most this many at once, one per branch.
+    // A merged or closed pull request stays in the list this long after it was
+    // merged or closed (by the time of GitHub), then drops out.
+    std::chrono::milliseconds Grace{60'000};
+    // `gh` runs at most this many at once, one per pull request.
     int MaxRunning = 4;
 };
 
-// The backend of the pulls plugin (design.md §5, "Плагин pulls"): for the
-// directory of each session finds the git worktree and the branch, and asks
-// `gh pr view <branch> --json ...` there for the pull request of the branch.
+// The backend of the pulls plugin (design.md §5, "Плагин pulls"): for each
+// session asks `gh pr view <url> --json ...` for every pull request in its
+// `prs` (urls that the adapter takes from the session, sessions.list).
 //
 // It asks roostd, as the backend of a plugin, for the events `session.*`
 // (bus.subscribe), for the sessions (sessions.list: at the start, at each
@@ -50,28 +55,30 @@ struct PullsOptions {
 //
 // The result is published in two ways, with the same value:
 //
-//   * the document of the plugin: {"pulls": {"<agent>/<session id>": <pull>}},
+//   * the document of the plugin: {"pulls": {"<agent>/<session id>":
+//   [<pull>]}},
 //     a key per session that has a pull request, deleted (a null of the patch)
 //     when it has none; the windows read it at their start and follow
 //     store.changed;
-//   * the event `pulls.changed` {agent, session, pull}, with `pull` null when
-//     the session has none, for whoever is subscribed.
+//   * the event `pulls.changed` {agent, session, pulls}, with `pulls` an empty
+//     list when the session has none, for whoever is subscribed.
 //
-// <pull> is {number, state, url, checks, review, branch}, see ParsePull. A
-// value is published when it differs from the last one published.
+// <pull> is {number, title, state, draft, url, checks, review}, see
+// ParsePull; the list is newest first (the largest number first). A value is
+// published when it differs from the last one published.
 //
-// A session is looked at when it first appears, when its state changes (unless
-// its branch was looked at less than MinAge ago) and at every Interval. The
-// answer of `gh` is cached per (git worktree, branch), whatever the number of
-// sessions in it, and one branch never has two `gh` at once. A directory that
-// is no git worktree, a detached HEAD, a branch without a pull request: no
-// mark, no message.
+// A merged or closed pull request is in the list for Grace after the time
+// GitHub says it was merged or closed, and is not asked about again. A session
+// is looked at when it first appears, when its state changes (unless a pull
+// request was looked at less than MinAge ago) and at every Interval. The
+// answer of `gh` is cached per url, whatever the number of sessions that have
+// it, and one url never has two `gh` at once.
 //
 // `gh` that is not on PATH: no data and one warning for the process. `gh` that
-// fails (not logged in, no network, a timeout): the last value of the branch
-// stays and the failure is one warning for each distinct reason, which a
-// later success forgets. Warnings go to stderr with the prefix `<4>`, which
-// roostd logs as a warning of the plugin.
+// fails (not logged in, no network, a timeout, an unknown url): the last value
+// of the url stays and the failure is one warning for each distinct reason of
+// each url, which a later success forgets. Warnings go to stderr with the
+// prefix `<4>`, which roostd logs as a warning of the plugin.
 class Pulls : public QObject {
     Q_OBJECT
 
@@ -94,21 +101,15 @@ public:
 
 private:
     using SessionKey = std::pair<QString, QString>;  // agent, id
-    using TargetKey = std::pair<QString, QString>;   // worktree, branch
     using Answer = std::function<void(const QJsonObject& response)>;
 
     struct Tracked {
-        QString Cwd;
-        std::optional<TargetKey> Target;
-        bool Resolving = false;
-        // A look was asked for while one was running.
-        bool ResolveAgain = false;
-        std::chrono::milliseconds AgainMaxAge{0};
+        QStringList Urls;
     };
 
-    // What is known of a branch.
+    // What is known of a pull request.
     struct Entry {
-        std::optional<QJsonObject> Pull;
+        std::optional<ParsedPull> Pull;
         // Looked at once, with any outcome: Age is since then.
         bool Checked = false;
         bool Queued = false;
@@ -124,22 +125,26 @@ private:
     void ReadDocument();
     void ListSessions(bool refreshAll);
     void OnList(const QJsonObject& result, bool refreshAll);
-    // Starts to track a session or notes its directory; true if it is new or
-    // its directory changed.
-    bool Upsert(const SessionKey& key, const QString& cwd);
+    // Starts to track a session or notes its urls; true if it is new or its
+    // urls changed.
+    bool Upsert(const SessionKey& key, const QStringList& urls);
     void Forget(const SessionKey& key);
-    // Finds the worktree and the branch of the session, then the pull request.
+    // Asks about the urls of the session and publishes what is known.
     void Refresh(const SessionKey& key, std::chrono::milliseconds maxAge);
-    void Resolve(const SessionKey& key, std::chrono::milliseconds maxAge);
-    void Resolved(const SessionKey& key, const std::optional<TargetKey>& target,
-                  std::chrono::milliseconds maxAge);
-    void Ensure(const TargetKey& target, std::chrono::milliseconds maxAge);
+    void Ensure(const QString& url, std::chrono::milliseconds maxAge);
     void Pump();
-    void RunGh(const TargetKey& target);
-    void PublishTarget(const TargetKey& target);
-    void SetPull(const SessionKey& key, const std::optional<QJsonObject>& pull);
-    // One warning for each text, until a `gh` succeeds.
-    void WarnOnce(const QString& cause);
+    void RunGh(const QString& url);
+    void PublishUrl(const QString& url);
+    void PublishSession(const SessionKey& key);
+    void SetPulls(const SessionKey& key, const QJsonArray& pulls);
+    // Publishes again when the earliest merged or closed pull request that is
+    // still in a list is due to drop out.
+    void ScheduleExpiry();
+    // Whether the entry has a pull request that is in lists now.
+    bool Shown(const Entry& entry) const;
+    // One warning for each text of a url, until a `gh` for it succeeds.
+    void WarnOnce(const QString& url, const QString& cause);
+    void ForgetWarnings(const QString& url);
     void Warn(const QString& message);
 
     PullsOptions Options_;
@@ -148,15 +153,15 @@ private:
     qint64 NextId_ = 1;
     std::map<qint64, Answer> Pending_;
     QTimer Poll_;
+    QTimer Expiry_;
     std::map<SessionKey, Tracked> Sessions_;
-    std::map<TargetKey, Entry> Cache_;
-    std::deque<TargetKey> Queue_;
+    std::map<QString, Entry> Cache_;
+    std::deque<QString> Queue_;
     int Running_ = 0;
     // What was last published for each session, and so what the document has.
-    std::map<SessionKey, QJsonObject> Published_;
-    QSet<QString> Warned_;
+    std::map<SessionKey, QJsonArray> Published_;
+    std::set<std::pair<QString, QString>> Warned_;
     bool GhMissingWarned_ = false;
-    bool GitMissingWarned_ = false;
 };
 
 }  // namespace roost::pulls

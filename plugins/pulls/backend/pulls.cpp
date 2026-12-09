@@ -1,6 +1,6 @@
 #include "pulls/backend/pulls.hpp"
 
-#include <QDir>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
@@ -43,12 +43,35 @@ QString FirstLine(const QByteArray& text) {
     return {};
 }
 
+// The https urls of `prs` of a session, as roostd serves it.
+QStringList UrlsOf(const QJsonObject& session) {
+    QStringList urls;
+    for (const QJsonValue& url :
+         session.value(QStringLiteral("prs")).toArray()) {
+        if (url.isString() && url.toString().startsWith(u"https://") &&
+            !urls.contains(url.toString())) {
+            urls.append(url.toString());
+        }
+    }
+    return urls;
+}
+
 }  // namespace
 
 Pulls::Pulls(PullsOptions options, Send send, QObject* parent)
     : QObject(parent), Options_(options), Send_(std::move(send)) {
     Poll_.setInterval(Options_.Interval);
     connect(&Poll_, &QTimer::timeout, this, [this] { ListSessions(true); });
+    Expiry_.setSingleShot(true);
+    connect(&Expiry_, &QTimer::timeout, this, [this] {
+        std::vector<SessionKey> keys;
+        for (const auto& [key, tracked] : Sessions_) {
+            keys.push_back(key);
+        }
+        for (const SessionKey& key : keys) {
+            PublishSession(key);
+        }
+    });
 }
 
 Pulls::~Pulls() = default;
@@ -133,7 +156,7 @@ void Pulls::OnBusEvent(const QJsonObject& params) {
         if (key.second.isEmpty()) {
             return;
         }
-        Upsert(key, payload.value(QStringLiteral("cwd")).toString());
+        Upsert(key, UrlsOf(payload));
         Refresh(key, Options_.MinAge);
     } else if (name == QStringLiteral("session.removed")) {
         Forget({payload.value(QStringLiteral("agent")).toString(),
@@ -161,10 +184,14 @@ void Pulls::ReadDocument() {
                 document.toObject().value(QStringLiteral("pulls")).toObject();
             for (auto it = kept.begin(); it != kept.end(); ++it) {
                 const qsizetype slash = it.key().indexOf(u'/');
-                if (slash > 0 && it.value().isObject()) {
+                if (slash > 0 && !it.value().isNull()) {
+                    // A value of the older shape, a single object, is kept as
+                    // a list so that it is replaced or deleted.
                     Published_.emplace(SessionKey{it.key().left(slash),
                                                   it.key().mid(slash + 1)},
-                                       it.value().toObject());
+                                       it.value().isArray()
+                                           ? it.value().toArray()
+                                           : QJsonArray{it.value()});
                 }
             }
             ListSessions(true);
@@ -201,12 +228,11 @@ void Pulls::OnList(const QJsonObject& result, bool refreshAll) {
             continue;
         }
         listed.insert(key);
-        const bool isNew =
-            Upsert(key, session.value(QStringLiteral("cwd")).toString());
+        const bool isNew = Upsert(key, UrlsOf(session));
         if (refreshAll || isNew) {
-            // A poll asks a branch again only when its last look is old enough
-            // for the next poll to be due about now: sessions of one branch
-            // share one `gh`.
+            // A poll asks a pull request again only when its last look is old
+            // enough for the next poll to be due about now: sessions with one
+            // pull request share one `gh`.
             Refresh(key, refreshAll ? Options_.Interval / 2 : Options_.MinAge);
         }
     }
@@ -226,22 +252,22 @@ void Pulls::OnList(const QJsonObject& result, bool refreshAll) {
     }
 }
 
-bool Pulls::Upsert(const SessionKey& key, const QString& cwd) {
+bool Pulls::Upsert(const SessionKey& key, const QStringList& urls) {
     const auto found = Sessions_.find(key);
     if (found == Sessions_.end()) {
-        Sessions_[key].Cwd = cwd;
+        Sessions_[key].Urls = urls;
         return true;
     }
-    if (found->second.Cwd == cwd) {
+    if (found->second.Urls == urls) {
         return false;
     }
-    found->second.Cwd = cwd;
+    found->second.Urls = urls;
     return true;
 }
 
 void Pulls::Forget(const SessionKey& key) {
     Sessions_.erase(key);
-    SetPull(key, std::nullopt);
+    SetPulls(key, {});
 }
 
 void Pulls::Refresh(const SessionKey& key, std::chrono::milliseconds maxAge) {
@@ -249,126 +275,43 @@ void Pulls::Refresh(const SessionKey& key, std::chrono::milliseconds maxAge) {
     if (found == Sessions_.end()) {
         return;
     }
-    Tracked& tracked = found->second;
-    if (tracked.Resolving) {
-        tracked.AgainMaxAge = tracked.ResolveAgain
-                                  ? std::min(tracked.AgainMaxAge, maxAge)
-                                  : maxAge;
-        tracked.ResolveAgain = true;
-        return;
+    // A copy: Ensure may publish, which may change nothing here, but the loop
+    // does not rely on it.
+    const QStringList urls = found->second.Urls;
+    // Not the pull requests the session no longer has, whatever it takes to
+    // ask for the others.
+    PublishSession(key);
+    for (const QString& url : urls) {
+        Ensure(url, maxAge);
     }
-    Resolve(key, maxAge);
 }
 
-void Pulls::Resolve(const SessionKey& key, std::chrono::milliseconds maxAge) {
-    Tracked& tracked = Sessions_.at(key);
-    tracked.Resolving = true;
-    const QString cwd = tracked.Cwd;
-    const QString git = QStandardPaths::findExecutable(QStringLiteral("git"));
-    if (!QDir::isAbsolutePath(cwd) || git.isEmpty()) {
-        if (git.isEmpty() && !GitMissingWarned_) {
-            GitMissingWarned_ = true;
-            Warn(
-                QStringLiteral("git is not installed or not on PATH: no pull "
-                               "requests are shown"));
-        }
-        Resolved(key, std::nullopt, maxAge);
-        return;
-    }
-    auto* top = new ProgramRun(
-        {.Program = git,
-         .Args = {QStringLiteral("-C"), cwd, QStringLiteral("rev-parse"),
-                  QStringLiteral("--show-toplevel")},
-         .WorkingDirectory = {},
-         .Timeout = Options_.GitTimeout},
-        this);
-    top->Start().then(this, [this, key, git, maxAge](const RunResult& found) {
-        const QString worktree =
-            found && found->ExitCode == 0
-                ? QString::fromUtf8(found->StandardOutput).trimmed()
-                : QString();
-        if (worktree.isEmpty()) {
-            Resolved(key, std::nullopt, maxAge);
-            return;
-        }
-        auto* branch = new ProgramRun(
-            {.Program = git,
-             .Args = {QStringLiteral("-C"), worktree, QStringLiteral("branch"),
-                      QStringLiteral("--show-current")},
-             .WorkingDirectory = {},
-             .Timeout = Options_.GitTimeout},
-            this);
-        branch->Start().then(this, [this, key, worktree,
-                                    maxAge](const RunResult& named) {
-            const QString name =
-                named && named->ExitCode == 0
-                    ? QString::fromUtf8(named->StandardOutput).trimmed()
-                    : QString();
-            // A detached HEAD has no branch and so no pull request.
-            Resolved(key,
-                     name.isEmpty()
-                         ? std::nullopt
-                         : std::optional<TargetKey>(TargetKey{worktree, name}),
-                     maxAge);
-        });
-    });
-}
-
-void Pulls::Resolved(const SessionKey& key,
-                     const std::optional<TargetKey>& target,
-                     std::chrono::milliseconds maxAge) {
-    const auto found = Sessions_.find(key);
-    if (found == Sessions_.end()) {
-        return;
-    }
-    Tracked& tracked = found->second;
-    tracked.Resolving = false;
-    if (tracked.ResolveAgain) {
-        // Asked for again while this ran, perhaps for a new directory.
-        tracked.ResolveAgain = false;
-        Resolve(key, std::min(maxAge, tracked.AgainMaxAge));
-        return;
-    }
-    const bool moved = tracked.Target != target;
-    tracked.Target = target;
-    if (!target) {
-        SetPull(key, std::nullopt);
-        return;
-    }
-    if (moved) {
-        // Not the mark of the branch it left, whatever it takes to ask.
-        const auto known = Cache_.find(*target);
-        SetPull(key, known != Cache_.end() && known->second.Checked
-                         ? known->second.Pull
-                         : std::nullopt);
-    }
-    Ensure(*target, maxAge);
-}
-
-void Pulls::Ensure(const TargetKey& target, std::chrono::milliseconds maxAge) {
-    Entry& entry = Cache_[target];
+void Pulls::Ensure(const QString& url, std::chrono::milliseconds maxAge) {
+    Entry& entry = Cache_[url];
     if (entry.Running || entry.Queued) {
         return;
     }
-    if (entry.Checked && entry.Age.elapsed() < maxAge.count()) {
-        PublishTarget(target);
+    // A merged or closed pull request is not asked about again.
+    const bool ended = entry.Pull && entry.Pull->EndedAt > 0;
+    if (entry.Checked && (ended || entry.Age.elapsed() < maxAge.count())) {
+        PublishUrl(url);
         return;
     }
     entry.Queued = true;
-    Queue_.push_back(target);
+    Queue_.push_back(url);
     Pump();
 }
 
 void Pulls::Pump() {
     while (Running_ < Options_.MaxRunning && !Queue_.empty()) {
-        const TargetKey target = Queue_.front();
+        const QString url = Queue_.front();
         Queue_.pop_front();
-        RunGh(target);
+        RunGh(url);
     }
 }
 
-void Pulls::RunGh(const TargetKey& target) {
-    Entry& entry = Cache_[target];
+void Pulls::RunGh(const QString& url) {
+    Entry& entry = Cache_[url];
     entry.Queued = false;
     const QString gh = QStandardPaths::findExecutable(QStringLiteral("gh"));
     if (gh.isEmpty()) {
@@ -382,88 +325,123 @@ void Pulls::RunGh(const TargetKey& target) {
         entry.Pull = std::nullopt;
         entry.Checked = true;
         entry.Age.start();
-        PublishTarget(target);
+        PublishUrl(url);
         return;
     }
     GhMissingWarned_ = false;
     entry.Running = true;
     ++Running_;
-    auto* run = new ProgramRun(
-        {.Program = gh,
-         .Args = {QStringLiteral("pr"), QStringLiteral("view"), target.second,
-                  QStringLiteral("--json"), GH_FIELDS},
-         .WorkingDirectory = target.first,
-         .Timeout = Options_.GhTimeout},
-        this);
-    run->Start().then(this, [this, target](const RunResult& result) {
-        Entry& done = Cache_[target];
+    auto* run =
+        new ProgramRun({.Program = gh,
+                        .Args = {QStringLiteral("pr"), QStringLiteral("view"),
+                                 url, QStringLiteral("--json"), GH_FIELDS},
+                        .WorkingDirectory = {},
+                        .Timeout = Options_.GhTimeout},
+                       this);
+    run->Start().then(this, [this, url](const RunResult& result) {
+        Entry& done = Cache_[url];
         done.Running = false;
         --Running_;
         done.Checked = true;
         done.Age.start();
         if (!result) {
-            WarnOnce(result.error());
+            WarnOnce(url, result.error());
         } else if (result->ExitCode == 0) {
-            if (const auto pull =
-                    ParsePull(result->StandardOutput, target.second)) {
-                done.Pull = pull;
-                Warned_.clear();
+            if (auto pull = ParsePull(result->StandardOutput)) {
+                done.Pull = std::move(pull);
+                ForgetWarnings(url);
             } else {
-                WarnOnce(
-                    QStringLiteral("gh pr view printed something that is "
-                                   "no pull request"));
+                WarnOnce(url,
+                         QStringLiteral("gh pr view printed something that is "
+                                        "no pull request"));
             }
         } else {
-            const QString said = QString::fromUtf8(result->StandardError);
-            if (SaysNoPull(said)) {
-                // gh works, the branch has no pull request.
-                done.Pull = std::nullopt;
-                Warned_.clear();
-            } else {
-                const QString reason = FirstLine(result->StandardError);
-                WarnOnce(QStringLiteral("gh pr view failed: %1")
-                             .arg(reason.isEmpty()
-                                      ? QStringLiteral("exit %1").arg(
-                                            result->ExitCode)
-                                      : reason));
-            }
+            const QString reason = FirstLine(result->StandardError);
+            WarnOnce(url,
+                     QStringLiteral("gh pr view failed: %1")
+                         .arg(reason.isEmpty() ? QStringLiteral("exit %1").arg(
+                                                     result->ExitCode)
+                                               : reason));
         }
-        PublishTarget(target);
+        PublishUrl(url);
         Pump();
     });
 }
 
-void Pulls::PublishTarget(const TargetKey& target) {
-    const auto found = Cache_.find(target);
-    if (found == Cache_.end()) {
-        return;
+bool Pulls::Shown(const Entry& entry) const {
+    if (!entry.Pull) {
+        return false;
     }
-    const std::optional<QJsonObject> pull = found->second.Pull;
+    return entry.Pull->EndedAt == 0 ||
+           QDateTime::currentMSecsSinceEpoch() - entry.Pull->EndedAt <
+               Options_.Grace.count();
+}
+
+void Pulls::PublishUrl(const QString& url) {
     std::vector<SessionKey> keys;
     for (const auto& [key, tracked] : Sessions_) {
-        if (tracked.Target == target) {
+        if (tracked.Urls.contains(url)) {
             keys.push_back(key);
         }
     }
     for (const SessionKey& key : keys) {
-        SetPull(key, pull);
+        PublishSession(key);
     }
 }
 
-void Pulls::SetPull(const SessionKey& key,
-                    const std::optional<QJsonObject>& pull) {
-    const auto published = Published_.find(key);
-    if (pull ? (published != Published_.end() && published->second == *pull)
-             : published == Published_.end()) {
+void Pulls::PublishSession(const SessionKey& key) {
+    const auto found = Sessions_.find(key);
+    if (found == Sessions_.end()) {
         return;
     }
-    if (pull) {
-        Published_.insert_or_assign(key, *pull);
-    } else {
+    std::vector<QJsonObject> shown;
+    for (const QString& url : found->second.Urls) {
+        const auto entry = Cache_.find(url);
+        if (entry != Cache_.end() && Shown(entry->second)) {
+            shown.push_back(entry->second.Pull->Pull);
+        }
+    }
+    std::ranges::sort(shown, [](const QJsonObject& a, const QJsonObject& b) {
+        return a.value(QStringLiteral("number")).toInt() >
+               b.value(QStringLiteral("number")).toInt();
+    });
+    QJsonArray list;
+    for (const QJsonObject& pull : shown) {
+        list.append(pull);
+    }
+    SetPulls(key, list);
+    ScheduleExpiry();
+}
+
+void Pulls::ScheduleExpiry() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qint64 soonest = -1;
+    for (const auto& [url, entry] : Cache_) {
+        if (Shown(entry) && entry.Pull->EndedAt > 0) {
+            const qint64 left =
+                entry.Pull->EndedAt + Options_.Grace.count() - now;
+            soonest = soonest < 0 ? left : std::min(soonest, left);
+        }
+    }
+    if (soonest >= 0) {
+        Expiry_.start(static_cast<int>(std::max<qint64>(soonest, 0) + 1));
+    }
+}
+
+void Pulls::SetPulls(const SessionKey& key, const QJsonArray& pulls) {
+    const auto published = Published_.find(key);
+    if (pulls.isEmpty()
+            ? published == Published_.end()
+            : (published != Published_.end() && published->second == pulls)) {
+        return;
+    }
+    if (pulls.isEmpty()) {
         Published_.erase(key);
+    } else {
+        Published_.insert_or_assign(key, pulls);
     }
     const QJsonValue value =
-        pull ? QJsonValue(*pull) : QJsonValue(QJsonValue::Null);
+        pulls.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(pulls);
     SendRequest(
         QStringLiteral("store.patch"),
         QJsonObject{{QStringLiteral("patch"),
@@ -472,7 +450,7 @@ void Pulls::SetPull(const SessionKey& key,
         [](const QJsonObject& response) {
             if (response.contains(QStringLiteral("error"))) {
                 std::fprintf(stderr,
-                             "<4>pulls: cannot keep the pull request: %s\n",
+                             "<4>pulls: cannot keep the pull requests: %s\n",
                              qUtf8Printable(ReasonOf(response)));
                 std::fflush(stderr);
             }
@@ -483,15 +461,20 @@ void Pulls::SetPull(const SessionKey& key,
                     {QStringLiteral("payload"),
                      QJsonObject{{QStringLiteral("agent"), key.first},
                                  {QStringLiteral("session"), key.second},
-                                 {QStringLiteral("pull"), value}}}});
+                                 {QStringLiteral("pulls"), pulls}}}});
 }
 
-void Pulls::WarnOnce(const QString& cause) {
-    if (Warned_.contains(cause)) {
+void Pulls::WarnOnce(const QString& url, const QString& cause) {
+    if (Warned_.contains({url, cause})) {
         return;
     }
-    Warned_.insert(cause);
+    Warned_.insert({url, cause});
     Warn(cause);
+}
+
+void Pulls::ForgetWarnings(const QString& url) {
+    std::erase_if(Warned_,
+                  [&url](const auto& warned) { return warned.first == url; });
 }
 
 void Pulls::Warn(const QString& message) {

@@ -1,14 +1,16 @@
-// pulls-backend: the backend of the pulls plugin. Finds the pull request of the
-// branch each session works in with `gh`; the contract (what it asks roostd
+// pulls-backend: the backend of the pulls plugin. Finds the pull requests of
+// each session (its `prs`) with `gh`; the contract (what it asks roostd
 // for, what it publishes) is described at Pulls, pulls.hpp. Speaks JSON-RPC 2.0
 // with roostd over stdio, one compact message per line, and exits when its
 // stdin closes.
 //
 // Flags (the `backend.command` of plugin.json):
 //   --interval-ms N     how often every session is looked at again (300000)
-//   --min-age-ms N      a change of state of a session looks at its branch
-//                       again only if the last look is older (30000)
+//   --min-age-ms N      a change of state of a session looks at its pull
+//                       requests again only if the last look is older (30000)
 //   --gh-timeout-ms N   a gh that runs longer is killed (30000)
+//   --grace-ms N        a merged or closed pull request stays in the list this
+//                       long after GitHub's time of it (60000)
 
 #include <QCoreApplication>
 #include <QString>
@@ -49,6 +51,8 @@ int main(int argc, char** argv) {
         Flag(arguments, QStringLiteral("--min-age-ms"), options.MinAge);
     options.GhTimeout =
         Flag(arguments, QStringLiteral("--gh-timeout-ms"), options.GhTimeout);
+    options.Grace =
+        Flag(arguments, QStringLiteral("--grace-ms"), options.Grace);
     roost::pulls::Pulls pulls(options, roost::plugin::SendStdio);
 
     return roost::plugin::RunStdio(

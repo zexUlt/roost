@@ -130,13 +130,17 @@ FocusScope {
         return oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "));
     }
 
-    // The pull request of the shown session's branch: the document of the
-    // plugin `pulls` ({"<agent>/<id>": {number, state, url, checks, review,
-    // branch}}), as the list reads it (SessionsPanel.qml: plugins cannot share
-    // QML code, so the words are copied). null without a session, without that
-    // plugin or while the branch has no pull request.
+    // The pull request of the shown session: the newest open one of the list
+    // in the document of the plugin `pulls` ({"<agent>/<id>": [{number, title,
+    // state, draft, url, checks, review}]}), as the list reads it
+    // (SessionsPanel.qml: plugins cannot share QML code, so the words are
+    // copied). null without a session, without that plugin or while the
+    // session has no pull request.
     property var pulls: ({})
-    readonly property var pull: session ? (pulls[session.agent + "/" + session.id] ?? null) : null
+    readonly property var pull: {
+        const list = session ? (pulls[session.agent + "/" + session.id] ?? []) : [];
+        return list.find(one => one.state === "open") ?? list[0] ?? null;
+    }
 
     function readPulls() {
         Roost.store.get("pulls", (error, result) => {

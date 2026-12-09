@@ -1,7 +1,7 @@
-// The pull request of a session's branch in the window (the plugin `pulls`):
+// The pull requests of a session in the window (the plugin `pulls`):
 // the mark in the row of the sessions list and in the head of the terminal, and
 // what a click and the command pulls.open do. The real roostd with the real
-// plugin, a real git repository as the directory of a session and a fake `gh`
+// plugin, the state.json of a session with its pull requests and a fake `gh`
 // first in the PATH of the daemon (never the real one); the window is
 // helpers/sessions_window.hpp. A web address is not opened: the test takes the
 // handler of the scheme https.
@@ -12,10 +12,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
@@ -54,29 +52,6 @@ class SessionsPullsTest : public SessionsWindow {
     Q_OBJECT
 
 private:
-    // A git repository on `feature` with one commit; its path as git says it.
-    QString MakeRepo() {
-        const QString dir = Work_->filePath("repo");
-        if (!QDir().mkpath(dir)) {
-            return {};
-        }
-        const QString git = QStandardPaths::findExecutable("git");
-        for (const QStringList& arguments :
-             {QStringList{"init", "-q"},
-              QStringList{"checkout", "-q", "-b", "feature"},
-              QStringList{"-c", "user.name=t", "-c", "user.email=t@t", "commit",
-                          "-q", "--allow-empty", "-m", "x"}}) {
-            QProcess process;
-            process.setWorkingDirectory(dir);
-            process.start(git, arguments);
-            if (!process.waitForFinished(TIMEOUT_MS) ||
-                process.exitCode() != 0) {
-                return {};
-            }
-        }
-        return QFileInfo(dir).canonicalFilePath();
-    }
-
     bool WriteFile(const QString& path, const QByteArray& content,
                    bool executable = false) {
         QFile file(path);
@@ -90,14 +65,11 @@ private:
                                    QFile::ExeOwner);
     }
 
-    // The first session of the fixture works in the repository, whose branch
-    // has a pull request with a failed check; the daemon starts with the fake
-    // gh first in its PATH.
+    // The first session of the fixture has the pull request 12 with a failed
+    // check among the children of its state.json (a second one, not a pull
+    // request, is ignored); the daemon starts with the fake gh first in its
+    // PATH.
     bool Prepare12() {
-        const QString repo = MakeRepo();
-        if (repo.isEmpty()) {
-            return false;
-        }
         QFile fake(QStringLiteral(FAKE_GH_PATH));
         if (!fake.open(QIODevice::ReadOnly) ||
             !QDir().mkpath(Dir_->filePath("bin")) ||
@@ -112,20 +84,24 @@ private:
             {"statusCheckRollup",
              QJsonArray{QJsonObject{{"status", "COMPLETED"},
                                     {"conclusion", "FAILURE"}}}}};
+        const QJsonObject state{
+            {"children",
+             QJsonArray{
+                 QJsonObject{{"id", "12"}, {"href", PULL_URL}, {"kind", "pr"}},
+                 QJsonObject{{"id", "x"},
+                             {"href", "https://example.org/x"},
+                             {"kind", "branch"}}}}};
         if (!QDir().mkpath(Work_->filePath("gh")) ||
-            !WriteFile(Work_->filePath("gh/pr.feature.json"),
-                       QJsonDocument(pull).toJson())) {
+            !WriteFile(Work_->filePath("gh/pr.12.json"),
+                       QJsonDocument(pull).toJson()) ||
+            !QDir().mkpath(Dir_->filePath("jobs/" + ALPHA)) ||
+            !WriteFile(Dir_->filePath("jobs/" + ALPHA + "/state.json"),
+                       QJsonDocument(state).toJson())) {
             return false;
         }
-        QJsonArray rows =
-            QJsonDocument::fromJson(
-                ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")))
-                .array();
-        QJsonObject first = rows.at(0).toObject();
-        first.insert("cwd", repo);
-        rows.replace(0, first);
-        return WriteFile(AgentsPath(),
-                         QJsonDocument(rows).toJson(QJsonDocument::Compact));
+        return WriteFile(
+            AgentsPath(),
+            ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")));
     }
 
     QQuickItem* Mark(const QString& id) {

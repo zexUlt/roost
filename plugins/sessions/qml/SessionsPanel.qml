@@ -1887,16 +1887,21 @@ FocusScope {
         }
     }
 
-    // The pull requests of the branches the sessions work in: the document of
-    // the plugin `pulls`, {"<agent>/<id>": {number, state, url, checks,
-    // review, branch}}. Without that plugin, or while it has nothing, there is
-    // no mark.
+    // The pull requests of the sessions: the document of the plugin `pulls`,
+    // {"<agent>/<id>": [{number, title, state, draft, url, checks, review}]}.
+    // The mark shows one of them, the newest open one. Without that plugin, or
+    // while it has nothing, there is no mark.
     Item {
         id: pullsFeed
 
         visible: false
 
         property var map: ({})
+
+        function main(key) {
+            const list = map[key] ?? [];
+            return list.find(pull => pull.state === "open") ?? list[0] ?? null;
+        }
 
         function read() {
             Roost.store.get("pulls", (error, result) => {
@@ -2696,8 +2701,8 @@ FocusScope {
             // The signs of a row (design.md §18), each on its own:
             // the cursor, an unread session, a session that waits.
             readonly property bool isCursor: index === list.currentIndex
-            // The pull request of the session's branch (plugin pulls), or null.
-            readonly property var pull: isHeader ? null : (pullsFeed.map[model.agent + "/" + model.id] ?? null)
+            // The pull request of the session (plugin pulls) that the row shows, or null.
+            readonly property var pull: isHeader ? null : pullsFeed.main(model.agent + "/" + model.id)
             readonly property bool isUnread: !isHeader && model.unread
             readonly property bool isWaiting: !isHeader && (model.state === "blocked" || model.state === "needs_input")
             // The second line of a session; in the compact view only under the

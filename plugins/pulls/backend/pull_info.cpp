@@ -1,5 +1,6 @@
 #include "pulls/backend/pull_info.hpp"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
@@ -40,8 +41,7 @@ QString ChecksOf(const QJsonArray& rollup) {
 
 }  // namespace
 
-std::optional<QJsonObject> ParsePull(const QByteArray& json,
-                                     const QString& branch) {
+std::optional<ParsedPull> ParsePull(const QByteArray& json) {
     const QJsonDocument document = QJsonDocument::fromJson(json);
     if (!document.isObject()) {
         return std::nullopt;
@@ -52,22 +52,33 @@ std::optional<QJsonObject> ParsePull(const QByteArray& json,
     if (number <= 0 || url.isEmpty()) {
         return std::nullopt;
     }
-    return QJsonObject{
+    ParsedPull parsed;
+    const QString state =
+        object.value(QStringLiteral("state")).toString().toLower();
+    parsed.Pull = QJsonObject{
         {QStringLiteral("number"), number},
-        {QStringLiteral("state"),
-         object.value(QStringLiteral("state")).toString().toLower()},
+        {QStringLiteral("title"),
+         object.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("state"), state},
+        {QStringLiteral("draft"),
+         object.value(QStringLiteral("isDraft")).toBool()},
         {QStringLiteral("url"), url},
         {QStringLiteral("checks"),
          ChecksOf(object.value(QStringLiteral("statusCheckRollup")).toArray())},
         {QStringLiteral("review"),
          object.value(QStringLiteral("reviewDecision")).toString().toLower()},
-        {QStringLiteral("branch"), branch},
     };
-}
-
-bool SaysNoPull(const QString& standardError) {
-    return standardError.contains(QStringLiteral("no pull requests found"),
-                                  Qt::CaseInsensitive);
+    if (state == QStringLiteral("merged") ||
+        state == QStringLiteral("closed")) {
+        const QString key = state == QStringLiteral("merged")
+                                ? QStringLiteral("mergedAt")
+                                : QStringLiteral("closedAt");
+        const QDateTime ended =
+            QDateTime::fromString(object.value(key).toString(), Qt::ISODate);
+        parsed.EndedAt = ended.isValid() ? ended.toMSecsSinceEpoch()
+                                         : QDateTime::currentMSecsSinceEpoch();
+    }
+    return parsed;
 }
 
 }  // namespace roost::pulls

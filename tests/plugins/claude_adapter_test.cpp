@@ -300,27 +300,31 @@ private slots:
              .WorkingDirectory = "/work/alpha",
              .State = "working",
              .StartedAt = 1790150000000,
-             .Detail = ""},
+             .Detail = "",
+             .Prs = {}},
             {.Id = "bg-1b2c3d4e",
              .Title = "Review the PR",
              .WorkingDirectory = "/work/beta",
              .State = "blocked",
              .StartedAt = 1790150100000,
-             .Detail = ""},
+             .Detail = "",
+             .Prs = {}},
             // No name: the id is the title.
             {.Id = "bg-2c3d4e5f",
              .Title = "bg-2c3d4e5f",
              .WorkingDirectory = "/work/gamma",
              .State = "done",
              .StartedAt = 1790150200000,
-             .Detail = ""},
+             .Detail = "",
+             .Prs = {}},
             // Done, but busy with a new turn.
             {.Id = "bg-3d4e5f60",
              .Title = "Answer a question",
              .WorkingDirectory = "/work/delta",
              .State = "working",
              .StartedAt = 1790150300000,
-             .Detail = ""},
+             .Detail = "",
+             .Prs = {}},
         };
         QCOMPARE(listing->Sessions, expected);
     }
@@ -454,7 +458,8 @@ private slots:
                          .WorkingDirectory = "",
                          .State = "blocked",
                          .StartedAt = 0,
-                         .Detail = "wait"})
+                         .Detail = "wait",
+                         .Prs = {}})
                      .value("detail"),
                  QJsonValue("wait"));
         QVERIFY(!ToJson({.Id = "s1",
@@ -462,7 +467,8 @@ private slots:
                          .WorkingDirectory = "",
                          .State = "blocked",
                          .StartedAt = 0,
-                         .Detail = ""})
+                         .Detail = "",
+                         .Prs = {}})
                      .contains("detail"));
     }
 
@@ -524,7 +530,8 @@ private slots:
                          .WorkingDirectory = "/w",
                          .State = "done",
                          .StartedAt = 5,
-                         .Detail = ""}),
+                         .Detail = "",
+                         .Prs = {}}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "done"},
                               {"title", "t"},
@@ -535,7 +542,8 @@ private slots:
                          .WorkingDirectory = "",
                          .State = "idle",
                          .StartedAt = 0,
-                         .Detail = ""}),
+                         .Detail = "",
+                         .Prs = {}}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "idle"},
                               {"title", "s1"},
@@ -609,7 +617,8 @@ private slots:
                                                .WorkingDirectory = "",
                                                .State = "idle",
                                                .StartedAt = 0,
-                                               .Detail = ""})}));
+                                               .Detail = "",
+                                               .Prs = {}})}));
     }
 
     void AttachRunsClaudeAttach() {
@@ -773,6 +782,64 @@ private slots:
                                    Entry("s5", "done")}));
         QVERIFY(WaitForRuns(3));
         QCOMPARE(Row("s2").value("detail"), QJsonValue("something else"));
+    }
+
+    // The pull requests come from "children" of state.json, whatever the state
+    // of the session: those of kind pr with an https href, in the order of the
+    // file; a change of them is one session.stateChanged.
+    void ThePullRequestsOfASessionAreReadFromTheChildrenOfItsStateJson() {
+        const auto children = [](const QJsonArray& list) {
+            return QJsonDocument(
+                       QJsonObject{{"state", "working"}, {"children", list}})
+                .toJson(QJsonDocument::Compact);
+        };
+        const auto child = [](const QString& kind, const QString& href) {
+            return QJsonObject{{"id", "1"}, {"href", href}, {"kind", kind}};
+        };
+        Put("agents.json",
+            Agents({Entry("s1", "working"), Entry("s2", "working"),
+                    Entry("s3", "working"), Entry("s4", "working")}));
+        PutState("s1",
+                 children({child("pr", "https://github.com/o/r/pull/7"),
+                           child("branch", "https://github.com/o/r/tree/x"),
+                           child("pr", "http://github.com/o/r/pull/8"),
+                           child("pr", "file:///etc/passwd"),
+                           child("pr", "https://github.com/o/r/pull/3"),
+                           child("pr", "https://github.com/o/r/pull/7")}));
+        PutState("s2", QByteArray("{broken"));
+        PutState("s3", QByteArray("{\"children\": \"no\"}"));
+        // s4 has no file.
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QCOMPARE(Row("s1").value("prs"),
+                 QJsonValue(QJsonArray{"https://github.com/o/r/pull/7",
+                                       "https://github.com/o/r/pull/3"}));
+        for (const QString& id : {"s2", "s3", "s4"}) {
+            QVERIFY2(!Row(id).contains("prs"), qPrintable(id));
+        }
+
+        // A new one is told with the whole row; a listing that repeats it is
+        // not.
+        PutState("s1",
+                 children({child("pr", "https://github.com/o/r/pull/7"),
+                           child("pr", "https://github.com/o/r/pull/9")}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const QJsonObject& message : Notifications()) {
+                    const QJsonObject session = message.value("params")
+                                                    .toObject()
+                                                    .value("session")
+                                                    .toObject();
+                    if (session.value("id") == QJsonValue("s1") &&
+                        session.value("prs").toArray().size() == 2 &&
+                        session.value("prs").toArray().at(1) ==
+                            QJsonValue("https://github.com/o/r/pull/9")) {
+                        return true;
+                    }
+                }
+                return false;
+            }(),
+            TIMEOUT_MS);
     }
 
     // A change of the title or the cwd with the same state is one
