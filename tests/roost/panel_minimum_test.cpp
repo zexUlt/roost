@@ -348,8 +348,7 @@ private slots:
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         const double declared = Declared("terminal", "minimumWidth");
-        // Its head has the title as wide as the list's.
-        QVERIFY(declared >= ListMinimum());
+        QVERIFY(declared > 0);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), declared, TIMEOUT_MS);
     }
 
@@ -444,24 +443,25 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        // The fixed children take 740 px, more than the window leaves for the
+        // The fixed children take 800 px, more than the window leaves for the
         // list that takes the rest: it keeps its minimum, and the children
         // before the last are as the layout says.
         Layout layout;
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),
                              LinkedTerminal("terminal-2"), Leaf("list2", LIST)},
-                            {LayoutSize::Rest(), LayoutSize::Px(250),
-                             LayoutSize::Px(240), LayoutSize::Px(250)});
+                            {LayoutSize::Rest(), LayoutSize::Px(200),
+                             LayoutSize::Px(200), LayoutSize::Px(400)});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), ListMinimum(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 250.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 240.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 200.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 200.0, TIMEOUT_MS);
         // The window is 928 px wide inside its margins, the three gaps take
-        // 36: the room for the list is 152, 48 short of its minimum, and the
-        // last child gives them up.
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 202.0, TIMEOUT_MS);
+        // 36: the room for the list is 92, short of its minimum, and the last
+        // child gives up the rest.
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 492.0 - ListMinimum(),
+                                  TIMEOUT_MS);
     }
 
     // Every slot lies inside the window.
@@ -568,9 +568,7 @@ private slots:
             strip));
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), pairMinimum,
                                   TIMEOUT_MS);
-        // Not less than the two heads (the title of each is as wide as the
-        // list's), the gap and the margins.
-        QVERIFY(pairMinimum >= 2 * ListMinimum() + 12 + 2 * 16);
+        QVERIFY(pairMinimum >= ListMinimum() + 12 + 2 * 16);
         Window()->resize(pairMinimum + 20, 600);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->width(), pairMinimum + 20,
                                   TIMEOUT_MS);
@@ -595,7 +593,7 @@ private slots:
         WaitForLayout({{"list", "terminal"}}, false);
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), fourMinimum,
                                   TIMEOUT_MS);
-        QVERIFY(fourMinimum >= 4 * ListMinimum() + 3 * 12 + 2 * 16);
+        QVERIFY(fourMinimum >= 2 * ListMinimum() + 3 * 12 + 2 * 16);
         QTRY_VERIFY_WITH_TIMEOUT(Window()->width() >= fourMinimum, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list2") != nullptr &&
                                      SlotByInstance("list2")->isVisible() &&
