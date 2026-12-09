@@ -790,7 +790,7 @@ Item {
         // the list it names depends on the links of the panel that has the keyboard.
         Roost.commands.registerCommand("sessions.newSession", () => view.newSession());
         // The rest of the commands of the list, the same way.
-        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive"]) {
+        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive", "toggleFavorite"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
         // The search of the sessions is the palette of the window: it opens on

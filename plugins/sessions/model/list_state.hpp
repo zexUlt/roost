@@ -72,6 +72,9 @@ public:
     // flags filled in, in the order of Update; the input of BuildRows.
     std::vector<SessionEntry> Entries() const;
     const ViewState& View() const { return View_; }
+    // The favorite directories for a new session, absolute, in the order they
+    // were added; shared by all views.
+    const QStringList& Favorites() const { return Favorites_; }
     bool Compact() const { return Compact_; }
     // The agent last chosen in the form of a new session; empty before one.
     const QString& NewAgent() const { return NewAgent_; }
@@ -92,6 +95,9 @@ public:
     bool Rename(const QString& key, const QString& name);
     bool SetArchived(const QString& key, bool archived);
     bool TogglePin(const QString& category);
+    // Adds the directory to the favorites, or removes it when it is one. An
+    // empty path is refused: false, no change.
+    bool ToggleFavorite(const QString& path);
     bool ToggleFold(const QString& category);
     bool UnfoldAll();
     bool SetQuery(const QString& query);
@@ -121,6 +127,7 @@ private:
     QHash<QString, QString> Names_;
     QSet<QString> Archived_;
     QMap<QString, int> Colors_;
+    QStringList Favorites_;
     QSet<QString> Unread_;
     QHash<QString, QString> States_;
     // The unread the order is built on, renewed when a new unread appears.

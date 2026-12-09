@@ -22,6 +22,7 @@
       { "id": "sessions.unfoldAll", "title": "Unfold all categories", "menu": "Session", "menuGroup": "list", "menuTitle": "Unfold All Categories" },
       { "id": "sessions.setCategory", "title": "Set the category of the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Set Category" },
       { "id": "sessions.rename", "title": "Rename the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Rename Session" },
+      { "id": "sessions.toggleFavorite", "title": "Add or remove the directory of the new session form as a favorite", "menu": "none" },
       { "id": "sessions.archive", "title": "Archive the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Archive Session" }
     ],
     "keybindings": [
@@ -31,6 +32,7 @@
       { "command": "sessions.search", "key": "Ctrl+Shift+F", "mac": "Cmd+F", "when": "sessions.list" },
       { "command": "sessions.foldCategory", "key": "Left", "when": "sessions.list" },
       { "command": "sessions.unfoldCategory", "key": "Right", "when": "sessions.list" },
+      { "command": "sessions.toggleFavorite", "key": "Ctrl+Shift+S", "mac": "Cmd+Shift+S", "when": "sessions.list" },
       { "command": "sessions.archive", "key": "Delete", "mac": "Cmd+Backspace", "when": "sessions.list" }
     ],
     "panels": [
