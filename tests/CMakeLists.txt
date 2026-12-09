@@ -93,7 +93,7 @@ roost_add_qt_test(bus_test core/bus_test.cpp)
 roost_add_qt_test(test_environment_test core/test_environment_test.cpp Qt6::Gui)
 # The same binary with the variables removed: the guard alone must set them.
 add_test(NAME test_environment_unset
-    COMMAND ${CMAKE_COMMAND} -E env --unset=QT_QPA_PLATFORM --unset=QML_DISABLE_DISK_CACHE --unset=ROOST_TEST_UPDATES_URL
+    COMMAND ${CMAKE_COMMAND} -E env --unset=QT_QPA_PLATFORM --unset=QML_DISABLE_DISK_CACHE --unset=ROOST_TEST_UPDATES_URL --unset=ROOST_CLAUDE_JOBS_DIR
         $<TARGET_FILE:test_environment_test>)
 roost_add_qt_test(frame_test core/frame_test.cpp)
 # The check of a downloaded release against files made by the real minisign.

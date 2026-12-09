@@ -4,6 +4,7 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 
 #include <chrono>
 #include <csignal>
@@ -32,10 +33,20 @@ int main(int argc, char** argv) {
         "new-session-timeout-ms",
         "Milliseconds claude --bg may take; overrides --command-timeout-ms.",
         "ms");
+    const QCommandLineOption jobsDir(
+        "jobs-dir",
+        "Where Claude Code keeps <id>/state.json (default ~/.claude/jobs).",
+        "dir");
     parser.addOptions(
-        {pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs});
+        {pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs, jobsDir});
     parser.addHelpOption();
     parser.process(app);
+    // The flag, then the variable (tests that start roostd have no flag to
+    // give), then the directory of Claude Code.
+    options.JobsDir = parser.isSet(jobsDir) ? parser.value(jobsDir)
+                      : qEnvironmentVariableIsSet("ROOST_CLAUDE_JOBS_DIR")
+                          ? qEnvironmentVariable("ROOST_CLAUDE_JOBS_DIR")
+                          : QDir::homePath() + "/.claude/jobs";
     options.PollInterval =
         roost::plugin::Milliseconds(parser.value(pollMs), options.PollInterval);
     options.PollTimeout = roost::plugin::Milliseconds(parser.value(timeoutMs),

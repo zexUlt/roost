@@ -77,6 +77,9 @@ QJsonObject ToJson(const AgentSession& session) {
     if (session.StartedAt != 0) {
         json.insert(QStringLiteral("startedAt"), session.StartedAt);
     }
+    if (!session.Detail.isEmpty()) {
+        json.insert(QStringLiteral("detail"), session.Detail);
+    }
     return json;
 }
 
@@ -127,6 +130,11 @@ std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                     .arg(session.Id));
         }
         session.StartedAt = *milliseconds;
+    }
+    if (!ReadString(object, QStringLiteral("detail"), session.Detail)) {
+        return std::unexpected(
+            QStringLiteral("the detail of session %1 must be a string")
+                .arg(session.Id));
     }
     return session;
 }

@@ -1,6 +1,7 @@
 // The test binaries set their own environment (helpers/test_environment.cpp).
 // Run under ctest twice: with the variables set, and with them removed.
 
+#include <QDir>
 #include <QGuiApplication>
 #include <QTest>
 
@@ -15,6 +16,14 @@ private slots:
     }
     void DiskCacheIsDisabled() {
         QCOMPARE(qgetenv("QML_DISABLE_DISK_CACHE"), QByteArray("1"));
+    }
+    // The claude adapter of a roostd a test starts must not read the real
+    // ~/.claude/jobs.
+    void JobsDirIsNotTheRealOne() {
+        const QByteArray dir = qgetenv("ROOST_CLAUDE_JOBS_DIR");
+        QVERIFY(!dir.isEmpty());
+        QVERIFY(!QDir(QString::fromUtf8(dir)).exists());
+        QVERIFY(!QString::fromUtf8(dir).startsWith(QDir::homePath()));
     }
     // Empty, not unset: the window makes no request for a newer release.
     void UpdateCheckIsOff() {

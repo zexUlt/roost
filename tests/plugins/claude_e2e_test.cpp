@@ -256,6 +256,8 @@ private:
             QProcessEnvironment::systemEnvironment();
         environment.insert("ROOST_SOCKET", SocketPath());
         environment.insert("ROOST_CONFIG", Dir_->filePath("config"));
+        // Never the real ~/.claude/jobs.
+        environment.insert("ROOST_CLAUDE_JOBS_DIR", Dir_->filePath("jobs"));
         if (pollMs > 0) {
             // The directory first: of two plugins with an id, the first wins.
             if (!WriteSlowPollingPlugin(pollMs)) {

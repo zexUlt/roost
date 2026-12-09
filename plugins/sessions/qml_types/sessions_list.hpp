@@ -71,6 +71,9 @@ class SessionsList : public QAbstractListModel {
     // The agent last chosen in the form of a new session, kept in the view.
     Q_PROPERTY(
         QString newAgent READ newAgent WRITE setNewAgent NOTIFY newAgentChanged)
+    // The mode last chosen in the form for each agent, {agent: mode id}, kept
+    // in the view. An agent that never chose has no entry.
+    Q_PROPERTY(QVariantMap newModes READ newModes NOTIFY newModesChanged)
     // {all, active, unread}: the sessions of the archive view, before the tab
     // and the query.
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
@@ -116,6 +119,8 @@ public:
     void setCompact(bool compact);
     QString newAgent() const;
     void setNewAgent(const QString& agent);
+    QVariantMap newModes() const;
+    Q_INVOKABLE void setNewMode(const QString& agent, const QString& mode);
     QVariantMap counts() const;
     QStringList knownCategories() const;
     int cursorRow() const;
@@ -216,6 +221,7 @@ signals:
     void viewArchiveChanged();
     void compactChanged();
     void newAgentChanged();
+    void newModesChanged();
     void countsChanged();
     void knownCategoriesChanged();
     void cursorChanged();

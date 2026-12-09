@@ -20,12 +20,24 @@ struct Session {
     QString State;
     // Milliseconds since the epoch; 0 when unknown.
     qint64 StartedAt = 0;
+    // What a blocked, done or failed session waits for or did, from its
+    // state.json (see ReadDetail); empty if unknown.
+    QString Detail;
 
     bool operator==(const Session&) const = default;
 };
 
-// {id, state, title, cwd, startedAt?}, as agent.listSessions answers.
+// {id, state, title, cwd, startedAt?, detail?}, as agent.listSessions answers.
 QJsonObject ToJson(const Session& session);
+
+// The line of ~/.claude/jobs/<id>/state.json (jobsDir/<id>/state.json) that
+// tells what the session needs or did: "detail", or for a done session with no
+// detail "output.result". Empty with `problem` set if the file is missing or
+// not JSON, or has neither key as a non-empty string; a session id that is not
+// one path component gives no detail. The file is no documented interface of
+// Claude Code.
+QString ReadDetail(const QString& jobsDir, const QString& id,
+                   const QString& state, QString& problem);
 
 struct Listing {
     // Background sessions in the order Claude Code lists them.

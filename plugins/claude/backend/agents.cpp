@@ -1,5 +1,6 @@
 #include "claude/backend/agents.hpp"
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -48,7 +49,47 @@ QJsonObject ToJson(const Session& session) {
     if (session.StartedAt > 0) {
         json.insert(QStringLiteral("startedAt"), session.StartedAt);
     }
+    if (!session.Detail.isEmpty()) {
+        json.insert(QStringLiteral("detail"), session.Detail);
+    }
     return json;
+}
+
+QString ReadDetail(const QString& jobsDir, const QString& id,
+                   const QString& state, QString& problem) {
+    problem.clear();
+    if (id.isEmpty() || id.contains(u'/') || id.startsWith(u'.')) {
+        problem = QStringLiteral("the id is no directory name");
+        return {};
+    }
+    QFile file(jobsDir + u'/' + id + QStringLiteral("/state.json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        problem = QStringLiteral("cannot read %1: %2")
+                      .arg(file.fileName(), file.errorString());
+        return {};
+    }
+    QJsonParseError error;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(file.readAll(), &error);
+    if (!document.isObject()) {
+        problem =
+            QStringLiteral("%1 is not a JSON object").arg(file.fileName());
+        return {};
+    }
+    const QJsonObject object = document.object();
+    QString detail =
+        object.value(QStringLiteral("detail")).toString().trimmed();
+    if (detail.isEmpty() && state == QStringLiteral("done")) {
+        detail = object.value(QStringLiteral("output"))
+                     .toObject()
+                     .value(QStringLiteral("result"))
+                     .toString()
+                     .trimmed();
+    }
+    if (detail.isEmpty()) {
+        problem = QStringLiteral("%1 has no detail").arg(file.fileName());
+    }
+    return detail;
 }
 
 std::expected<Listing, QString> ParseAgents(QByteArrayView output) {

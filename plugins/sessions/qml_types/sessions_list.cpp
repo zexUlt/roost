@@ -75,6 +75,7 @@ struct SessionsList::Exposed {
     bool Archive = false;
     bool Compact = false;
     QString NewAgent;
+    QMap<QString, QString> NewModes;
     TabCounts Counts;
     QStringList Known;
     QString CursorKey;
@@ -319,6 +320,19 @@ QString SessionsList::newAgent() const { return State_.NewAgent(); }
 
 void SessionsList::setNewAgent(const QString& agent) {
     edit([&] { return State_.SetNewAgent(agent); });
+}
+
+QVariantMap SessionsList::newModes() const {
+    QVariantMap modes;
+    const auto& stored = State_.NewModes();
+    for (auto it = stored.begin(); it != stored.end(); ++it) {
+        modes.insert(it.key(), it.value());
+    }
+    return modes;
+}
+
+void SessionsList::setNewMode(const QString& agent, const QString& mode) {
+    edit([&] { return State_.SetNewMode(agent, mode); });
 }
 
 QVariantMap SessionsList::counts() const {
@@ -981,6 +995,7 @@ SessionsList::Exposed SessionsList::snapshot() const {
     out.Archive = State_.View().ViewArchive;
     out.Compact = State_.Compact();
     out.NewAgent = State_.NewAgent();
+    out.NewModes = State_.NewModes();
     out.Counts = Counts_;
     out.Known = Known_;
     out.CursorKey = CursorKey_;
@@ -1026,6 +1041,9 @@ void SessionsList::announce(const Exposed& before) {
     }
     if (now.NewAgent != before.NewAgent) {
         emit newAgentChanged();
+    }
+    if (now.NewModes != before.NewModes) {
+        emit newModesChanged();
     }
     if (!(now.Counts == before.Counts)) {
         emit countsChanged();

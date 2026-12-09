@@ -17,6 +17,8 @@ const QString PLUGIN = QStringLiteral("notifications");
 const QString TEST_COMMAND = QStringLiteral("notifications.test");
 const QString TEST_MESSAGE = QStringLiteral("Test notification from roost");
 const QString SHOW_EVENT = QStringLiteral("notifications.show");
+// The detail in the desktop body is cut to this many characters.
+constexpr qsizetype MAX_BODY_DETAIL = 200;
 
 jsonrpc::Result InvalidParams(const QString& message) {
     return std::unexpected(
@@ -36,17 +38,34 @@ QString MessageFor(EEvent event, const QString& title) {
 }
 
 // The body of the desktop notification: what the session needs, without its
-// title, which the notification has on its own line.
-QString BodyFor(EEvent event) {
+// title, which the notification has on its own line. With a detail,
+// "<what>: <detail>", the detail cut to MAX_BODY_DETAIL characters and "…".
+QString BodyFor(EEvent event, const QString& detail) {
+    QString body;
     switch (event) {
         case EEvent::Blocked:
-            return QStringLiteral("needs you");
+            body = QStringLiteral("needs you");
+            break;
         case EEvent::Done:
-            return QStringLiteral("is done");
+            body = QStringLiteral("is done");
+            break;
         case EEvent::Failed:
-            return QStringLiteral("failed");
+            body = QStringLiteral("failed");
+            break;
     }
-    return {};
+    if (detail.isEmpty()) {
+        return body;
+    }
+    QString shown = detail;
+    if (shown.size() > MAX_BODY_DETAIL) {
+        qsizetype end = MAX_BODY_DETAIL;
+        // Not between the halves of a surrogate pair.
+        if (shown.at(end - 1).isHighSurrogate()) {
+            --end;
+        }
+        shown = shown.first(end) + QStringLiteral("…");
+    }
+    return body + QStringLiteral(": ") + shown;
 }
 
 // The player of the sound of the platform, as the text of `bash -c` like a
@@ -234,6 +253,7 @@ void Notifier::OnStateChanged(const QJsonObject& session) {
         .Title = session.value(QStringLiteral("title")).toString(),
         .WorkingDirectory = session.value(QStringLiteral("cwd")).toString(),
         .State = session.value(QStringLiteral("state")).toString(),
+        .Detail = session.value(QStringLiteral("detail")).toString(),
     };
     if (seen.Id.isEmpty() || seen.State.isEmpty()) {
         return;
@@ -335,7 +355,8 @@ void Notifier::Notify(EEvent event, const Session& session) {
     const QString title = session.Title.isEmpty() ? session.Id : session.Title;
     const QString message = MessageFor(event, title);
     if (Settings_.Desktop) {
-        PublishShow(title, BodyFor(event), session.Agent, session.Id);
+        PublishShow(title, BodyFor(event, session.Detail), session.Agent,
+                    session.Id);
     }
     if (Settings_.Custom) {
         for (const CommandSpec& spec : Settings_.Commands) {
@@ -428,6 +449,7 @@ CommandJob Notifier::MakeJob(const CommandSpec& spec, const QString& event,
                        session.WorkingDirectory);
     environment.insert(QStringLiteral("ROOST_STATE"), session.State);
     environment.insert(QStringLiteral("ROOST_MESSAGE"), message);
+    environment.insert(QStringLiteral("ROOST_DETAIL"), session.Detail);
     const QJsonObject input{
         {QStringLiteral("version"), 1},
         {QStringLiteral("event"), event},
@@ -437,6 +459,7 @@ CommandJob Notifier::MakeJob(const CommandSpec& spec, const QString& event,
         {QStringLiteral("cwd"), session.WorkingDirectory},
         {QStringLiteral("state"), session.State},
         {QStringLiteral("message"), message},
+        {QStringLiteral("detail"), session.Detail},
     };
     return CommandJob{
         .Name = spec.Name,
