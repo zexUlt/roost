@@ -2005,6 +2005,8 @@ FocusScope {
         visible: false
 
         property var map: ({})
+        // The line `problem` of the document: gh is missing or not logged in.
+        property string problem: ""
         // A PullsPopup that is never opened: its ordering and state words are
         // the ones of the list, so the mark does not repeat them. Null while
         // the plugin `pulls` is off.
@@ -2013,6 +2015,7 @@ FocusScope {
         function read() {
             Roost.store.get("pulls", (error, result) => {
                 pullsFeed.map = error ? {} : (result.document.pulls ?? {});
+                pullsFeed.problem = error ? "" : (result.document.problem ?? "");
             });
         }
 
@@ -2067,6 +2070,7 @@ FocusScope {
             function onChanged(plugin, document) {
                 if (plugin === "pulls") {
                     pullsFeed.map = document.pulls ?? {};
+                    pullsFeed.problem = document.problem ?? "";
                 }
             }
         }
@@ -3104,6 +3108,7 @@ FocusScope {
                                 return;
                             }
                             popup.pulls = Qt.binding(() => pullsFeed.map[row.pullsKey] ?? []);
+                            popup.problem = Qt.binding(() => pullsFeed.problem);
                             popup.maxWidth = Qt.binding(() => root.width - 32);
                             pullMark.popup = popup;
                         }

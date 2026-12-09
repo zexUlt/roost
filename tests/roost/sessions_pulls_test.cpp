@@ -590,6 +590,20 @@ private slots:
         Press(Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(Sink_->Urls, QStringList{PULL_URL},
                                   TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PopupOpen(), TIMEOUT_MS);
+
+        // The list opened from the row of the session says why as well.
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        Click(mark);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QList<QQuickItem*> lines = InWindow("pullsProblem");
+                return lines.size() == 1 && lines.first()->isVisible() &&
+                       lines.first()->property("text").toString() ==
+                           "gh is not logged in: run gh auth login";
+            }(),
+            TIMEOUT_MS);
     }
 };
 
