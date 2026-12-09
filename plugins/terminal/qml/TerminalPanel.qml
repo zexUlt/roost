@@ -159,7 +159,8 @@ FocusScope {
             popup.maxWidth = Qt.binding(() => root.width - 32);
             pullsPopup = popup;
         } catch (error) {
-            console.warn("terminal: no pull requests popup: " + error);
+            // The plugin `pulls` being off is a normal state, not a warning.
+            console.info("terminal: no pull requests popup: " + error);
         }
     }
 
