@@ -1068,14 +1068,16 @@ ApplicationWindow {
                 }
 
                 // Wraps when the buttons do not fit one line; its least width
-                // is nothing, so the window is not held wide by them.
+                // is the widest button, so none is cut.
                 Flow {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
+                    Layout.minimumWidth: Math.max(installButton.implicitWidth, linkButton.implicitWidth, dismissButton.implicitWidth)
                     Layout.preferredWidth: 0
                     spacing: 8
 
                     FormButton {
+                        id: installButton
+
                         objectName: "updateInstallButton"
                         primary: true
                         visible: Roost.updates.canInstall
@@ -1087,6 +1089,8 @@ ApplicationWindow {
                     }
 
                     FormButton {
+                        id: linkButton
+
                         objectName: "updateLinkButton"
                         visible: Roost.updates.url !== ""
                         flat: true
@@ -1101,6 +1105,8 @@ ApplicationWindow {
                     }
 
                     FormButton {
+                        id: dismissButton
+
                         objectName: "updateDismissButton"
                         flat: true
                         enabled: !Roost.updates.installBusy

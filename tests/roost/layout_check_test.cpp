@@ -62,19 +62,11 @@ QByteArray OfferedRelease() {
 const QStringList ALLOWED{"keymapTitle", "keymapCommand",
                           "sessionsUnavailable"};
 
-// #682: at the least width the status text of the update strip gets no width
-// next to its buttons, and the last of them is out of the window. The strip is
-// the same at the least height, and the text is squeezed (a label of a few
-// words on three lines) on the way up from the least width.
-const QList<Known> UPDATE_STRIP{{"zero-size", "updateText"},
-                                {"outside", "updateDismissButton"}};
-
 constexpr double TOLERANCE = 0.5;
 
 // The widths that the items of the known defects of a narrow window have at the
 // size the window has: such a defect is the item narrower than it is there.
 struct OwnWidths {
-    double UpdateText = 0;
     double TerminalTitle = 0;
     double TerminalStatus = 0;
 };
@@ -83,22 +75,6 @@ bool AtTheHeightOfTheWindow(const LayoutProblem& problem,
                             const QQuickWindow* window) {
     return problem.Height == window->height() ||
            problem.Height == window->minimumHeight();
-}
-
-// #682, on the way up from the least width: the status text of the update strip
-// is squeezed by its buttons. A problem is the defect when it is
-//  - `squeezed` of updateText itself (by objectName);
-//  - at a width less than the one the window has, at its height or at its least
-//    height;
-//  - of a text that has a width and is narrower than it is at the size the
-//    window has (a text that is squeezed at its own width is something else).
-bool IsSqueezedUpdateText(const LayoutProblem& problem,
-                          const QQuickWindow* window, const OwnWidths& own) {
-    return problem.Kind == "squeezed" && problem.Is("updateText") &&
-           problem.Width < window->width() &&
-           AtTheHeightOfTheWindow(problem, window) &&
-           problem.Size.width() > 0 &&
-           problem.Size.width() < own.UpdateText - TOLERANCE;
 }
 
 // #688: at the narrow widths the terminal panel gets a few pixels: its title
@@ -328,8 +304,7 @@ private:
             const QQuickItem* const item = find(Window()->contentItem());
             return item != nullptr ? item->width() : 0.0;
         };
-        return {.UpdateText = width("updateText"),
-                .TerminalTitle = width("terminalTitle"),
+        return {.TerminalTitle = width("terminalTitle"),
                 .TerminalStatus = width("terminalStatus")};
     }
 
@@ -387,9 +362,8 @@ private slots:
 
     // The update strip of the main window, with an offer, from its least width
     // up, at its height and at the least. Its status text, its buttons: none is
-    // out of the window or without a width, but the known defect of the strip
-    // at the narrow widths (#682); any other problem of the strip, at any size,
-    // fails the case.
+    // out of the window or without a width; any problem of the strip, at any
+    // size, fails the case.
     void TheUpdateStripFitsAtEveryWidthOfTheMainWindow() {
         QList<LayoutProblem> problems = MainWindowProblems();
         if (QTest::currentTestFailed()) {
@@ -403,18 +377,7 @@ private slots:
                 strip.append(problem);
             }
         }
-        const QQuickWindow* const main = Window();
-        const OwnWidths own = WidthsAtTheSizeOfTheWindow();
-        QVERIFY(own.UpdateText > 0);
-        QList<LayoutProblem> known = TakeKnown(
-            strip, UPDATE_STRIP, main->minimumWidth(), main->height());
-        known += TakeKnown(strip, UPDATE_STRIP, main->minimumWidth(),
-                           main->minimumHeight());
-        known += TakeIf(strip, [main, own](const LayoutProblem& problem) {
-            return IsSqueezedUpdateText(problem, main, own);
-        });
         QVERIFY2(strip.isEmpty(), qPrintable(Lines(strip)));
-        QVERIFY2(known.isEmpty(), qPrintable(Lines(known)));
     }
 
     // What the same sweep finds elsewhere in the main window: nothing but the
