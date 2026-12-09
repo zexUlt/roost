@@ -821,6 +821,10 @@ ApplicationWindow {
             rightPadding: root.ringRoom
             topPadding: root.ringRoom
             bottomPadding: 1 + root.ringRoom
+            // The window is no narrower than the strip needs: the field at its
+            // narrowest and the buttons (#692), so that none is out of it.
+            readonly property real leastWidth: leftPadding + rightPadding + strip.leftRoom + strip.narrowest + strip.side
+            Layout.minimumWidth: leastWidth
             // In the title bar the strip is as high as the bar: the safe area
             // top margin of the window (the column starts at the window's top).
             implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding, root.titleBarStrip ? column.SafeArea.margins.top : 0)

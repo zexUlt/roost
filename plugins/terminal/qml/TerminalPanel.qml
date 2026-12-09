@@ -13,6 +13,13 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
+    // The least size of the panel: the head with its title (as wide as the
+    // list) and the empty state under it, three lines of the status text (it
+    // wraps by words and elides what does not fit, so the width is not paid
+    // for; #688, #698). The window reads them (PanelSlot.qml).
+    readonly property real minimumWidth: Math.max(200, head.headingX + inputLabel.titleMin + Roost.theme.panelPadding)
+    readonly property real minimumHeight: head.height + 24 + 3 * statusMetrics.lineSpacing
+
     // The agent respawned `ref`: the shell calls this (the list panel's signal
     // `respawned`). When the panel shows that session the old attach is ending
     // or has ended, and the session is opened again as soon as it has: a new
@@ -636,7 +643,15 @@ FocusScope {
         onTriggered: root.reopenWanted = false
     }
 
+    FontMetrics {
+        id: statusMetrics
+
+        font: statusLabel.font
+    }
+
     Label {
+        id: statusLabel
+
         objectName: "terminalStatus"
         anchors.top: head.bottom
         anchors.left: parent.left
@@ -648,6 +663,7 @@ FocusScope {
         // user. The words carry the meaning too.
         color: terminal.status === "failed" && !terminal.superseded ? Roost.theme.error : Roost.theme.textMuted
         wrapMode: Text.Wrap
+        elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: {

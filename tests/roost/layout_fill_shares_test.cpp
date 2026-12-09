@@ -252,6 +252,12 @@ private slots:
             return;
         }
         WaitForSlot("terminal-3");
+        // Three panels at their declared least widths and the list take more
+        // than the window has by default: give them room to move.
+        const double crowded = Wide("terminal-2");
+        Window()->resize(Window()->width() + 400, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Wide("terminal-2") > crowded + 100,
+                                 TIMEOUT_MS);
         // Three "fill" children of the one split: the list, then three panels.
         const Layout before = Shell_->CurrentLayout();
         QCOMPARE(before.Root.Kind, ELayoutNodeKind::Split);
@@ -292,6 +298,8 @@ private slots:
         WaitForSlot("terminal");
         WaitForSlot("terminal-2");
         WaitForSlot("terminal-3");
+        // The new window is as large as the first one was.
+        Window()->resize(Window()->width() + 400, Window()->height());
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - first) <= 1,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal-2") - dragged) <= 1,

@@ -42,9 +42,16 @@ private:
         return label != nullptr && label->isVisible() && label->opacity() > 0;
     }
 
-    // The panel is `width` wide: the list of the pair takes the rest. The
-    // panel loses the keyboard with the layout, the caller gives it back.
+    // What the panel of the instance declares as its least width.
+    int LeastWidthOf(const QString& instance) {
+        return PanelByInstance(instance)->property("minimumWidth").toInt();
+    }
+
+    // The panel is `width` wide (not under what it declares as its least):
+    // the list of the pair takes the rest. The panel loses the keyboard with
+    // the layout, the caller gives it back.
     void NarrowTerminalTo(int width) {
+        width = qMax(width, LeastWidthOf("terminal"));
         const int now = static_cast<int>(SlotByInstance("terminal")->width());
         const int list = static_cast<int>(SlotByInstance("list")->width());
         Shell_->SetLayout(
@@ -53,8 +60,9 @@ private:
             qAbs(SlotByInstance("terminal")->width() - width) < 2, TIMEOUT_MS);
     }
 
-    // The list is `width` wide.
+    // The list is `width` wide (not under what it declares as its least).
     void ListWidthTo(int width) {
+        width = qMax(width, LeastWidthOf("list"));
         Shell_->SetLayout(Stacked({Pair("list", "terminal", width)}));
         QTRY_VERIFY_WITH_TIMEOUT(
             qAbs(SlotByInstance("list")->width() - width) < 2 &&
@@ -276,20 +284,18 @@ private slots:
                 InPanel("list", "sessionsHead").bottom());
     }
 
-    // The label of the list goes when it does not fit left of "+ New", and
-    // never runs under the button: the list is as narrow as its minimum lets
-    // it be (200), and the widths in between are checked too.
+    // The label of the list never runs under "+ New": the list is as narrow as
+    // its declared minimum lets it be, and the widths in between are checked
+    // too. The minimum holds the title and the button, and the label is not
+    // wider than the title, so it is there at the least width too (it would go
+    // where it does not fit left of the button).
     void TheLabelOfTheListGoesInANarrowList() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
         }
         bool wasShown = false;
-        bool wasHidden = false;
-        // The list cannot be narrower than 200, and at the default font the
-        // label still fits there: a larger font of the interface makes the
-        // label and the button wider, so that the label goes at 240 and fits
-        // at 280.
+        // A larger font of the interface makes the label and the button wider.
         WriteSettings({{"uiFontSize", 20}});
         QTRY_VERIFY_WITH_TIMEOUT(
             LabelOf("list", "sessionsTitleColumn")->parentItem()->height() > 76,
@@ -309,8 +315,6 @@ private slots:
                 wasShown = true;
                 QVERIFY2(label.right() <= button.left(),
                          qPrintable(QString::number(width)));
-            } else {
-                wasHidden = true;
             }
             QVERIFY2(title.right() <= button.left(),
                      qPrintable(QString::number(width)));
@@ -319,11 +323,10 @@ private slots:
                      qPrintable(QString::number(width)));
         }
         QVERIFY(wasShown);
-        QVERIFY(wasHidden);
-        // Narrow: no label; wide again: it is back.
-        ListWidthTo(200);
+        // At the least width the label is there; wide again it stays.
+        ListWidthTo(0);
         Focus("list");
-        QTRY_VERIFY_WITH_TIMEOUT(!Shown("list", "sessionsFocusLabel"),
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("list", "sessionsFocusLabel"),
                                  TIMEOUT_MS);
         ListWidthTo(320);
         Focus("list");

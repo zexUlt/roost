@@ -43,7 +43,14 @@ FocusScope {
 
     // The narrowest the window may make the list: the width its rows and head
     // are laid out for (the shell reads it, and `<` stops at it too).
-    readonly property int minimumWidth: 200
+    // Not less than the wider of the two titles needs beside "+ New" (the
+    // window does not resize when the view changes; the metrics of a platform
+    // differ: on Linux "Sessions" is a pixel wider than 200 leaves it, #692).
+    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + Math.max(title.implicitWidth, otherTitle.implicitWidth) + 8 + newButton.width + Roost.theme.panelPadding))
+
+    // The lowest it may be: the head whole with room below it, so that the
+    // head is never cut by the panel (#698).
+    readonly property real minimumHeight: head.implicitHeight + 2 * Roost.theme.panelPadding
 
     // The view of the list, for the titles of the window's menu items of
     // sessions.toggleCompact and sessions.toggleArchive (they say what the
@@ -2557,6 +2564,16 @@ FocusScope {
                         text: "Input in list"
                     }
                 }
+            }
+
+            // The other title, to measure it as the real title is laid out
+            // (the minimum width holds both).
+            Label {
+                id: otherTitle
+
+                visible: false
+                font: Roost.theme.titleFont
+                text: sessionsList.viewArchive ? "Sessions" : "Archive"
             }
 
             PanelButton {
