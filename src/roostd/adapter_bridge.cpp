@@ -80,6 +80,15 @@ QJsonObject ToJson(const AgentSession& session) {
     return json;
 }
 
+QJsonObject ToServedJson(const AgentSession& session, const QString& name) {
+    QJsonObject json = ToJson(session);
+    json.insert(QStringLiteral("agentTitle"), session.Title);
+    if (!name.isEmpty()) {
+        json.insert(QStringLiteral("title"), name);
+    }
+    return json;
+}
+
 std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                                                      const QJsonValue& value) {
     if (!value.isObject()) {

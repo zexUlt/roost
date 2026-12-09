@@ -32,11 +32,8 @@ const QString AGENT = QStringLiteral("fixture-agent");
 
 QJsonObject Row(const QString& id, const QString& state,
                 const QString& title = {}) {
-    return {{"agent", AGENT},
-            {"id", id},
-            {"title", title},
-            {"cwd", ""},
-            {"state", state}};
+    return {{"agent", AGENT},      {"id", id},  {"title", title},
+            {"agentTitle", title}, {"cwd", ""}, {"state", state}};
 }
 
 // agent.json of the fixture plugin: what its backend answers to
@@ -193,6 +190,7 @@ private slots:
                  (QJsonObject{{"agent", AGENT},
                               {"id", "s2"},
                               {"title", "second"},
+                              {"agentTitle", "second"},
                               {"cwd", "/tmp"},
                               {"state", "working"},
                               {"startedAt", qint64{1700000000000}}}));

@@ -80,12 +80,13 @@ public:
     bool Notify(const QString& method,
                 const QJsonValue& params = QJsonValue::Undefined);
 
-    // Answers the requests of the backend, at once, from inside the read of
-    // its output: it must not wait, and it must not delete the backend. An
+    // Answers the requests of the backend, from inside the read of its output:
+    // it must not block, and it must not delete the backend. The answer is
+    // written when the future is ready, at once if it is ready already. An
     // error with the code MethodNotFound is the answer to a method it does not
     // serve. Once, before Start().
-    using RequestHandler = std::function<rpc::Result(const QString& method,
-                                                     const QJsonValue& params)>;
+    using RequestHandler = std::function<QFuture<rpc::Result>(
+        const QString& method, const QJsonValue& params)>;
     void SetRequestHandler(RequestHandler handler);
 
     bool IsRunning() const;
@@ -108,6 +109,7 @@ private:
     // Kills the process; its exit then counts as a crash for this reason.
     void Break(const QString& reason);
     // Every write to the process goes through it.
+    void Respond(const QJsonValue& id, const rpc::Result& result);
     void Write(const QByteArray& line);
     void OnStopped(const QString& reason);
     void FailPending(const QString& reason);
@@ -129,6 +131,9 @@ private:
 
     std::unordered_map<qint64, QPromise<rpc::Result>> Pending_;
     qint64 NextId_ = 1;
+    // Counts the starts of the process; tells an answer to the process that
+    // asked from one that comes after a restart.
+    quint64 Launches_ = 0;
 };
 
 }  // namespace roost

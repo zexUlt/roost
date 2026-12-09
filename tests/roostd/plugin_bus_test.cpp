@@ -261,6 +261,7 @@ private slots:
                        QJsonObject{{"agent", "claude"},
                                    {"id", "s1"},
                                    {"title", ""},
+                                   {"agentTitle", ""},
                                    {"cwd", ""},
                                    {"state", "blocked"}}));
         QCOMPARE(received[1].toObject(), Event(subscription, "session.listed",
