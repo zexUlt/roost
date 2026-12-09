@@ -59,16 +59,19 @@ QJsonObject ToJson(const Session& session) {
     return json;
 }
 
-QStringList ReadPrs(const QString& jobsDir, const QString& id) {
+std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id) {
     if (jobsDir.isEmpty() || id.isEmpty() || id.contains(u'/') ||
         id.startsWith(u'.')) {
-        return {};
+        return QStringList{};
     }
     QFile file(jobsDir + u'/' + id + QStringLiteral("/state.json"));
     if (!file.open(QIODevice::ReadOnly)) {
-        return {};
+        return std::nullopt;
     }
     const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject()) {
+        return std::nullopt;
+    }
     QStringList prs;
     for (const QJsonValue& child :
          document.object().value(QStringLiteral("children")).toArray()) {

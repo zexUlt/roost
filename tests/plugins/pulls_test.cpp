@@ -189,6 +189,13 @@ private:
             .split(u'\n', Qt::SkipEmptyParts);
     }
 
+    // How many runs of gh for the pull request of the number have ended.
+    qsizetype GhEnds(int number) const {
+        return GhLog()
+            .filter(QRegularExpression(QString("^-%1$").arg(number)))
+            .size();
+    }
+
     // How many times gh was run for the pull request of the number.
     qsizetype GhRuns(int number) const {
         return GhLog()
@@ -581,9 +588,10 @@ private slots:
 
     void AGhThatHangsIsKilledAfterTheTimeout() {
         QVERIFY(WriteFile(Path("gh/hang.4"), ""));
-        QVERIFY(Start({Session("s1", {UrlOf(4)})}, {"--gh-timeout-ms", "600"}));
+        QVERIFY(
+            Start({Session("s1", {UrlOf(4)})}, {"--gh-timeout-ms", "3000"}));
 
-        QTRY_VERIFY_WITH_TIMEOUT(Log().contains("did not finish in 600 ms"),
+        QTRY_VERIFY_WITH_TIMEOUT(Log().contains("did not finish in 3000 ms"),
                                  TIMEOUT_MS);
         bool read = false;
         const qint64 pid = Content("gh/hang.pid").trimmed().toLongLong(&read);
@@ -722,24 +730,40 @@ private slots:
                                   TIMEOUT_MS);
         QCOMPARE(PullsOf("s1").at(1).toObject().value("state").toString(),
                  "merged");
-        // The closed one was answered for (it is asked about once) and is not
-        // listed at all, not even as one that is loading.
+        // The closed one was answered for and is not listed at all, not even
+        // as one that is loading.
         QTRY_COMPARE_WITH_TIMEOUT(GhRuns(5), 1, TIMEOUT_MS);
-        // Looks that follow ask for the open one only; its later answer is the
-        // barrier after which the others would have shown.
+        // Looks that follow ask for the open one and not for the merged one;
+        // the end of a later run of the open one is the barrier after which
+        // the merged one would have shown.
         const qsizetype merged = GhRuns(4);
-        const qsizetype closed = GhRuns(5);
-        const qsizetype open = GhRuns(6);
+        const qsizetype open = GhEnds(6);
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
                 Reports(
                     {Report("s1", "working", {UrlOf(4), UrlOf(5), UrlOf(6)})});
-                return GhRuns(6) > open + 1;
+                return GhEnds(6) > open + 1;
             }(),
             TIMEOUT_MS);
         QCOMPARE(GhRuns(4), merged);
-        QCOMPARE(GhRuns(5), closed);
         QCOMPARE(StatusesOf("s1"), (QMap<int, QString>{{4, "ok"}, {6, "ok"}}));
+    }
+
+    void AClosedPullRequestThatIsReopenedIsListedAsOpenAgain() {
+        PutGh(4, PullJson(4, "CLOSED", {}, {}, Ago(100)));
+        QVERIFY(Start({Session("s1", {UrlOf(4)})},
+                      {"--grace-ms", "3600000", "--min-age-ms", "1"}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PullsOf("s1").at(0).toObject().value("state").toString(), "closed",
+            TIMEOUT_MS);
+        PutGh(4, PullJson(4, "OPEN", {}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                Reports({Report("s1", "working", {UrlOf(4)})});
+                return PullsOf("s1").at(0).toObject().value("state") ==
+                       QJsonValue("open");
+            }(),
+            TIMEOUT_MS);
     }
 
     void AMergedPullRequestDropsOutWhenItsGraceRunsOut() {

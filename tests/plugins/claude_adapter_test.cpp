@@ -842,6 +842,28 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // A state.json that cannot be parsed after the pull requests were listed
+    // does not drop them. The end of the next listings is the barrier.
+    void ABrokenStateJsonKeepsThePullRequestsListedBefore() {
+        const QJsonValue prs(QJsonArray{"https://github.com/o/r/pull/7"});
+        Put("agents.json", Agents({Entry("s1", "working")}));
+        PutState(
+            "s1",
+            QJsonDocument(
+                QJsonObject{{"children",
+                             QJsonArray{QJsonObject{
+                                 {"kind", "pr"},
+                                 {"href", "https://github.com/o/r/pull/7"}}}}})
+                .toJson(QJsonDocument::Compact));
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QCOMPARE(Row("s1").value("prs"), prs);
+        const qsizetype listed = Listed();
+        PutState("s1", QByteArray("{broken"));
+        QTRY_VERIFY_WITH_TIMEOUT(Listed() >= listed + 2, TIMEOUT_MS);
+        QCOMPARE(Row("s1").value("prs"), prs);
+    }
+
     // A change of the title or the cwd with the same state is one
     // session.stateChanged with the whole new row (design.md §7); a listing
     // that repeats the row sends nothing. The end of the next listing is the

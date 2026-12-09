@@ -429,6 +429,21 @@ private slots:
         QCOMPARE(Sink_->Urls.size(), 1);
     }
 
+    void TheListClosesWhenTheSessionLosesItsLastPullRequest() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        ShowAlphaInTerminal();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        Click(PullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+
+        QVERIFY(Children({}));
+        QTRY_VERIFY_WITH_TIMEOUT(!PullsButton()->isVisible(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PopupOpen(), TIMEOUT_MS);
+    }
+
     void AMergedPullRequestIsListedWithinTheGraceAndOneBeyondItIsNot() {
         // The grace is an hour: the one merged just now is within it, the one
         // merged two hours ago is beyond it. No time passes in the test.

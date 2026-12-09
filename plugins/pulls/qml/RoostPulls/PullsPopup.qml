@@ -202,6 +202,13 @@ Popup {
         list.forceActiveFocus();
     }
 
+    // The button that holds the popup is gone with the last pull request.
+    onCountChanged: {
+        if (count === 0) {
+            close();
+        }
+    }
+
     background: Item {
         Repeater {
             model: 3

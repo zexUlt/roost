@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 #include "pulls/backend/program_run.hpp"
@@ -334,9 +335,13 @@ void Pulls::Ensure(const QString& url, std::chrono::milliseconds maxAge) {
     if (entry.Running || entry.Queued) {
         return;
     }
-    // A merged or closed pull request is not asked about again.
-    const bool ended = entry.Pull && entry.Pull->EndedAt > 0;
-    if (entry.Checked && (ended || entry.Age.elapsed() < maxAge.count())) {
+    // A merged pull request is not asked about again; a closed one may be
+    // reopened.
+    const bool merged =
+        entry.Pull &&
+        entry.Pull->Pull.value(QStringLiteral("state")).toString() ==
+            QStringLiteral("merged");
+    if (entry.Checked && (merged || entry.Age.elapsed() < maxAge.count())) {
         PublishUrl(url);
         return;
     }
@@ -504,7 +509,10 @@ void Pulls::ScheduleExpiry() {
         }
     }
     if (soonest >= 0) {
-        Expiry_.start(static_cast<int>(std::max<qint64>(soonest, 0) + 1));
+        // QTimer takes an int of milliseconds: a longer grace would wrap.
+        Expiry_.start(static_cast<int>(
+            std::min<qint64>(std::max<qint64>(soonest, 0) + 1,
+                             std::numeric_limits<int>::max())));
     }
 }
 

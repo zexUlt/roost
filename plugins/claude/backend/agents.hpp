@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <expected>
+#include <optional>
 #include <vector>
 
 // What `claude agents --json --all` prints, read into the sessions the
@@ -43,9 +44,9 @@ QString ReadDetail(const QString& jobsDir, const QString& id,
                    const QString& state, QString& problem);
 
 // The https URLs of "children" of jobsDir/<id>/state.json whose "kind" is "pr",
-// in file order. Empty if the file is missing or broken, or the id is no
-// directory name.
-QStringList ReadPrs(const QString& jobsDir, const QString& id);
+// in file order. Empty if the id is no directory name; nullopt if the file is
+// missing or broken, so that the caller keeps what it knew.
+std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id);
 
 struct Listing {
     // Background sessions in the order Claude Code lists them.

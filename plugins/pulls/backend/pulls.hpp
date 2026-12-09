@@ -73,7 +73,8 @@ struct PullsOptions {
 // value is published when it differs from the last one published.
 //
 // A merged or closed pull request is in the list for Grace after the time
-// GitHub says it was merged or closed, and is not asked about again. A session
+// GitHub says it was merged or closed; a merged one is not asked about again, a
+// closed one is, as it may be reopened. A session
 // is looked at when it first appears, when its state changes (unless a pull
 // request was looked at less than MinAge ago) and at every Interval. The
 // answer of `gh` is cached per url, whatever the number of sessions that have

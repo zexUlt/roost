@@ -497,7 +497,16 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         }
         AddDetails(*listing);
         for (Session& session : listing->Sessions) {
-            session.Prs = ReadPrs(Options_.JobsDir, session.Id);
+            if (std::optional<QStringList> prs =
+                    ReadPrs(Options_.JobsDir, session.Id)) {
+                session.Prs = *std::move(prs);
+            } else if (Known_) {
+                // A torn or missing file is no "no pull requests".
+                const auto before = Known_->constFind(session.Id);
+                if (before != Known_->cend()) {
+                    session.Prs = before->Prs;
+                }
+            }
         }
         QHash<QString, Session> known;
         QStringList ids;
