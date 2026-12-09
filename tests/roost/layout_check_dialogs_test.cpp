@@ -357,34 +357,32 @@ private:
         return {};
     }
 
-    // #691: the row of a command with a long key (the title and the key of the
-    // row are elided). The key of claude.remove is too long for the card on
-    // every platform (Cmd+Shift+Backspace on macOS, Ctrl+Shift+Delete
-    // elsewhere, plugins/claude/plugin.json). A problem is the defect when it
-    // is `truncated`, of the title or of the key of that row (paletteTitle or
-    // paletteKey, with the text of that row); a row of another command, or
-    // another item of the row, is not and fails the case.
+    // #691: the row of a command with a long key. The title and the key of
+    // the row may be elided (the key of claude.remove is long: Cmd+Shift+
+    // Backspace on macOS, Ctrl+Shift+Delete elsewhere, plugins/claude/
+    // plugin.json). The card is 304 wide at every width the main window can
+    // have (its least width is more than the card needs), so whether they are
+    // elided depends on the font of the machine: it is let through, not
+    // expected. A problem is let through when it is `truncated`, of the title
+    // or of the key of that row (paletteTitle or paletteKey, with the text of
+    // that row); a row of another command, or another item of the row, is not
+    // and fails the case.
     //
     // The source line of that row ("claude · claude.remove") is elided by
     // design when the card is narrow ("the id elides", CommandPalette.qml): it
     // is let through, that line of that row only, `truncated` only.
     static Defect LongKey(const QStringList& texts) {
-        const auto source = [line = texts[2]](const LayoutProblem& problem) {
-            return problem.Kind == "truncated" && problem.Is("paletteSource") &&
-                   problem.Text == line;
-        };
-        return {.Matches =
-                    [texts](const LayoutProblem& problem) {
-                        return problem.Kind == "truncated" &&
-                               ((problem.Is("paletteTitle") &&
-                                 problem.Text == texts[0]) ||
-                                (problem.Is("paletteKey") &&
-                                 problem.Text == texts[1]));
-                    },
-                .Why =
-                    "#691: the title and the key of a row with a long key "
-                    "are elided",
-                .ByDesign = source};
+        return {.Matches = {},
+                .Why = "",
+                .ByDesign = [texts](const LayoutProblem& problem) {
+                    return problem.Kind == "truncated" &&
+                           ((problem.Is("paletteTitle") &&
+                             problem.Text == texts[0]) ||
+                            (problem.Is("paletteKey") &&
+                             problem.Text == texts[1]) ||
+                            (problem.Is("paletteSource") &&
+                             problem.Text == texts[2]));
+                }};
     }
 
     // Asks the question of the Restart dialog of the window of `host`: the

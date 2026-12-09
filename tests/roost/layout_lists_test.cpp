@@ -106,7 +106,7 @@ Layout FillListFirst() {
                       {ListLeaf("list"), TerminalLeaf("terminal", "list"),
                        TerminalLeaf("terminal-2", "list"), ListLeaf("list2")},
                       {LayoutSize::Rest(), LayoutSize::Px(300),
-                       LayoutSize::Px(150), LayoutSize::Px(200)})};
+                       LayoutSize::Px(220), LayoutSize::Px(200)})};
 }
 
 }  // namespace
@@ -718,6 +718,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The panels declare their least widths, and the two lists and two
+        // terminals need more than the window has by default.
+        Window()->resize(Window()->width() + 400, Window()->height());
 
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
@@ -769,8 +772,11 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The panels declare their least widths, and the two lists and two
+        // terminals need more than the window has by default.
+        Window()->resize(Window()->width() + 400, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 200.0, TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
@@ -799,7 +805,7 @@ private slots:
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 200.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 150.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);
         QVERIFY(Wide("list") > 100);

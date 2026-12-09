@@ -1868,10 +1868,11 @@ private slots:
         QVERIFY(Put("bg.stderr", reason.toUtf8() + "\n"));
         FillTheDraft();
         // The panel at its minimum width.
-        QCOMPARE(PanelOf(LIST)->property("minimumWidth").toInt(), 200);
+        QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
         Window()->resize(Window()->width() / 6, Window()->height());
-        QTRY_COMPARE_WITH_TIMEOUT(PanelOf(LIST)->width(), qreal(200),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PanelOf(LIST)->width(),
+            PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
 
         VerifyFailureKeepsTheDraft("LASTWORD");
 
