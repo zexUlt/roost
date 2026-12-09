@@ -133,6 +133,8 @@ private:
         QString Title;
         QString WorkingDirectory;
         QString State;
+        // What the session waits for or did, if the adapter tells.
+        QString Detail;
     };
 
     using Answer = std::function<void(const QJsonObject& response)>;

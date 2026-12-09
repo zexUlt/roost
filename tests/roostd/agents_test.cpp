@@ -245,6 +245,18 @@ private slots:
         QVERIFY(!ToJson(unknownStart).contains("startedAt"));
     }
 
+    void ADetailGoesToJsonAndBackAndNotWithoutOne() {
+        AgentSession session{.Agent = "claude",
+                             .Id = "s1",
+                             .State = EAgentState::Blocked,
+                             .Detail = "awaiting decision"};
+        QCOMPARE(ToJson(session).value("detail"),
+                 QJsonValue("awaiting decision"));
+        QCOMPARE(SessionFromJson("claude", ToJson(session)).value(), session);
+        session.Detail.clear();
+        QVERIFY(!ToJson(session).contains("detail"));
+    }
+
     void BadSessionsAreRefused_data() {
         QTest::addColumn<QJsonValue>("json");
         QTest::addColumn<QString>("error");
@@ -275,6 +287,7 @@ private slots:
             << with("startedAt", -5) << "startedAt";
         QTest::newRow("startedAt fractional")
             << with("startedAt", 1.5) << "startedAt";
+        QTest::newRow("detail as number") << with("detail", 5) << "detail";
     }
 
     void BadSessionsAreRefused() {

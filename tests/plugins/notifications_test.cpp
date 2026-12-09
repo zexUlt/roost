@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -56,15 +57,16 @@ QString MessageOf(const rpc::Result& result) {
 
 // What the fixture backend sends roostd as the change of a session.
 QJsonObject Report(const QString& id, const QString& state,
-                   const QString& title = {}, const QString& cwd = {}) {
-    return {
-        {"jsonrpc", "2.0"},
-        {"method", "session.stateChanged"},
-        {"params", QJsonObject{{"agent", AGENT},
-                               {"session", QJsonObject{{"id", id},
-                                                       {"title", title},
-                                                       {"cwd", cwd},
-                                                       {"state", state}}}}}};
+                   const QString& title = {}, const QString& cwd = {},
+                   const QString& detail = {}) {
+    QJsonObject session{
+        {"id", id}, {"title", title}, {"cwd", cwd}, {"state", state}};
+    if (!detail.isEmpty()) {
+        session.insert("detail", detail);
+    }
+    return {{"jsonrpc", "2.0"},
+            {"method", "session.stateChanged"},
+            {"params", QJsonObject{{"agent", AGENT}, {"session", session}}}};
 }
 
 bool IsRunning(qint64 pid) {
@@ -342,7 +344,8 @@ private slots:
         const QString run = QStringLiteral(
             "echo \"$ROOST_SESSION_ID\" >> '%1'; for v in ROOST_NOTIFY_VERSION "
             "ROOST_EVENT ROOST_AGENT ROOST_SESSION_ID ROOST_SESSION_TITLE "
-            "ROOST_SESSION_CWD ROOST_STATE ROOST_MESSAGE; do printf '%s=%s\\n' "
+            "ROOST_SESSION_CWD ROOST_STATE ROOST_MESSAGE ROOST_DETAIL; do "
+            "printf '%s=%s\\n' "
             "\"$v\" \"${!v}\"; done > '%2/env.'\"$ROOST_SESSION_ID\"; cat > "
             "'%2/stdin.'\"$ROOST_SESSION_ID\"");
         PutSettings({{"commands",
@@ -378,7 +381,8 @@ private slots:
                         "ROOST_SESSION_TITLE=Fix the build",
                         "ROOST_SESSION_CWD=/work/tree",
                         "ROOST_STATE=blocked",
-                        "ROOST_MESSAGE=Fix the build needs you"};
+                        "ROOST_MESSAGE=Fix the build needs you",
+                        "ROOST_DETAIL="};
         env.sort();
         QCOMPARE(Lines("env.s1"), env);
         QCOMPARE(QJsonDocument::fromJson(Content("stdin.s1")).object(),
@@ -389,7 +393,8 @@ private slots:
                               {"title", "Fix the build"},
                               {"cwd", "/work/tree"},
                               {"state", "blocked"},
-                              {"message", "Fix the build needs you"}}));
+                              {"message", "Fix the build needs you"},
+                              {"detail", ""}}));
         QCOMPARE(QJsonDocument::fromJson(Content("stdin.born-blocked"))
                      .object()
                      .value("message")
@@ -414,6 +419,82 @@ private slots:
                      .toArray()
                      .size(),
                  3);
+    }
+
+    // The detail of a session is in the body of the desktop notification
+    // (cut to 200 characters), whole in the environment and stdin of a
+    // command, and ROOST_MESSAGE stays as it was.
+    void TheDetailOfASessionIsInTheBodyTheEnvironmentAndStdin() {
+        QVERIFY(Start());
+        const rpc::Result subscribed = Call(
+            "bus.subscribe", QJsonObject{{"pattern", "notifications.show"}});
+        QVERIFY2(subscribed, qPrintable(MessageOf(subscribed)));
+        QSignalSpy notified(Client_.get(), &RpcClient::NotificationReceived);
+        const QString run = QStringLiteral(
+            "printf '%s' \"$ROOST_DETAIL\" > "
+            "'%1/detail.'\"$ROOST_SESSION_ID\"; "
+            "printf '%s' \"$ROOST_MESSAGE\" > "
+            "'%1/message.'\"$ROOST_SESSION_ID\"; "
+            "cat > '%1/stdin.'\"$ROOST_SESSION_ID\"");
+        PutSettings({{"events", QJsonArray{"blocked", "done", "failed"}},
+                     {"commands",
+                      QJsonArray{QJsonObject{
+                          {"name", "rec"}, {"run", run.arg(Work_->path())}}}}});
+        const QString longDetail = QString(250, u'x');
+        Reports({Report("d1", "working", "T1"),
+                 Report("d1", "blocked", "T1", "/w",
+                        "plan drafted, awaiting decision"),
+                 Report("d2", "working", "T2"),
+                 Report("d2", "done", "T2", "/w", longDetail),
+                 Report("d3", "working", "T3"), Report("d3", "failed", "T3")});
+        // The commands run one at a time in order: the last one is d3.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Results().value("rec").toObject().value("event").toString(),
+            "failed", TIMEOUT_MS);
+
+        // The events come on their own connection: wait for all three.
+        const auto bodiesOf = [&notified] {
+            QMap<QString, QString> bodies;
+            for (const QList<QVariant>& arguments : notified) {
+                const QJsonObject event =
+                    arguments.at(1).value<QJsonValue>().toObject();
+                if (event.value("name").toString() == "notifications.show") {
+                    const QJsonObject payload =
+                        event.value("payload").toObject();
+                    bodies.insert(payload.value("session").toString(),
+                                  payload.value("body").toString());
+                }
+            }
+            return bodies;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(bodiesOf().size(), 3, TIMEOUT_MS);
+        const QMap<QString, QString> bodies = bodiesOf();
+        QCOMPARE(bodies.value("d1"),
+                 "needs you: plan drafted, awaiting decision");
+        QCOMPARE(bodies.value("d2"),
+                 "is done: " + QString(200, u'x') + QString(u'\u2026'));
+        QCOMPARE(bodies.value("d3"), "failed");
+
+        QCOMPARE(Content("detail.d1"), "plan drafted, awaiting decision");
+        QCOMPARE(Content("message.d1"), "T1 needs you");
+        QCOMPARE(QJsonDocument::fromJson(Content("stdin.d1"))
+                     .object()
+                     .value("detail")
+                     .toString(),
+                 "plan drafted, awaiting decision");
+        // Whole, not cut.
+        QCOMPARE(Content("detail.d2"), longDetail.toUtf8());
+        QCOMPARE(QJsonDocument::fromJson(Content("stdin.d2"))
+                     .object()
+                     .value("detail")
+                     .toString(),
+                 longDetail);
+        QCOMPARE(Content("message.d2"), "T2 is done");
+        // None: empty, as before.
+        QCOMPARE(Content("detail.d3"), "");
+        QVERIFY(QJsonDocument::fromJson(Content("stdin.d3"))
+                    .object()
+                    .contains("detail"));
     }
 
     void NothingOfASessionIsRunAsShell() {

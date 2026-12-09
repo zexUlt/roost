@@ -35,14 +35,18 @@ struct AgentSession {
     EAgentState State = EAgentState::Idle;
     // Milliseconds since the epoch; 0 if the agent does not tell.
     qint64 StartedAt = 0;
+    // What a blocked, done or failed session waits for or did; empty if the
+    // adapter does not tell.
+    QString Detail;
 
     bool operator==(const AgentSession&) const = default;
 };
 
-// {agent, id, title, cwd, state, startedAt?}, state in lowercase.
+// {agent, id, title, cwd, state, startedAt?, detail?}, state in lowercase.
 QJsonObject ToJson(const AgentSession& session);
 
-// A session as an adapter sends it: {id, state, title?, cwd?, startedAt?}.
+// A session as an adapter sends it: {id, state, title?, cwd?, startedAt?,
+// detail?}.
 // Unknown keys are ignored.
 std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                                                      const QJsonValue& value);

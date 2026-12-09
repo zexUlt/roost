@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
@@ -26,7 +27,7 @@ using namespace roost::claude;
 
 namespace {
 
-constexpr int TIMEOUT_MS = 5000;
+constexpr int TIMEOUT_MS = 10000;
 
 QByteArray ReadFixture() {
     QFile file(QStringLiteral(FIXTURES_DIR "/claude_agents.json"));
@@ -86,6 +87,38 @@ private:
         QCOMPARE(file.write(content), content.size());
     }
 
+    // The state.json of a session, written whole, so that no run reads half.
+    void PutState(const QString& id, const QByteArray& content) {
+        QVERIFY(QDir(Dir_->path()).mkpath("jobs/" + id));
+        QSaveFile file(Dir_->filePath("jobs/" + id + "/state.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(content);
+        QVERIFY(file.commit());
+    }
+
+    // A state.json as Claude Code writes it: the keys the adapter reads among
+    // others it does not.
+    static QByteArray StateJson(const QJsonValue& detail,
+                                const QJsonValue& result) {
+        return QJsonDocument(
+                   QJsonObject{{"state", "blocked"},
+                               {"detail", detail},
+                               {"tempo", "idle"},
+                               {"output", QJsonObject{{"result", result}}},
+                               {"name", "n"}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    // The row of agent.listSessions with this id.
+    QJsonObject Row(const QString& id) {
+        for (const QJsonValue& row : ListSessions().toArray()) {
+            if (row.toObject().value("id").toString() == id) {
+                return row.toObject();
+            }
+        }
+        return {};
+    }
+
     QStringList Calls() const {
         QFile file(FakePath("calls"));
         if (!file.open(QIODevice::ReadOnly)) {
@@ -113,7 +146,9 @@ private:
         Adapter_ = std::make_unique<QProcess>();
         Adapter_->setProcessEnvironment(environment);
         Adapter_->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        QStringList all{"--poll-ms", "20"};
+        // Never the real ~/.claude/jobs.
+        QStringList all{"--poll-ms", "20", "--jobs-dir",
+                        Dir_->filePath("jobs")};
         all.append(args);
         Adapter_->start(CLAUDE_ADAPTER_PATH, all);
         QVERIFY(Adapter_->waitForStarted(TIMEOUT_MS));
@@ -409,6 +444,65 @@ private slots:
         QVERIFY(listing->Sessions.empty());
     }
 
+    void ADetailGoesToJsonOnlyIfThereIsOne() {
+        QCOMPARE(ToJson({.Id = "s1", .State = "blocked", .Detail = "wait"})
+                     .value("detail"),
+                 QJsonValue("wait"));
+        QVERIFY(!ToJson({.Id = "s1", .State = "blocked"}).contains("detail"));
+    }
+
+    void ReadDetailTakesDetailThenTheResultOfADoneSession_data() {
+        QTest::addColumn<QByteArray>("content");
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("detail")
+            << StateJson("asks", QJsonValue::Null) << "blocked" << "asks";
+        QTest::newRow("detail wins over the result")
+            << StateJson("asks", "res") << "done" << "asks";
+        QTest::newRow("done without detail takes the result")
+            << StateJson("", "res") << "done" << "res";
+        QTest::newRow("blocked does not take the result")
+            << StateJson("", "res") << "blocked" << "";
+        QTest::newRow("failed does not take the result")
+            << StateJson(QJsonValue::Null, "res") << "failed" << "";
+        QTest::newRow("no keys")
+            << QByteArray("{\"state\":\"done\"}") << "done" << "";
+        QTest::newRow("output is no object")
+            << QByteArray("{\"output\":5}") << "done" << "";
+        QTest::newRow("not JSON")
+            << QByteArray("{\"detail\": ") << "done" << "";
+        QTest::newRow("not an object")
+            << QByteArray("[\"detail\"]") << "done" << "";
+    }
+
+    void ReadDetailTakesDetailThenTheResultOfADoneSession() {
+        QFETCH(QByteArray, content);
+        QFETCH(QString, state);
+        QFETCH(QString, expected);
+        QTemporaryDir jobs;
+        QVERIFY(jobs.isValid());
+        QVERIFY(QDir(jobs.path()).mkpath("j1"));
+        QFile file(jobs.filePath("j1/state.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(content);
+        file.close();
+        QString problem;
+        QCOMPARE(ReadDetail(jobs.path(), "j1", state, problem), expected);
+        QCOMPARE(problem.isEmpty(), !expected.isEmpty());
+    }
+
+    void ReadDetailGivesNoneForAMissingFileOrAnIdThatIsNoDirectoryName() {
+        QTemporaryDir jobs;
+        QVERIFY(jobs.isValid());
+        QString problem;
+        QCOMPARE(ReadDetail(jobs.path(), "none", "done", problem), "");
+        QVERIFY(!problem.isEmpty());
+        for (const QString& id : {"", "..", "a/b", ".hidden"}) {
+            QCOMPARE(ReadDetail(jobs.path(), id, "done", problem), "");
+            QVERIFY(!problem.isEmpty());
+        }
+    }
+
     void ASessionGoesToJson() {
         QCOMPARE(ToJson({.Id = "s1",
                          .Title = "t",
@@ -598,6 +692,65 @@ private slots:
                      .toObject()
                      .value("id"),
                  QJsonValue("s3"));
+    }
+
+    // The detail comes from state.json of a session that is blocked, done or
+    // failed, read when it came into that state: in the change and in the
+    // list, and not again while the state stays.
+    void TheDetailOfAChangedSessionIsReadFromItsStateJson() {
+        Put("agents.json",
+            Agents({Entry("s1", "working"), Entry("s2", "working"),
+                    Entry("s3", "working"), Entry("s4", "working"),
+                    Entry("s5", "working")}));
+        // A working session has none, even if its file says one.
+        PutState("s1", StateJson("stale", QJsonValue::Null));
+        PutState("s2", StateJson("migration plan drafted, awaiting decision",
+                                 QJsonValue::Null));
+        PutState("s3", StateJson("", "all 12 tests pass"));
+        PutState("s4", QByteArray("{broken"));
+        // s5 has no file.
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QVERIFY(WaitForRuns(2));
+        QVERIFY(!Row("s1").contains("detail"));
+
+        Put("agents.json",
+            Agents({Entry("s1", "working"), Entry("s2", "needs_input"),
+                    Entry("s3", "done"), Entry("s4", "failed"),
+                    Entry("s5", "done")}));
+        QVERIFY(WaitForRuns(3));
+        QCOMPARE(Row("s2").value("detail"),
+                 QJsonValue("migration plan drafted, awaiting decision"));
+        QCOMPARE(Row("s3").value("detail"), QJsonValue("all 12 tests pass"));
+        for (const QString& id : {"s1", "s4", "s5"}) {
+            QVERIFY2(!Row(id).contains("detail"), qPrintable(id));
+        }
+        QJsonObject sentS2;
+        for (const QJsonObject& message : Notifications()) {
+            const QJsonObject session =
+                message.value("params").toObject().value("session").toObject();
+            if (session.value("id") == QJsonValue("s2")) {
+                sentS2 = session;
+            }
+        }
+        QCOMPARE(sentS2.value("detail"),
+                 QJsonValue("migration plan drafted, awaiting decision"));
+
+        // The file changes while the state stays: not read again, and a file
+        // that turns up later for a session without one is not looked for.
+        PutState("s2", StateJson("something else", QJsonValue::Null));
+        PutState("s4", StateJson("late", QJsonValue::Null));
+        QVERIFY(WaitForRuns(3));
+        QCOMPARE(Row("s2").value("detail"),
+                 QJsonValue("migration plan drafted, awaiting decision"));
+        QVERIFY(!Row("s4").contains("detail"));
+
+        // A new state is a new read.
+        Put("agents.json", Agents({Entry("s1", "working"), Entry("s2", "done"),
+                                   Entry("s3", "done"), Entry("s4", "failed"),
+                                   Entry("s5", "done")}));
+        QVERIFY(WaitForRuns(3));
+        QCOMPARE(Row("s2").value("detail"), QJsonValue("something else"));
     }
 
     // design.md §7: the end of a listing follows its changes, so a

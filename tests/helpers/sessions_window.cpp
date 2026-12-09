@@ -246,6 +246,8 @@ bool SessionsWindow::StartDaemon() {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert("ROOST_SOCKET", SocketPath());
     environment.insert("ROOST_CONFIG", Dir_->filePath("config"));
+    // Never the real ~/.claude/jobs.
+    environment.insert("ROOST_CLAUDE_JOBS_DIR", Dir_->filePath("jobs"));
     environment.insert("ROOST_PLUGINS_PATH", Dir_->filePath("plugins"));
     environment.insert(
         "PATH", Dir_->filePath("bin") + u':' + environment.value("PATH"));

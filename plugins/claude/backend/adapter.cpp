@@ -495,6 +495,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
                 qWarning("claude-adapter: %s", qUtf8Printable(warning));
             }
         }
+        AddDetails(*listing);
         QHash<QString, QString> states;
         QStringList ids;
         for (const Session& session : listing->Sessions) {
@@ -531,6 +532,34 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
     for (Waiting& one : waiting) {
         Settle(one.Promise, one.Answer());
     }
+}
+
+void Adapter::AddDetails(Listing& listing) {
+    QHash<QString, std::pair<QString, QString>> details;
+    for (Session& session : listing.Sessions) {
+        if (session.State != QStringLiteral("blocked") &&
+            session.State != QStringLiteral("done") &&
+            session.State != QStringLiteral("failed")) {
+            continue;
+        }
+        const auto kept = Details_.constFind(session.Id);
+        if (kept != Details_.cend() && kept->first == session.State) {
+            session.Detail = kept->second;
+        } else if (!Options_.JobsDir.isEmpty()) {
+            QString problem;
+            session.Detail = ReadDetail(Options_.JobsDir, session.Id,
+                                        session.State, problem);
+            // One line per session, not one per poll or per change.
+            const QString key = QStringLiteral("detail ") + session.Id;
+            if (!problem.isEmpty() && !Warned_.contains(key)) {
+                Warned_.insert(key);
+                qWarning("claude-adapter: session %s has no detail: %s",
+                         qUtf8Printable(session.Id), qUtf8Printable(problem));
+            }
+        }
+        details.insert(session.Id, {session.State, session.Detail});
+    }
+    Details_ = std::move(details);
 }
 
 void Adapter::Notify(const QString& method, const QJsonObject& params) {
