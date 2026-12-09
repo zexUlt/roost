@@ -13,6 +13,12 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
+    // The least size of the panel: the head with its title (as wide as the
+    // list) and the empty state under it, two lines of the status text
+    // (#688, #698). The window reads them (PanelSlot.qml).
+    readonly property real minimumWidth: Math.max(200, head.headingX + inputLabel.titleMin + Roost.theme.panelPadding, Math.ceil(statusMetrics.advanceWidth("No session. Choose one in the list.")) + 24)
+    readonly property real minimumHeight: head.height + 24 + 2 * statusMetrics.lineSpacing
+
     // The agent respawned `ref`: the shell calls this (the list panel's signal
     // `respawned`). When the panel shows that session the old attach is ending
     // or has ended, and the session is opened again as soon as it has: a new
@@ -512,7 +518,15 @@ FocusScope {
         onTriggered: root.reopenWanted = false
     }
 
+    FontMetrics {
+        id: statusMetrics
+
+        font: statusLabel.font
+    }
+
     Label {
+        id: statusLabel
+
         objectName: "terminalStatus"
         anchors.top: head.bottom
         anchors.left: parent.left

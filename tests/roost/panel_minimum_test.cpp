@@ -96,6 +96,12 @@ private:
         return terminal;
     }
 
+    // What the panel of the instance says of its least size (`minimumWidth`,
+    // `minimumHeight`): the real list and terminal declare theirs.
+    double Declared(const QString& instance, const char* name) {
+        return PanelByInstance(instance)->property(name).toDouble();
+    }
+
     double Wide(const QString& instance) {
         return SlotByInstance(instance)->width();
     }
@@ -300,7 +306,9 @@ private slots:
         QVERIFY(titleBox.right() <= box.left());
     }
 
-    void APanelWithoutAMinimumGoesDownTo40() {
+    // The terminal declares its minimum (the head and its empty state, #688):
+    // a slot of 10 px in the layout shows that much, not less.
+    void ATerminalGoesDownToItsDeclaredMinimum() {
         BootList(320);
         if (QTest::currentTestFailed()) {
             return;
@@ -313,11 +321,9 @@ private slots:
             "session", {.From = "list", .Output = "selected", .Problem = {}});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), DEFAULT_MINIMUM,
-                                  TIMEOUT_MS);
-        QVERIFY(
-            PanelByInstance("terminal")->property("minimumWidth").isNull() ||
-            !PanelByInstance("terminal")->property("minimumWidth").isValid());
+        const double declared = Declared("terminal", "minimumWidth");
+        QVERIFY(declared > DEFAULT_MINIMUM);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), declared, TIMEOUT_MS);
     }
 
     void ASplitInsideASplitNeedsWhatItsChildrenNeed() {
@@ -339,8 +345,11 @@ private slots:
                             {LayoutSize::Px(100), LayoutSize::Rest()});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), LIST_MINIMUM, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), LIST_MINIMUM, TIMEOUT_MS);
+        // The column is as wide as the wider of the list and the terminal.
+        const double column =
+            std::max(LIST_MINIMUM, Declared("terminal", "minimumWidth"));
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), column, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), column, TIMEOUT_MS);
         const auto left = [&](const QString& instance) {
             return SlotByInstance(instance)->mapToScene(QPointF(0, 0)).x();
         };
@@ -368,7 +377,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("shell") != nullptr &&
                                      SlotByInstance("shell")->isVisible(),
                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("shell"), LIST_MINIMUM, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Wide("shell"),
+            std::max(LIST_MINIMUM, Declared("shell", "minimumWidth")),
+            TIMEOUT_MS);
     }
 
     void AFillChildrenShareWhatAFixedChildLeavesAtItsMinimum() {
@@ -412,17 +424,17 @@ private slots:
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),
                              LinkedTerminal("terminal-2"), Leaf("list2", LIST)},
-                            {LayoutSize::Rest(), LayoutSize::Px(300),
-                             LayoutSize::Px(180), LayoutSize::Px(260)});
+                            {LayoutSize::Rest(), LayoutSize::Px(250),
+                             LayoutSize::Px(240), LayoutSize::Px(250)});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), LIST_MINIMUM, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 180.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 250.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 240.0, TIMEOUT_MS);
         // The window is 928 px wide inside its margins, the three gaps take
         // 36: the room for the list is 152, 48 short of its minimum, and the
         // last child gives them up.
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 212.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 202.0, TIMEOUT_MS);
     }
 
     // Every slot lies inside the window.
@@ -499,9 +511,13 @@ private slots:
         WaitForLayout({{"list", "terminal"}, {"list2", "terminal-2"}});
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
         const QQuickItem* view = Root()->findChild<QQuickItem*>("layoutView");
+        const double row = std::max(Declared("list", "minimumHeight"),
+                                    Declared("terminal", "minimumHeight"));
         QTRY_COMPARE_WITH_TIMEOUT(view->property("minimumHeight").toDouble(),
-                                  40.0 + 12 + 40, TIMEOUT_MS);
-        QCOMPARE(view->property("minimumWidth").toDouble(), 200.0 + 12 + 40);
+                                  row + 12 + row, TIMEOUT_MS);
+        QCOMPARE(view->property("minimumWidth").toDouble(),
+                 Declared("list", "minimumWidth") + 12 +
+                     Declared("terminal", "minimumWidth"));
     }
 
     void TheWindowIsNoSmallerThanTheMinimumOfItsLayout() {
@@ -509,9 +525,16 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        // The list and a terminal side by side: 200 and 40, the gap of 12
-        // between them and the margin of 16 round them.
-        constexpr int pairMinimum = 200 + 40 + 12 + 2 * 16;
+        // The list and a terminal side by side: 200 and what the terminal
+        // declares, the gap of 12 between them and the margin of 16 round
+        // them. Not less than the top strip needs (the buttons are there on
+        // Linux).
+        const double strip = Root()
+                                 ->findChild<QQuickItem*>("toolBar")
+                                 ->property("leastWidth")
+                                 .toDouble();
+        const int pairMinimum = static_cast<int>(std::max(
+            200 + Declared("terminal", "minimumWidth") + 12 + 2 * 16, strip));
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), pairMinimum,
                                   TIMEOUT_MS);
         Window()->resize(pairMinimum + 20, 600);
@@ -525,7 +548,9 @@ private slots:
         // and the margins. (The offscreen platform has no window manager that
         // refuses a smaller size; Qt itself raises a window that is under a
         // new minimum.)
-        constexpr int fourMinimum = 200 + 40 + 40 + 200 + 3 * 12 + 2 * 16;
+        const int fourMinimum =
+            static_cast<int>(200 + 2 * Declared("terminal", "minimumWidth") +
+                             200 + 3 * 12 + 2 * 16);
         Layout layout;
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),

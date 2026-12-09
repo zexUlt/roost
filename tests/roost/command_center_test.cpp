@@ -995,6 +995,11 @@ private slots:
         QCOMPARE(reserved, 0.0);
 #endif
         constexpr int stepWidth = 5;
+        // The buttons are in the least width of the window once the layout
+        // has taken them in.
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->minimumWidth() >=
+                                     Bar()->property("leastWidth").toDouble(),
+                                 TIMEOUT_MS);
         const int least = Window()->minimumWidth();
         double lastWidth = -1;
         for (int width = least; width <= 1100; width += stepWidth) {

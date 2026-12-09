@@ -736,12 +736,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(Root(), "reportBug"));
         QObject* const dialog = PopupOf(Window(), "bugReportDialog");
         QVERIFY(dialog != nullptr && IsOpen(dialog));
+        // The form is the taller of its two states (the dialog is lower once
+        // the zip is written): the defect is judged by the form, against the
+        // least height the sweep has found (the strip with the buttons).
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
+        const Defect fixedSize = FixedSize(Window(), dialog);
         dialog->setProperty("outputDirectory", Dir_->filePath("reports"));
         QVERIFY(QMetaObject::invokeMethod(dialog, "create"));
         QVERIFY(dialog->property("done").toBool());
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, FixedSize(Window(), dialog));
+        Judge(problems, fixedSize);
     }
 
     // The question before Restart roostd, in the main window (the banner of a
