@@ -383,6 +383,60 @@ private slots:
         Snapshot("commands");
     }
 
+    // The palette opens from the field: its input lies over the field of the
+    // strip, same rect (+-1 px), at the default width of the window. At the
+    // least width the field (144) is narrower than the least card (320), and
+    // the window (284) narrower still: the card then takes the window less its
+    // margins, and its input is the field's height at the field's top and
+    // covers the field.
+    void ThePaletteInputLiesOverTheField() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int least = Window()->minimumWidth();
+        for (const int width : {Window()->width(), least}) {
+            ResizeTo(width);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QString at = QStringLiteral("window %1").arg(width);
+            OpenWith("");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QRectF strip = SceneRect(Strip());
+            const bool exact = width != least;
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    const QRectF input = SceneRect(Field());
+                    const bool sameRow =
+                        std::abs(input.y() - strip.y()) <= 1 &&
+                        std::abs(input.height() - strip.height()) <= 1;
+                    if (exact) {
+                        return sameRow &&
+                               std::abs(input.x() - strip.x()) <= 1 &&
+                               std::abs(input.width() - strip.width()) <= 1;
+                    }
+                    return sameRow && input.left() <= strip.left() + 1 &&
+                           input.right() >= strip.right() - 1;
+                }(),
+                qPrintable(at + QStringLiteral(": the input is not over the "
+                                               "field (%1x%2 at %3,%4)")
+                                    .arg(Field()->width())
+                                    .arg(Field()->height())
+                                    .arg(SceneRect(Field()).x())
+                                    .arg(SceneRect(Field()).y())),
+                TIMEOUT_MS);
+            if (exact) {
+                // Wider than the card was.
+                QVERIFY2(strip.width() > 320, qPrintable(at));
+            }
+            Snapshot(QStringLiteral("over-w%1").arg(width));
+            Close();
+        }
+    }
+
     // ">" switches the rows of the sessions to the commands, and taking it
     // away switches them back; the text after ">" filters the commands.
     void AGreaterThanSwitchesToTheCommands() {
@@ -997,7 +1051,7 @@ private slots:
         constexpr int stepWidth = 5;
         const int least = Window()->minimumWidth();
         double lastWidth = -1;
-        for (int width = least; width <= 1100; width += stepWidth) {
+        for (int width = least; width <= 1300; width += stepWidth) {
             ResizeTo(width);
             if (QTest::currentTestFailed()) {
                 return;
@@ -1009,7 +1063,7 @@ private slots:
             QVERIFY2(f.right() <= b.left() + 0.5, qPrintable(at + ": over"));
             QVERIFY2(f.left() >= bar.left() + reserved - 0.5,
                      qPrintable(at + ": left"));
-            QVERIFY2(f.width() >= 143.5 && f.width() <= 440.5,
+            QVERIFY2(f.width() >= 143.5 && f.width() <= 600.5,
                      qPrintable(at + ": width"));
             if (lastWidth >= 0) {
                 QVERIFY2(std::abs(f.width() - lastWidth) <= stepWidth + 1,
@@ -1046,8 +1100,8 @@ private slots:
                     qPrintable(at + ": neither against the buttons nor "
                                     "against the edge"));
             }
-            // The picture at the least width, and where the field was 440 wide
-            // before the change and 204 a step later (740 and 760).
+            // The picture at the least width, and where the field started to
+            // shrink and a step later (740 and 760).
             if (width == least || (width >= 740 && width < 740 + stepWidth) ||
                 (width >= 760 && width < 760 + stepWidth)) {
                 Snapshot(QStringLiteral("w%1").arg(width));
@@ -1055,7 +1109,7 @@ private slots:
         }
         // The window least wide has the field at its least, and the widest
         // has it at its widest, in the middle.
-        QCOMPARE(lastWidth, 440.0);
+        QCOMPARE(lastWidth, 600.0);
     }
 };
 

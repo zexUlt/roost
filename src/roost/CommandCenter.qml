@@ -37,7 +37,7 @@ Button {
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
-    implicitWidth: 440
+    implicitWidth: 600
     topPadding: Roost.theme.rowGap
     bottomPadding: Roost.theme.rowGap
     leftPadding: 12

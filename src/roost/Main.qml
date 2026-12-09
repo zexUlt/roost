@@ -1264,6 +1264,7 @@ ApplicationWindow {
         id: commandPalette
 
         lists: layoutView
+        anchorField: field
     }
 
     RestartDialog {

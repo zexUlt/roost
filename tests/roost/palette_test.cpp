@@ -335,13 +335,12 @@ private:
             Palette()->property("contentItem").value<QQuickItem*>(), name);
     }
 
-    // The height of the card as its parts add up: the header with its top
-    // margin, the field with its top margin, the list with its margins (or,
+    // The height of the card as its parts add up: the field (the input row,
+    // first), the header with its top margin, the list with its margins (or,
     // without rows, the line that says so), and the footer with its hairline.
     // The numbers are the margins of CommandPalette.qml.
     qreal ContentHeight() {
-        constexpr qreal headerTop = 17;
-        constexpr qreal fieldTop = 6;
+        constexpr qreal headerTop = 12;
         constexpr qreal listMargins = 16;
         constexpr qreal emptyBottom = 8;
         constexpr qreal hairline = 1;
@@ -350,8 +349,8 @@ private:
             PaletteItem("paletteFooterKeys")->parentItem();
         const QQuickItem* const empty = PaletteItem("paletteEmpty");
         qreal sum =
-            headerTop + heading->parentItem()->height() + fieldTop +
-            Field()->height() + listMargins +
+            Field()->height() + headerTop + heading->parentItem()->height() +
+            listMargins +
             PaletteItem("paletteList")->property("contentHeight").toReal() +
             hairline + footer->height();
         if (empty->isVisible()) {
@@ -1220,6 +1219,10 @@ private slots:
         QCOMPARE(CellOf("pa.delta", "key").toString(),
                  "Ctrl+Alt+L (sessions.list), Ctrl+Alt+J");
         QCOMPARE(CellOf("pa.delta", "capturesInput").toBool(), true);
+        // A card of the least width (the card is as wide as the field of the
+        // strip, up to 600: wide, it cuts nothing).
+        Window()->resize(340, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->width(), 340, TIMEOUT_MS);
         OpenByKey();
         if (QTest::currentTestFailed()) {
             return;

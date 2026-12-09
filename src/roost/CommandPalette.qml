@@ -28,6 +28,31 @@ Popup {
 
     // The model of the rows; a test reads it.
     readonly property alias commands: paletteModel
+    // The field of the top strip (CommandCenter.qml) that the palette opens
+    // from: the card has its width and its place, and its own input lies over
+    // it, same rect. Null: a centred card of 320.
+    property Item anchorField: null
+    // The rect of that field in the overlay: read again when the window or the
+    // field moves or resizes (the listed properties are the dependencies).
+    readonly property rect anchorRect: {
+        if (anchorField === null || parent === null) {
+            return Qt.rect(0, 0, 0, 0);
+        }
+        anchorField.x;
+        anchorField.y;
+        anchorField.width;
+        anchorField.height;
+        parent.width;
+        parent.height;
+        const at = anchorField.mapToItem(parent, 0, 0);
+        return Qt.rect(Math.round(at.x), Math.round(at.y), Math.round(anchorField.width), Math.round(anchorField.height));
+    }
+    // The least the card is wide, whatever the field: rows are unreadable
+    // below it; at that width the card is wider than the field, on its left
+    // edge.
+    readonly property int leastWidth: 320
+    // The height of the input row: that of the field.
+    readonly property int inputHeight: anchorField !== null ? anchorRect.height : 40
     // The row that Enter would run.
     readonly property alias currentRow: list.currentIndex
     // The LayoutView of the window: the palette asks it for the list to search
@@ -73,9 +98,9 @@ Popup {
         // that one holds the list's contentHeight, which depends on the height
         // of the list, which depends on this cap.
         const emptyLine = emptyLabel.visible ? emptyLabel.implicitHeight + emptyLabel.Layout.bottomMargin : 0;
-        const fixedParts = topPadding + bottomPadding + header.Layout.topMargin + header.implicitHeight + filterField.Layout.topMargin + filterField.Layout.preferredHeight + list.Layout.topMargin + list.Layout.bottomMargin + emptyLine + hairline.Layout.preferredHeight + footer.Layout.preferredHeight;
+        const fixedParts = topPadding + bottomPadding + header.Layout.topMargin + header.implicitHeight + filterField.Layout.preferredHeight + list.Layout.topMargin + list.Layout.bottomMargin + emptyLine + hairline.Layout.preferredHeight + footer.Layout.preferredHeight;
         const half = Math.max(Math.floor(parent.height / 2), fixedParts + rowHeight);
-        return Math.max(0, Math.min(half, parent.height - 2 * Roost.theme.windowMargin));
+        return Math.max(0, Math.min(half, parent.height - y - Roost.theme.windowMargin));
     }
 
     // A font of the scale at the weight of the prototype's titles.
@@ -207,16 +232,18 @@ Popup {
 
     objectName: "commandPalette"
     parent: Overlay.overlay
-    // The card of the prototype's side view (design.md §18): 320
-    // wide, as tall as its content (the rows of the list included) up to
-    // maxHeight; the list scrolls when the rows do not fit. The top is where a
-    // card of maxHeight would have it centred, so typing, which changes the
-    // number of rows, grows and shrinks the card downward only and the header
-    // and the field stay put.
-    width: Math.min(320, parent.width - 2 * Roost.theme.windowMargin)
+    // The card drops from the field of the top strip: its left edge, its top
+    // and its width are the field's, and its input row (the first of the card)
+    // lies over the field. As tall as its content (the rows of the list
+    // included) up to maxHeight; the list scrolls when the rows do not fit.
+    // The top is the field's, so typing, which changes the number of rows,
+    // grows and shrinks the card downward only. With no field: a card of 320
+    // at the top of the window. Never wider than
+    // the window less the margins.
+    width: Math.min(anchorField !== null ? Math.max(leastWidth, anchorRect.width) : leastWidth, parent.width - 2 * Roost.theme.windowMargin)
     height: Math.round(Math.min(contentItem.implicitHeight + topPadding + bottomPadding, maxHeight))
-    x: Math.round((parent.width - width) / 2)
-    y: Math.round((parent.height - maxHeight) / 2)
+    x: anchorField !== null ? Math.max(Roost.theme.windowMargin, Math.min(anchorRect.x, parent.width - width - Roost.theme.windowMargin)) : Math.round((parent.width - width) / 2)
+    y: anchorField !== null ? anchorRect.y : Roost.theme.windowMargin
     padding: 0
     // Modal, as a quick open: a press outside the card closes it, like Escape
     // (the keyboard goes back where it was), and the modal overlay takes that
@@ -237,7 +264,7 @@ Popup {
                 anchors.margins: -(index + 1) * 3
                 anchors.topMargin: -(index + 1) * 3 + 6
                 anchors.bottomMargin: -(index + 1) * 3 - 6
-                radius: Roost.theme.radiusCard + (index + 1) * 3
+                radius: Roost.theme.radiusControl + (index + 1) * 3
                 color: Roost.theme.text
                 opacity: 0.025
             }
@@ -245,7 +272,8 @@ Popup {
 
         Rectangle {
             anchors.fill: parent
-            radius: Roost.theme.radiusCard
+            // As the field it opens from: its corners lie inside the card's.
+            radius: Roost.theme.radiusControl
             color: Roost.theme.surface
             border.width: 1
             border.color: Roost.theme.line
@@ -327,13 +355,56 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 0
 
-        // The header: the title, and the line that says where the keys go.
+        // The search field always has the focus while the palette is open, so
+        // it always wears the ring.
+        TextField {
+            id: filterField
+
+            objectName: "paletteField"
+            Layout.fillWidth: true
+            // The input row is the first of the card and as wide as it: it lies
+            // over the field of the strip, same rect.
+            Layout.preferredHeight: root.inputHeight
+            leftPadding: 39
+            rightPadding: 12
+            placeholderText: root.sessionPanel === null ? "Commands" : "Sessions, or > for commands"
+            placeholderTextColor: Roost.theme.textMuted
+            color: Roost.theme.text
+            onTextChanged: {
+                if (root.visible) {
+                    root.refilter();
+                }
+            }
+            Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
+            Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
+            Keys.onReturnPressed: root.accept()
+            Keys.onEnterPressed: root.accept()
+
+            background: Rectangle {
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.inputBackground
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
+
+            Label {
+                objectName: "paletteSearchIcon"
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                font: Roost.theme.headingFont
+                color: Roost.theme.textMuted
+                text: "⌕"
+            }
+        }
+
+        // The header, under the input row: the title, and the line that says
+        // where the keys go.
         ColumnLayout {
             id: header
 
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.topMargin: 17
+            Layout.topMargin: 12
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             spacing: 5
@@ -366,49 +437,6 @@ Popup {
                     color: Roost.theme.focus
                     text: (root.commandMode ? "Input in commands" : "Input in sessions") + " · Esc to close"
                 }
-            }
-        }
-
-        // The search field always has the focus while the palette is open, so
-        // it always wears the ring.
-        TextField {
-            id: filterField
-
-            objectName: "paletteField"
-            Layout.fillWidth: true
-            Layout.topMargin: 6
-            Layout.leftMargin: Roost.theme.panelPadding
-            Layout.rightMargin: Roost.theme.panelPadding
-            Layout.preferredHeight: 40
-            leftPadding: 39
-            rightPadding: 12
-            placeholderText: root.sessionPanel === null ? "Commands" : "Sessions, or > for commands"
-            placeholderTextColor: Roost.theme.textMuted
-            color: Roost.theme.text
-            onTextChanged: {
-                if (root.visible) {
-                    root.refilter();
-                }
-            }
-            Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
-            Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
-            Keys.onReturnPressed: root.accept()
-            Keys.onEnterPressed: root.accept()
-
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.inputBackground
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-
-            Label {
-                objectName: "paletteSearchIcon"
-                x: 13
-                anchors.verticalCenter: parent.verticalCenter
-                font: Roost.theme.headingFont
-                color: Roost.theme.textMuted
-                text: "⌕"
             }
         }
 
