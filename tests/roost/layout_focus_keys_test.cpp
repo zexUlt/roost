@@ -496,6 +496,7 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!palette->property("visible").toBool(),
                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(InBottomPanel(), TIMEOUT_MS);
         QCOMPARE(Shown("panelCardRing"), 0);
         QCOMPARE(Shown("bottomPanelRing"), 1);
     }
