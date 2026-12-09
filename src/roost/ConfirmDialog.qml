@@ -48,13 +48,7 @@ Dialog {
     // what the dialog warns about.
     onAboutToShow: cancelButton.forceActiveFocus()
 
-    // The Label is in a ColumnLayout, not the dialog's bare content: a
-    // wrapping Label assigned as the content on its own, with the width
-    // bound to the live width of the overlay, makes Qt report a binding
-    // loop on implicitHeight (text wrapped at a width that depends on the
-    // implicit size that the wrap itself produces); a Layout resolves the
-    // two in one pass instead. BugReportDialog and LinkEditor have no such
-    // loop because their content is already a ColumnLayout.
+    // A bare wrapping Label as contentItem gave a binding loop on implicitHeight; a Layout does not.
     contentItem: ColumnLayout {
         Label {
             objectName: "confirmText"
