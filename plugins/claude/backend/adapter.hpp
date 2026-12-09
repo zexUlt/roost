@@ -181,8 +181,8 @@ private:
 
     // The last run: its sessions or why it failed. Empty before the first.
     std::optional<std::expected<std::vector<Session>, QString>> Last_;
-    // States from the last run that succeeded, to tell what changed.
-    std::optional<QHash<QString, QString>> Known_;
+    // The sessions of the last run that succeeded, to tell what changed.
+    std::optional<QHash<QString, Session>> Known_;
     // The ids of that run in its order, to send removals deterministically.
     QStringList KnownIds_;
     // A start that claude refused for trust, by its pending id: served once to

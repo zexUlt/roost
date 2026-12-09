@@ -45,6 +45,10 @@ class Server;
 // have the id of the plugin whose backend asks; any other id is InvalidParams,
 // and so is any other document. A backend cannot call store.set.
 //
+// The `names` of the `sessions` document (design/08-state.md) go to the plugin
+// host, which serves the sessions under those names: read at the start, and at
+// each set or patch of the document.
+//
 // The server and the plugin host must outlive it; after it is gone, its methods
 // fail with InternalError.
 class StoreService : public QObject {
@@ -64,10 +68,14 @@ private:
     rpc::Result Set(const QJsonObject& params);
     rpc::Result Patch(const QJsonObject& params);
     bool HasDocument(const QString& id) const;
+    // Tells the plugin host the session names of the document, if it is that.
+    void Announce(const QString& plugin, const QJsonObject& document,
+                  bool announce = true);
 
     Store Store_;
     Server& Server_;
     const PluginRegistry& Plugins_;
+    PluginHost& Host_;
 };
 
 }  // namespace roost
