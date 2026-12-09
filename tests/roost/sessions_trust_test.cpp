@@ -237,6 +237,7 @@ private:
     QQuickItem* TaskField() { return Part("sessionsNewTask"); }
     QQuickItem* NameField() { return Part("sessionsNewName"); }
     QQuickItem* AgentBox() { return Part("sessionsNewAgent"); }
+    QQuickItem* ModeBox() { return Part("sessionsNewMode"); }
     QQuickItem* DirectoryField() { return Part("sessionsNewDirectory"); }
     QQuickItem* CategoryBox() { return Part("sessionsNewCategory"); }
     QQuickItem* CategoryName() { return Part("sessionsNewCategoryName"); }
@@ -348,10 +349,13 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(NameField()->hasActiveFocus(), TIMEOUT_MS);
     }
 
-    // From the name to the category: through the agent row and the directory.
+    // From the name to the category: through the agent row, the mode row and
+    // the directory.
     void ToCategory() {
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(DirectoryField()->hasActiveFocus(),
                                  TIMEOUT_MS);
@@ -379,6 +383,24 @@ private:
         QCOMPARE(CategoryBox()->property("highlightedIndex").toInt(), index);
         Press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(CategoryName()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The entry of the mode list at `index`, taken with the keys from the box
+    // that has the keyboard.
+    void ChooseMode(int index) {
+        Press(Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PopupOf(ModeBox())->property("visible").toBool(), TIMEOUT_MS);
+        for (int step = 0;
+             step < 8 &&
+             ModeBox()->property("highlightedIndex").toInt() != index;
+             ++step) {
+            Press(Qt::Key_Down);
+        }
+        QCOMPARE(ModeBox()->property("highlightedIndex").toInt(), index);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(ModeBox()->property("currentIndex").toInt(),
+                                  index, TIMEOUT_MS);
     }
 
     // A draft of every field: the task, the name, a new category.
@@ -593,6 +615,68 @@ private slots:
         QCOMPARE(BgRan().value(1), QString("[--bg][--][Ship it]"));
         QCOMPARE(BgRan().mid(2, 2), BgRan().mid(0, 2));
         QCOMPARE(Runs(), 2);
+    }
+
+    // The mode chosen in the form goes with the refused start: the terminal
+    // that the dialog opens runs `claude --bg` with the same flags, and a
+    // start in the default mode has no flag in either run.
+    void TheModeSurvivesTheTrustFlow_data() {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<QString>("argv");
+        QTest::newRow("Default") << 0 << QString("[--bg][--][Ship it]");
+        QTest::newRow("Plan")
+            << 1 << QString("[--bg][--permission-mode][plan][--][Ship it]");
+        QTest::newRow("Accept edits")
+            << 2
+            << QString("[--bg][--permission-mode][acceptEdits][--][Ship it]");
+        QTest::newRow("Auto")
+            << 3 << QString("[--bg][--permission-mode][auto][--][Ship it]");
+    }
+
+    void TheModeSurvivesTheTrustFlow() {
+        QFETCH(int, mode);
+        QFETCH(QString, argv);
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString directory = BinPath("work/alpha");
+        Refuse(UNTRUSTED_PROJECT);
+        ArmTrust(Canonical(directory));
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentBox()->hasActiveFocus(), TIMEOUT_MS);
+        Tab();
+        QTRY_VERIFY_WITH_TIMEOUT(ModeBox()->hasActiveFocus(), TIMEOUT_MS);
+        if (mode > 0) {
+            ChooseMode(mode);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(ModeBox()->property("currentIndex").toInt(),
+                                  mode, TIMEOUT_MS);
+        // Create with Enter in the task: the button may lie below the fold.
+        for (int step = 0; step < 3; ++step) {
+            Press(Qt::Key_Backtab, Qt::ShiftModifier);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(TaskField()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
+        // The refused run had the flags.
+        QCOMPARE(BgRan().value(1), argv);
+
+        Click(Part("sessionsTrustButton"));
+
+        WaitForTheQuestion(QFileInfo(directory).fileName());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The terminal's run is the same command: the flags too.
+        QCOMPARE(Runs(), 2);
+        QCOMPARE(BgRan().size(), 4);
+        QCOMPARE(BgRan().value(3), argv);
+        QCOMPARE(BgRan().mid(2, 2), BgRan().mid(0, 2));
     }
 
     // A session of the agent in the directory that is not the one the start

@@ -1034,6 +1034,14 @@ private slots:
                         nullptr &&
                     box->width() > 0 && box->isVisible(),
                 TIMEOUT_MS);
+            // The form scrolls when the window is low: the user scrolls to a
+            // box that is below the view before opening it.
+            auto* const scroll =
+                PanelOf(LIST)->findChild<QQuickItem*>("sessionsNewScroll");
+            QVERIFY(scroll != nullptr);
+            QMetaObject::invokeMethod(
+                scroll, "reveal", Q_ARG(QVariant, QVariant::fromValue(box)));
+            QVERIFY(WaitForLayout(Window()));
             QVERIFY2(!OpenedRowTexts(Window(), box, 1, TIMEOUT_MS).isEmpty(),
                      name);
             auto* const popup = box->property("popup").value<QObject*>();
