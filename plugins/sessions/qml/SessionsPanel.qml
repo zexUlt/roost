@@ -1829,6 +1829,87 @@ FocusScope {
         }
     }
 
+    // The pull requests of the branches the sessions work in: the document of
+    // the plugin `pulls`, {"<agent>/<id>": {number, state, url, checks,
+    // review, branch}}. Without that plugin, or while it has nothing, there is
+    // no mark.
+    Item {
+        id: pullsFeed
+
+        visible: false
+
+        property var map: ({})
+
+        function read() {
+            Roost.store.get("pulls", (error, result) => {
+                pullsFeed.map = error ? {} : (result.document.pulls ?? {});
+            });
+        }
+
+        // The words of the mark: what needs a look first.
+        function word(pull) {
+            if (pull.state === "merged" || pull.state === "closed") {
+                return pull.state;
+            }
+            if (pull.checks === "failing") {
+                return "failing";
+            }
+            if (pull.review === "changes_requested") {
+                return "changes requested";
+            }
+            return pull.checks === "pending" || pull.checks === "passing" ? pull.checks : "";
+        }
+
+        function markText(pull) {
+            const said = word(pull);
+            return "#" + pull.number + (said === "" ? "" : " " + said);
+        }
+
+        function markColor(pull) {
+            const said = word(pull);
+            if (said === "failing" || said === "changes requested") {
+                return Roost.theme.stateFailed;
+            }
+            if (said === "pending") {
+                return Roost.theme.attention;
+            }
+            return said === "merged" || said === "closed" ? Roost.theme.textMuted : Roost.theme.textSecondary;
+        }
+
+        // Only a web address: the url is what `gh` printed.
+        function open(pull) {
+            if (pull && String(pull.url).startsWith("https://")) {
+                Qt.openUrlExternally(pull.url);
+            }
+        }
+
+        Component.onCompleted: {
+            if (Roost.connected) {
+                read();
+            }
+        }
+
+        Connections {
+            target: Roost
+
+            function onConnectedChanged() {
+                if (Roost.connected) {
+                    pullsFeed.read();
+                }
+            }
+        }
+
+        Connections {
+            target: Roost.store
+
+            function onChanged(plugin, document) {
+                if (plugin === "pulls") {
+                    pullsFeed.map = document.pulls ?? {};
+                }
+            }
+        }
+    }
+
     Rectangle {
         objectName: "sessionsBackground"
         anchors.fill: parent
@@ -2557,6 +2638,8 @@ FocusScope {
             // The signs of a row (design.md §18), each on its own:
             // the cursor, an unread session, a session that waits.
             readonly property bool isCursor: index === list.currentIndex
+            // The pull request of the session's branch (plugin pulls), or null.
+            readonly property var pull: isHeader ? null : (pullsFeed.map[model.agent + "/" + model.id] ?? null)
             readonly property bool isUnread: !isHeader && model.unread
             readonly property bool isWaiting: !isHeader && (model.state === "blocked" || model.state === "needs_input")
             // The second line of a session; in the compact view only under the
@@ -2810,7 +2893,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width
+                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -2828,6 +2911,26 @@ FocusScope {
                     color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
                     font: Roost.theme.smallFont
                     text: row.isHeader ? "" : root.oneLine(root.stateWord(row.model.state) + " · " + row.model.cwd)
+                }
+            }
+
+            // The pull request of the branch: `#12 failing`; a click opens it.
+            Label {
+                id: pullMark
+
+                objectName: "sessionPull"
+                visible: !row.isHeader && row.pull !== null
+                anchors.right: parent.right
+                anchors.rightMargin: row.isUnread ? 26 : 12
+                y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
+                textFormat: Text.PlainText
+                font: Roost.theme.smallFont
+                color: row.pull === null ? Roost.theme.textSecondary : pullsFeed.markColor(row.pull)
+                text: row.pull === null ? "" : pullsFeed.markText(row.pull)
+                Accessible.name: "Pull request " + text
+
+                TapHandler {
+                    onTapped: pullsFeed.open(row.pull)
                 }
             }
 

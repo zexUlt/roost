@@ -127,10 +127,10 @@ public:
     const PluginRegistry& Registry() const { return Registry_; }
 
     // Serves a method to the backends: the answer to a request of the backend
-    // of plugin `pluginId`, at once (see Backend::SetRequestHandler). False if
+    // of plugin `pluginId` (see Backend::SetRequestHandler). False if
     // the method is taken or is one of bus.*.
-    using BackendMethod = std::function<rpc::Result(const QString& pluginId,
-                                                    const QJsonValue& params)>;
+    using BackendMethod = std::function<QFuture<rpc::Result>(
+        const QString& pluginId, const QJsonValue& params)>;
     [[nodiscard]] bool ServeBackends(const QString& method,
                                      BackendMethod handler);
 
@@ -148,9 +148,13 @@ private:
     void OnRemoved(const QString& pluginId, const QJsonObject& params);
     void OnListed(const QString& pluginId, const QJsonObject& params);
     void OnPublish(const QString& pluginId, const QJsonObject& params);
-    rpc::Result OnBackendRequest(const QString& pluginId, Backend& backend,
-                                 const QString& method,
-                                 const QJsonValue& params);
+    QFuture<rpc::Result> OnBackendRequest(const QString& pluginId,
+                                          Backend& backend,
+                                          const QString& method,
+                                          const QJsonValue& params);
+    // sessions.list: the sessions of all agents, for the socket and for the
+    // backends.
+    QFuture<rpc::Result> ListSessions();
     // Whether the plugin is the one that serves the agent.
     bool ServesAgent(const QString& pluginId, const QString& agent) const;
 

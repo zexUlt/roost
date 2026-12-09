@@ -73,56 +73,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
                 return rpc::Ready(
                     Unavailable(QStringLiteral("plugins are not loaded")));
             }
-            using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
-            QStringList agents;
-            QList<QFuture<Listed>> listed;
-            for (const auto& bridge : self->Bridges_) {
-                agents.append(bridge->Agent());
-                listed.append(bridge->ListSessions());
-            }
-            if (listed.isEmpty()) {
-                return rpc::Ready(QJsonObject{
-                    {QStringLiteral("sessions"), QJsonArray()},
-                    {QStringLiteral("unavailable"), QJsonArray()},
-                });
-            }
-            return QtFuture::whenAll(listed.begin(), listed.end())
-                .then(QtFuture::Launch::Sync,
-                      [agents](
-                          const QList<QFuture<Listed>>& done) -> rpc::Result {
-                          QJsonArray sessions;
-                          QJsonArray unavailable;
-                          for (qsizetype i = 0; i < done.size(); ++i) {
-                              const Listed answer = done[i].result();
-                              if (!answer) {
-                                  const rpc::Error& error = answer.error();
-                                  unavailable.append(QJsonObject{
-                                      {QStringLiteral("agent"), agents[i]},
-                                      {QStringLiteral("reason"),
-                                       error.Message.isEmpty()
-                                           ? QStringLiteral("error %1")
-                                                 .arg(error.Code)
-                                           : error.Message},
-                                  });
-                                  continue;
-                              }
-                              for (const AgentSession& session : *answer) {
-                                  sessions.append(ToJson(session));
-                              }
-                          }
-                          const QJsonObject list{
-                              {QStringLiteral("sessions"), sessions},
-                              {QStringLiteral("unavailable"), unavailable},
-                          };
-                          // Refused rather than closing the connection.
-                          if (!Server::AnswerFitsAFrame(list)) {
-                              return std::unexpected(rpc::Error::FromCode(
-                                  rpc::EErrorCode::InternalError,
-                                  QStringLiteral("the session list does not "
-                                                 "fit a frame")));
-                          }
-                          return list;
-                      });
+            return self->ListSessions();
         });
     Q_ASSERT(listing);
     const bool plugins = Server_.Register(
@@ -273,15 +224,66 @@ void PluginHost::OnNotified(const QString& pluginId, const QString& method,
     }
 }
 
-rpc::Result PluginHost::OnBackendRequest(const QString& pluginId,
-                                         Backend& backend,
-                                         const QString& method,
-                                         const QJsonValue& params) {
+QFuture<rpc::Result> PluginHost::ListSessions() {
+    using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
+    QStringList agents;
+    QList<QFuture<Listed>> listed;
+    for (const auto& bridge : Bridges_) {
+        agents.append(bridge->Agent());
+        listed.append(bridge->ListSessions());
+    }
+    if (listed.isEmpty()) {
+        return rpc::Ready(QJsonObject{
+            {QStringLiteral("sessions"), QJsonArray()},
+            {QStringLiteral("unavailable"), QJsonArray()},
+        });
+    }
+    return QtFuture::whenAll(listed.begin(), listed.end())
+        .then(QtFuture::Launch::Sync,
+              [agents](const QList<QFuture<Listed>>& done) -> rpc::Result {
+                  QJsonArray sessions;
+                  QJsonArray unavailable;
+                  for (qsizetype i = 0; i < done.size(); ++i) {
+                      const Listed answer = done[i].result();
+                      if (!answer) {
+                          const rpc::Error& error = answer.error();
+                          unavailable.append(QJsonObject{
+                              {QStringLiteral("agent"), agents[i]},
+                              {QStringLiteral("reason"),
+                               error.Message.isEmpty()
+                                   ? QStringLiteral("error %1").arg(error.Code)
+                                   : error.Message},
+                          });
+                          continue;
+                      }
+                      for (const AgentSession& session : *answer) {
+                          sessions.append(ToJson(session));
+                      }
+                  }
+                  const QJsonObject list{
+                      {QStringLiteral("sessions"), sessions},
+                      {QStringLiteral("unavailable"), unavailable},
+                  };
+                  // Refused rather than closing the connection.
+                  if (!Server::AnswerFitsAFrame(list)) {
+                      return std::unexpected(rpc::Error::FromCode(
+                          rpc::EErrorCode::InternalError,
+                          QStringLiteral("the session list does not "
+                                         "fit a frame")));
+                  }
+                  return list;
+              });
+}
+
+QFuture<rpc::Result> PluginHost::OnBackendRequest(const QString& pluginId,
+                                                  Backend& backend,
+                                                  const QString& method,
+                                                  const QJsonValue& params) {
     BusSubscriptions& subscribed = *Subscribed_.at(pluginId);
     if (method == QStringLiteral("bus.subscribe")) {
         // The listener lives as long as the subscription, which ends before
         // the backend is deleted.
-        return subscribed.HandleSubscribe(
+        return rpc::Ready(subscribed.HandleSubscribe(
             params, [&backend](EventBus::SubscriptionId id, const QString& name,
                                const QJsonValue& payload) {
                 backend.Notify(QStringLiteral("bus.event"),
@@ -291,18 +293,21 @@ rpc::Result PluginHost::OnBackendRequest(const QString& pluginId,
                                    {QStringLiteral("name"), name},
                                    {QStringLiteral("payload"), payload},
                                });
-            });
+            }));
     }
     if (method == QStringLiteral("bus.unsubscribe")) {
-        return subscribed.HandleUnsubscribe(params);
+        return rpc::Ready(subscribed.HandleUnsubscribe(params));
+    }
+    if (method == QStringLiteral("sessions.list")) {
+        return ListSessions();
     }
     if (const auto served = BackendMethods_.find(method);
         served != BackendMethods_.end()) {
         return served->second(pluginId, params);
     }
-    return std::unexpected(rpc::Error::FromCode(
+    return rpc::Ready(std::unexpected(rpc::Error::FromCode(
         rpc::EErrorCode::MethodNotFound,
-        QStringLiteral("Method not found: %1").arg(method)));
+        QStringLiteral("Method not found: %1").arg(method))));
 }
 
 bool PluginHost::ServeBackends(const QString& method, BackendMethod handler) {

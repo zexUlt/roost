@@ -130,6 +130,75 @@ FocusScope {
         return oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "));
     }
 
+    // The pull request of the shown session's branch: the document of the
+    // plugin `pulls` ({"<agent>/<id>": {number, state, url, checks, review,
+    // branch}}), as the list reads it (SessionsPanel.qml: plugins cannot share
+    // QML code, so the words are copied). null without a session, without that
+    // plugin or while the branch has no pull request.
+    property var pulls: ({})
+    readonly property var pull: session ? (pulls[session.agent + "/" + session.id] ?? null) : null
+
+    function readPulls() {
+        Roost.store.get("pulls", (error, result) => {
+            root.pulls = error ? {} : (result.document.pulls ?? {});
+        });
+    }
+
+    // The words of the mark: what needs a look first.
+    function pullWord(pull) {
+        if (pull.state === "merged" || pull.state === "closed") {
+            return pull.state;
+        }
+        if (pull.checks === "failing") {
+            return "failing";
+        }
+        if (pull.review === "changes_requested") {
+            return "changes requested";
+        }
+        return pull.checks === "pending" || pull.checks === "passing" ? pull.checks : "";
+    }
+
+    readonly property string pullText: pull === null ? "" : "#" + pull.number + (pullWord(pull) === "" ? "" : " " + pullWord(pull))
+
+    readonly property color pullColor: {
+        const said = pull === null ? "" : pullWord(pull);
+        if (said === "failing" || said === "changes requested") {
+            return Roost.theme.stateFailed;
+        }
+        if (said === "pending") {
+            return Roost.theme.attention;
+        }
+        return said === "merged" || said === "closed" ? Roost.theme.textMuted : Roost.theme.textSecondary;
+    }
+
+    // Opens the pull request of the shown session (the command pulls.open, a
+    // click on the mark). Only a web address: the url is what `gh` printed.
+    function openPull() {
+        if (pull !== null && String(pull.url).startsWith("https://")) {
+            Qt.openUrlExternally(pull.url);
+        }
+    }
+
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            if (Roost.connected) {
+                root.readPulls();
+            }
+        }
+    }
+
+    Connections {
+        target: Roost.store
+
+        function onChanged(plugin, document) {
+            if (plugin === "pulls") {
+                root.pulls = document.pulls ?? {};
+            }
+        }
+    }
+
     Connections {
         target: Roost.sessions
 
@@ -167,6 +236,10 @@ FocusScope {
             Roost.commands.registerCommand("terminal.wordLeft", () => terminal.sendText("\x1bb"));
             Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
             Roost.commands.registerCommand("terminal.paste", () => terminal.pasteClipboard());
+            Roost.commands.registerCommand("pulls.open", () => openPull());
+        }
+        if (Roost.connected) {
+            readPulls();
         }
         registerSessionCommands();
         refreshAll();
@@ -292,7 +365,7 @@ FocusScope {
 
             anchors.left: parent.left
             anchors.leftMargin: head.headingX
-            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
+            anchors.right: pullMark.visible ? pullMark.left : inputLabel.visible ? inputLabel.left : parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
 
@@ -316,6 +389,26 @@ FocusScope {
                 color: Roost.theme.textSecondary
                 // The end of a path is the part that tells.
                 elide: Text.ElideMiddle
+            }
+        }
+
+        // The pull request of the branch, `#12 failing`; a click opens it.
+        Text {
+            id: pullMark
+
+            objectName: "terminalPull"
+            visible: root.pull !== null
+            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
+            anchors.rightMargin: Roost.theme.panelPadding
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            font: Roost.theme.metaFont
+            color: root.pullColor
+            text: root.pullText
+            Accessible.name: "Pull request " + text
+
+            TapHandler {
+                onTapped: root.openPull()
             }
         }
 
