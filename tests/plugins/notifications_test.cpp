@@ -273,7 +273,8 @@ private:
         }
         // roostd has read what the backend asked for at its start, in order,
         // before it answers anything else the backend says: from now on the
-        // backend is subscribed, and a state it is told is seen.
+        // backend is subscribed, and a state it is told is seen. The answer
+        // with the sessions comes later (see WaitForTheBaseline).
         bool answered = false;
         for (int i = 0; i < 100 && !answered; ++i) {
             answered = Test().has_value();
@@ -282,6 +283,19 @@ private:
             }
         }
         return answered;
+    }
+
+    // The backend has read the answer to its sessions.list: the baseline is
+    // in. roostd answers that request apart from the others, so it may come
+    // after what the backend is told next.
+    bool WaitForTheBaseline() {
+        for (int i = 0; i < TIMEOUT_MS / 20; ++i) {
+            if (Stderr().contains("read the baseline of")) {
+                return true;
+            }
+            QTest::qWait(20);
+        }
+        return false;
     }
 
     rpc::Result Call(const QString& method, const QJsonValue& params) {
@@ -522,6 +536,7 @@ private slots:
     void ARenameOfASessionKnownInTheBaselineNotifiesNothing() {
         QVERIFY(Start(
             true, QJsonArray{QJsonObject{{"id", "s1"}, {"state", "blocked"}}}));
+        QVERIFY(WaitForTheBaseline());
         const QString run =
             QStringLiteral("echo \"$ROOST_SESSION_ID\" >> '%1'");
         PutSettings({{"commands",

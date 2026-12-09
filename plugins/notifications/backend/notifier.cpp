@@ -189,8 +189,11 @@ void Notifier::OnBusEvent(const QJsonObject& params) {
 }
 
 void Notifier::RequestBaseline() {
+    const auto removed = std::make_shared<RemovedSet>();
+    BaselinesInFlight_.push_back(removed);
     SendRequest(QStringLiteral("sessions.list"), QJsonObject{},
-                [this](const QJsonObject& response) {
+                [this, removed](const QJsonObject& response) {
+                    std::erase(BaselinesInFlight_, removed);
                     const QJsonValue sessions =
                         response.value(QStringLiteral("result"))
                             .toObject()
@@ -209,11 +212,18 @@ void Notifier::RequestBaseline() {
                             session.value(QStringLiteral("state")).toString();
                         // A session an event has told of since is known
                         // better than the list, which may be older.
+                        // A session removed since the request was sent is
+                        // gone, whatever the list says. An agent the list
+                        // shows as unavailable has no state here and gets no
+                        // baseline: it is not asked again before its next
+                        // session.adapterStarted.
                         if (!key.second.isEmpty() && !state.isEmpty() &&
-                            !States_.contains(key)) {
+                            !States_.contains(key) && !removed->contains(key)) {
                             Baseline_.insert_or_assign(key, state);
                         }
                     }
+                    Note(QStringLiteral("read the baseline of %1 sessions")
+                             .arg(sessions.toArray().size()));
                 });
 }
 
@@ -277,6 +287,9 @@ void Notifier::OnRemoved(const QJsonObject& removed) {
                   removed.value(QStringLiteral("id")).toString()};
     States_.erase(key);
     Baseline_.erase(key);
+    for (const auto& inFlight : BaselinesInFlight_) {
+        inFlight->insert(key);
+    }
 }
 
 void Notifier::ApplyDocument(const QJsonObject& document) {

@@ -10,8 +10,11 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <utility>
+#include <vector>
 
 #include "common/json_rpc.hpp"
 #include "notifications/backend/command_runner.hpp"
@@ -145,7 +148,9 @@ private:
     void OnResponse(const QJsonObject& response);
     void OnBusEvent(const QJsonObject& params);
     // Asks sessions.list for the states of the sessions now and keeps those of
-    // the sessions no event has told of in Baseline_.
+    // the sessions no event has told of in Baseline_. Sessions the list shows
+    // as unavailable have no state, so no baseline, and the request is not
+    // repeated before the next session.adapterStarted.
     void RequestBaseline();
     void OnStateChanged(const QJsonObject& session);
     void OnRemoved(const QJsonObject& removed);
@@ -181,6 +186,10 @@ private:
     // of its adapter, until an event tells of it: the same state in the first
     // event is for a new title, not a change.
     std::map<std::pair<QString, QString>, QString> Baseline_;
+    // For each sessions.list not answered yet: the sessions removed since it
+    // was sent, which its answer must not bring back.
+    using RemovedSet = std::set<std::pair<QString, QString>>;
+    std::vector<std::shared_ptr<RemovedSet>> BaselinesInFlight_;
     CommandRunner Runner_;
 };
 

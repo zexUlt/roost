@@ -131,6 +131,9 @@ private:
 
     std::unordered_map<qint64, QPromise<rpc::Result>> Pending_;
     qint64 NextId_ = 1;
+    // Counts the starts of the process; tells an answer to the process that
+    // asked from one that comes after a restart.
+    quint64 Launches_ = 0;
 };
 
 }  // namespace roost

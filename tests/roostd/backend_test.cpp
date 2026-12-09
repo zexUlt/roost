@@ -209,6 +209,28 @@ private slots:
                  static_cast<int>(rpc::EErrorCode::MethodNotFound));
     }
 
+    void AnAnswerThatComesAfterARestartIsNotWritten() {
+        const auto backend = Make();
+        auto answer = std::make_shared<QPromise<rpc::Result>>();
+        answer->start();
+        backend->SetRequestHandler([answer](const QString&, const QJsonValue&) {
+            return answer->future();
+        });
+        QSignalSpy started(backend.get(), &Backend::Started);
+        backend->Start();
+        // It asks, with the id "ask", and dies before the answer.
+        QCOMPARE(CodeOf(Run(*backend, "fixture.askAndCrash")), UNAVAILABLE);
+        QTRY_COMPARE_WITH_TIMEOUT(started.count(), 2, TIMEOUT_MS);
+
+        answer->addResult(QJsonValue(true));
+        answer->finish();
+        // The answer, if it were sent, is in the pipe before this request.
+        QCoreApplication::processEvents();
+        const rpc::Result received = Run(*backend, "fixture.received");
+        QVERIFY(received);
+        QCOMPARE(received->toArray().size(), 0);
+    }
+
     void FailsAtOnceWhenNotStarted() {
         const auto backend = Make();
         const QFuture<rpc::Result> future =
