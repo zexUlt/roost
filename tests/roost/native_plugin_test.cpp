@@ -19,6 +19,7 @@
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -382,6 +383,30 @@ private slots:
                 .contains("plugin other_minor is ignored: " + problem.Message),
             TIMEOUT_MS);
         QCOMPARE(EVENTS, QStringList{"init ok #1"});
+    }
+
+    // A library that does not load: the log line carries the text of the
+    // loader as it wrote it, so `<` and `&` (dyld writes <UUID>, a path has
+    // anything) are not turned into entities.
+    void ALoadErrorIsLoggedAsTheLoaderWroteIt() {
+        const QString library = QStringLiteral("lib/<a&b>/libbad");
+        QJsonObject native{{"library", library}, {"sdk", SDK}};
+        QVERIFY(Daemon_->AddQmlPlugin(
+            "bad",
+            QJsonArray{QJsonObject{{"id", PANEL_NAME},
+                                   {"qml", "Hello.qml"},
+                                   {"inputs", QJsonObject{}},
+                                   {"outputs", QJsonObject{}}}},
+            {{"Hello.qml", PanelQml()}, {library + SUFFIX, "not a library"}},
+            "1.0.0", native));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(
+                "^roost: plugin bad, panel \\(no id\\): cannot load .*<a&b>"
+                ".*; it is ignored$"));
+        QVERIFY(Boot("bad." + PANEL_NAME));
+        QTRY_COMPARE_WITH_TIMEOUT(Loader_->Problems().size(), 1, TIMEOUT_MS);
+        QVERIFY(Loader_->Problems().first().Message.contains("<a&b>"));
     }
 
     // `roost --check` says the same as the problem strip: the readiness reason
