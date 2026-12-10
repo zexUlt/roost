@@ -253,6 +253,10 @@ private:
             plugins + "/notifications/backend/" + NOTIFICATIONS_BACKEND_FILE,
             plugins + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE,
             plugins + "/notifications/qml/NotificationsSettings.qml",
+            plugins + "/keepawake/plugin.json",
+            plugins + "/keepawake/backend/keepawake-backend",
+            plugins + "/keepawake/qml/KeepAwakeSettings.qml",
+            plugins + "/keepawake/qml/KeepAwakeStatus.qml",
             plugins + "/pulls/plugin.json",
             plugins + "/pulls/backend/" + PULLS_BACKEND_FILE,
             plugins + "/pulls/qml/RoostPulls/qmldir",
@@ -282,6 +286,7 @@ private:
                 QString("roost.app/Contents/MacOS/") +
                     NOTIFICATIONS_BACKEND_FILE,
                 QString("roost.app/Contents/MacOS/") + PULLS_BACKEND_FILE,
+                "roost.app/Contents/MacOS/keepawake-backend",
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
@@ -679,8 +684,9 @@ private slots:
                      qPrintable(directory));
         }
         ids.sort();
-        QCOMPARE(ids, (QStringList{"claude", "codex", "logs", "notifications",
-                                   "pulls", "sessions", "shell", "terminal"}));
+        QCOMPARE(ids, (QStringList{"claude", "codex", "keepawake", "logs",
+                                   "notifications", "pulls", "sessions",
+                                   "shell", "terminal"}));
 
         // The adapter is started from its place in the plugin directory (on
         // macOS a symlink to the one in Contents/MacOS), runs the fake claude.
