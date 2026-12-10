@@ -2673,8 +2673,21 @@ FocusScope {
             anchors.left: list.right
             anchors.leftMargin: 4
             width: 6
+            padding: 0
             focusPolicy: Qt.NoFocus
+            // The bar left the list for the padding: it follows the list's
+            // `visible` (the new-session form hides the list) itself.
+            visible: list.visible && list.contentHeight > list.height
             policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            // The wheel over the bar is the wheel over the list.
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: event => {
+                    const top = list.originY;
+                    const bottom = top + list.contentHeight - list.height;
+                    list.contentY = Math.max(top, Math.min(bottom, list.contentY - event.angleDelta.y));
+                }
+            }
             contentItem: Rectangle {
                 implicitWidth: 6
                 radius: width / 2
