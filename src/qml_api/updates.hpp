@@ -279,7 +279,9 @@ private:
     // (`checkResult`) and `checked`.
     void endRound();
     void onReply(QNetworkReply* reply);
+    QNetworkReply* Ask(const QUrl& url);
     void readAnswer(QNetworkReply& reply);
+    void readLatestPage(QNetworkReply& reply, int status);
     void readBetaAnswer(QNetworkReply& reply);
     // Writes a warning for a failure that the last one was not.
     void failed(const QString& reason);

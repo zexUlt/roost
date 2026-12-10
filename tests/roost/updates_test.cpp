@@ -2014,6 +2014,79 @@ private slots:
         QVERIFY(Server_->FirstRequest().startsWith("GET /releases/"));
     }
 
+    // ---- the REST limit of the IP is used up -----------------------------
+
+    // The API answers 403 or 429 with no requests left: the release is found
+    // by the redirect of the page `releases/latest`, nothing is warned of, and
+    // the files are the ones under the tag.
+    void AnExhaustedApiLimitFallsBackToTheLatestPage_data() {
+        QTest::addColumn<int>("status");
+        QTest::newRow("403") << 403;
+        QTest::newRow("429") << 429;
+    }
+
+    void AnExhaustedApiLimitFallsBackToTheLatestPage() {
+        QFETCH(int, status);
+        Serve(200, {});
+        Server_->Serve("/releases/latest",
+                       ReleaseServer::Route::RateLimited(status));
+        Server_->Serve("/github/releases/latest",
+                       ReleaseServer::Route::Redirecting(
+                           "https://github.com/zexUlt/roost/releases/tag/"
+                           "v9.9.9"));
+        Updates updates;
+        // A warning of the check fails the case.
+        CheckAs(updates, "0.8.0", {});
+        QCOMPARE(Server_->AskedFor("/releases/latest"), 1);
+        QCOMPARE(Server_->AskedFor("/github/releases/latest"), 1);
+        QCOMPARE(updates.available(), QString("9.9.9"));
+        QCOMPARE(updates.url(),
+                 QString("https://github.com/zexUlt/roost/releases/tag/"
+                         "v9.9.9"));
+        QVERIFY(updates.canDownload() || packageAssetName("9.9.9").isEmpty());
+    }
+
+    // A 403 that is not the limit stays a failure.
+    void AForbiddenWithoutTheLimitIsStillAFailure() {
+        Serve(403, "{}");
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(FAILED_WARNING.pattern() + ": HTTP 403"));
+        Updates updates;
+        CheckAs(updates, "0.8.0", {});
+        QCOMPARE(Server_->AskedFor("/github/releases/latest"), 0);
+        QCOMPARE(updates.available(), QString());
+    }
+
+    // The beta is only in the API: with the limit used up it is silently not
+    // asked again, while the release is found by the page.
+    void ABetaWithAnExhaustedLimitKeepsItsAnswerSilently() {
+        Serve(200, {});
+        Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
+        Server_->Serve("/github/releases/latest",
+                       ReleaseServer::Route::Redirecting(
+                           "https://github.com/zexUlt/roost/releases/tag/"
+                           "v0.8.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease(
+                           {.Version = "0.8.2-beta.20261130.2105"})));
+        Updates updates;
+        updates.setInterval(std::chrono::milliseconds(20));
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.setRunningVersion("0.8.0");
+        updates.followState({});
+        updates.follow(BetaOn());
+        QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= 1, TIMEOUT_MS);
+        // The beta channel works beside the fallback.
+        QCOMPARE(updates.available(), QString("0.8.2-beta.20261130.2105"));
+
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::RateLimited());
+        const qsizetype before = checked.size();
+        QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= before + 3, TIMEOUT_MS);
+        QCOMPARE(updates.available(), QString("0.8.2-beta.20261130.2105"));
+    }
+
     // Not the beta of this repository's CI: nothing is offered, and nothing is
     // said, since the answer is fine and there is only nothing to offer.
     void AReleaseThatIsNoValidBetaIsNotOffered_data() {

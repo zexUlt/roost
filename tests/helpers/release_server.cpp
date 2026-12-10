@@ -91,6 +91,7 @@ void ReleaseServer::Respond(QTcpSocket& socket) {
                                     : QByteArray();
     socket.write("HTTP/1.1 " + QByteArray::number(status) +
                  " Canned\r\nContent-Type: application/json\r\n" + location +
+                 (routed ? route->Headers : QByteArray()) +
                  "Content-Length: " + QByteArray::number(body.size()) +
                  "\r\nConnection: close\r\n\r\n" + body);
     socket.disconnectFromHost();
