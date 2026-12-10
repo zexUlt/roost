@@ -255,61 +255,6 @@ private:
         Judge(std::move(problems), QList<Defect>{defect});
     }
 
-    // #740: at the least height of the main window a dialog is cut off by
-    // the window, where it is taller than that. Given only when the dialog is
-    // taller than the least height. A problem is the defect when it is
-    //  - `outside`;
-    //  - of an item within the box of the dialog (its popupItem), so the item
-    //    is not where it is for what it does but for where the dialog is; on a
-    //    side where the window cuts it at the top or the bottom it may be
-    //    beyond the box too: a dialog is kept to the height of the window, and
-    //    what does not fit is below it;
-    //  - cut by the top or the bottom edge of the window, at the least height
-    //    (the limit it breaks on that side is the edge of the window itself,
-    //    not a clip inside the dialog), and on every other side it is within
-    //    what is shown.
-    // An item that is outside the box of the dialog, or cut by a clip of its
-    // own, or by an edge that the dialog does not have to be cut by, is not the
-    // defect and fails the case.
-    static Defect FixedSize(QQuickWindow* host, QObject* dialog) {
-        const int lowest = host->minimumHeight();
-        const bool tall =
-            lowest > 0 && dialog->property("height").toInt() > lowest;
-        if (!tall) {
-            return {};
-        }
-        const char* why =
-            "#740: the dialog is taller than the window at its least height";
-        return {
-            .Matches =
-                [tall, lowest](const LayoutProblem& problem) {
-                    constexpr double tolerance = 0.5;
-                    const QRectF& box = problem.Box;
-                    const QRectF& shown = problem.Shown;
-                    const QRectF& card = problem.Scope;
-                    const bool cutBottom =
-                        tall && problem.Height == lowest &&
-                        box.bottom() > shown.bottom() + tolerance &&
-                        std::abs(shown.bottom() - problem.Height) <= tolerance;
-                    const bool cutTop = tall && problem.Height == lowest &&
-                                        box.top() < shown.top() - tolerance &&
-                                        std::abs(shown.top()) <= tolerance;
-                    return problem.Kind == "outside" &&
-                           box.left() >= card.left() - tolerance &&
-                           box.right() <= card.right() + tolerance &&
-                           (cutTop || box.top() >= card.top() - tolerance) &&
-                           (cutBottom ||
-                            box.bottom() <= card.bottom() + tolerance) &&
-                           (cutBottom || cutTop) &&
-                           box.right() <= shown.right() + tolerance &&
-                           box.left() >= shown.left() - tolerance &&
-                           (cutBottom ||
-                            box.bottom() <= shown.bottom() + tolerance) &&
-                           (cutTop || box.top() >= shown.top() - tolerance);
-                },
-            .Why = why};
-    }
-
     // The title, the key and the line of the source of the row of the command,
     // as the palette shows them; empty when there is no such row.
     static QStringList TextsOfRow(QAbstractItemModel* model,
@@ -680,16 +625,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(Root(), "reportBug"));
         QObject* const dialog = PopupOf(Window(), "bugReportDialog");
         QVERIFY(dialog != nullptr && IsOpen(dialog));
-        // The form is the taller of its two states (the dialog is lower once
-        // the zip is written): the defect is judged by the form, against the
-        // least height the sweep has found (the strip with the buttons).
         QList<LayoutProblem> problems = PopupProblems(Window(), dialog);
-        const Defect fixedSize = FixedSize(Window(), dialog);
         dialog->setProperty("outputDirectory", Dir_->filePath("reports"));
         QVERIFY(QMetaObject::invokeMethod(dialog, "create"));
         QVERIFY(dialog->property("done").toBool());
         problems += PopupProblems(Window(), dialog);
-        Judge(problems, fixedSize);
+        Judge(problems);
     }
 
     // The question before Restart roostd, in the main window (the banner of a
@@ -804,7 +745,7 @@ private slots:
         // (`elide: Text.ElideRight` in LinkEditor.qml): it is let through,
         // that header with either title (the first or the long one above)
         // only, `truncated` only. The labels of the inputs are not.
-        Defect defect = FixedSize(Window(), dialog);
+        Defect defect;
         defect.ByDesign = [firstTitle,
                            longTitle = dialog->property("title").toString()](
                               const LayoutProblem& problem) {
@@ -861,7 +802,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
-        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog));
     }
 
     void TheQuestionWithALongTitleFitsAtEveryWidthOfTheMainWindow() {
@@ -882,7 +823,7 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(IsOpen(dialog));
         // The heading wraps the title of a session, so nothing is cut.
-        Judge(PopupProblems(Window(), dialog), FixedSize(Window(), dialog));
+        Judge(PopupProblems(Window(), dialog));
     }
 
     // The palette (palette_test: the command shell.palette), with every
@@ -941,7 +882,7 @@ private slots:
             return problem.Kind == "truncated" &&
                    (source || tiny || (cut && problem.Width < narrowBelow));
         };
-        Judge(problems, {defect, FixedSize(Window(), dialog)});
+        Judge(problems, defect);
     }
 
     // The list of a FormComboBox of the settings window (the Theme box of the

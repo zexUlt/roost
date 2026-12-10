@@ -454,6 +454,99 @@ private slots:
         QVERIFY(errorText->property("text").toString().isEmpty());
         QVERIFY(!errorText->isVisible());
     }
+
+    // At the least height of the window the keyboard on the last control of
+    // the body scrolls it into view, and a reopened dialog starts at the top.
+    void TheKeyboardIsScrolledIntoViewAndAReopenStartsAtTheTop() {
+        Window_->setHeight(Window_->minimumHeight());
+        QTRY_COMPARE_WITH_TIMEOUT(Window_->height(), Window_->minimumHeight(),
+                                  TIMEOUT_MS);
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* box = Window_->findChild<QQuickItem*>("includeSettingsBox");
+        QVERIFY(box != nullptr);
+        auto* body = Dialog()->property("contentItem").value<QQuickItem*>();
+        QVERIFY(body != nullptr);
+        auto* flick = body->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flick != nullptr);
+        // The dialog is clamped to the window once the form has its size.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Dialog()->property("height").toDouble() <= Window_->height(),
+            TIMEOUT_MS);
+        // At the very least the body is lower than the box itself: the window
+        // gets what the box and its ring need, still lower than the form.
+        const int lack = int(2 * box->height() - body->height());
+        if (lack > 0) {
+            Window_->setHeight(Window_->minimumHeight() + lack);
+            QTRY_VERIFY_WITH_TIMEOUT(body->height() >= 2 * box->height(),
+                                     TIMEOUT_MS);
+        }
+        QVERIFY(flick->property("contentHeight").toDouble() >
+                flick->property("height").toDouble());
+        for (int step = 0; step < 300 && !box->hasActiveFocus(); ++step) {
+            QTest::keyClick(Window_, Qt::Key_Backtab, Qt::ShiftModifier);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(box->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(flick->property("contentY").toDouble() > 0,
+                                 TIMEOUT_MS);
+        const QPointF top = box->mapToItem(body, QPointF(0, 0));
+        QVERIFY2(top.y() >= 0 && top.y() + box->height() <= body->height(),
+                 qPrintable(QString("box y=%1 h=%2, body h=%3")
+                                .arg(top.y())
+                                .arg(box->height())
+                                .arg(body->height())));
+
+        QVERIFY(QMetaObject::invokeMethod(Dialog(), "close"));
+        QTRY_VERIFY(!Dialog()->property("visible").toBool());
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+    }
+
+    // The error of Create sits under the box: in a low window it is scrolled
+    // into view when it comes.
+    void AnErrorIsScrolledIntoView() {
+        Window_->setHeight(Window_->minimumHeight());
+        QTRY_COMPARE_WITH_TIMEOUT(Window_->height(), Window_->minimumHeight(),
+                                  TIMEOUT_MS);
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* body = Dialog()->property("contentItem").value<QQuickItem*>();
+        QVERIFY(body != nullptr);
+        auto* flick = body->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flick != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Dialog()->property("height").toDouble() <= Window_->height(),
+            TIMEOUT_MS);
+        // The body is lower than the error line, still lower than the form.
+        auto* box = Window_->findChild<QQuickItem*>("includeSettingsBox");
+        QVERIFY(box != nullptr);
+        const int lack = int(2 * box->height() - body->height());
+        if (lack > 0) {
+            Window_->setHeight(Window_->minimumHeight() + lack);
+            QTRY_VERIFY_WITH_TIMEOUT(body->height() >= 2 * box->height(),
+                                     TIMEOUT_MS);
+        }
+        QFile blocker(Dir_.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("blocker/out"));
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+        auto* errorText = Window_->findChild<QQuickItem*>("errorText");
+        QVERIFY(errorText != nullptr);
+        QVERIFY(flick->property("contentHeight").toDouble() >
+                flick->property("height").toDouble());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPointF at = errorText->mapToItem(body, QPointF(0, 0));
+                return errorText->isVisible() &&
+                       flick->property("contentY").toDouble() > 0 &&
+                       at.y() >= 0 &&
+                       at.y() + errorText->height() <= body->height();
+            }(),
+            TIMEOUT_MS);
+    }
 };
 
 QTEST_MAIN(BugReportDialogTest)
