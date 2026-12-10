@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Roost.Api
 
 // A split of the layout: its children side by side or stacked. The divider is
-// as thin as the gap of the fixed row it replaces, but is grabbed a few pixels
+// a line of 1 px between the panels, but is grabbed a few pixels
 // to either side of the line; dragging it changes the sizes, and the new sizes
 // are reported when the drag ends.
 //
@@ -26,20 +26,17 @@ SplitView {
     property var node: null
     property var view: null
     property var path: []
-    // The split is in a stack of tabs: no card under it shows the gap, so the
-    // divider is the line it was before the cards.
+    // The split is in a stack of tabs: its panels have no card of their own.
     property bool stacked: false
 
     orientation: split.node !== null && !split.node.horizontal ? Qt.Vertical : Qt.Horizontal
 
-    // The handle lies in the gap between two cards and draws nothing; in a
-    // stack it is a line of 1 px.
-    readonly property int handleSize: split.stacked ? 1 : Roost.theme.panelGap
+    // The handle is the one line of 1 px between two panels, in `line`.
+    readonly property int handleSize: 1
     // How far from the handle a press still takes the divider. The #224 catch
-    // is 2 px to either side of the line the divider was; the edge of a card
-    // is that line now, so the zone reaches 2 px into each card, where lie
-    // the outline and a pixel of the surface, under the content (the terminal
-    // keeps `cornerInset` off the edge).
+    // is 2 px to either side of the line; the zone reaches 2 px into each
+    // panel, under the content (the terminal keeps `cornerInset` off the
+    // edge).
     readonly property int handleGrab: 2
     readonly property bool horizontal: split.node !== null && split.node.horizontal
 
@@ -49,7 +46,6 @@ SplitView {
         implicitHeight: split.handleSize
 
         Rectangle {
-            visible: split.stacked
             anchors.fill: parent
             color: Roost.theme.line
         }

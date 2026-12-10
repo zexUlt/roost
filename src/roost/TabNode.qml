@@ -38,11 +38,10 @@ PanelCard {
         id: bar
 
         objectName: "layoutTabBar"
-        // The bar is square: off the rounded corners of the card, if there is one.
+        // The bar is flush with the edges of the card.
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: stack.bare ? 0 : Roost.theme.cornerInset
         focusPolicy: Qt.NoFocus
         // A bigger font makes the bar higher, and the stack needs more.
         onHeightChanged: stack.recountMinimum()

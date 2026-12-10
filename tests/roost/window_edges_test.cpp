@@ -71,12 +71,10 @@ private slots:
         Home_.reset();
     }
 
-    // The handle of the split lies in the gap between the cards and draws
-    // nothing: the gap, and the margin around the cards, show the canvas. A
-    // card shows its own colour at the same height. (#266: the gap showed the
-    // white of the old window background; by the light design it is the
-    // canvas, so this is a guard, not a fix.)
-    void TheGapBetweenTheCardsShowsTheCanvas() {
+    // The cards lie flush: the handle of the split is the one line between
+    // them, in the theme colour `line`, and the margin around the cards shows
+    // the canvas.
+    void TheCardsAreFlushAndTheDividerIsTheLine() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
@@ -91,15 +89,17 @@ private slots:
         const QColor canvas = Token("canvas");
         const QColor surface = Token("surface");
         QVERIFY(canvas != surface);
-        const QPointF gap = handle->mapToScene(
-            QPointF(handle->width() / 2, handle->height() / 2));
-        QCOMPARE(picture.pixelColor(gap.toPoint()).rgba(), canvas.rgba());
+        const QPointF gap =
+            handle->mapToScene(QPointF(0, handle->height() / 2));
+        QCOMPARE(handle->width(), 1.0);
+        QCOMPARE(picture.pixelColor(gap.toPoint()).rgba(),
+                 Token("line").rgba());
         // The margin under the cards.
         QCOMPARE(picture.pixelColor(picture.width() / 2, picture.height() - 4)
                      .rgba(),
                  canvas.rgba());
         // A pixel inside the card of the list, away from its text: a corner
-        // of the card, past the outline and the rounded arc.
+        // of the card.
         const QPointF inside = list->mapToScene(QPointF(8, list->height() - 8));
         QCOMPARE(picture.pixelColor(inside.toPoint()).rgba(), surface.rgba());
 
