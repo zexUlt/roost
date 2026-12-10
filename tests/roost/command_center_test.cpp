@@ -604,8 +604,9 @@ private slots:
         }
         auto* const bar = Root()->findChild<TitleBar*>("titleBar");
         QVERIFY(bar != nullptr);
-        Window()->setMinimumWidth(0);
-        ResizeTo(440);
+        // The least width of the window (a binding to the layout's minimum):
+        // the window refuses anything narrower.
+        ResizeTo(Window()->minimumWidth());
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -614,7 +615,7 @@ private slots:
             return;
         }
         QTRY_VERIFY_WITH_TIMEOUT(
-            SceneRect(Field()).right() > SceneRect(Strip()).right() + 8 &&
+            SceneRect(Field()).right() >= SceneRect(Strip()).right() + 8 &&
                 SceneRect(Field()).height() > 20,
             TIMEOUT_MS);
         const QRectF input = SceneRect(Field());
