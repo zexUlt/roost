@@ -102,7 +102,9 @@ public:
     // methods that carry channel state (session.open, session.resize,
     // session.close): those have their own calls above. Fails with
     // ConnectionLost if not connected. The future finishes in the GUI
-    // thread, in order with the signals; after Stop it finishes at once.
+    // thread, in order with the signals; after Stop it finishes at once. If
+    // this object is destroyed before the answer is delivered, the future is
+    // cancelled and a continuation of it does not run.
     QFuture<rpc::Result> Request(
         const QString& method,
         const QJsonValue& params = QJsonValue::Undefined);
@@ -114,8 +116,10 @@ public:
 
     // Closes the connection, fails the pending futures with ConnectionLost
     // and joins the thread. After it returns no slot of this object runs.
-    // The answers still queued finish inside Stop, ahead of the signals
-    // queued before them: the order holds only while the thread runs.
+    // The answers already queued stay in the GUI queue and finish from the
+    // event loop, in order with the signals; destroying this object drops
+    // them and cancels their futures (a continuation does not run: the owner
+    // may be half destroyed by then).
     // Safe to call twice; the destructor calls it.
     void Stop();
 

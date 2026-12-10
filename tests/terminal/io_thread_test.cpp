@@ -554,7 +554,7 @@ private slots:
         QVERIFY(!opening.isFinished());
 
         io.Stop();
-        QVERIFY(opening.isFinished());
+        QTRY_VERIFY_WITH_TIMEOUT(opening.isFinished(), TIMEOUT_MS);
         QCOMPARE(opening.resultCount(), 1);
         const OpenResult& result = opening.result();
         QVERIFY(!result);
@@ -667,11 +667,12 @@ private slots:
             resizing = io->Resize(Opened_.Channel, 100, 30);
             io->SendInput(Opened_.Channel, "q");
         }
-        // The futures are settled, with whichever answer came first.
+        // The futures are finished: with the answer that came first, or
+        // cancelled if the answer was still queued for the GUI thread.
         QVERIFY(opening.isFinished());
         QVERIFY(resizing.isFinished());
-        QCOMPARE(opening.resultCount(), 1);
-        QCOMPARE(resizing.resultCount(), 1);
+        QVERIFY(opening.resultCount() == 1 || opening.isCanceled());
+        QVERIFY(resizing.resultCount() == 1 || resizing.isCanceled());
 
         // A stopped thread answers at once, and fails.
         IoThread stopped;
@@ -679,6 +680,24 @@ private slots:
         const QFuture<rpc::Result> late = stopped.Connect(SocketPath());
         QVERIFY(late.isFinished());
         QVERIFY(!late.result());
+    }
+
+    // A call fails at once when not connected, and its answer is queued for
+    // the GUI thread. An owner holding the IoThread as its last-destroyed
+    // member (the Api does) must not see the continuation run while it is
+    // being destroyed: Stop runs after the call was handled, so the answer is
+    // already queued when the owner goes away.
+    void ContinuationDoesNotRunInAnOwnerBeingDestroyed() {
+        struct Owner : QObject {
+            IoThread Io;
+        };
+        bool ran = false;
+        {
+            Owner owner;
+            owner.Io.Request(QStringLiteral("plugins.list"))
+                .then(&owner, [&ran](const rpc::Result&) { ran = true; });
+        }
+        QVERIFY(!ran);
     }
 };
 

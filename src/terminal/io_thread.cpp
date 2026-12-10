@@ -512,13 +512,13 @@ void IoThread::Stop() {
     Thread_.quit();
     Thread_.wait();
     // The thread is gone: the worker can be destroyed from here, and its
-    // queued events with it. First, so that a continuation run below that
+    // queued events with it. First, so that a continuation run later that
     // makes a call fails it at once instead of posting to a dead thread.
+    // The answers the thread already posted stay in the GUI queue: the event
+    // loop finishes them in order with the other events, or, if this object
+    // is destroyed first, they are dropped and their promises cancel the
+    // futures, so no continuation runs into an owner being destroyed.
     Worker_.reset();
-    // The answers the thread posted, failures included, are delivered now:
-    // after Stop no future is left unfinished. Only this object's: events
-    // already queued to other receivers come after them.
-    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 }
 
 }  // namespace roost
