@@ -154,7 +154,7 @@ void LogCounter::Count(QtMsgType type) noexcept {
         case QtInfoMsg:
             return;
     }
-    // Sequentially consistent, as SetObserver's: a call that is not counted
+    // Sequentially consistent, as RemoveObserver's: a call that is not counted
     // here has not loaded the observer, one that is counted is waited for.
     Notifying_.fetch_add(1);
     if (LogCountObserver* const observer = Observer_.load()) {

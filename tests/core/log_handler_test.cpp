@@ -277,7 +277,8 @@ private slots:
         QVERIFY(fd >= 0);
         InstallLogCounting();
         const quint64 warnings = InstalledLogCounts().Warnings();
-        constexpr int switches = 100;
+        // Bounded: the replaced sinks stay open until UninstallLogHandler.
+        constexpr int switches = 30;
         // The records the writers make between two switches, as the least.
         constexpr int recordsBetween = 20;
 
@@ -388,12 +389,12 @@ private slots:
             << "plugin" << true << false << true << true << true;
         // Not what the engine writes: a "?" in the file of the context, and a
         // message that does not begin with the URL. The file is not known.
+        QTest::newRow("no URL in the message")
+            << "плагин" << false << false << false << false << true;
         // The message begins with the URL, but no ':' follows it: it is not
         // the "<url>:<line>: <error>" of the engine, and is not filed.
         QTest::newRow("the URL with no colon after it")
             << "плагин" << false << true << false << false << false;
-        QTest::newRow("no URL in the message")
-            << "плагин" << false << false << false << false << true;
     }
 
     void TheFileOfAnEngineWarningIsTakenFromItsMessage() {
