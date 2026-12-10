@@ -90,6 +90,7 @@ FocusScope {
         anchors.fill: parent
         anchors.margins: 12
         visible: root.panel === null
+        textFormat: Text.PlainText
         text: root.error !== "" ? root.error : root.panelType
         font: Roost.theme.metaFont
         color: Roost.theme.textMuted

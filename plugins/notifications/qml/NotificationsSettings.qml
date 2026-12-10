@@ -1244,6 +1244,7 @@ Item {
                             objectName: "commandProblem"
                             Layout.fillWidth: true
                             visible: text !== ""
+                            textFormat: Text.PlainText
                             text: row.problem
                             color: Roost.theme.error
                             wrapMode: Text.Wrap
@@ -1264,6 +1265,7 @@ Item {
                             objectName: "commandTestError"
                             Layout.fillWidth: true
                             visible: text !== ""
+                            textFormat: Text.PlainText
                             text: row.testError
                             color: Roost.theme.error
                             wrapMode: Text.Wrap
@@ -1282,6 +1284,7 @@ Item {
                             objectName: "commandResult"
                             Layout.fillWidth: true
                             visible: text !== ""
+                            textFormat: Text.PlainText
                             text: root.resultLine(row.result)
                             color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
                             font: Roost.theme.smallFont
@@ -1301,6 +1304,7 @@ Item {
                             objectName: "commandStderr"
                             Layout.fillWidth: true
                             visible: text !== ""
+                            textFormat: Text.PlainText
                             text: root.stderrTail(row.result, row.showAll)
                             color: Roost.theme.textSecondary
                             font: Roost.theme.terminalFont

@@ -1,6 +1,5 @@
 #include "sdk_host/native_library.hpp"
 
-#include <QDir>
 #include <QFileInfo>
 #include <QLibrary>
 #include <QRegularExpression>
@@ -9,6 +8,8 @@
 #include <memory>
 #include <optional>
 #include <utility>
+
+#include "core/plugin_path.hpp"
 
 namespace roost::sdk_host {
 
@@ -52,20 +53,10 @@ Registry& Images() {
     return images;
 }
 
-// The path a manifest names, if it stays inside the plugin directory: the same
-// rule as roostd's check of backend paths and PluginLoader, on the text,
-// symlinks are not followed.
+// The path a manifest names, if it stays inside the plugin directory; empty if
+// not (PathInsidePlugin, the rule roostd and PluginLoader use too).
 QString InsidePlugin(const QString& directory, const QString& path) {
-    if (directory.isEmpty() || !QDir::isAbsolutePath(directory)) {
-        return {};
-    }
-    const QString resolved =
-        QDir::cleanPath(directory + QLatin1Char('/') + path);
-    if (path.isEmpty() || QDir::isAbsolutePath(path) ||
-        !resolved.startsWith(directory + QLatin1Char('/'))) {
-        return {};
-    }
-    return resolved;
+    return PathInsidePlugin(directory, path).value_or(QString());
 }
 
 // Whether a library built with the declared SDK loads in this window's SDK:

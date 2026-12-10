@@ -440,6 +440,40 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // A problem text that Qt::mightBeRichText takes for HTML would lose its
+    // tags in a Label with the default AutoText: the strip shows it as written.
+    void AProblemThatLooksLikeHtmlIsShownAsWritten() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: keymap.json entry 0 is ignored: no "
+                               "plugin has the command"));
+        QVERIFY(
+            BootWithKeymap(R"([{"key": "Ctrl+Shift+7", "mac": "Cmd+Shift+7",)"
+                           R"( "command": "<b>x</b> &lt;i&gt;"}])"));
+        const QString shown = "<b>x</b> &lt;i&gt;";
+        QTRY_VERIFY_WITH_TIMEOUT(StripHas(shown), TIMEOUT_MS);
+        auto* strip = Root()->findChild<QQuickItem*>("problemsStrip");
+        QVERIFY(strip != nullptr);
+        QQuickItem* label = nullptr;
+        // The delegates are visual children of the list's content item.
+        const auto find = [&](auto&& self, QQuickItem* parent) -> QQuickItem* {
+            for (auto* item : parent->childItems()) {
+                if (item->property("text").toString().contains(shown)) {
+                    return item;
+                }
+                if (auto* found = self(self, item)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT((label = find(find, strip)) != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(label->property("textFormat").toInt(),
+                 static_cast<int>(Qt::PlainText));
+    }
+
     void FixingKeymapJsonTakesItsProblemsOutOfTheStrip() {
         QTest::failOnWarning(roost::testing::WarningFilter());
         QTest::ignoreMessage(

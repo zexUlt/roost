@@ -846,6 +846,11 @@ private slots:
             TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(TextIn(*window, 1, "commandStderr"),
                                   QString("oops"), TIMEOUT_MS);
+        // What the command wrote is not markup.
+        for (const char* name : {"commandProblem", "commandStderr"}) {
+            QCOMPARE(InRow(*window, 1, name)->property("textFormat").toInt(),
+                     static_cast<int>(Qt::PlainText));
+        }
         // The other row has its own result.
         QVERIFY(TextIn(*window, 0, "commandResult").startsWith("exit 0"));
     }

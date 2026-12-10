@@ -174,6 +174,7 @@ Dialog {
             visible: text !== ""
             wrapMode: Text.Wrap
             color: Roost.theme.error
+            textFormat: Text.PlainText
             text: root.problem
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text

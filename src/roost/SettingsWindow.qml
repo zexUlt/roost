@@ -1664,6 +1664,7 @@ ApplicationWindow {
         Layout.fillWidth: true
         Layout.leftMargin: 160 + 12
         visible: text !== ""
+        textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Roost.theme.warning
         text: Roost.theme.settingsProblems.filter(p => p.setting === setting).map(p => p.text).join("\n")
@@ -1997,6 +1998,7 @@ ApplicationWindow {
                     visible: text !== ""
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
+                    textFormat: Text.PlainText
                     text: [root.readError, root.error].filter(s => s !== "").join("\n")
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
@@ -2545,6 +2547,7 @@ ApplicationWindow {
 
                         SettingHelp {
                             objectName: "updatesCheckResult"
+                            textFormat: Text.PlainText
                             text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
 
                             Accessible.role: Accessible.StaticText
@@ -2984,6 +2987,7 @@ ApplicationWindow {
                         visible: text !== ""
                         wrapMode: Text.Wrap
                         color: Roost.theme.error
+                        textFormat: Text.PlainText
                         text: root.keysError
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
