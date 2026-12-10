@@ -478,6 +478,64 @@ private slots:
                  LongTextOf("a", next - model.total(), chars));
     }
 
+    // The probe of the issue: a hundred ordinary lines, then one line over the
+    // whole bound. The model is not empty and its newest row is that line, cut.
+    void ALineOverTheTextBoundIsCutAndTheModelKeepsTheNewest() {
+        QVERIFY(WriteFile(
+            Path(), Numbered("a", 0, 100) + Long("big", 100, 1, 600 * 1024)));
+        LogReaderOptions options;
+        options.MaxTextBytes = 1024 * 1024;
+        options.PollMs = 3600 * 1000;
+        LogModel& model = MakeModelWith(options);
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(model.loaded(), TIMEOUT_MS);
+        QVERIFY(model.total() > 0);
+        QVERIFY(Column(model, "text").last().startsWith(TextOf("big", 100)));
+        QVERIFY(RingBytes(model) <= options.MaxTextBytes);
+
+        // And the same line appended while the ring is full.
+        model.setShown(false);
+        QVERIFY(AppendFile(Path(), Long("big", 101, 1, 600 * 1024)));
+        model.setShown(true);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Column(model, "text").last().startsWith(TextOf("big", 101)),
+            TIMEOUT_MS);
+        QVERIFY(RingBytes(model) <= options.MaxTextBytes);
+    }
+
+    // An Initial batch is cut to the ring by the model too, not only by the
+    // reader that made it.
+    void AnInitialBatchIsCutToTheRingByCountAndByBytes() {
+        LogReaderOptions options;
+        options.MaxLines = 3;
+        options.MaxTextBytes = 1024;
+        LogModel& model = MakeModelWith(options);
+
+        const auto lineOf = [](int n, int chars) {
+            LogLine line;
+            line.Text = LongTextOf("x", n, chars);
+            line.OrderMs = n;
+            return line;
+        };
+        LogBatch batch;
+        batch.Kind = LogBatch::Type::Initial;
+        for (int n = 0; n < 5; ++n) {
+            batch.Lines.push_back(lineOf(n, 10));
+        }
+        model.Apply(batch);
+        QCOMPARE(Column(model, "text"),
+                 (QStringList{LongTextOf("x", 2, 10), LongTextOf("x", 3, 10),
+                              LongTextOf("x", 4, 10)}));
+
+        // 400 characters are 800 bytes: only the newest of them fits.
+        batch.Lines.clear();
+        for (int n = 0; n < 3; ++n) {
+            batch.Lines.push_back(lineOf(n, 400));
+        }
+        model.Apply(batch);
+        QCOMPARE(Column(model, "text"), (QStringList{LongTextOf("x", 2, 400)}));
+    }
+
     // The window closes (or the plugin reloads) right after the first show: the
     // model does not wait for the whole first read. The barrier holds the
     // reader in its first block until the model asks its thread to stop; a

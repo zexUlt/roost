@@ -324,8 +324,10 @@ void LogModel::Apply(const LogBatch& batch) {
         emit bytesReadChanged();
     }
     // The next batch may go out.
-    QMetaObject::invokeMethod(Reader_, &LogReader::Acknowledge,
-                              Qt::QueuedConnection);
+    if (Reader_ != nullptr) {
+        QMetaObject::invokeMethod(Reader_, &LogReader::Acknowledge,
+                                  Qt::QueuedConnection);
+    }
     emit batchApplied();
 }
 

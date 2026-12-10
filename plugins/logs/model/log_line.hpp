@@ -67,8 +67,14 @@ inline qint64 TextBytes(const LogLine& line) {
            static_cast<qint64>(sizeof(QChar));
 }
 
-// Drops the oldest lines (the front) until at most `maxLines` lines of at most
-// `maxBytes` of TextBytes together are left.
+// Cuts the text of a line whose TextBytes is over `maxBytes` so that it weighs
+// at most that (not in the middle of a surrogate pair). A line that is longer
+// than the whole ring is shown cut, not left out.
+void CutToBytes(LogLine& line, qint64 maxBytes);
+
+// Cuts the lines that are over `maxBytes` alone (CutToBytes), then drops the
+// oldest lines (the front) until at most `maxLines` lines of at most
+// `maxBytes` of TextBytes together are left: the newest line always stays.
 void TrimToRing(std::vector<LogLine>& lines, size_t maxLines, qint64 maxBytes);
 
 // Reads one line of a log file, without its newline, written by the pattern of

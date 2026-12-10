@@ -25,7 +25,9 @@ QString HomeDirectory();
 // the default one, then the text. Call it first thing in main(), before the
 // application object exists and while no other thread runs (it takes
 // QT_MESSAGE_PATTERN out of the environment for the call, as Qt ignores
-// qSetMessagePattern when the variable is set).
+// qSetMessagePattern when the variable is set). It also sets
+// QT_FORCE_STDERR_LOGGING=1, so that Qt writes to stderr and not to journald;
+// the processes the backend starts inherit it.
 void InstallStderrLogPattern();
 
 // Stops a child started in its own session and the process group it leads.

@@ -373,7 +373,9 @@ private slots:
         QCOMPARE(Cursor(), 3);
         Press(Qt::Key_Down);
         QCOMPARE(Cursor(), 3);
-        // j and k are no keys of the list any more.
+        // j and k are no keys of the list any more, and no key of the keymap.
+        QVERIFY(KeyIsUnbound(Qt::Key_K));
+        QVERIFY(KeyIsUnbound(Qt::Key_J));
         Press(Qt::Key_K);
         Press(Qt::Key_J);
         WAIT_FOR_EFFECTS();

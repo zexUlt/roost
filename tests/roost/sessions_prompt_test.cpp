@@ -204,7 +204,12 @@ private slots:
         // The layout is told by a letter (Meta+о, which the list does not
         // take). Not ControlModifier: that is Cmd on macOS, and Cmd on the J
         // key (0x26) is logs.togglePanel, whose status item this window does
-        // not have.
+        // not have. Meta is the Control key on macOS and Super on Linux, where
+        // ChordOf drops it (key_matcher.cpp), so the press matches nothing
+        // there either. KeyIsUnbound is the guard for the next plugin that
+        // binds Ctrl+J on macOS: the case fails here, not in a command that
+        // has no handler.
+        QVERIFY(KeyIsUnbound(Qt::Key_J, Qt::MetaModifier));
         PressNative(0x041E, QStringLiteral("о"), 0x26, 44, Qt::MetaModifier);
         // kVK_ANSI_F 0x03, KEY_F + 8.
 #ifdef Q_OS_MACOS

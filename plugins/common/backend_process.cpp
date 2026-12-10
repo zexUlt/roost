@@ -47,6 +47,10 @@ bool WriteLine(QByteArray message) {
 }  // namespace
 
 void InstallStderrLogPattern() {
+    // A Qt built with journald or syslog support sends messages there, not to
+    // stderr, when stderr is a pipe and there is no controlling terminal: a
+    // backend runs in its own session, so roostd would never see its records.
+    qputenv("QT_FORCE_STDERR_LOGGING", "1");
     constexpr const char* variable = "QT_MESSAGE_PATTERN";
     const bool wasSet = qEnvironmentVariableIsSet(variable);
     const QByteArray value = qgetenv(variable);

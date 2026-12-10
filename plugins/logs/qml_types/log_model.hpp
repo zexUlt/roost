@@ -82,6 +82,9 @@ public:
     // The reader's numbers (chunk, reset threshold, intervals, the ring's
     // bounds), before it starts. For tests; QML has no use for them.
     void SetReaderOptions(const LogReaderOptions& options);
+    // Takes a batch as the reader's BatchReady does. For tests: a batch the
+    // reader would not make (one over the ring), with no reader running.
+    void Apply(const LogBatch& batch);
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -122,7 +125,6 @@ signals:
 
 private:
     void MaybeStart();
-    void Apply(const LogBatch& batch);
     void ApplyFilter();
     // The sequence number of the first line in the ring; the line of
     // sequence s is Lines_[s - FirstSeq_].

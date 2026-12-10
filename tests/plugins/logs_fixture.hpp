@@ -77,10 +77,18 @@ private:
 // thread is asked to stop (QThread::requestInterruption); the later blocks only
 // count. `Blocks` is how many it read. The wait has a deadline (10 s) so that a
 // reader that is never asked to stop does not hang the test: it then reads on,
-// and the test sees the blocks.
+// and the test sees the blocks. The hook owns the counters, so that it does not
+// touch a barrier that went out of scope when a test returned early while the
+// reader's thread still runs.
 struct FirstBlockBarrier {
-    std::atomic<int> Blocks{0};
-    std::atomic<bool> Waiting{false};
+    struct State {
+        std::atomic<int> Blocks{0};
+        std::atomic<bool> Waiting{false};
+    };
+
+    std::shared_ptr<State> Shared{std::make_shared<State>()};
+    std::atomic<int>& Blocks{Shared->Blocks};
+    std::atomic<bool>& Waiting{Shared->Waiting};
 
     std::function<void(quint64)> Hook();
 };

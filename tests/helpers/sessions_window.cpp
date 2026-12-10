@@ -24,6 +24,7 @@
 #include "helpers/window_teardown.hpp"
 #include "qml_api/sessions_model.hpp"
 #include "roost/controls_style.hpp"
+#include "roost/key_matcher.hpp"
 #include "terminal/session_pane.hpp"
 
 namespace roost::testing {
@@ -615,6 +616,17 @@ void SessionsWindow::TapRow(int row) {
 
 void SessionsWindow::Press(Qt::Key key, Qt::KeyboardModifiers modifiers) {
     QTest::keyClick(Window(), key, modifiers);
+}
+
+bool SessionsWindow::KeyIsUnbound(Qt::Key key,
+                                  Qt::KeyboardModifiers modifiers) {
+    api::KeymapService& keymap = Api_->Keymap();
+    if (!QTest::qWaitFor([&] { return keymap.IsLoaded(); }, TIMEOUT_MS)) {
+        return false;
+    }
+    const QKeyEvent event(QEvent::KeyPress, key, modifiers);
+    const std::optional<KeyChord> chord = KeyMatcher::ChordOf(event);
+    return !chord || !keymap.Binds(*chord);
 }
 
 void SessionsWindow::PressListCommand(Qt::Key key,

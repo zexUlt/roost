@@ -184,9 +184,24 @@ LogLine ParseLogLine(QByteArrayView line, Source source) {
     return result;
 }
 
+void CutToBytes(LogLine& line, qint64 maxBytes) {
+    if (TextBytes(line) <= maxBytes) {
+        return;
+    }
+    const qint64 room =
+        maxBytes / static_cast<qint64>(sizeof(QChar)) - line.Category.size();
+    qsizetype keep = static_cast<qsizetype>(std::max<qint64>(room, 0));
+    if (keep > 0 && keep < line.Text.size() &&
+        line.Text.at(keep - 1).isHighSurrogate()) {
+        --keep;
+    }
+    line.Text.truncate(keep);
+}
+
 void TrimToRing(std::vector<LogLine>& lines, size_t maxLines, qint64 maxBytes) {
     qint64 bytes = 0;
-    for (const LogLine& line : lines) {
+    for (LogLine& line : lines) {
+        CutToBytes(line, maxBytes);
         bytes += TextBytes(line);
     }
     size_t drop = 0;

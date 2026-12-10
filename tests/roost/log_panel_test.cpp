@@ -186,6 +186,19 @@ struct LogWindow {
         }
         return nullptr;
     }
+    // Whether the line with `marker` is inside the visible area of the list: a
+    // delegate that exists (LineWith) may be outside it, in the cache buffer.
+    bool LineIsVisible(const QString& marker) const {
+        const QQuickItem* line = LineWith(marker);
+        if (line == nullptr) {
+            return false;
+        }
+        const QQuickItem* list = List();
+        const QRectF rect = list->mapRectFromItem(
+            line, QRectF(0, 0, line->width(), line->height()));
+        return QRectF(0, 0, list->width(), list->height())
+            .contains(rect.center());
+    }
 };
 
 class LogPanelTest : public QObject {
@@ -1115,8 +1128,7 @@ private slots:
         QVERIFY(Frame(*window));
         QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
         QVERIFY(window->Panel()->property("following").toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineIsVisible("row 399"), TIMEOUT_MS);
     }
 
     // A line of megabytes (the raw stderr of a backend) is shown cut, so that
@@ -1151,6 +1163,34 @@ private slots:
         QVERIFY(window->Panel()->property("following").toBool());
     }
 
+    // The cut does not split a surrogate pair: an emoji at the limit goes out
+    // whole or not at all, never as a lone high surrogate (a placeholder box)
+    // before the ellipsis.
+    void TheCutDoesNotSplitASurrogatePair() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        const int limit = window->Panel()->property("maxLineChars").toInt();
+        QVERIFY(limit > 2);
+        const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+        const auto shown = [&](const QString& text) {
+            QVariant result;
+            QMetaObject::invokeMethod(window->Panel(), "shownText",
+                                      Q_RETURN_ARG(QVariant, result),
+                                      Q_ARG(QVariant, text));
+            return result.toString();
+        };
+        // The high surrogate is the last unit that would be kept: it goes.
+        const QString split = shown(QString(limit - 1, u'x') + emoji + "tail");
+        QCOMPARE(split, QString(limit - 1, u'x') + QChar(0x2026));
+        // The pair fits whole: it stays.
+        const QString whole = shown(QString(limit - 2, u'x') + emoji + "tail");
+        QCOMPARE(whole, QString(limit - 2, u'x') + emoji + QChar(0x2026));
+        // A line within the limit is as it is.
+        QCOMPARE(shown(QString(limit - 2, u'x') + emoji),
+                 QString(limit - 2, u'x') + emoji);
+    }
+
     // Cmd+J with the keyboard in a terminal (macOS: the key is the command's,
     // and the terminal does not get it; elsewhere there is no key, and the
     // press is the terminal program's).
@@ -1177,8 +1217,12 @@ private slots:
 #ifdef Q_OS_MACOS
         QTRY_COMPARE_WITH_TIMEOUT(window->Current(), PANEL, TIMEOUT_MS);
         QCOMPARE(presses.Presses, 0);
-        // The panel took the keyboard to nowhere: the terminal still has it.
+        // The panel took the keyboard (a probe: the terminal does not keep
+        // it). The terminal gets it back, as by a click, and the key still
+        // closes the panel.
+        QTRY_VERIFY_WITH_TIMEOUT(window->Panel()->hasActiveFocus(), TIMEOUT_MS);
         terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
         PressJ(*window);
         QTRY_VERIFY_WITH_TIMEOUT(window->Current().isEmpty(), TIMEOUT_MS);
         QCOMPARE(presses.Presses, 0);

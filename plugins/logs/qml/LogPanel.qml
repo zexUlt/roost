@@ -4,10 +4,11 @@ import QtQuick.Layouts
 import Roost.Api
 import RoostLogs
 
-// The bottom panel of the log plugin (contributes.bottomPanels,
-// design.md §6, "Журнал: панель и строка состояния"): the lines of roost.log and
-// roostd.log, newest at the bottom, in the font of the terminal, and four filters above them: the
-// lowest level, the file, the category and a part of the text. The lines are
+// The bottom panel of the log plugin (contributes.bottomPanels, design.md §6,
+// "Журнал: панель и строка состояния"): the lines of roost.log and roostd.log,
+// newest at the bottom, in the font of the terminal, and four filters above
+// them: the lowest level, the file, the category and a part of the text. The
+// lines are
 // the rows of a LogModel (module RoostLogs) over Roost.logs.directory, the
 // files the window and roostd write; nothing is read while the panel is not
 // shown, so the area sets `shown`.
@@ -141,7 +142,14 @@ FocusScope {
 
     function shownText(text) {
         const cut = text.length > maxLineChars;
-        return (cut ? text.slice(0, maxLineChars) : text).replace(/\n/g, " ") + (cut ? "…" : "");
+        if (!cut) {
+            return text.replace(/\n/g, " ");
+        }
+        // Not in the middle of a surrogate pair: a lone high surrogate shows as
+        // a placeholder box.
+        const last = text.charCodeAt(maxLineChars - 1);
+        const end = last >= 0xD800 && last <= 0xDBFF ? maxLineChars - 1 : maxLineChars;
+        return text.slice(0, end).replace(/\n/g, " ") + "…";
     }
 
     function indexOfValue(choices, value) {

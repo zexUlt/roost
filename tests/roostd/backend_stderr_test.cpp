@@ -28,6 +28,22 @@ namespace {
 constexpr int TIMEOUT_MS = 10000;
 const QString PLUGIN = QStringLiteral("fixture");
 
+// A fake `codex app-server`: it takes the id of each request, answers the
+// initialize and lists one thread whose id is not a session id.
+constexpr const char* FAKE_CODEX =
+    "#!/bin/sh\n"
+    "while IFS= read -r line; do\n"
+    "  id=$(printf '%s' \"$line\" | sed -n "
+    "'s/^{\"id\":\\([0-9]*\\),.*/\\1/p')\n"
+    "  case \"$line\" in\n"
+    "    *'\"initialize\"'*) echo \"{\\\"id\\\":$id,\\\"result\\\":{}}\" ;;\n"
+    "    *'\"thread/list\"'*) echo "
+    "\"{\\\"id\\\":$id,\\\"result\\\":{\\\"data\\\":[{\\\"id\\\":\\\"--"
+    "invalid\\\",\\\"preview\\\":\\\"x\\\",\\\"createdAt\\\":1,\\\"cwd\\\":"
+    "\\\"/tmp\\\"}],\\\"nextCursor\\\":null}}\" ;;\n"
+    "  esac\n"
+    "done\n";
+
 struct Record {
     QString Level;
     QString Text;
@@ -236,6 +252,7 @@ private slots:
         Daemon_.reset();
         qputenv("PATH", Path_);
         qunsetenv("QT_LOGGING_RULES");
+        qunsetenv("ROOST_CODEX_EXECUTABLE");
     }
 
     void ACriticalLineIsACriticalRecordAndIsCounted() {
@@ -662,6 +679,36 @@ private slots:
                 }
                 return false;
             }(),
+            TIMEOUT_MS);
+        QVERIFY(ReadCounts().Warnings >= 1);
+        QVERIFY(!LogContent().contains("<4>"));
+    }
+
+    // The same for the adapter of the codex plugin: its warning about a thread
+    // with an invalid id is a W record of roost.plugin.codex in roostd.log. A
+    // fake `codex app-server` answers with ids it takes from the requests and
+    // lists one thread whose id is not a session id.
+    void AWarningOfTheCodexAdapterIsAWarningRecord() {
+        const QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        QFile fake(bin.filePath("codex"));
+        QVERIFY(fake.open(QIODevice::WriteOnly));
+        QVERIFY(fake.write(FAKE_CODEX) > 0);
+        QVERIFY(fake.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                    QFile::ExeOwner));
+        fake.close();
+        qputenv("ROOST_CODEX_EXECUTABLE", fake.fileName().toUtf8());
+
+        Daemon_ = std::make_unique<testing::RoostdProcess>();
+        QVERIFY(Daemon_->IsValid());
+        QVERIFY(AddPlugin("codex", CODEX_ADAPTER_PATH));
+        QVERIFY(StartDaemon());
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HasRecord("W",
+                      "codex app-server: a thread has an invalid id; it is "
+                      "left out of the list",
+                      "codex"),
             TIMEOUT_MS);
         QVERIFY(ReadCounts().Warnings >= 1);
         QVERIFY(!LogContent().contains("<4>"));

@@ -525,13 +525,15 @@ add_dependencies(log_counts_service_test roostd)
 # `threads`, not `threads_std`).
 set_tests_properties(log_counts_service_test PROPERTIES LABELS threads)
 # The stderr of a backend as log records: the real roostd, the fixture backend
-# and the claude adapter behind a fake `claude`.
+# and the claude and codex adapters behind a fake `claude` and `codex`.
 roost_add_qt_test(backend_stderr_test roostd/backend_stderr_test.cpp roostd_lib roost_test_helpers)
 target_compile_definitions(backend_stderr_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
-    CLAUDE_ADAPTER_PATH="$<TARGET_FILE:claude-adapter>")
-add_dependencies(backend_stderr_test roostd fixture_backend claude-adapter)
+    CLAUDE_ADAPTER_PATH="$<TARGET_FILE:claude-adapter>"
+    CODEX_ADAPTER_PATH="$<TARGET_FILE:codex-adapter>")
+add_dependencies(backend_stderr_test roostd fixture_backend claude-adapter
+    codex-adapter)
 
 # The window comes up and renders a frame under the offscreen platform.
 add_test(NAME roost_smoke COMMAND roost --no-spawn --smoke)
