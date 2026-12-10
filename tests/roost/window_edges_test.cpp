@@ -110,6 +110,50 @@ private slots:
         }
     }
 
+    // The ring of the focused card lies inside the card, on its edge pixels;
+    // it does not reach the divider or the neighbour: the divider is still
+    // `line`, the pixel right of it the surface of the neighbour card.
+    void TheFocusRingLiesInsideTheFocusedCard() {
+        BootPair();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* slot = SlotByInstance("list");
+        QVERIFY(slot != nullptr);
+        slot->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* card = slot;
+        while (card != nullptr && card->objectName() != "panelCard") {
+            card = card->parentItem();
+        }
+        QVERIFY(card != nullptr);
+        QQuickItem* ring = card->findChild<QQuickItem*>("panelCardRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QQuickItem* handle = Child("splitHandle");
+        QVERIFY(handle != nullptr);
+
+        const QRectF cardRect = card->mapRectToScene(card->boundingRect());
+        const QRectF ringRect = ring->mapRectToScene(ring->boundingRect());
+        QVERIFY(cardRect.contains(ringRect));
+
+        // After a frame with the ring in it.
+        QSignalSpy swapped(Window(), &QQuickWindow::frameSwapped);
+        Window()->update();
+        QVERIFY(swapped.wait(TIMEOUT_MS));
+        const QImage picture = Picture();
+        const QColor focus = Token("focus");
+        const QPointF divider = handle->mapToScene(QPointF(0, 40));
+        const int right = qRound(cardRect.right());
+        QCOMPARE(qRound(divider.x()), right);
+        QCOMPARE(picture.pixelColor(right - 1, qRound(divider.y())).rgba(),
+                 focus.rgba());
+        QCOMPARE(picture.pixelColor(right, qRound(divider.y())).rgba(),
+                 Token("line").rgba());
+        QCOMPARE(picture.pixelColor(right + 1, qRound(divider.y())).rgba(),
+                 Token("surface").rgba());
+    }
+
     // macOS: a MenuBar that Qt makes native has the height 0
     // (QQuickMenuBarPrivate::createNativeMenuBar), and the row of the layout
     // is 0 then: the panels start right under the title bar. The native bar
