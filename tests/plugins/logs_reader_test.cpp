@@ -91,9 +91,10 @@ class LogReaderTest : public QObject {
     }
 
     // A reader with the default options that is shown after the files gained
-    // as many lines of 1000 characters as fit in RESET_BACKLOG_BYTES, plus
-    // `extra` more: the second batch must be of kind `expected`.
-    void ShowAfterABacklogOf(int extra, LogBatch::Type expected) {
+    // exactly RESET_BACKLOG_BYTES + `over` bytes (lines of 1000 characters and
+    // one that makes up the rest): the second batch must be of kind
+    // `expected`. `over` 0 is the threshold itself, which is read on.
+    void ShowAfterABacklogOf(int over, LogBatch::Type expected) {
         QCOMPARE(RESET_BACKLOG_BYTES, qint64(8 * 1024 * 1024));
         QVERIFY(WriteFile(Path(), Numbered("a", 0, 10)));
         RunningReader reader(Options());
@@ -101,27 +102,19 @@ class LogReaderTest : public QObject {
         Start(reader, false);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
 
+        // The size of a line is its text plus a fixed prefix.
+        const qint64 overhead = Long("b", 10, 1, 1000).size() - 1000;
+        const qint64 target = RESET_BACKLOG_BYTES + over;
         QByteArray backlog;
         int count = 0;
-        for (;;) {
-            const QByteArray line = Long("b", 10 + count, 1, 1000);
-            if (backlog.size() + line.size() > RESET_BACKLOG_BYTES) {
-                break;
-            }
-            backlog += line;
+        while (backlog.size() + (1000 + overhead) + (overhead + 20) <= target) {
+            backlog += Long("b", 10 + count, 1, 1000);
             ++count;
         }
-        for (int i = 0; i < extra; ++i) {
-            backlog += Long("b", 10 + count + i, 1, 1000);
-        }
-        // Just under, or just over: within one line of the threshold.
-        if (extra == 0) {
-            QVERIFY(backlog.size() <= RESET_BACKLOG_BYTES);
-            QVERIFY(backlog.size() > RESET_BACKLOG_BYTES - 2000);
-        } else {
-            QVERIFY(backlog.size() > RESET_BACKLOG_BYTES);
-            QVERIFY(backlog.size() < RESET_BACKLOG_BYTES + 2000);
-        }
+        backlog +=
+            Long("b", 10 + count, 1, int(target - backlog.size() - overhead));
+        ++count;
+        QCOMPARE(qint64(backlog.size()), target);
         QVERIFY(AppendFile(Path(), backlog));
         SetShown(reader, true);
         QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
@@ -684,12 +677,12 @@ private slots:
     }
 
     // The default threshold is 8 MiB of what the files gained while hidden: a
-    // backlog just under it is read on, one just over it starts over.
-    void ABacklogJustUnderTheDefaultResetThresholdIsReadOn() {
+    // backlog of exactly that is read on, one byte more starts over.
+    void ABacklogOfExactlyTheDefaultResetThresholdIsReadOn() {
         ShowAfterABacklogOf(0, LogBatch::Type::Live);
     }
 
-    void ABacklogJustOverTheDefaultResetThresholdStartsOver() {
+    void ABacklogOfOneByteOverTheDefaultResetThresholdStartsOver() {
         ShowAfterABacklogOf(1, LogBatch::Type::Initial);
     }
 
@@ -869,6 +862,109 @@ private slots:
         SetShown(reader, true);
         QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 2, TIMEOUT_MS);
         QCOMPARE(TextsOf(collector.Batches().at(1)), Texts("a", 910, 100));
+    }
+
+    // A line over the whole text bound is cut to it, not left out together
+    // with everything older: the newest line shows.
+    void ALineOverTheTextBoundIsCutAndShowsInTheFirstBatch() {
+        QVERIFY(WriteFile(
+            Path(), Numbered("a", 0, 100) + Long("big", 100, 1, 600 * 1024)));
+        LogReaderOptions options = Options();
+        options.MaxTextBytes = 1024 * 1024;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        const LogBatch& batch = collector.Batches().at(0);
+        QVERIFY(!batch.Lines.empty());
+        QVERIFY(batch.Lines.back().Text.startsWith(TextOf("big", 100)));
+        qint64 bytes = 0;
+        for (const LogLine& line : batch.Lines) {
+            bytes += TextBytes(line);
+        }
+        QVERIFY2(bytes <= options.MaxTextBytes,
+                 qPrintable(QString::number(bytes)));
+        // Cut, not dropped: it is most of the bound.
+        QVERIFY(TextBytes(batch.Lines.back()) > options.MaxTextBytes / 2);
+    }
+
+    // The same for a line that is appended: the batch of the poll holds it.
+    void ALiveLineOverTheTextBoundIsCutAndComes() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 5)));
+        LogReaderOptions options = Options();
+        options.MaxTextBytes = 1024 * 1024;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        QVERIFY(AppendFile(Path(), Long("big", 10, 1, 600 * 1024)));
+        SetShown(reader, true);
+        QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
+        const LogBatch& batch = collector.Batches().at(1);
+        QCOMPARE(batch.Kind, LogBatch::Type::Live);
+        QCOMPARE(batch.Lines.size(), size_t(1));
+        QVERIFY(batch.Lines.back().Text.startsWith(TextOf("big", 10)));
+        QVERIFY(TextBytes(batch.Lines.back()) <= options.MaxTextBytes);
+        QVERIFY(TextBytes(batch.Lines.back()) > options.MaxTextBytes / 2);
+    }
+
+    // The memory of one read of a big append is bounded by the text bound, not
+    // by the size of the append: the run of lines is cut to the ring when it
+    // holds twice that (here 1.2 MB of text against a bound of 64 KiB).
+    void AReadOfALargeAppendHoldsNoMoreThanTwiceTheTextBound() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 5)));
+        LogReaderOptions options = Options();
+        options.ChunkBytes = 4096;
+        options.MaxTextBytes = 64 * 1024;
+        RunningReader reader(options);
+        Collector collector(&*reader, true);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        QVERIFY(AppendFile(Path(), Long("b", 10, 600, 1000)));
+        SetShown(reader, true);
+        QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
+        QVERIFY(reader->PeakRunBytes() > 0);
+        QVERIFY2(reader->PeakRunBytes() <= 2 * options.MaxTextBytes,
+                 qPrintable(QString::number(reader->PeakRunBytes())));
+    }
+
+    // A GUI that does not acknowledge a batch for long: what waits is merged
+    // with each next poll and kept to the ring, so the batch that finally goes
+    // out is under the text bound, with the newest lines.
+    void AWaitingBatchStaysUnderTheTextBoundAsPollsMergeIntoIt() {
+        QVERIFY(WriteFile(Path(), Numbered("a", 0, 5)));
+        LogReaderOptions options = Options();
+        options.MaxTextBytes = 128 * 1024;
+        options.PollMs = 3600 * 1000;
+        RunningReader reader(options);
+        Collector collector(&*reader, false);
+        Start(reader, false);
+        QTRY_COMPARE_WITH_TIMEOUT(collector.Batches().size(), 1, TIMEOUT_MS);
+
+        // The first batch is not acknowledged: each poll joins the waiting one.
+        int next = 10;
+        for (int step = 0; step < 4; ++step) {
+            SetShown(reader, false);
+            QVERIFY(AppendFile(Path(), Long("b", next, 50, 1000)));
+            SetShown(reader, true);
+            // The poll of the show has run when the thread gets to this.
+            reader.Sync();
+            next += 50;
+        }
+        collector.Acknowledge();
+        QTRY_VERIFY_WITH_TIMEOUT(collector.Batches().size() >= 2, TIMEOUT_MS);
+        const LogBatch& batch = collector.Batches().at(1);
+        QCOMPARE(batch.Kind, LogBatch::Type::Live);
+        qint64 bytes = 0;
+        for (const LogLine& line : batch.Lines) {
+            bytes += TextBytes(line);
+        }
+        QVERIFY2(bytes <= options.MaxTextBytes,
+                 qPrintable(QString::number(bytes)));
+        QCOMPARE(batch.Lines.back().Text, LongTextOf("b", next - 1, 1000));
     }
 };
 

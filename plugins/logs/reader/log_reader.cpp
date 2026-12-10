@@ -409,6 +409,15 @@ bool LogReader::ReadChunk(SourceState& state) {
 
 // The segment has no more lines: from the file at the path go on into `.1`,
 // unless that is the same file (the path was rotated under us), else stop.
+//
+// `.1` is read to its very end, also the last line that has no newline
+// (CompleteTail). If a writer of `.1` is alive and finishes that line later,
+// the follower (TakeRotated, from the last newline) reads it again: it comes
+// twice. That is kept on purpose. A reader cannot tell a live writer of `.1`
+// from a dead one (the writers hold no lock, and what has the file open is not
+// something the process can ask on both platforms), and starting history at
+// the follower's position would lose the last line of a writer that crashed in
+// the middle of it for good; a duplicate is better than a loss.
 void LogReader::Cross(SourceState& state) {
     const bool cross = state.Seg->Main && !state.Crossed;
     const FileId id = state.Seg->Id;
@@ -467,6 +476,9 @@ LogBatch LogReader::Pull(int room) {
         if (best == nullptr) {
             break;
         }
+        // A line over the whole bound is cut, not the end of the batch: the
+        // newest line must show.
+        CutToBytes(*best->Head, Options_.MaxTextBytes);
         const qint64 weight = TextBytes(*best->Head);
         if (bytes + weight > Options_.MaxTextBytes) {
             break;
@@ -618,7 +630,9 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
         });
         offset += end;
         buffer.remove(0, end);
-        // A flood keeps only what the model would keep.
+        // A flood keeps only what the model would keep: the run is cut to the
+        // ring when it holds twice that, so the memory of a read is bounded
+        // by the ring and not by the size of the file.
         if (run.size() > static_cast<size_t>(Options_.MaxLines) * 2 ||
             runBytes > Options_.MaxTextBytes * 2) {
             TrimToRing(run, static_cast<size_t>(Options_.MaxLines),
@@ -627,6 +641,11 @@ void LogReader::ReadFrom(SourceState& state, int fd, qint64& offset,
             for (const LogLine& line : run) {
                 runBytes += TextBytes(line);
             }
+        }
+        qint64 peak = PeakRunBytes_.load(std::memory_order_relaxed);
+        while (runBytes > peak &&
+               !PeakRunBytes_.compare_exchange_weak(
+                   peak, runBytes, std::memory_order_relaxed)) {
         }
     }
     // This file's lines are in order and so are those already in `lines`

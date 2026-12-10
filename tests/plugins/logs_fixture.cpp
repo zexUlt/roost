@@ -93,11 +93,11 @@ void RunningReader::Sync() {
 }
 
 std::function<void(quint64)> FirstBlockBarrier::Hook() {
-    return [this](quint64) {
-        if (Blocks.fetch_add(1) != 0) {
+    return [state = Shared](quint64) {
+        if (state->Blocks.fetch_add(1) != 0) {
             return;
         }
-        Waiting = true;
+        state->Waiting = true;
         QElapsedTimer deadline;
         deadline.start();
         while (!QThread::currentThread()->isInterruptionRequested() &&

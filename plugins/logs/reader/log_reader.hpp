@@ -54,7 +54,8 @@ struct LogReaderOptions {
 // What the reader hands to the GUI: lines oldest first.
 struct LogBatch {
     enum class Type : quint8 {
-        // The newest lines of both files, up to MaxLines. The GUI starts over
+        // The newest lines of both files, up to MaxLines lines and
+        // MaxTextBytes of text. The GUI starts over
         // with it, also when it comes later: the reader started over because
         // more than ResetBacklogBytes had been written while the log was
         // hidden.
@@ -117,6 +118,12 @@ public:
     // How many polls ran; any thread.
     quint64 Polls() const noexcept {
         return Polls_.load(std::memory_order_relaxed);
+    }
+    // The most TextBytes that one read of a file held before it cut them to the
+    // ring (the memory of a read that is not bounded by the ring itself); any
+    // thread. For tests.
+    qint64 PeakRunBytes() const noexcept {
+        return PeakRunBytes_.load(std::memory_order_relaxed);
     }
 
 public slots:
@@ -184,6 +191,7 @@ private:
     bool Shown_ = false;
     std::atomic<quint64> BytesRead_{0};
     std::atomic<quint64> Polls_{0};
+    std::atomic<qint64> PeakRunBytes_{0};
     std::atomic<bool> Polling_{false};
 };
 
