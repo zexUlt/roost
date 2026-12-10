@@ -3870,7 +3870,6 @@ FocusScope {
             color: Roost.theme.error
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
-            textFormat: Text.PlainText
             text: root.noticeError
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
