@@ -225,6 +225,13 @@ private slots:
             close->mapToScene(QPointF(close->width(), 0)).x() <=
                 About_->width(),
             TIMEOUT_MS);
+        // The window stays one size and holds the row of buttons.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            About_->minimumSize() == About_->size() &&
+                About_->maximumSize() == About_->size() &&
+                close->mapToScene(QPointF(0, close->height())).y() <=
+                    About_->height(),
+            TIMEOUT_MS);
     }
 
     // Copy puts the lines of about.txt that name the versions, and only them,
@@ -301,9 +308,9 @@ private slots:
     }
 
     // macOS: a title and a close button, no minimize, zoom or full-screen
-    // button; with CustomizeWindowHint and no WindowFullscreenButtonHint Qt
-    // sets FullScreenAuxiliary, and the window opens over a full-screen main
-    // window. Linux keeps the flags of a plain window.
+    // button. Only the flags are checked: whether Qt turns them into
+    // FullScreenAuxiliary (the window over a full-screen main window) is not
+    // visible offscreen. Linux keeps the flags of a plain window.
     void TheFlagsOfTheWindowAreThoseOfThePlatform() {
         Open();
         const Qt::WindowFlags flags = About_->flags();

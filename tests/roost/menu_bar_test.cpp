@@ -800,6 +800,32 @@ private slots:
         WAIT_FOR_EFFECTS();
         QCOMPARE(closes, 0);
     }
+
+    // The same for the About window: Cmd+W closes it, not a panel of the main
+    // window (the window reads its Shortcut before the table).
+    void CmdWInTheAboutWindowClosesItNotAPanel() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject owner;
+        int closes = 0;
+        QVERIFY(Count("layout.close", owner, closes));
+        QVERIFY(QMetaObject::invokeMethod(Root(), "openAbout"));
+        auto* const about = Root()->findChild<QQuickWindow*>("aboutWindow");
+        QVERIFY(about != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(about->isVisible(), TIMEOUT_MS);
+        about->requestActivate();
+        QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::focusWindow() == about &&
+                                     QGuiApplication::focusObject() != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(MenuPress(Qt::Key_W, Qt::ControlModifier, MAC_W),
+                 EMenuPress::Window);
+        QTRY_VERIFY_WITH_TIMEOUT(!about->isVisible(), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(closes, 0);
+    }
 #endif
 
     // The tooltip of a toolbar button is the key of its command in the table

@@ -92,6 +92,11 @@ ApplicationWindow {
         dark: Roost.theme.textSecondary
     }
 
+    // Read by KeyMatcher: the Shortcut of this window (Cmd+W) is tried before
+    // the table, so the matcher does not take the shortcut override of a key
+    // here.
+    readonly property bool shortcutsFirst: true
+
     // Cmd+W (Ctrl+W on Linux) closes the window.
     Shortcut {
         context: Qt.WindowShortcut
