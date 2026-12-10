@@ -37,7 +37,9 @@ using OpenResult = std::expected<OpenedSession, rpc::Error>;
 // terminals of all the window's sessions. The GUI thread never parses output.
 //
 // The object is used from the thread it lives in, the GUI thread. Each call
-// is handed over to the IO thread, and its future finishes there. A call made
+// is handed over to the IO thread, and its future finishes in the GUI thread,
+// through the queue the signals use, so that the continuation of an answer
+// runs after every signal emitted before it. A call made
 // after Stop fails at once with ConnectionLost.
 //
 // Output is written to a session under its lock in the IO thread. A session
@@ -99,8 +101,10 @@ public:
     // plugins.list: the future yields roostd's answer or error. Not for the
     // methods that carry channel state (session.open, session.resize,
     // session.close): those have their own calls above. Fails with
-    // ConnectionLost if not connected. The future finishes in the IO thread;
-    // after Stop it finishes at once, in the caller's thread.
+    // ConnectionLost if not connected. The future finishes in the GUI
+    // thread, in order with the signals; after Stop it finishes at once. If
+    // this object is destroyed before the answer is delivered, the future is
+    // cancelled and a continuation of it does not run.
     QFuture<rpc::Result> Request(
         const QString& method,
         const QJsonValue& params = QJsonValue::Undefined);
@@ -112,6 +116,10 @@ public:
 
     // Closes the connection, fails the pending futures with ConnectionLost
     // and joins the thread. After it returns no slot of this object runs.
+    // The answers already queued stay in the GUI queue and finish from the
+    // event loop, in order with the signals; destroying this object drops
+    // them and cancels their futures (a continuation does not run: the owner
+    // may be half destroyed by then).
     // Safe to call twice; the destructor calls it.
     void Stop();
 
@@ -122,9 +130,9 @@ signals:
     // channel is gone. Reason is roostd's: "exited with code N" or "evicted".
     void Closed(std::uint32_t channel, const QString& reason);
     // A notification of roostd other than session.closed (which this class
-    // handles itself), such as bus.event, in the order received. No order
-    // against the futures: an event may be heard before the answer that
-    // preceded it on the socket.
+    // handles itself), such as bus.event, in the order received. A
+    // later answer does not overtake it: the futures finish through the same
+    // queue.
     // `frame` as in RpcClient::NotificationReceived.
     void Notified(const QString& method, const QJsonValue& params,
                   const QByteArray& frame);
