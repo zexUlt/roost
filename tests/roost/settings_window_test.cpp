@@ -2397,7 +2397,12 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
-        // A user key: HELLO has the user's Ctrl+Alt+H.
+        // A user key: HELLO has the user's Ctrl+Alt+H. The keys are read
+        // first: before keymap.get the rows hold only the plugin's keys and
+        // every row is marked.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         QQuickItem* mark = ButtonOf(*window, HELLO, "keymapChanged");
         QVERIFY(mark);
@@ -2442,10 +2447,9 @@ private slots:
             10000);
         QCOMPARE(tip->property("text").toString(),
                  QString("Changed from the default keys"));
-        // A default row: no mark, and the row is not changed. Its keys are
-        // read first: before them the row is not the default one yet.
-        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
-                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
+        // A default row: no mark, and the row is not changed (the keys were
+        // read above, so OTHER is the default row already).
+        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
         QVERIFY(!MarkIsShown(*window, OTHER));
         VerifyNotChanged(*window, OTHER);
 
@@ -2463,6 +2467,9 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         ClickInRow(*window, HELLO, "resetKeysButton");
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -2478,6 +2485,9 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         WaitForLeastSize(*window);
         const auto places = [&](const QString& command) {
