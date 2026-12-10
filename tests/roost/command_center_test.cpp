@@ -22,6 +22,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "roost/title_bar.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -383,6 +384,60 @@ private slots:
         Snapshot("commands");
     }
 
+    // The palette opens from the field: its input lies over the field of the
+    // strip, same rect (+-1 px), at the default width of the window. At the
+    // least width the field (144) is narrower than the least card (320), and
+    // the window (284) narrower still: the card then takes the window less its
+    // margins, and its input is the field's height at the field's top and
+    // covers the field.
+    void ThePaletteInputLiesOverTheField() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int least = Window()->minimumWidth();
+        for (const int width : {Window()->width(), least}) {
+            ResizeTo(width);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QString at = QStringLiteral("window %1").arg(width);
+            OpenWith("");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QRectF strip = SceneRect(Strip());
+            const bool exact = width != least;
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    const QRectF input = SceneRect(Field());
+                    const bool sameRow =
+                        std::abs(input.y() - strip.y()) <= 1 &&
+                        std::abs(input.height() - strip.height()) <= 1;
+                    if (exact) {
+                        return sameRow &&
+                               std::abs(input.x() - strip.x()) <= 1 &&
+                               std::abs(input.width() - strip.width()) <= 1;
+                    }
+                    return sameRow && std::abs(input.x() - strip.x()) <= 1 &&
+                           input.right() >= strip.right() - 1;
+                }(),
+                qPrintable(at + QStringLiteral(": the input is not over the "
+                                               "field (%1x%2 at %3,%4)")
+                                    .arg(Field()->width())
+                                    .arg(Field()->height())
+                                    .arg(SceneRect(Field()).x())
+                                    .arg(SceneRect(Field()).y())),
+                TIMEOUT_MS);
+            if (exact) {
+                // Wider than the card was.
+                QVERIFY2(strip.width() > 320, qPrintable(at));
+            }
+            Snapshot(QStringLiteral("over-w%1").arg(width));
+            Close();
+        }
+    }
+
     // ">" switches the rows of the sessions to the commands, and taking it
     // away switches them back; the text after ">" filters the commands.
     void AGreaterThanSwitchesToTheCommands() {
@@ -533,6 +588,58 @@ private slots:
         // With nothing open the signal is no harm.
         QVERIFY(QMetaObject::invokeMethod(bar, "pressed"));
         QVERIFY(!IsOpen());
+    }
+
+    // In a window so narrow that the card is wider than the field, the input
+    // row lies over the strip right of the field: that part is the card's, not
+    // the empty strip, so a press there neither closes the palette nor drags
+    // the window.
+    void TheInputRowOverTheStripIsNoEmptyPartOfTheBar() {
+#ifndef Q_OS_MACOS
+        QSKIP("the title bar strip is macOS only");
+#endif
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        auto* const bar = Root()->findChild<TitleBar*>("titleBar");
+        QVERIFY(bar != nullptr);
+        Window()->setMinimumWidth(0);
+        ResizeTo(440);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenWith("");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SceneRect(Field()).right() > SceneRect(Strip()).right() + 8 &&
+                SceneRect(Field()).height() > 20,
+            TIMEOUT_MS);
+        const QRectF input = SceneRect(Field());
+        const QRectF strip = SceneRect(Strip());
+        const QRectF toolBar = SceneRect(Bar());
+        const qreal y = input.center().y();
+        const qreal to = std::min(input.right(), toolBar.right()) - 1;
+        // Points of the strip right of the field, inside the input row, that
+        // are the bar's when the palette is closed.
+        QList<QPointF> points;
+        Close();
+        for (int x = static_cast<int>(strip.right()) + 1; x < to; ++x) {
+            if (bar->PartAt(QPointF(x, y), {}) == StripPart::Empty) {
+                points.append(QPointF(x, y));
+            }
+        }
+        QVERIFY(!points.isEmpty());
+        OpenWith("");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const QPointF& point : points) {
+            QVERIFY2(bar->PartAt(point, {}) == StripPart::Control,
+                     qPrintable(QString::number(point.x())));
+        }
     }
 
     // The palette shows what the list shows: the name the user gave to a
@@ -1002,7 +1109,7 @@ private slots:
                                  TIMEOUT_MS);
         const int least = Window()->minimumWidth();
         double lastWidth = -1;
-        for (int width = least; width <= 1100; width += stepWidth) {
+        for (int width = least; width <= 1300; width += stepWidth) {
             ResizeTo(width);
             if (QTest::currentTestFailed()) {
                 return;
@@ -1014,7 +1121,7 @@ private slots:
             QVERIFY2(f.right() <= b.left() + 0.5, qPrintable(at + ": over"));
             QVERIFY2(f.left() >= bar.left() + reserved - 0.5,
                      qPrintable(at + ": left"));
-            QVERIFY2(f.width() >= 143.5 && f.width() <= 440.5,
+            QVERIFY2(f.width() >= 143.5 && f.width() <= 600.5,
                      qPrintable(at + ": width"));
             if (lastWidth >= 0) {
                 QVERIFY2(std::abs(f.width() - lastWidth) <= stepWidth + 1,
@@ -1051,8 +1158,8 @@ private slots:
                     qPrintable(at + ": neither against the buttons nor "
                                     "against the edge"));
             }
-            // The picture at the least width, and where the field was 440 wide
-            // before the change and 204 a step later (740 and 760).
+            // The picture at the least width, and where the field started to
+            // shrink and a step later (740 and 760).
             if (width == least || (width >= 740 && width < 740 + stepWidth) ||
                 (width >= 760 && width < 760 + stepWidth)) {
                 Snapshot(QStringLiteral("w%1").arg(width));
@@ -1060,7 +1167,7 @@ private slots:
         }
         // The window least wide has the field at its least, and the widest
         // has it at its widest, in the middle.
-        QCOMPARE(lastWidth, 440.0);
+        QCOMPARE(lastWidth, 600.0);
     }
 };
 
