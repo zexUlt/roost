@@ -314,11 +314,12 @@ void Updates::follow(const QJsonObject& settings) {
         }
         Beta_ = {};
         LastBetaFailure_.clear();
+        const bool wasLimited = BetaLimited_;
         BetaLimited_ = false;
         chooseOffer();
         if (endsRound) {
             endRound();
-        } else if (Reply_ == nullptr && CheckFound_) {
+        } else if (Reply_ == nullptr && (CheckFound_ || wasLimited)) {
             // No round runs: what the last one found is said again for the
             // offer that is left, so a beta no longer offered is not named.
             CheckFound_ = !Latest_.isEmpty();
@@ -789,8 +790,14 @@ void Updates::readLatestPage(QNetworkReply& reply, int status) {
                            : failureOf(reply, status));
         return;
     }
-    const QUrl target = reply.url().resolved(
-        reply.attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
+    // Against the address of github.com's page, not reply.url(): in a test
+    // the reply comes from the loopback, and a relative Location must be
+    // taken the same way there as in production.
+    const QUrl target =
+        QUrl(QString::fromLatin1(LATEST_PAGE_URL))
+            .resolved(
+                reply.attribute(QNetworkRequest::RedirectionTargetAttribute)
+                    .toUrl());
     static const QString TAG_PREFIX =
         QLatin1StringView(RELEASE_PAGE_PREFIX) + QStringLiteral("tag/");
     const QString page = target.toString();

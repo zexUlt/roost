@@ -2053,10 +2053,6 @@ private slots:
         QTest::addColumn<QByteArray>("location");
         QTest::addColumn<QString>("failure");
         const QString noTag = "no redirect to a release tag";
-        // Resolved against the page's own address, which is the loopback
-        // server here, so outside the repository.
-        QTest::newRow("relative Location")
-            << 302 << QByteArray("/zexUlt/roost/releases/tag/v9.9.9") << noTag;
         QTest::newRow("tag that is not a version")
             << 302
             << QByteArray(
@@ -2098,6 +2094,38 @@ private slots:
         QCOMPARE(updates.checkResult(), failure.isEmpty()
                                             ? QString("Up to date")
                                             : "Check failed: " + failure);
+    }
+
+    // A relative Location is the page of github.com's repository, in a test
+    // as in production.
+    void ARelativeLocationOfTheLatestPageIsAccepted() {
+        Serve(200, {});
+        Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
+        Server_->Serve("/github/releases/latest",
+                       ReleaseServer::Route::Redirecting(
+                           "/zexUlt/roost/releases/tag/v9.9.9"));
+        Updates updates;
+        CheckAs(updates, "0.8.0", {});
+        QCOMPARE(updates.available(), QString("9.9.9"));
+    }
+
+    // The text of a round that ended with "Beta not checked" does not outlive
+    // the beta: switched off, the round says what is left.
+    void ABetaSwitchedOffDropsTheBetaNotCheckedText() {
+        Serve(200, {});
+        Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
+        Server_->Serve("/github/releases/latest",
+                       ReleaseServer::Route::Redirecting(
+                           "https://github.com/zexUlt/roost/releases/tag/"
+                           "v0.8.0"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::RateLimited());
+        Updates updates;
+        CheckAs(updates, "0.8.0", BetaOn());
+        QCOMPARE(updates.checkResult(),
+                 QString("Beta not checked: GitHub API rate limit, try later"));
+        updates.follow(BetaOn(false));
+        QCOMPARE(updates.checkResult(), QString("Up to date"));
     }
 
     // With the beta on and the limit used up on the first check there is no
