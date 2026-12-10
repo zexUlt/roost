@@ -772,6 +772,14 @@ private slots:
         QVERIFY(!StoredLayout().contains("listsHidden"));
     }
 
+    // The 230 the layout stores for the last list, or the least width it
+    // declares when that is more (it grows with the font).
+    double StoredOrLeast() {
+        return std::max(
+            230.0,
+            PanelByInstance("list2")->property("minimumWidth").toDouble());
+    }
+
     void ADragWhenNoShownChildFillsKeepsTheSizeOfTheOneThatTakesTheRoom() {
         BootWith(FillListFirst());
         if (QTest::currentTestFailed()) {
@@ -782,7 +790,7 @@ private slots:
         Window()->resize(Window()->width() + 400, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(), TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
         // The last terminal is the one that is shown and takes the room.
@@ -809,7 +817,7 @@ private slots:
 
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);
