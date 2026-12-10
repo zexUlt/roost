@@ -308,6 +308,34 @@ private slots:
         QVERIFY(titleBox.right() <= box.left());
     }
 
+    // The lists toggle (its icon), the title and "+ New" share one centre line
+    // of the head (#751).
+    void TheHeadOfTheListCentresTheToggleTheTitleAndTheButtonOnOneLine() {
+        BootList(320);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
+        QQuickItem* head =
+            PanelByInstance("list")->findChild<QQuickItem*>("sessionsHead");
+        QVERIFY(head != nullptr);
+        const auto centreOf = [head](const char* name) {
+            const QQuickItem* item = head->findChild<QQuickItem*>(name);
+            return item == nullptr
+                       ? -1.0
+                       : item->mapToItem(head, QPointF(0, item->height() / 2))
+                             .y();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(centreOf("listsToggleIcon") > 0 &&
+                                     centreOf("sessionsTitle") > 0 &&
+                                     centreOf("sessionsNewButton") > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(qAbs(centreOf("listsToggleIcon") - centreOf("sessionsTitle")) <=
+                1.0);
+        QVERIFY(qAbs(centreOf("sessionsNewButton") -
+                     centreOf("sessionsTitle")) <= 1.0);
+    }
+
     // No panel of a layout is without a minimum (the log is a bottom panel,
     // not a leaf), so the slot of a type that does not exist stands for it: it
     // has no panel to ask, and goes down to 40.

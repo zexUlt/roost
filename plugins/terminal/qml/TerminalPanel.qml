@@ -17,7 +17,7 @@ FocusScope {
     // list) and the empty state under it, three lines of the status text (it
     // wraps by words and elides what does not fit, so the width is not paid
     // for; #688, #698). The window reads them (PanelSlot.qml).
-    readonly property real minimumWidth: Math.max(200, head.headingX + inputLabel.titleMin + Roost.theme.panelPadding)
+    readonly property real minimumWidth: Math.max(200, head.headingX + head.titleMin + Roost.theme.panelPadding)
     readonly property real minimumHeight: head.height + 24 + 3 * statusMetrics.lineSpacing
 
     // The agent respawned `ref`: the shell calls this (the list panel's signal
@@ -342,6 +342,8 @@ FocusScope {
         height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
         // Where the title starts: the panel padding, no button before it.
         readonly property real headingX: 20
+        // Room for the title, which elides.
+        readonly property real titleMin: 80
 
         Column {
             id: heading
@@ -350,7 +352,7 @@ FocusScope {
 
             anchors.left: parent.left
             anchors.leftMargin: head.headingX
-            anchors.right: pullsButton.visible ? pullsButton.left : inputLabel.visible ? inputLabel.left : parent.right
+            anchors.right: pullsButton.visible ? pullsButton.left : parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
 
@@ -390,10 +392,10 @@ FocusScope {
             readonly property var worst: popup ? popup.worst : null
             readonly property string full: popup ? popup.count + (worst ? " \u00b7 " + worst.count + " " + worst.word : "") : ""
             readonly property string compact: popup ? popup.count + (worst ? " " + popup.worstGlyph : "") : ""
-            // Room for the title (`titleMin`), the icon and the full words.
-            readonly property bool narrow: head.width - head.headingX - inputLabel.titleMin - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
+            // Room for the title (titleMin), the icon and the full words.
+            readonly property bool narrow: head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
 
-            anchors.right: inputLabel.visible ? inputLabel.left : parent.right
+            anchors.right: parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
             visible: popup !== null && popup.count > 0
@@ -410,42 +412,6 @@ FocusScope {
 
                 font: Roost.theme.rowFont
                 text: pullsButton.full
-            }
-        }
-
-        // "Input in terminal": a dot of `focus` and the words, 11 semibold, at the
-        // right end of the head, only while the panel has the keyboard (its active
-        // focus: where the keys go now; the ring of the card follows
-        // `lastFocused` of the layout and stays while a popup has the
-        // keyboard). It goes first when the head is too narrow: the title keeps
-        // `titleMin`.
-        Row {
-            id: inputLabel
-
-            objectName: "terminalFocusLabel"
-            readonly property real titleMin: 80
-
-            anchors.right: parent.right
-            anchors.rightMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.activeFocus && implicitWidth + 2 * Roost.theme.panelPadding <= head.width - head.headingX - titleMin
-            spacing: 6
-
-            Rectangle {
-                objectName: "focusLabelDot"
-                anchors.verticalCenter: parent.verticalCenter
-                width: 8
-                height: 8
-                radius: 4
-                color: Roost.theme.focus
-            }
-
-            Text {
-                objectName: "terminalFocusLabelText"
-                textFormat: Text.PlainText
-                font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
-                color: Roost.theme.focus
-                text: "Input in terminal"
             }
         }
     }
