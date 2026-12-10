@@ -1304,6 +1304,7 @@ Item {
                             objectName: "commandStderr"
                             Layout.fillWidth: true
                             visible: text !== ""
+                            textFormat: Text.PlainText
                             text: root.stderrTail(row.result, row.showAll)
                             color: Roost.theme.textSecondary
                             font: Roost.theme.terminalFont
