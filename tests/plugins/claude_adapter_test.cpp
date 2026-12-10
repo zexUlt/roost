@@ -128,6 +128,21 @@ private:
             .split(u'\n', Qt::SkipEmptyParts);
     }
 
+    // The pids the hanging fake claude wrote: its sleep child and itself.
+    QList<pid_t> Pids() const {
+        QFile file(FakePath("pids"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QList<pid_t> pids;
+        for (const QByteArray& line : file.readAll().split('\n')) {
+            if (const pid_t pid = line.toInt(); pid > 0) {
+                pids.append(pid);
+            }
+        }
+        return pids;
+    }
+
     enum class EClaude { Fake, None, Real };
 
     // Starts the adapter with the fake claude first on PATH, with no claude
@@ -683,6 +698,24 @@ private slots:
                      .value("code")
                      .toInt(),
                  -32601);
+    }
+
+    // claude agents has its own session, so nothing but the lifeline ends it
+    // when the adapter is killed. The pids file is the barrier: the fake
+    // writes it once it runs, and the wait is for the death of both pids.
+    void ClaudeDiesWithTheAdapterThatIsKilled() {
+        Put("hang", "");
+        StartAdapter();
+        QTRY_VERIFY_WITH_TIMEOUT(Pids().size() == 2, TIMEOUT_MS);
+        const QList<pid_t> pids = Pids();
+        for (const pid_t pid : pids) {
+            QVERIFY(::kill(pid, 0) == 0);
+        }
+        QCOMPARE(::kill(static_cast<pid_t>(Adapter_->processId()), SIGKILL), 0);
+        for (const pid_t pid : pids) {
+            QTRY_VERIFY_WITH_TIMEOUT(::kill(pid, 0) == -1 && errno == ESRCH,
+                                     TIMEOUT_MS);
+        }
     }
 
     void ChangesAreSentAfterTheFirstRun() {

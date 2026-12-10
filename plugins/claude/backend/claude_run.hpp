@@ -12,6 +12,8 @@
 #include <chrono>
 #include <expected>
 
+#include "common/child_lifeline.hpp"
+
 namespace roost::claude {
 
 struct RunRequest {
@@ -62,6 +64,7 @@ private:
     RunRequest Request_;
     QPromise<RunResult> Promise_;
     QProcess Process_;
+    plugin::ChildLifeline Lifeline_;
     QTimer TimeoutTimer_;
     bool Started_ = false;
     bool Finished_ = false;

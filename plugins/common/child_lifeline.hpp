@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QProcess>
 #include <QString>
 
 #include <sys/types.h>
@@ -35,6 +36,15 @@ public:
     // errno of pipe.
     std::expected<void, QString> Open(PipeFunction pipe = &::pipe);
     void Close();
+
+    // Open() plus the child process modifier of `process`: the child becomes
+    // the leader of a session and group of its own (do not also give
+    // CreateNewSession: Qt may apply it after the modifier, and the watchdog
+    // has to be in the group), and the watchdog guards the group. The
+    // lifeline has to outlive the process. A failed fork of the watchdog
+    // fails the start. Fails like Open.
+    std::expected<void, QString> Arm(QProcess& process,
+                                     PipeFunction pipe = &::pipe);
 
     int ReadEnd() const { return Read_; }
     int WriteEnd() const { return Write_; }

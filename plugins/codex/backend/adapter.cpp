@@ -102,8 +102,9 @@ Adapter::Adapter(QString program, std::chrono::milliseconds pollInterval,
     Q_ASSERT(registered);
     Q_UNUSED(registered);
 
+    // The session, a group of its own, is made by Lifeline_.Arm in Poll, which
+    // also makes app-server die with the adapter, however that ends.
     Process_.setUnixProcessParameters(
-        QProcess::UnixProcessFlag::CreateNewSession |
         QProcess::UnixProcessFlag::ResetSignalHandlers);
     PollTimer_.setSingleShot(true);
     TimeoutTimer_.setSingleShot(true);
@@ -173,6 +174,10 @@ void Adapter::Poll() {
     // package, and codex treats its working directory as a project.
     if (const QString home = plugin::HomeDirectory(); !home.isEmpty()) {
         Process_.setWorkingDirectory(home);
+    }
+    if (const auto armed = Lifeline_.Arm(Process_); !armed) {
+        Fail("no pipe for the lifeline of codex app-server: " + armed.error());
+        return;
     }
     Process_.start(Executable_, {"app-server"});
 }

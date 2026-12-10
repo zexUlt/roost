@@ -103,6 +103,28 @@ void ChildLifeline::Close() {
     }
 }
 
+std::expected<void, QString> ChildLifeline::Arm(QProcess& process,
+                                                PipeFunction pipe) {
+    if (auto opened = Open(pipe); !opened) {
+        return opened;
+    }
+    process.setChildProcessModifier(
+        [&process, readEnd = Read_, writeEnd = Write_] {
+            if (::setsid() == -1) {
+                process.failChildProcessModifier("setsid", errno);
+            }
+            if (!Guard(readEnd, writeEnd)) {
+                // Without the watchdog a killed backend would leave the agent
+                // behind, so the start fails instead.
+                process.failChildProcessModifier("fork of the watchdog", errno);
+            }
+            // The watchdog has its own copy; this one would keep the pipe
+            // open until the exec.
+            ::close(writeEnd);
+        });
+    return {};
+}
+
 bool ChildLifeline::Guard(int readEnd, int writeEnd) {
     const pid_t command = ::getpid();
     const pid_t watchdog = ::fork();

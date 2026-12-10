@@ -19,6 +19,7 @@
 
 #include "claude/backend/agents.hpp"
 #include "claude/backend/claude_run.hpp"
+#include "common/child_lifeline.hpp"
 #include "common/json_rpc.hpp"
 
 class QJsonObject;
@@ -179,6 +180,8 @@ private:
     jsonrpc::Dispatcher Dispatcher_;
 
     QProcess* Process_ = nullptr;
+    // Of the claude agents run that is going: it ends with the adapter.
+    plugin::ChildLifeline Lifeline_;
     QTimer PollTimer_;
     QTimer TimeoutTimer_;
     // A run was asked for while another was going.
