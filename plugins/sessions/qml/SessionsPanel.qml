@@ -3724,6 +3724,7 @@ FocusScope {
             color: sessionsList.readOnly ? Roost.theme.error : Roost.theme.warning
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
+            textFormat: Text.PlainText
             text: root.storeProblemText(sessionsList.problem, sessionsList.readOnly)
             // Heard when the problem comes; one the panel was made with is
             // not news.
@@ -3869,6 +3870,7 @@ FocusScope {
             color: Roost.theme.error
             font: Roost.theme.metaFont
             wrapMode: Text.Wrap
+            textFormat: Text.PlainText
             text: root.noticeError
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text

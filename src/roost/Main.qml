@@ -1213,6 +1213,8 @@ ApplicationWindow {
                     required property string modelData
 
                     width: ListView.view.width
+                    // The text comes from plugins and roostd: as written, not as HTML.
+                    textFormat: Text.PlainText
                     text: modelData
                     color: Roost.theme.problemsText
                     elide: Text.ElideRight

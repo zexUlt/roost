@@ -1997,6 +1997,7 @@ ApplicationWindow {
                     visible: text !== ""
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
+                    textFormat: Text.PlainText
                     text: [root.readError, root.error].filter(s => s !== "").join("\n")
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
@@ -2984,6 +2985,7 @@ ApplicationWindow {
                         visible: text !== ""
                         wrapMode: Text.Wrap
                         color: Roost.theme.error
+                        textFormat: Text.PlainText
                         text: root.keysError
                         Accessible.role: Accessible.AlertMessage
                         Accessible.name: text
