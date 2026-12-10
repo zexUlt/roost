@@ -145,6 +145,18 @@ public:
         return Answered_.contains(method);
     }
 
+    // A bus.event notification with this name, to the connected client.
+    void SendEvent(const QString& name) {
+        SendRpc(
+            {{"method", "bus.event"}, {"params", QJsonObject{{"name", name}}}});
+    }
+    // The answer to the request with this id, which the test knows.
+    void SendAnswer(const QJsonValue& id) {
+        SendRpc({{"id", id}, {"result", QJsonObject{}}});
+    }
+    // The id of the last request received (OnReadable keeps it).
+    QJsonValue LastId() const { return LastId_; }
+
     // An output frame for the channel, to the connected client.
     void SendOutput(std::uint32_t channel, const QByteArray& bytes) {
         Socket_->write(
@@ -152,6 +164,15 @@ public:
     }
 
 private:
+    void SendRpc(QJsonObject message) {
+        message.insert("jsonrpc", "2.0");
+        Socket_->write(
+            EncodeFrame(EFrameKind::Rpc,
+                        QJsonDocument(message).toJson(QJsonDocument::Compact))
+                .value());
+        Socket_->waitForBytesWritten(TIMEOUT_MS);
+    }
+
     void OnReadable() {
         Decoder_.Feed(Socket_->readAll());
         while (const auto frame = Decoder_.Next()) {
@@ -161,6 +182,10 @@ private:
             const QJsonObject request =
                 QJsonDocument::fromJson(frame->Body).object();
             const QString method = request.value("method").toString();
+            if (method == QStringLiteral("held")) {
+                LastId_ = request.value("id");
+                continue;
+            }
             const QJsonValue result =
                 method == QStringLiteral("session.open")
                     ? QJsonValue(QJsonObject{{"channel", 7}})
@@ -182,6 +207,7 @@ private:
     FrameDecoder Decoder_;
     QString Path_;
     QStringList Answered_;
+    QJsonValue LastId_;
 };
 
 // Stops the process while alive and lets it go on at the end of the scope, so
@@ -554,6 +580,52 @@ private slots:
         const QFuture<rpc::Result> barrier = io.Request("barrier", {});
         QVERIFY(WaitFor(barrier));
         QVERIFY(barrier.result());
+    }
+
+    // The daemon sends an event, the answer of a request and another event; the
+    // GUI thread is held until the IO thread has taken all three, then it
+    // attaches the continuation to what is a finished answer on trunk. The
+    // event that came first must be applied before the continuation runs.
+    void AnswerDoesNotOvertakeAnEventBeforeIt() {
+        AnswersOnlyServer server;
+        QVERIFY(server.Listen(Dir_->filePath("fake.sock")));
+        IoThread io;
+        const QFuture<rpc::Result> hello = io.Connect(server.Path());
+        QVERIFY(WaitFor(hello));
+
+        std::atomic<int> events = 0;
+        connect(
+            &io, &IoThread::Notified, &io,
+            [&events](const QString&, const QJsonValue& params,
+                      const QByteArray&) {
+                if (params.toObject().value("name").toString() == "last") {
+                    ++events;
+                }
+            },
+            Qt::DirectConnection);
+        QStringList order;
+        connect(&io, &IoThread::Notified, this,
+                [&order](const QString&, const QJsonValue& params,
+                         const QByteArray&) {
+                    order << params.toObject().value("name").toString();
+                });
+
+        QFuture<rpc::Result> answer = io.Request("held", {});
+        QTRY_VERIFY_WITH_TIMEOUT(server.LastId().isDouble(), TIMEOUT_MS);
+        server.SendEvent("before");
+        server.SendAnswer(server.LastId());
+        server.SendEvent("last");
+        // The seam: the GUI thread does not run its queue until the IO thread
+        // has taken the event behind the answer, so the answer has been
+        // handled by then.
+        const QDeadlineTimer deadline(TIMEOUT_MS);
+        while (events == 0 && !deadline.hasExpired()) {
+            QThread::yieldCurrentThread();
+        }
+        QVERIFY(events > 0);
+        answer.then(this, [&order](rpc::Result) { order << "answer"; });
+        QTRY_COMPARE_WITH_TIMEOUT(order.size(), 3, TIMEOUT_MS);
+        QCOMPARE(order, (QStringList{"before", "answer", "last"}));
     }
 
     void RoostdGoingAwayEmitsDisconnectedAndFailsPendingFutures() {

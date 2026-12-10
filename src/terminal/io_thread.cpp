@@ -1,5 +1,7 @@
 #include "terminal/io_thread.hpp"
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPromise>
@@ -66,15 +68,15 @@ public:
         // The future finishes inside the socket handler of the client, which
         // is why a continuation without a context is used: it runs there and
         // then, not later through the event loop.
-        Rpc_->Connect(socketPath).then([promise](rpc::Result hello) {
-            Settle(*promise, std::move(hello));
+        Rpc_->Connect(socketPath).then([this, promise](rpc::Result hello) {
+            Deliver(promise, std::move(hello));
         });
     }
 
     void Open(const SharedPromise<OpenResult>& promise, const QString& agent,
               const QString& session, std::optional<OpenSize> size) {
         if (!Rpc_) {
-            Settle(*promise, OpenResult(std::unexpected(NotConnected())));
+            Deliver(promise, OpenResult(std::unexpected(NotConnected())));
             return;
         }
         // The answer {channel} is processed at once, in the same pass over
@@ -118,19 +120,19 @@ public:
     void Resize(const SharedPromise<rpc::Result>& promise,
                 std::uint32_t channel, quint16 columns, quint16 rows) {
         if (!Rpc_) {
-            Settle(*promise, rpc::Result(std::unexpected(NotConnected())));
+            Deliver(promise, rpc::Result(std::unexpected(NotConnected())));
             return;
         }
         // The same bounds as the terminals; checked first, so that roostd's
         // PTY and the local terminal never end up at different sizes.
         if (columns < 1 || rows < 1 || columns > VtTerminal::MAX_SIZE ||
             rows > VtTerminal::MAX_SIZE) {
-            Settle(*promise,
-                   rpc::Result(std::unexpected(rpc::Error::FromCode(
-                       rpc::EErrorCode::InvalidParams,
-                       QStringLiteral(
-                           "the size must be from 1 to %1 columns and rows")
-                           .arg(VtTerminal::MAX_SIZE)))));
+            Deliver(promise,
+                    rpc::Result(std::unexpected(rpc::Error::FromCode(
+                        rpc::EErrorCode::InvalidParams,
+                        QStringLiteral(
+                            "the size must be from 1 to %1 columns and rows")
+                            .arg(VtTerminal::MAX_SIZE)))));
             return;
         }
         Rpc_->Request(QStringLiteral("session.resize"),
@@ -144,21 +146,21 @@ public:
                     if (it != Sessions_.end()) {
                         const auto resized = Resized(it->second, columns, rows);
                         if (!resized) {
-                            Settle(*promise, rpc::Result(std::unexpected(
+                            Deliver(promise, rpc::Result(std::unexpected(
                                                  Internal(resized.error()))));
                             return;
                         }
                         MarkUpdated(channel, it->second);
                     }
                 }
-                Settle(*promise, std::move(answer));
+                Deliver(promise, std::move(answer));
             });
     }
 
     void Close(const SharedPromise<rpc::Result>& promise,
                std::uint32_t channel) {
         if (!Rpc_) {
-            Settle(*promise, rpc::Result(std::unexpected(NotConnected())));
+            Deliver(promise, rpc::Result(std::unexpected(NotConnected())));
             return;
         }
         Rpc_->Request(QStringLiteral("session.close"),
@@ -167,18 +169,18 @@ public:
             .then([this, promise, channel](rpc::Result answer) {
                 // Whatever roostd said, the channel is not used any more.
                 Forget(channel);
-                Settle(*promise, std::move(answer));
+                Deliver(promise, std::move(answer));
             });
     }
 
     void Request(const SharedPromise<rpc::Result>& promise,
                  const QString& method, const QJsonValue& params) {
         if (!Rpc_) {
-            Settle(*promise, rpc::Result(std::unexpected(NotConnected())));
+            Deliver(promise, rpc::Result(std::unexpected(NotConnected())));
             return;
         }
-        Rpc_->Request(method, params).then([promise](rpc::Result answer) {
-            Settle(*promise, std::move(answer));
+        Rpc_->Request(method, params).then([this, promise](rpc::Result answer) {
+            Deliver(promise, std::move(answer));
         });
     }
 
@@ -195,6 +197,19 @@ public:
     }
 
 private:
+    // Finishes the future in the GUI thread, through the same queue that
+    // carries the signals: an event heard before the answer is delivered
+    // before a continuation of the future runs. Called in the IO thread.
+    template <typename TResult>
+    void Deliver(const SharedPromise<TResult>& promise, TResult result) {
+        QMetaObject::invokeMethod(
+            &Owner_,
+            [promise, result = std::move(result)]() mutable {
+                Settle(*promise, std::move(result));
+            },
+            Qt::QueuedConnection);
+    }
+
     struct Entry {
         std::shared_ptr<TerminalSession> Session;
         // Set while an Updated is in flight; see IoThread::AcknowledgeUpdate.
@@ -214,14 +229,14 @@ private:
     void OnOpenAnswer(const SharedPromise<OpenResult>& promise,
                       const rpc::Result& answer) {
         if (!answer) {
-            Settle(*promise, OpenResult(std::unexpected(answer.error())));
+            Deliver(promise, OpenResult(std::unexpected(answer.error())));
             return;
         }
         const auto channel =
             rpc::ToInteger(answer->toObject().value(QStringLiteral("channel")));
         if (!channel || *channel <= 0 ||
             *channel > std::numeric_limits<std::uint32_t>::max()) {
-            Settle(*promise, OpenResult(std::unexpected(Internal(QStringLiteral(
+            Deliver(promise, OpenResult(std::unexpected(Internal(QStringLiteral(
                                  "session.open answered no channel")))));
             return;
         }
@@ -243,10 +258,10 @@ private:
 
         auto session = TerminalSession::FromSnapshot(bytes);
         if (!session) {
-            Settle(*promise,
-                   OpenResult(std::unexpected(Internal(
-                       QStringLiteral("cannot restore the snapshot: ") +
-                       session.error()))));
+            Deliver(promise,
+                    OpenResult(std::unexpected(Internal(
+                        QStringLiteral("cannot restore the snapshot: ") +
+                        session.error()))));
             // roostd would go on streaming into a channel nobody reads.
             Rpc_->Request(QStringLiteral("session.close"),
                           QJsonObject{{QStringLiteral("channel"),
@@ -274,7 +289,7 @@ private:
             Owner_.Acks_.insert_or_assign(channel, entry.UpdatePending);
         }
         Sessions_.insert_or_assign(channel, entry);
-        Settle(*promise, OpenResult(OpenedSession{
+        Deliver(promise, OpenResult(OpenedSession{
                              .Channel = channel,
                              .Session = entry.Session,
                          }));
@@ -321,9 +336,9 @@ private:
             const SharedPromise<OpenResult> promise =
                 std::move(opening->second);
             Opening_.erase(opening);
-            Settle(*promise,
-                   OpenResult(std::unexpected(Internal(
-                       QStringLiteral("the session closed: ") + reason))));
+            Deliver(promise,
+                    OpenResult(std::unexpected(Internal(
+                        QStringLiteral("the session closed: ") + reason))));
         }
         // A channel that never reached the GUI (still opening, or failed to
         // open) is not announced.
@@ -354,7 +369,7 @@ private:
     void FailAll(const QString& reason) {
         auto opening = std::exchange(Opening_, {});
         for (auto& [channel, promise] : opening) {
-            Settle(*promise, OpenResult(std::unexpected(Lost(reason))));
+            Deliver(promise, OpenResult(std::unexpected(Lost(reason))));
         }
         Sessions_.clear();
         const std::scoped_lock lock(Owner_.AckMutex_);
@@ -496,6 +511,9 @@ void IoThread::Stop() {
         Qt::BlockingQueuedConnection);
     Thread_.quit();
     Thread_.wait();
+    // The answers the thread posted, failures included, are delivered now:
+    // after Stop no future is left unfinished.
+    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
     // The thread is gone: the worker can be destroyed from here, and its
     // queued events with it.
     Worker_.reset();
