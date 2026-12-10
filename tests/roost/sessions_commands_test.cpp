@@ -24,6 +24,7 @@
 #include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -124,6 +125,9 @@ class SessionsCommandsTest : public SessionsWindow {
 
 private:
     std::optional<ScopedEnv> Home_;
+    // Tab as on a Mac with Full Keyboard Access off: buttons are not reached
+    // unless the dialog chains them (issue 736).
+    ScopedTabFocusTextControls TabOnlyTextControls_;
     QString TabNowOfList() { return List()->property("tab").toString(); }
 
     int SessionsCount() { return Singleton_->sessions()->rowCount(); }
@@ -236,6 +240,10 @@ private:
         PressListCommand(key, modifiers);
         QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+        // The ring of the focus is on it: it is drawn for `visualFocus`, which
+        // a focus given with the plain reason does not set (issue 736).
+        QVERIFY(
+            Part("sessionsQuestionCancel")->property("visualFocus").toBool());
     }
     // Tab from Cancel to the main button and Space on it.
     void Answer() {
@@ -423,6 +431,25 @@ private:
     }
 
 private slots:
+    // Tab and Shift+Tab walk the two buttons of the question.
+    void TabAndBacktabWalkTheButtonsOfTheQuestion() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(GAMMA);
+        Ask(Qt::Key_D);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(AnswerHasTheKeyboard(), TIMEOUT_MS);
+        Press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+        Decline(Qt::Key_Escape);
+    }
+
     void init() {
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));

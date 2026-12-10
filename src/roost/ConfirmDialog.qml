@@ -46,7 +46,9 @@ Dialog {
 
     // The keyboard starts on Cancel: a key pressed by mistake does not do
     // what the dialog warns about.
-    onAboutToShow: cancelButton.forceActiveFocus()
+    // TabFocusReason: only that reason (or Backtab, Shortcut) lights the ring
+    // of the focus (`visualFocus`); the plain one leaves the button unmarked.
+    onAboutToShow: cancelButton.forceActiveFocus(Qt.TabFocusReason)
 
     // A bare wrapping Label as contentItem gave a binding loop on implicitHeight; a Layout does not.
     contentItem: ColumnLayout {
@@ -65,6 +67,8 @@ Dialog {
         background: null
 
         FormButton {
+            id: confirmButton
+
             objectName: "confirmButton"
             text: root.confirmText
             primary: true
@@ -75,6 +79,9 @@ Dialog {
             }
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()
+            // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
+            KeyNavigation.tab: cancelButton
+            KeyNavigation.backtab: cancelButton
         }
 
         FormButton {
@@ -87,6 +94,8 @@ Dialog {
             // The style's button answers Space only: Enter on Cancel declines.
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()
+            KeyNavigation.tab: confirmButton
+            KeyNavigation.backtab: confirmButton
         }
     }
 }

@@ -1143,6 +1143,12 @@ private slots:
                 Popup("linkEditor")->property("visible").toBool(),
             TIMEOUT_MS);
         QCOMPARE(Popup("linkEditor")->property("width").toInt(), 480);
+        // The keyboard is on Close, with the ring of the focus.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            FooterButton("Close") != nullptr &&
+                FooterButton("Close")->property("visualFocus").toBool() &&
+                Window()->activeFocusItem() == FooterButton("Close"),
+            TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Named("linkInputLabel") != nullptr,
                                  TIMEOUT_MS);
         QCOMPARE(Named("linkInputLabel")->width(), 140.0);

@@ -2161,7 +2161,8 @@ FocusScope {
             bottomPadding: 0
         }
 
-        onAboutToShow: trustCancel.forceActiveFocus()
+        // TabFocusReason lights the ring of the focus (`visualFocus`).
+        onAboutToShow: trustCancel.forceActiveFocus(Qt.TabFocusReason)
         // Esc, Cancel and a click away end here; the main button has taken
         // the question before it closes the dialog.
         onClosed: root.declineTrust()
@@ -2187,6 +2188,8 @@ FocusScope {
             background: null
 
             PanelButton {
+                id: trustMain
+
                 objectName: "sessionsTrustButton"
                 text: "Trust in terminal"
                 primary: true
@@ -2195,6 +2198,8 @@ FocusScope {
                     root.acceptTrust();
                     trustDialog.close();
                 }
+                KeyNavigation.tab: trustCancel
+                KeyNavigation.backtab: trustCancel
             }
 
             PanelButton {
@@ -2204,6 +2209,8 @@ FocusScope {
                 text: "Cancel"
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: trustDialog.close()
+                KeyNavigation.tab: trustMain
+                KeyNavigation.backtab: trustMain
             }
         }
     }
@@ -2247,7 +2254,7 @@ FocusScope {
 
         onAboutToShow: {
             keyboardBefore = root.Window.window ? root.Window.window.activeFocusItem : null;
-            questionCancel.forceActiveFocus();
+            questionCancel.forceActiveFocus(Qt.TabFocusReason);
         }
         // Esc, Cancel and the main button end here; the main button has taken
         // the question before it closes the dialog. The keyboard goes back to
@@ -2285,6 +2292,8 @@ FocusScope {
             background: null
 
             PanelButton {
+                id: questionMain
+
                 objectName: "sessionsQuestionButton"
                 text: root.questionShown === null ? "" : root.questionShown.button
                 primary: true
@@ -2297,6 +2306,8 @@ FocusScope {
                         root.runConfirmed(asked);
                     }
                 }
+                KeyNavigation.tab: questionCancel
+                KeyNavigation.backtab: questionCancel
             }
 
             PanelButton {
@@ -2306,6 +2317,8 @@ FocusScope {
                 text: "Cancel"
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: questionDialog.close()
+                KeyNavigation.tab: questionMain
+                KeyNavigation.backtab: questionMain
             }
         }
     }

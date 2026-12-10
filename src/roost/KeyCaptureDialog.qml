@@ -70,7 +70,7 @@ Dialog {
     // not do what it warns about.
     onConflictChanged: {
         if (conflict !== "") {
-            cancelButton.forceActiveFocus();
+            cancelButton.forceActiveFocus(Qt.TabFocusReason);
         } else if (visible) {
             capture.forceActiveFocus();
         }
@@ -95,6 +95,12 @@ Dialog {
             implicitHeight: root.conflict === "" ? hint.implicitHeight + 24 : 0
             focus: true
             activeFocusOnTab: true
+            // Hidden with the warning: the chain skips it then, and the ring is
+            // Move key, Cancel. Explicit: on macOS Tab skips buttons unless
+            // Full Keyboard Access is on.
+            visible: root.conflict === ""
+            KeyNavigation.tab: moveButton
+            KeyNavigation.backtab: cancelButton
             Accessible.role: Accessible.EditableText
             Accessible.name: "Press the new key for " + root.commandTitle
             Keys.onPressed: event => {
@@ -186,6 +192,8 @@ Dialog {
         background: null
 
         FormButton {
+            id: moveButton
+
             objectName: "keyConflictConfirm"
             // The verb of the action (design.md §19): the key moves from the
             // command that holds it to this one.
@@ -204,6 +212,9 @@ Dialog {
                 }
                 root.confirmed();
             }
+            // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
+            KeyNavigation.tab: cancelButton
+            KeyNavigation.backtab: capture
         }
 
         FormButton {
@@ -213,6 +224,8 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
+            KeyNavigation.tab: capture
+            KeyNavigation.backtab: moveButton
         }
     }
 }
