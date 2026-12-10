@@ -1157,6 +1157,58 @@ private slots:
         CheckTheCursorStaysInView();
     }
 
+    void ALongListHasAScrollBarThatFollowsTheScroll() {
+        FailOnWarnings();
+        Boot(COUNT_MANY, MANY_CLAUDE.toUtf8().constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* bar = Part("sessionListBar");
+        QVERIFY(bar != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        // The bar takes no keyboard: the list keeps it.
+        QVERIFY(!bar->hasActiveFocus());
+        QVERIFY(ListView()->hasActiveFocus());
+        QCOMPARE(bar->property("position").toReal(), 0.0);
+        const qreal before = ListView()->property("contentY").toReal();
+        ListView()->setProperty("contentY", before + 400);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->property("position").toReal() > 0.0,
+                                 TIMEOUT_MS);
+        // The thumb is as wide as the bar, not a Fusion padding thinner.
+        QQuickItem* thumb =
+            qvariant_cast<QQuickItem*>(bar->property("contentItem"));
+        QVERIFY(thumb != nullptr);
+        QCOMPARE(thumb->width(), 6.0);
+        Snapshot("scrolled");
+
+        // The wheel over the bar scrolls the list.
+        const qreal scrolled = ListView()->property("contentY").toReal();
+        const QPointF at = bar->mapToScene(QPointF(bar->width() / 2, 20));
+        QWheelEvent wheel(at, Window()->mapToGlobal(at), QPoint(),
+                          QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QGuiApplication::sendEvent(Window(), &wheel);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ListView()->property("contentY").toReal() < scrolled, TIMEOUT_MS);
+
+        // With the form open the list is hidden, and so is the bar.
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openNewForm"));
+        QTRY_VERIFY_WITH_TIMEOUT(!bar->isVisible(), TIMEOUT_MS);
+    }
+
+    void AListThatFitsHasNoScrollBar() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(ListView()->height() >
+                ListView()->property("contentHeight").toReal());
+        QQuickItem* bar = Part("sessionListBar");
+        QVERIFY(bar != nullptr);
+        QVERIFY(!bar->isVisible());
+    }
+
     void TheHelpTakesEnterAndTab() {
         FailOnWarnings();
         Boot();
