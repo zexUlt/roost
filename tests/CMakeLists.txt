@@ -1463,7 +1463,8 @@ add_dependencies(terminal_edit_keys_test roostd fake_tui claude-adapter sessions
 # buttons "Lists" and "Commands", clicked in the real window.
 roost_add_qt_test(terminal_head_test roost/terminal_head_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
-    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+    roost_test_sessions_window roost_test_layout_check roost_test_helpers
+    Qt6::Qml Qt6::Quick)
 target_compile_definitions(terminal_head_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
@@ -1789,6 +1790,10 @@ roost_add_qt_test(bug_report_dialog_test roost/bug_report_dialog_test.cpp
 roost_add_qt_test(about_window_test roost/about_window_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
     roost_test_helpers Qt6::Qml Qt6::Quick)
+
+# The icon of the lists button is rasterised per device pixel (ListsToggle.qml).
+roost_add_qt_test(lists_toggle_test roost/lists_toggle_test.cpp
+    roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
 
 # The settings window: the general section, the page of a fixture plugin and the
 # keys, against the real roostd.

@@ -136,7 +136,7 @@ Item {
             Layout.preferredWidth: 14
             Layout.preferredHeight: 14
             source: "data:image/svg+xml;utf8," + encodeURIComponent(counter.svg)
-            sourceSize: Qt.size(14, 14)
+            sourceSize: Qt.size(14 * Screen.devicePixelRatio, 14 * Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
         }
 

@@ -15,13 +15,35 @@ Item {
     property var tree: null
     // How narrow and how low the layout may get: what the root node needs
     // (design.md §6); the window takes it as its own minimum.
-    readonly property real minimumWidth: rootNode.minWidth
+    readonly property real minimumWidth: rootNode.minWidth + view.stripRoom
     readonly property real minimumHeight: rootNode.minHeight
     // The lists of sessions are hidden: collapsed, not closed. Read-only; the
     // command `layout.toggleLists` hides them and shows them again.
     readonly property bool listsHidden: view.tree !== null && view.tree.listsHidden === true
     // The panel types that are lists of sessions, as Shell works them out.
     property var listTypes: []
+    // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
+    // of the layout where the lists were (the end when the first hidden list
+    // comes after the first shown panel in the document), the gap of the
+    // cards between it and them. `stripRoom` is what it takes off the layout.
+    readonly property int stripWidth: 42
+    readonly property int stripRoom: view.listsHidden ? view.stripWidth + Roost.theme.panelGap : 0
+    readonly property bool stripAtEnd: {
+        const leaves = [];
+        const walk = node => {
+            if (node.kind === "leaf") {
+                leaves.push(node);
+            }
+            for (const child of node.children ?? []) {
+                walk(child);
+            }
+        };
+        if (view.tree !== null) {
+            walk(view.tree);
+        }
+        const isList = leaf => view.listTypes.includes(leaf.panel);
+        return leaves.findIndex(isList) > leaves.findIndex(leaf => !isList(leaf));
+    }
     // Instance id -> its PanelSlot; replaced as a whole when a slot comes or
     // goes, so that a binding that reads it follows.
     property var slots: ({})
@@ -142,6 +164,15 @@ Item {
     // The panel the layout commands act on: the one that has the keyboard,
     // else the one that had it last, else the first one. "" without a layout.
     function targetInstance() {
+        // The button of the strip is in no slot: with the keyboard on it, the
+        // command (toggleLists) is aimed at the first list, so that the list
+        // that comes back takes the keyboard. Its slot may not be shown yet.
+        if (stripButton.activeFocus) {
+            const list = view.firstLeaf(view.tree, view.listTypes, false);
+            if (list !== null) {
+                return list.instance;
+            }
+        }
         for (const id of Object.keys(view.slots)) {
             if (view.slots[id].activeFocus) {
                 return id;
@@ -300,8 +331,13 @@ Item {
         if (view.popupOpen()) {
             return;
         }
+        // A slot of a list that comes back is shown a moment after the edit:
+        // PanelSlot asks again when it is shown and has a width. Any other
+        // slot, hidden or not, takes the request now: a list that stays
+        // collapsed would keep it and take the keyboard from a later click.
         const slot = view.slotOf(view.pendingFocus);
-        if (slot !== null) {
+        const coming = slot !== null && !view.listsHidden && view.listTypes.includes(slot.panelType);
+        if (slot !== null && (!coming || (slot.visible && slot.width > 0))) {
             view.pendingFocus = "";
             slot.forceActiveFocus();
         }
@@ -402,7 +438,7 @@ Item {
 
     // The first leaf of one of the types (any type for null) whose slot is
     // shown: a leaf on a tab that is not shown cannot take the keyboard.
-    function firstLeaf(node, types) {
+    function firstLeaf(node, types, shownOnly = true) {
         if (node === null) {
             return null;
         }
@@ -411,10 +447,10 @@ Item {
                 return null;
             }
             const slot = view.slotOf(node.instance);
-            return slot !== null && slot.visible ? node : null;
+            return slot !== null && (!shownOnly || slot.visible) ? node : null;
         }
         for (const child of node.children) {
-            const found = firstLeaf(child, types);
+            const found = firstLeaf(child, types, shownOnly);
             if (found !== null) {
                 return found;
             }
@@ -850,10 +886,37 @@ Item {
         });
     }
 
+    // The hidden lists, collapsed: the button that shows them is all it has.
+    Item {
+        id: listsStrip
+
+        objectName: "listsStrip"
+        visible: view.listsHidden
+        width: view.stripWidth
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: view.stripAtEnd ? undefined : parent.left
+        anchors.right: view.stripAtEnd ? parent.right : undefined
+        Accessible.role: Accessible.Pane
+        Accessible.name: "Hidden session lists"
+
+        ListsToggle {
+            id: stripButton
+
+            objectName: "listsStripButton"
+            listsShown: false
+            anchors.horizontalCenter: parent.horizontalCenter
+            // The middle of the 76 high head of a list (the button is 34 high).
+            y: 38 - height / 2
+        }
+    }
+
     LayoutNode {
         id: rootNode
 
         anchors.fill: parent
+        anchors.leftMargin: view.stripAtEnd ? 0 : view.stripRoom
+        anchors.rightMargin: view.stripAtEnd ? view.stripRoom : 0
         node: view.tree
         view: view
         path: []

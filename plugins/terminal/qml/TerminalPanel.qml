@@ -340,25 +340,8 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
-        // Where the title starts: after the button of the lists.
-        readonly property real headingX: listsButton.x + listsButton.width + 8
-
-        // Hides or shows the session lists of the window. At the left, as an
-        // icon, so that it stays in a narrow head: it is the visible way back
-        // for the lists (19-ux.md, "Скрытое возвращается несколькими
-        // путями"). Tabler Icons, icons/outline/layout-sidebar.svg.
-        HeadButton {
-            id: listsButton
-
-            objectName: "listsButton"
-            anchors.left: parent.left
-            anchors.leftMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Lists"
-            tip: "Show or hide the session lists"
-            paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
-            onClicked: root.runCommand("layout.toggleLists")
-        }
+        // Where the title starts: the panel padding, no button before it.
+        readonly property real headingX: 20
 
         Column {
             id: heading
@@ -464,12 +447,6 @@ FocusScope {
                 color: Roost.theme.focus
                 text: "Input in terminal"
             }
-        }
-    }
-
-    function runCommand(command) {
-        if (Roost.commands !== null) {
-            Roost.commands.runByPerson(command);
         }
     }
 

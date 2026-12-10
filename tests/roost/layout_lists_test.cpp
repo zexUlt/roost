@@ -20,6 +20,7 @@
 
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/layout_commands.hpp"
 
 using namespace roost;
@@ -542,9 +543,13 @@ private slots:
             TerminalOf("terminal")->property("session").toMap().value("id"),
             QVariant(id));
         QCOMPARE(TerminalOf("terminal")->status(), QString("open"));
-        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->width() >=
-                                     terminalWidth + listWidth + list2Width,
-                                 TIMEOUT_MS);
+        // The strip and the gap after it take some of it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance("terminal")->width() >=
+                terminalWidth + listWidth + list2Width -
+                    Root()->findChild<QQuickItem*>("listsStrip")->width() -
+                    Theme::panelGap(),
+            TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
 
         Toggle("terminal");
@@ -767,6 +772,14 @@ private slots:
         QVERIFY(!StoredLayout().contains("listsHidden"));
     }
 
+    // The 230 the layout stores for the last list, or the least width it
+    // declares when that is more (it grows with the font).
+    double StoredOrLeast() {
+        return std::max(
+            230.0,
+            PanelByInstance("list2")->property("minimumWidth").toDouble());
+    }
+
     void ADragWhenNoShownChildFillsKeepsTheSizeOfTheOneThatTakesTheRoom() {
         BootWith(FillListFirst());
         if (QTest::currentTestFailed()) {
@@ -777,7 +790,7 @@ private slots:
         Window()->resize(Window()->width() + 400, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 300.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(), TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
         // The last terminal is the one that is shown and takes the room.
@@ -804,7 +817,7 @@ private slots:
 
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 230.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 220.0, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);
