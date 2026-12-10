@@ -511,12 +511,14 @@ void IoThread::Stop() {
         Qt::BlockingQueuedConnection);
     Thread_.quit();
     Thread_.wait();
-    // The answers the thread posted, failures included, are delivered now:
-    // after Stop no future is left unfinished.
-    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
     // The thread is gone: the worker can be destroyed from here, and its
-    // queued events with it.
+    // queued events with it. First, so that a continuation run below that
+    // makes a call fails it at once instead of posting to a dead thread.
     Worker_.reset();
+    // The answers the thread posted, failures included, are delivered now:
+    // after Stop no future is left unfinished. Only this object's: events
+    // already queued to other receivers come after them.
+    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 }
 
 }  // namespace roost

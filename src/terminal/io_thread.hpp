@@ -114,6 +114,8 @@ public:
 
     // Closes the connection, fails the pending futures with ConnectionLost
     // and joins the thread. After it returns no slot of this object runs.
+    // The answers still queued finish inside Stop, ahead of the signals
+    // queued before them: the order holds only while the thread runs.
     // Safe to call twice; the destructor calls it.
     void Stop();
 
