@@ -55,7 +55,8 @@ namespace roost {
 // stand aside, and the press that follows reaches the matcher; accepting runs
 // nothing. Cocoa's override has no native codes: the chord is made from the
 // Qt key and modifiers. A window with the property `shortcutsFirst` true (the
-// settings window, whose Cmd+W is a Shortcut) is left out: its Shortcuts win.
+// settings and About windows, whose Cmd+W is a Shortcut) is left out: its
+// Shortcuts win.
 //
 // On macOS a key of the table that is the key equivalent of an item of the
 // menu bar does not come to Cocoa's override: MenuKeyFilter
