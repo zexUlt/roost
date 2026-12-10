@@ -239,7 +239,7 @@ void KeepAwake::StartHold() {
                  .arg(opened.error()));
         return;
     }
-    Started_.invalidate();
+    Started_.start();
     auto hold = std::make_unique<QProcess>();
 #ifdef Q_OS_MACOS
     // Idle sleep, not display sleep; also ends with roostd, its parent.
@@ -308,7 +308,6 @@ void KeepAwake::StartHold() {
                 }
             });
     connect(process, &QProcess::started, this, [this] {
-        Started_.start();
         if (!Error_.isEmpty()) {
             Error_.clear();
             Evaluate();
@@ -328,8 +327,7 @@ void KeepAwake::StopHold() {
     }
     // Disconnected: the end is no news, it was asked for.
     Hold_->disconnect(this);
-    // A hold that was asked to stop before it started has no time to count.
-    if (Started_.isValid() && Started_.elapsed() >= HealthyMs_) {
+    if (Started_.elapsed() >= HealthyMs_) {
         RestartDelayMs_ = FirstRestartMs_;
     }
     plugin::StopRun(*Hold_);

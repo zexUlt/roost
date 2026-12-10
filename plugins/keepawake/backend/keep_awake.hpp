@@ -120,6 +120,8 @@ private:
     int MaxRestartMs_ = 30000;
     qint64 HealthyMs_ = 10000;
     int RestartDelayMs_ = 500;
+    // Since the start of the current hold was asked: the hold's age, known
+    // at once, not only after QProcess::started has been delivered.
     QElapsedTimer Started_;
     // Why the hold cannot be started, for the document; empty when it can.
     QString Error_;
