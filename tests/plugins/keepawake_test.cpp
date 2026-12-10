@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QProcess>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -488,11 +489,15 @@ private slots:
     void TheRestartDelayDoublesAndGoesBackAfterAHealthyHold() {
         const auto putFake = [this](const QString& body) {
             for (const QString& program : {"caffeinate", "systemd-inhibit"}) {
-                QFile file(Path("bin/" + program));
-                QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                // Renamed into place: a restart that execs the file while it
+                // is rewritten would see it empty (Exec format error).
+                QSaveFile file(Path("bin/" + program));
+                QVERIFY(file.open(QIODevice::WriteOnly));
                 QVERIFY(file.write(("#!/bin/sh\necho \"$$\" >> '" +
                                     Path("hold.pids") + "'\n" + body)
                                        .toUtf8()) > 0);
+                // An existing target keeps its mode, the exec bit with it.
+                QVERIFY(file.commit());
             }
         };
         putFake("exit 0\n");
