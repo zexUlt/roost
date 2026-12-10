@@ -75,6 +75,7 @@ Dialog {
         bugReport.clearError();
         descriptionField.text = "";
         settingsBox.checked = false;
+        scroll.contentItem.contentY = 0;
         refresh();
         descriptionField.forceActiveFocus();
     }
@@ -93,6 +94,18 @@ Dialog {
         font: root.font
     }
 
+    // The body scrolls to a control that takes the keyboard; `ring` is what the control draws outside of itself.
+    function reveal(item, ring) {
+        const flick = scroll.contentItem;
+        const top = item.mapToItem(flick.contentItem, 0, 0).y - ring;
+        const bottom = top + item.height + 2 * ring;
+        if (top < flick.contentY) {
+            flick.contentY = Math.max(0, top);
+        } else if (bottom > flick.contentY + flick.height) {
+            flick.contentY = Math.min(bottom - flick.height, flick.contentHeight - flick.height);
+        }
+    }
+
     // The body scrolls when the window is lower than the form: the buttons of
     // the footer stay in view.
     contentItem: ScrollView {
@@ -106,14 +119,21 @@ Dialog {
             spacing: 8
 
             Label {
+                id: askLabel
+
                 text: "What went wrong?"
                 visible: !root.done
             }
 
             ScrollView {
+                id: descriptionScroll
+
                 objectName: "descriptionScroll"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 140
+                // At a low window the field is no higher than the visible
+                // body, so that its cursor is never under the edge of the
+                // outer scroll; two lines are the floor.
+                Layout.preferredHeight: Math.min(140, Math.max(2 * askLabel.implicitHeight, scroll.availableHeight - askLabel.height - 8))
                 visible: !root.done
 
                 background: Rectangle {
@@ -134,6 +154,8 @@ Dialog {
                     selectionColor: Roost.theme.selection
                     selectedTextColor: Roost.theme.textStrong
                     background: null
+                    onActiveFocusChanged: if (activeFocus)
+                        root.reveal(descriptionScroll, 0)
                     placeholderText: "Describe the problem and how to reproduce it"
                 }
             }
@@ -176,6 +198,8 @@ Dialog {
                 font: Roost.theme.rowFont
                 spacing: 8
                 onToggled: root.refresh()
+                onActiveFocusChanged: if (activeFocus)
+                    root.reveal(settingsBox, 2 + Roost.theme.cursorRingWidth)
 
                 indicator: Rectangle {
                     x: settingsBox.leftPadding
@@ -266,13 +290,21 @@ Dialog {
                 visible: root.done
 
                 FormButton {
+                    id: showButton
+
                     objectName: "showButton"
+                    onActiveFocusChanged: if (activeFocus)
+                        root.reveal(showButton, 2 + Roost.theme.cursorRingWidth)
                     text: Qt.platform.os === "osx" ? "Show in Finder" : "Show in Folder"
                     onClicked: bugReport.showInFolder()
                 }
 
                 FormButton {
+                    id: issueButton
+
                     objectName: "issueButton"
+                    onActiveFocusChanged: if (activeFocus)
+                        root.reveal(issueButton, 2 + Roost.theme.cursorRingWidth)
                     text: "Open GitHub Issue"
                     onClicked: bugReport.openIssue(descriptionField.text)
                 }
