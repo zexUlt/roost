@@ -2188,6 +2188,8 @@ FocusScope {
             background: null
 
             PanelButton {
+                id: trustMain
+
                 objectName: "sessionsTrustButton"
                 text: "Trust in terminal"
                 primary: true
@@ -2196,6 +2198,8 @@ FocusScope {
                     root.acceptTrust();
                     trustDialog.close();
                 }
+                KeyNavigation.tab: trustCancel
+                KeyNavigation.backtab: trustCancel
             }
 
             PanelButton {
@@ -2205,6 +2209,8 @@ FocusScope {
                 text: "Cancel"
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: trustDialog.close()
+                KeyNavigation.tab: trustMain
+                KeyNavigation.backtab: trustMain
             }
         }
     }
@@ -2286,6 +2292,8 @@ FocusScope {
             background: null
 
             PanelButton {
+                id: questionMain
+
                 objectName: "sessionsQuestionButton"
                 text: root.questionShown === null ? "" : root.questionShown.button
                 primary: true
@@ -2298,6 +2306,8 @@ FocusScope {
                         root.runConfirmed(asked);
                     }
                 }
+                KeyNavigation.tab: questionCancel
+                KeyNavigation.backtab: questionCancel
             }
 
             PanelButton {
@@ -2307,6 +2317,8 @@ FocusScope {
                 text: "Cancel"
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: questionDialog.close()
+                KeyNavigation.tab: questionMain
+                KeyNavigation.backtab: questionMain
             }
         }
     }

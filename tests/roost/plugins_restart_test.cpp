@@ -34,6 +34,7 @@
 #include "helpers/detached_daemons.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/daemon_launcher.hpp"
@@ -722,7 +723,18 @@ private slots:
         KeyboardAtClose atClose(SettingsWindow());
         QVERIFY(QObject::connect(Dialog(), SIGNAL(closed()), &atClose,
                                  SLOT(OnClosed())));
-        TabTo(InDialog("confirmButton"));
+        // Tab as on a Mac with Full Keyboard Access off: the dialog chains
+        // its buttons itself (issue 736).
+        const testing::ScopedTabFocusTextControls textControlsOnly;
+        QTest::keyClick(SettingsWindow(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("confirmButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(SettingsWindow(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("cancelButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(SettingsWindow(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(InDialog("confirmButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         QTest::keyClick(SettingsWindow(), Qt::Key_Space);
         QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
 

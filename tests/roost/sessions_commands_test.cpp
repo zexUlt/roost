@@ -24,6 +24,7 @@
 #include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -124,6 +125,9 @@ class SessionsCommandsTest : public SessionsWindow {
 
 private:
     std::optional<ScopedEnv> Home_;
+    // Tab as on a Mac with Full Keyboard Access off: buttons are not reached
+    // unless the dialog chains them (issue 736).
+    ScopedTabFocusTextControls TabOnlyTextControls_;
     QString TabNowOfList() { return List()->property("tab").toString(); }
 
     int SessionsCount() { return Singleton_->sessions()->rowCount(); }
@@ -427,6 +431,25 @@ private:
     }
 
 private slots:
+    // Tab and Shift+Tab walk the two buttons of the question.
+    void TabAndBacktabWalkTheButtonsOfTheQuestion() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MoveTo(GAMMA);
+        Ask(Qt::Key_D);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(AnswerHasTheKeyboard(), TIMEOUT_MS);
+        Press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+        Decline(Qt::Key_Escape);
+    }
+
     void init() {
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));

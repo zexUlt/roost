@@ -186,6 +186,8 @@ Dialog {
         background: null
 
         FormButton {
+            id: moveButton
+
             objectName: "keyConflictConfirm"
             // The verb of the action (design.md §19): the key moves from the
             // command that holds it to this one.
@@ -204,6 +206,9 @@ Dialog {
                 }
                 root.confirmed();
             }
+            // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
+            KeyNavigation.tab: cancelButton
+            KeyNavigation.backtab: cancelButton
         }
 
         FormButton {
@@ -213,6 +218,9 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
+            // Without the warning there is no main button: the capture area.
+            KeyNavigation.tab: moveButton.visible ? moveButton : capture
+            KeyNavigation.backtab: moveButton.visible ? moveButton : capture
         }
     }
 }

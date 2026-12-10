@@ -67,6 +67,8 @@ Dialog {
         background: null
 
         FormButton {
+            id: confirmButton
+
             objectName: "confirmButton"
             text: root.confirmText
             primary: true
@@ -77,6 +79,9 @@ Dialog {
             }
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()
+            // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
+            KeyNavigation.tab: cancelButton
+            KeyNavigation.backtab: cancelButton
         }
 
         FormButton {
@@ -89,6 +94,8 @@ Dialog {
             // The style's button answers Space only: Enter on Cancel declines.
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()
+            KeyNavigation.tab: confirmButton
+            KeyNavigation.backtab: confirmButton
         }
     }
 }
