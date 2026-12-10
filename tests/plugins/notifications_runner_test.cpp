@@ -153,6 +153,52 @@ private slots:
         QCOMPARE(runner.RunningCount(), 0);
     }
 
+    // The backend closes the lifeline itself when a command ends: what the
+    // command left in the background (`run: "foo &"`) must survive that.
+    void ABackgroundProcessOutlivesTheCommandThatEndedNormally() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString sleepPath = dir.filePath("sleep.pid");
+        const QString groupPath = dir.filePath("group.pid");
+        pid_t sleepPid = 0;
+        const auto cleanup = qScopeGuard([&] {
+            if (sleepPid > 0) {
+                ::kill(sleepPid, SIGKILL);
+            }
+        });
+        CommandRunner runner(RunnerOptions{}, Collect());
+        // The command is the leader of its group, so $$ is the group id.
+        QVERIFY(runner.Submit(
+            Job("bg", QStringLiteral("sleep 600 >/dev/null 2>&1 & echo $! > "
+                                     "'%1'; echo $$ > '%2'")
+                          .arg(sleepPath, groupPath))));
+        QTRY_COMPARE_WITH_TIMEOUT(Results_.size(), std::size_t{1}, TIMEOUT_MS);
+        QCOMPARE(Results_[0].ExitCode, std::optional<int>(0));
+        const auto readPid = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly)
+                       ? file.readAll().trimmed().toInt()
+                       : 0;
+        };
+        sleepPid = readPid(sleepPath);
+        const int group = readPid(groupPath);
+        QVERIFY(sleepPid > 0);
+        QVERIFY(group > 0);
+
+        // The watchdog has seen the close when only the sleep is left in the
+        // group. If it had killed the group, nothing would be left at all.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                QProcess pgrep;
+                pgrep.start("pgrep", {"-g", QString::number(group)});
+                return pgrep.waitForFinished(TIMEOUT_MS) &&
+                       pgrep.readAllStandardOutput().trimmed().toInt() ==
+                           sleepPid;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(::kill(sleepPid, 0), 0);
+    }
+
     // The command leaves on its own EOF before the watchdog looks: its child
     // in the group has to die all the same. The watchdog is stopped until the
     // command is gone, which is the order of that race.

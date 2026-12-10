@@ -161,7 +161,10 @@ private:
         }
         Timer_.stop();
         Process_.disconnect(this);
-        Lifeline_.Close();
+        // A normal end says goodbye: background processes of the command
+        // (`run: "foo &"`) live on. After a timeout the group was killed
+        // already, so the goodbye is harmless.
+        Lifeline_.Release();
         CommandResult result{.Name = Job_.Name,
                              .Event = Job_.Event,
                              .ExitCode = exitCode,

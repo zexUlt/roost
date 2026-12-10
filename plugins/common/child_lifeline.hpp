@@ -14,13 +14,16 @@ namespace roost::plugin {
 // one ends. There is no PDEATHSIG on macOS, so the way is the one of
 // tests/helpers/process_lifeline: a pipe whose write end only the parent
 // holds, and a watchdog, a fork of the child made before it execs, that reads
-// the other end and kills the child's process group when the pipe reaches EOF.
+// the other end and kills the child's process group when the pipe reaches EOF
+// with no byte in it.
 //
 // Use: Open(), then in the child process modifier of the QProcess, after
 // setsid(), Guard(ReadEnd(), WriteEnd()). Closing the lifeline (Close(), the
 // destructor, or the death of the parent) makes the watchdog kill the group,
-// even if the command has ended by then; a watchdog that sees its command gone
-// while the pipe is still open ends quietly.
+// even if the command has ended by then. Release() first says goodbye with one
+// byte: the watchdog then leaves without killing, so what a command that
+// ended normally left in the background (`run: "foo &"`) lives on. A watchdog
+// that sees its command gone while the pipe is still open ends quietly.
 class ChildLifeline {
 public:
     ChildLifeline() = default;
@@ -36,7 +39,10 @@ public:
     // not hold them. Fails if there is no pipe; the reason is the text of the
     // errno of pipe.
     std::expected<void, QString> Open(PipeFunction pipe = &::pipe);
+    // Closes, and the watchdog kills the group.
     void Close();
+    // Closes after a goodbye: the watchdog leaves, the group is not killed.
+    void Release();
 
     // Open() plus the child process modifier of `process`: the child becomes
     // the leader of a session and group of its own (do not also give

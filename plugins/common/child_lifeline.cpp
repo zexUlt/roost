@@ -61,9 +61,19 @@ void CloseAllBut(int keep) {
         // EOF first: the command may exit on its own EOF before the watchdog
         // looks, and its children in the group are still to be killed.
         if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
-            // Nobody writes, so EOF. The watchdog is in the group, so the
-            // group id is not reused while it lives, even if the command is
-            // gone.
+            char goodbye;
+            const ssize_t got = ::read(lifeline, &goodbye, 1);
+            if (got < 0 && errno == EINTR) {
+                continue;
+            }
+            // A byte is the backend saying that the command ended as it
+            // should: what the command left in the background lives on.
+            if (got > 0) {
+                break;
+            }
+            // EOF with no byte: the backend is gone or dropped the command.
+            // The watchdog is in the group, so the group id is not reused
+            // while it lives, even if the command is gone.
             ::killpg(::getpgrp(), SIGKILL);
             break;
         }
@@ -101,6 +111,16 @@ std::expected<void, QString> ChildLifeline::Open(PipeFunction pipe) {
     Read_ = ends[0];
     Write_ = ends[1];
     return {};
+}
+
+void ChildLifeline::Release() {
+    if (Write_ >= 0) {
+        // One byte in an empty pipe does not block; the read end is ours, so
+        // there is no SIGPIPE. If it fails, the watchdog sees EOF and kills.
+        const char goodbye = 0;
+        [[maybe_unused]] const ssize_t written = ::write(Write_, &goodbye, 1);
+    }
+    Close();
 }
 
 void ChildLifeline::Close() {
