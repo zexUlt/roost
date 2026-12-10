@@ -119,9 +119,9 @@ public:
     quint64 Polls() const noexcept {
         return Polls_.load(std::memory_order_relaxed);
     }
-    // The most TextBytes that one read of a file held before it cut them to the
-    // ring (the memory of a read that is not bounded by the ring itself); any
-    // thread. For tests.
+    // The most TextBytes that one read of a file held after each cut of its run
+    // to the ring (so a read that no cut bounds shows here); any thread. For
+    // tests.
     qint64 PeakRunBytes() const noexcept {
         return PeakRunBytes_.load(std::memory_order_relaxed);
     }
