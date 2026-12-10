@@ -1157,6 +1157,39 @@ private slots:
         CheckTheCursorStaysInView();
     }
 
+    void ALongListHasAScrollBarThatFollowsTheScroll() {
+        FailOnWarnings();
+        Boot(COUNT_MANY, MANY_CLAUDE.toUtf8().constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* bar = Part("sessionListBar");
+        QVERIFY(bar != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        // The bar takes no keyboard: the list keeps it.
+        QVERIFY(!bar->hasActiveFocus());
+        QVERIFY(ListView()->hasActiveFocus());
+        QCOMPARE(bar->property("position").toReal(), 0.0);
+        const qreal before = ListView()->property("contentY").toReal();
+        ListView()->setProperty("contentY", before + 400);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->property("position").toReal() > 0.0,
+                                 TIMEOUT_MS);
+        Snapshot("scrolled");
+    }
+
+    void AListThatFitsHasNoScrollBar() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(ListView()->height() >
+                ListView()->property("contentHeight").toReal());
+        QQuickItem* bar = Part("sessionListBar");
+        QVERIFY(bar != nullptr);
+        QVERIFY(!bar->isVisible());
+    }
+
     void TheHelpTakesEnterAndTab() {
         FailOnWarnings();
         Boot();

@@ -2661,6 +2661,28 @@ FocusScope {
         Accessible.role: Accessible.List
         Accessible.name: "Sessions"
 
+        // The bar lies in the panel padding right of the list: the rows keep
+        // their width, and nothing is reserved while the list fits. It is
+        // visible whenever the list can scroll, not only while it moves. It
+        // takes no focus: the keys stay with the list.
+        ScrollBar.vertical: ScrollBar {
+            objectName: "sessionListBar"
+            parent: list.parent
+            anchors.top: list.top
+            anchors.bottom: list.bottom
+            anchors.left: list.right
+            anchors.leftMargin: 4
+            width: 6
+            focusPolicy: Qt.NoFocus
+            policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            contentItem: Rectangle {
+                implicitWidth: 6
+                radius: width / 2
+                color: Roost.theme.textMuted
+                opacity: parent.pressed ? 1 : 0.6
+            }
+        }
+
         // A session card is dragged to a category with the mouse or the
         // touchpad (the state is `root.dragRef`). One handler on the list, not
         // one per row: the view drops the delegates that scroll out of sight,
