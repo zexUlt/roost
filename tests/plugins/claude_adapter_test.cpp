@@ -292,6 +292,10 @@ private slots:
     }
 
     void cleanup() {
+        // A red run leaves the hanging fake and its sleep behind.
+        for (const pid_t pid : Pids()) {
+            ::kill(pid, SIGKILL);
+        }
         if (Adapter_) {
             // Let it stop its run of claude; a killed adapter leaves it.
             Adapter_->closeWriteChannel();

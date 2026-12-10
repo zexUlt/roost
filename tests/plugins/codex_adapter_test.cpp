@@ -289,6 +289,11 @@ private slots:
     }
 
     void cleanup() {
+        // A failed case must not leave the fake's child behind.
+        if (ChildPid_ > 0) {
+            ::kill(ChildPid_, SIGKILL);
+            ChildPid_ = 0;
+        }
         // A case that killed the adapter has waited for its end already.
         if (!std::exchange(Killed_, false)) {
             Process_.closeWriteChannel();
@@ -297,10 +302,6 @@ private slots:
             QCOMPARE(Process_.exitCode(), 0);
         }
         Process_.readAll();
-        if (ChildPid_ > 0) {
-            ::kill(ChildPid_, SIGKILL);
-            ChildPid_ = 0;
-        }
     }
 
     void ListsPagesAndResumesById() {
@@ -562,7 +563,9 @@ private slots:
     }
 
     // The fake app-server forks a child and goes on running; only the
-    // lifeline can end them once the adapter is killed.
+    // lifeline can end them once the adapter is killed. The fake leaves on
+    // its own EOF at once, so the child is a member of the group left by a
+    // command that has already ended.
     void AppServerDiesWithTheAdapterThatIsKilled() {
         // The fake forks only if the file is not there: no pid of an earlier
         // case.
@@ -577,10 +580,10 @@ private slots:
         QVERIFY(ChildPid_ > 0);
         QCOMPARE(::kill(ChildPid_, 0), 0);
         QCOMPARE(::kill(static_cast<pid_t>(Process_.processId()), SIGKILL), 0);
+        Killed_ = true;
         QTRY_VERIFY_WITH_TIMEOUT(::kill(ChildPid_, 0) == -1 && errno == ESRCH,
                                  10000);
         ChildPid_ = 0;
-        Killed_ = true;
         QTRY_COMPARE_WITH_TIMEOUT(Process_.state(), QProcess::NotRunning,
                                   10000);
     }

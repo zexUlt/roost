@@ -58,20 +58,20 @@ void CloseAllBut(int keep) {
     CloseAllBut(lifeline);
     pollfd watched{lifeline, POLLIN, 0};
     for (;;) {
+        // EOF first: the command may exit on its own EOF before the watchdog
+        // looks, and its children in the group are still to be killed.
+        if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
+            // Nobody writes, so EOF. The watchdog is in the group, so the
+            // group id is not reused while it lives, even if the command is
+            // gone.
+            ::killpg(::getpgrp(), SIGKILL);
+            break;
+        }
         // The command is gone and the watchdog was handed to init: nothing
         // left to guard.
         if (::getppid() != command) {
-            ::_exit(0);
+            break;
         }
-        if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
-            break;  // Nobody writes, so EOF.
-        }
-    }
-    // EOF also comes from a normal end of the run, when the command has left
-    // and its pid may be reused. While the command is still the parent, even
-    // as a zombie, the pid and its group cannot belong to anyone else.
-    if (::getppid() == command) {
-        ::killpg(command, SIGKILL);
     }
     ::_exit(0);
 }
@@ -83,12 +83,21 @@ ChildLifeline::~ChildLifeline() { Close(); }
 std::expected<void, QString> ChildLifeline::Open(PipeFunction pipe) {
     Close();
     int ends[2] = {-1, -1};
-    if (pipe(ends) != 0) {
+#ifdef __linux__
+    // Close-on-exec from the start, no window for a concurrent fork; macOS has
+    // no pipe2. A substituted pipe function is called as it is.
+    const int made = pipe == &::pipe ? ::pipe2(ends, O_CLOEXEC) : pipe(ends);
+#else
+    const int made = pipe(ends);
+#endif
+    if (made != 0) {
         return std::unexpected(QString::fromLocal8Bit(std::strerror(errno)));
     }
+#ifndef __linux__
     for (const int fd : ends) {
         ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     }
+#endif
     Read_ = ends[0];
     Write_ = ends[1];
     return {};

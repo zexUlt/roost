@@ -18,8 +18,9 @@ namespace roost::plugin {
 //
 // Use: Open(), then in the child process modifier of the QProcess, after
 // setsid(), Guard(ReadEnd(), WriteEnd()). Closing the lifeline (Close(), the
-// destructor, or the death of the parent) makes a watchdog whose child is
-// still running kill the group; one whose child is gone ends quietly.
+// destructor, or the death of the parent) makes the watchdog kill the group,
+// even if the command has ended by then; a watchdog that sees its command gone
+// while the pipe is still open ends quietly.
 class ChildLifeline {
 public:
     ChildLifeline() = default;

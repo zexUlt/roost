@@ -3,15 +3,20 @@
 
 #include <QFile>
 #include <QJsonDocument>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
 
+#include <signal.h>
+
 #include <cerrno>
 #include <cstring>
 #include <vector>
 
+#include "common/child_lifeline.hpp"
 #include "helpers/scoped_env.hpp"
 #include "notifications/backend/command_runner.hpp"
 
@@ -146,6 +151,58 @@ private slots:
                  QStringLiteral("no pipe for the lifeline of the command: ") +
                      QString::fromLocal8Bit(std::strerror(EMFILE)));
         QCOMPARE(runner.RunningCount(), 0);
+    }
+
+    // The command leaves on its own EOF before the watchdog looks: its child
+    // in the group has to die all the same. The watchdog is stopped until the
+    // command is gone, which is the order of that race.
+    void TheGroupDiesWhenTheCommandEndedBeforeTheWatchdogLooked() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pidPath = dir.filePath("sleep.pid");
+        roost::plugin::ChildLifeline lifeline;
+        QProcess command;
+        QVERIFY(lifeline.Arm(command).has_value());
+        command.start("/bin/sh", {"-c", "sleep 600 & echo $! > \"$1\"; wait",
+                                  "sh", pidPath});
+        QVERIFY(command.waitForStarted(TIMEOUT_MS));
+        const auto commandPid = static_cast<pid_t>(command.processId());
+        pid_t sleepPid = 0;
+        pid_t watchdog = 0;
+        const auto cleanup = qScopeGuard([&] {
+            for (const pid_t pid : {sleepPid, watchdog}) {
+                if (pid > 0) {
+                    ::kill(pid, SIGKILL);
+                }
+            }
+            ::kill(commandPid, SIGKILL);
+            command.waitForFinished(TIMEOUT_MS);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(pidPath).size() > 0, TIMEOUT_MS);
+        QFile pidFile(pidPath);
+        QVERIFY(pidFile.open(QIODevice::ReadOnly));
+        sleepPid = pidFile.readAll().trimmed().toInt();
+        QVERIFY(sleepPid > 0);
+
+        // The other child of the command is the watchdog.
+        QProcess pgrep;
+        pgrep.start("pgrep", {"-P", QString::number(commandPid)});
+        QVERIFY(pgrep.waitForFinished(TIMEOUT_MS));
+        for (const QByteArray& line :
+             pgrep.readAllStandardOutput().split('\n')) {
+            if (const pid_t pid = line.toInt(); pid > 0 && pid != sleepPid) {
+                watchdog = pid;
+            }
+        }
+        QVERIFY(watchdog > 0);
+
+        QCOMPARE(::kill(watchdog, SIGSTOP), 0);
+        lifeline.Close();
+        QCOMPARE(::kill(commandPid, SIGKILL), 0);
+        QVERIFY(command.waitForFinished(TIMEOUT_MS));
+        QCOMPARE(::kill(watchdog, SIGCONT), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(sleepPid, 0) == -1 && errno == ESRCH,
+                                 TIMEOUT_MS);
     }
 };
 
