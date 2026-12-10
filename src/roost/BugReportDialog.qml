@@ -49,6 +49,8 @@ Dialog {
     title: "Report a Bug"
     modal: true
     width: Math.min(520, (Overlay.overlay ? Overlay.overlay.width : 520) - 2 * Roost.theme.windowMargin)
+    // Never higher than the window less a margin on each side.
+    height: Math.min(implicitHeight, (Overlay.overlay ? Overlay.overlay.height : implicitHeight) - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
     padding: Roost.theme.panelPadding
@@ -91,179 +93,189 @@ Dialog {
         font: root.font
     }
 
-    contentItem: ColumnLayout {
-        spacing: 8
+    // The body scrolls when the window is lower than the form: the buttons of
+    // the footer stay in view.
+    contentItem: ScrollView {
+        id: scroll
 
-        Label {
-            text: "What went wrong?"
-            visible: !root.done
-        }
+        contentWidth: availableWidth
+        clip: true
 
-        ScrollView {
-            objectName: "descriptionScroll"
-            Layout.fillWidth: true
-            Layout.preferredHeight: 140
-            visible: !root.done
+        ColumnLayout {
+            width: scroll.availableWidth
+            spacing: 8
 
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.inputBackground
-                border.width: descriptionField.activeFocus ? Roost.theme.cursorRingWidth : 1
-                border.color: descriptionField.activeFocus ? Roost.theme.focus : Roost.theme.line
-            }
-
-            TextArea {
-                id: descriptionField
-
-                objectName: "descriptionField"
-                Accessible.name: "What went wrong?"
-                wrapMode: TextEdit.Wrap
-                leftPadding: 12
-                rightPadding: 12
-                selectionColor: Roost.theme.selection
-                selectedTextColor: Roost.theme.textStrong
-                background: null
-                placeholderText: "Describe the problem and how to reproduce it"
-            }
-        }
-
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: "The zip will contain about.txt, description.txt and:"
-            visible: !root.done
-        }
-
-        Repeater {
-            model: root.fileList
-            delegate: SelectableText {
-                required property var modelData
-
-                objectName: "fileEntry"
-                Layout.fillWidth: true
-                wrapMode: TextEdit.Wrap
-                text: "  " + modelData.text
+            Label {
+                text: "What went wrong?"
                 visible: !root.done
             }
-        }
 
-        Label {
-            objectName: "noLogsText"
-            text: "  (no log files found)"
-            visible: !root.done && root.fileList.length === 0
-        }
+            ScrollView {
+                objectName: "descriptionScroll"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                visible: !root.done
 
-        // The box is restyled by its own indicator and content, as PageCheckBox
-        // of the notifications plugin does (the plugin cannot share it).
-        CheckBox {
-            id: settingsBox
+                background: Rectangle {
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.inputBackground
+                    border.width: descriptionField.activeFocus ? Roost.theme.cursorRingWidth : 1
+                    border.color: descriptionField.activeFocus ? Roost.theme.focus : Roost.theme.line
+                }
 
-            objectName: "includeSettingsBox"
-            text: "Include settings"
-            visible: !root.done
-            implicitHeight: 34
-            font: Roost.theme.rowFont
-            spacing: 8
-            onToggled: root.refresh()
+                TextArea {
+                    id: descriptionField
 
-            indicator: Rectangle {
-                x: settingsBox.leftPadding
-                y: (settingsBox.height - height) / 2
-                implicitWidth: 20
-                implicitHeight: 20
-                radius: Roost.theme.radiusSmall
-                color: settingsBox.checked ? Roost.theme.primary : Roost.theme.inputBackground
-                border.width: 1
-                border.color: settingsBox.checked ? color : Roost.theme.textMuted
+                    objectName: "descriptionField"
+                    Accessible.name: "What went wrong?"
+                    wrapMode: TextEdit.Wrap
+                    leftPadding: 12
+                    rightPadding: 12
+                    selectionColor: Roost.theme.selection
+                    selectedTextColor: Roost.theme.textStrong
+                    background: null
+                    placeholderText: "Describe the problem and how to reproduce it"
+                }
+            }
 
-                Text {
-                    anchors.centerIn: parent
-                    visible: settingsBox.checked
-                    text: "✓"
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "The zip will contain about.txt, description.txt and:"
+                visible: !root.done
+            }
+
+            Repeater {
+                model: root.fileList
+                delegate: SelectableText {
+                    required property var modelData
+
+                    objectName: "fileEntry"
+                    Layout.fillWidth: true
+                    wrapMode: TextEdit.Wrap
+                    text: "  " + modelData.text
+                    visible: !root.done
+                }
+            }
+
+            Label {
+                objectName: "noLogsText"
+                text: "  (no log files found)"
+                visible: !root.done && root.fileList.length === 0
+            }
+
+            // The box is restyled by its own indicator and content, as PageCheckBox
+            // of the notifications plugin does (the plugin cannot share it).
+            CheckBox {
+                id: settingsBox
+
+                objectName: "includeSettingsBox"
+                text: "Include settings"
+                visible: !root.done
+                implicitHeight: 34
+                font: Roost.theme.rowFont
+                spacing: 8
+                onToggled: root.refresh()
+
+                indicator: Rectangle {
+                    x: settingsBox.leftPadding
+                    y: (settingsBox.height - height) / 2
+                    implicitWidth: 20
+                    implicitHeight: 20
+                    radius: Roost.theme.radiusSmall
+                    color: settingsBox.checked ? Roost.theme.primary : Roost.theme.inputBackground
+                    border.width: 1
+                    border.color: settingsBox.checked ? color : Roost.theme.textMuted
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: settingsBox.checked
+                        text: "✓"
+                        font: settingsBox.font
+                        color: Roost.theme.primaryText
+                    }
+
+                    Rectangle {
+                        objectName: "focusRing"
+                        anchors.fill: parent
+                        anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                        visible: settingsBox.visualFocus
+                        radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
+                        color: "transparent"
+                        border.width: Roost.theme.cursorRingWidth
+                        border.color: Roost.theme.focus
+                    }
+                }
+                contentItem: Text {
+                    text: settingsBox.text
                     font: settingsBox.font
-                    color: Roost.theme.primaryText
+                    color: Roost.theme.text
+                    verticalAlignment: Text.AlignVCenter
+                    leftPadding: settingsBox.indicator.width + settingsBox.spacing
                 }
-
-                Rectangle {
-                    objectName: "focusRing"
-                    anchors.fill: parent
-                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                    visible: settingsBox.visualFocus
-                    radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
-                    color: "transparent"
-                    border.width: Roost.theme.cursorRingWidth
-                    border.color: Roost.theme.focus
-                }
+                background: null
             }
-            contentItem: Text {
-                text: settingsBox.text
-                font: settingsBox.font
-                color: Roost.theme.text
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: settingsBox.indicator.width + settingsBox.spacing
-            }
-            background: null
-        }
 
-        SelectableText {
-            id: errorText
+            SelectableText {
+                id: errorText
 
-            objectName: "errorText"
-            Layout.fillWidth: true
-            wrapMode: TextEdit.Wrap
-            color: Roost.theme.windowError
-            text: bugReport.error
-            visible: bugReport.error !== "" && !root.done
-            // An error that the user must hear when it comes: the focus is
-            // not on it. `create` calls this at each failure, not at each
-            // change of the text.
-            Accessible.role: Accessible.AlertMessage
-            Accessible.name: text
+                objectName: "errorText"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.Wrap
+                color: Roost.theme.windowError
+                text: bugReport.error
+                visible: bugReport.error !== "" && !root.done
+                // An error that the user must hear when it comes: the focus is
+                // not on it. `create` calls this at each failure, not at each
+                // change of the text.
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
 
-            function announce(message) {
-                if (message !== "") {
-                    Accessible.announce(message, Accessible.Assertive);
+                function announce(message) {
+                    if (message !== "") {
+                        Accessible.announce(message, Accessible.Assertive);
+                    }
                 }
             }
-        }
 
-        SelectableText {
-            objectName: "zipPathText"
-            Layout.fillWidth: true
-            wrapMode: TextEdit.WrapAnywhere
-            text: "Saved: " + bugReport.zipPath
-            visible: root.done
-            // The result, heard when the zip is written.
-            onVisibleChanged: {
-                if (visible) {
-                    Accessible.announce(text, Accessible.Polite);
+            SelectableText {
+                objectName: "zipPathText"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WrapAnywhere
+                text: "Saved: " + bugReport.zipPath
+                visible: root.done
+                // The result, heard when the zip is written.
+                onVisibleChanged: {
+                    if (visible) {
+                        Accessible.announce(text, Accessible.Polite);
+                    }
                 }
             }
-        }
 
-        SelectableText {
-            Layout.fillWidth: true
-            wrapMode: TextEdit.Wrap
-            text: "Send us the zip: open an issue and attach it."
-            visible: root.done
-        }
-
-        // A Flow: at a narrow window the second button goes to the next line.
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8
-            visible: root.done
-
-            FormButton {
-                objectName: "showButton"
-                text: Qt.platform.os === "osx" ? "Show in Finder" : "Show in Folder"
-                onClicked: bugReport.showInFolder()
+            SelectableText {
+                Layout.fillWidth: true
+                wrapMode: TextEdit.Wrap
+                text: "Send us the zip: open an issue and attach it."
+                visible: root.done
             }
 
-            FormButton {
-                objectName: "issueButton"
-                text: "Open GitHub Issue"
-                onClicked: bugReport.openIssue(descriptionField.text)
+            // A Flow: at a narrow window the second button goes to the next line.
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: root.done
+
+                FormButton {
+                    objectName: "showButton"
+                    text: Qt.platform.os === "osx" ? "Show in Finder" : "Show in Folder"
+                    onClicked: bugReport.showInFolder()
+                }
+
+                FormButton {
+                    objectName: "issueButton"
+                    text: "Open GitHub Issue"
+                    onClicked: bugReport.openIssue(descriptionField.text)
+                }
             }
         }
     }
