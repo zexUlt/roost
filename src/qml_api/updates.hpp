@@ -279,7 +279,9 @@ private:
     // (`checkResult`) and `checked`.
     void endRound();
     void onReply(QNetworkReply* reply);
+    QNetworkReply* ask(const QUrl& url, bool redirectIsAnswer = false);
     void readAnswer(QNetworkReply& reply);
+    void readLatestPage(QNetworkReply& reply, int status);
     void readBetaAnswer(QNetworkReply& reply);
     // Writes a warning for a failure that the last one was not.
     void failed(const QString& reason);
@@ -343,6 +345,8 @@ private:
     QString LastFailure_;
     QString LastBetaFailure_;
     QString CheckResult_;
+    // The beta request of the round met the used-up API limit.
+    bool BetaLimited_ = false;
     // The round found a release: CheckResult_ names it, unless `newest` does.
     bool CheckFound_ = false;
     EInstall Phase_ = EInstall::Idle;

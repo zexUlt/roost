@@ -46,18 +46,29 @@ public:
         QByteArray Body;
         QByteArray Location;
         bool Hold = false;
+        // Extra header lines, each ending in "\r\n".
+        QByteArray Headers;
 
+        // What the REST API answers an IP whose limit is used up.
+        static Route RateLimited(int status = 403) {
+            return Route{status,
+                         "{\"message\": \"API rate limit exceeded\"}",
+                         {},
+                         false,
+                         "x-ratelimit-limit: 60\r\nx-ratelimit-remaining: "
+                         "0\r\nx-ratelimit-reset: 4102444800\r\n"};
+        }
         static Route Serving(const QByteArray& body) {
-            return Route{200, body, {}, false};
+            return Route{200, body, {}, false, {}};
         }
         static Route Failing(int status, const QByteArray& body) {
-            return Route{status, body, {}, false};
+            return Route{status, body, {}, false, {}};
         }
         static Route Redirecting(const QByteArray& location) {
-            return Route{302, {}, location, false};
+            return Route{302, {}, location, false, {}};
         }
         static Route Waiting(const QByteArray& body) {
-            return Route{200, body, {}, true};
+            return Route{200, body, {}, true, {}};
         }
     };
     void Serve(const QByteArray& path, const Route& route) {
