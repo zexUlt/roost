@@ -578,7 +578,7 @@ add_dependencies(notifications_test roostd fixture_backend notifications-backend
 
 # The keep-awake plugin: the real roostd, the real backend, a fixture agent and
 # fake caffeinate and systemd-inhibit first in PATH (never the real ones).
-roost_add_qt_test(keepawake_test plugins/keepawake_test.cpp roost_test_helpers)
+roost_add_qt_test(keepawake_test plugins/keepawake_test.cpp roost_test_helpers keepawake_backend_lib)
 target_compile_definitions(keepawake_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"

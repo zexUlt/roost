@@ -2,9 +2,11 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QTimer>
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <utility>
@@ -16,6 +18,13 @@ namespace roost::keepawake {
 namespace {
 
 const QString PLUGIN = QStringLiteral("keepawake");
+
+// The delay before a hold that ended by itself is started again: doubled each
+// time, so that a program that dies at once does not spin; back to the first
+// after a hold that lived HEALTHY_MS.
+constexpr int FIRST_RESTART_MS = 500;
+constexpr int MAX_RESTART_MS = 30000;
+constexpr qint64 HEALTHY_MS = 10000;
 
 // One line on stderr with the prefix "<4>" (warning), which roostd logs as a
 // warning of the plugin.
@@ -155,12 +164,21 @@ void KeepAwake::Refresh() {
                          .arg(ReasonOf(response)));
                 return;
             }
-            Working_ = 0;
-            for (const QJsonValue& session : sessions.toArray()) {
-                if (session.toObject()
-                        .value(QStringLiteral("state"))
-                        .toString() == QStringLiteral("working")) {
-                    ++Working_;
+            // An adapter that is restarting is missing from the list, and its
+            // working sessions with it: the count of before stays.
+            const bool incomplete = !response.value(QStringLiteral("result"))
+                                         .toObject()
+                                         .value(QStringLiteral("unavailable"))
+                                         .toArray()
+                                         .isEmpty();
+            if (!incomplete) {
+                Working_ = 0;
+                for (const QJsonValue& session : sessions.toArray()) {
+                    if (session.toObject()
+                            .value(QStringLiteral("state"))
+                            .toString() == QStringLiteral("working")) {
+                        ++Working_;
+                    }
                 }
             }
             Evaluate();
@@ -169,7 +187,10 @@ void KeepAwake::Refresh() {
 
 void KeepAwake::Evaluate() {
     const bool wanted = Enabled_ && Working_ > 0;
-    if (wanted && !Hold_ && !Failed_) {
+    if (!Enabled_) {
+        Error_.clear();
+    }
+    if (wanted && !Hold_ && !Failed_ && !Retrying_) {
         StartHold();
     } else if (!wanted && Hold_) {
         StopHold();
@@ -179,14 +200,17 @@ void KeepAwake::Evaluate() {
     std::fprintf(stderr, "keepawake: enabled=%d working=%d holding=%d\n",
                  Enabled_, Working_, holding);
     std::fflush(stderr);
-    if (Published_ != holding) {
+    if (Published_ != holding || PublishedError_ != Error_) {
         Published_ = holding;
+        PublishedError_ = Error_;
         SendRequest(
             QStringLiteral("store.patch"),
-            QJsonObject{{QStringLiteral("patch"),
-                         QJsonObject{{QStringLiteral("state"),
-                                      QJsonObject{{QStringLiteral("holding"),
-                                                   holding}}}}}},
+            QJsonObject{
+                {QStringLiteral("patch"),
+                 QJsonObject{
+                     {QStringLiteral("state"),
+                      QJsonObject{{QStringLiteral("holding"), holding},
+                                  {QStringLiteral("error"), Error_}}}}}},
             [](const QJsonObject& response) {
                 if (response.contains(QStringLiteral("error"))) {
                     Warn(QStringLiteral("cannot write the state: %1")
@@ -236,25 +260,48 @@ void KeepAwake::StartHold() {
         // The watchdog has its own copy; this one would keep the pipe open.
         ::close(writeEnd);
     });
-    const auto ended = [this, process](const QString& why) {
+    // `restart`: the process ran and ended by itself, which a later try may
+    // mend; a process that cannot be started is not tried again before the
+    // next event.
+    const auto ended = [this, process](const QString& why, bool restart) {
         if (Hold_.get() != process) {
             return;
         }
         Warn(QStringLiteral("the hold ended: %1").arg(why));
         Lifeline_.Close();
-        Failed_ = true;
         Hold_.release()->deleteLater();
+        if (restart) {
+            if (Started_.hasExpired(HEALTHY_MS)) {
+                RestartDelayMs_ = FIRST_RESTART_MS;
+            }
+            Retrying_ = true;
+            QTimer::singleShot(RestartDelayMs_, this, [this] {
+                Retrying_ = false;
+                Evaluate();
+            });
+            RestartDelayMs_ = std::min(RestartDelayMs_ * 2, MAX_RESTART_MS);
+        } else {
+            Failed_ = true;
+            Error_ = why;
+        }
         Evaluate();
     };
     connect(process, &QProcess::errorOccurred, this,
             [ended, process](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart) {
-                    ended(process->errorString());
+                    ended(process->errorString(), false);
                 }
             });
+    connect(process, &QProcess::started, this, [this] {
+        Started_.start();
+        if (!Error_.isEmpty()) {
+            Error_.clear();
+            Evaluate();
+        }
+    });
     connect(process, &QProcess::finished, this,
             [ended](int exitCode, QProcess::ExitStatus) {
-                ended(QStringLiteral("exit code %1").arg(exitCode));
+                ended(QStringLiteral("exit code %1").arg(exitCode), true);
             });
     Hold_ = std::move(hold);
     process->start();

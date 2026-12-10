@@ -24,6 +24,7 @@
 #include "core/rpc_client.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
+#include "keepawake/backend/keep_awake.hpp"
 
 using namespace roost;
 using roost::testing::RoostdProcess;
@@ -112,7 +113,8 @@ private:
     }
 
     // The fakes of both platforms: the one that is not run is no harm. Each
-    // records "$$" (the pid stays, exec) and its arguments, then waits.
+    // records "$$" (the pid stays, exec) and its arguments, then waits; or, if
+    // the file die.once is there, deletes it and ends at once.
     bool PutFakes() {
         const QString bin = Path("bin");
         if (!QDir().mkpath(bin)) {
@@ -128,8 +130,10 @@ private:
                     "#!/bin/sh\n"
                     "echo \"$$\" >> '%1'\n"
                     "echo \"%3 $*\" >> '%2'\n"
+                    "[ -e '%4' ] && { rm -f '%4'; exit 0; }\n"
                     "exec sleep 100000\n")
-                    .arg(Path("hold.pids"), Path("hold.args"), program);
+                    .arg(Path("hold.pids"), Path("hold.args"), program,
+                         Path("die.once"));
             if (file.write(script.toUtf8()) < 0 ||
                 !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
                                      QFile::ExeOwner)) {
@@ -193,17 +197,19 @@ private:
         for (auto it = states.begin(); it != states.end(); ++it) {
             listed.append(QJsonObject{{"id", it.key()}, {"state", it.value()}});
         }
+        AgentAnswers(QJsonObject{{"result", listed}});
+        Reports({Report(states.firstKey(), states.first())});
+    }
+
+    // What the fixture agent answers to sessions.list from now on: {"result":
+    // ...} or {"error": ...}, see fixture_backend.cpp.
+    void AgentAnswers(const QJsonObject& answer) {
         QFile file(Roostd_->PluginsPath() + "/fix/agent.json");
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        QVERIFY(
-            file.write(QJsonDocument(
-                           QJsonObject{
-                               {"agent.listSessions",
-                                QJsonObject{
-                                    {AGENT, QJsonObject{{"result", listed}}}}}})
-                           .toJson()) > 0);
-        file.close();
-        Reports({Report(states.firstKey(), states.first())});
+        QVERIFY(file.write(
+                    QJsonDocument(QJsonObject{{"agent.listSessions",
+                                               QJsonObject{{AGENT, answer}}}})
+                        .toJson()) > 0);
     }
 
     void SetSwitch(bool enabled) {
@@ -227,6 +233,20 @@ private:
                           .toObject()
                           .value("holding")
                           .toBool();
+    }
+
+    // `state.error` of the document, what the settings page shows.
+    QString StateError() {
+        const rpc::Result got =
+            Call("store.get", QJsonObject{{"plugin", PLUGIN}});
+        return got ? got->toObject()
+                         .value("document")
+                         .toObject()
+                         .value("state")
+                         .toObject()
+                         .value("error")
+                         .toString()
+                   : QString();
     }
 
     std::unique_ptr<ScopedEnv> Path_;
@@ -312,11 +332,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!Holding(), TIMEOUT_MS);
     }
 
-    // The hold is a child of the backend, which is a child of roostd. A
-    // backend that exits stops its hold itself; one that is killed cannot, and
-    // then the watchdog of the lifeline does. A hold that outlives them keeps
-    // the computer awake for good.
-    void NoHoldOutlivesRoostd() {
+    // The hold is a child of the backend. A backend that is killed cannot stop
+    // its hold itself; the watchdog of the lifeline does. A hold that outlives
+    // it keeps the computer awake for good.
+    void NoHoldOutlivesItsBackend() {
         QVERIFY(Start());
         SetSwitch(true);
         SessionsAre({{"s1", "working"}});
@@ -327,8 +346,118 @@ private slots:
         const qint64 backend = ParentOf(pid);
         QVERIFY(backend > 1);
         QCOMPARE(::kill(static_cast<pid_t>(backend), SIGKILL), 0);
-        QCOMPARE(::kill(static_cast<pid_t>(Roostd_->ProcessId()), SIGKILL), 0);
         QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
+    }
+
+    // A caffeinate that is killed, or a systemd-inhibit that exits, must not
+    // leave the computer free to sleep while the session goes on working: no
+    // further event may come for hours.
+    void AHoldThatEndsByItselfComesBack() {
+        QVERIFY(Start());
+        SetSwitch(true);
+        QVERIFY(QFile(Path("die.once")).open(QIODevice::WriteOnly));
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 2, TIMEOUT_MS);
+        QVERIFY(!IsRunning(Holds().first()));
+        QTRY_VERIFY_WITH_TIMEOUT(IsRunning(Holds().last()), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Holding(), TIMEOUT_MS);
+    }
+
+    // No program to hold with (nothing but an empty directory in PATH, so that
+    // the real one is out of reach): the user is told in the document.
+    void AHoldThatCannotStartIsInTheDocument() {
+        Path_.reset();
+        QVERIFY(QFile::remove(Path("bin/caffeinate")));
+        QVERIFY(QFile::remove(Path("bin/systemd-inhibit")));
+        Path_ = std::make_unique<ScopedEnv>("PATH", Path("bin").toUtf8());
+        QVERIFY(Start());
+        SetSwitch(true);
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!StateError().isEmpty(), TIMEOUT_MS);
+        QVERIFY(!Holding());
+
+        // The switch off takes the message away.
+        SetSwitch(false);
+        QTRY_VERIFY_WITH_TIMEOUT(StateError().isEmpty(), TIMEOUT_MS);
+    }
+
+    // An adapter that is restarting is not in the list, and its sessions
+    // are not gone: the hold stays.
+    void AnUnavailableAdapterDoesNotDropTheHold() {
+        QVERIFY(Start());
+        SetSwitch(true);
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1 && Holding(), TIMEOUT_MS);
+        const qint64 pid = Holds().first();
+
+        const qsizetype before = Evaluations();
+        AgentAnswers(QJsonObject{
+            {"error", QJsonObject{{"code", -32000}, {"message", "down"}}}});
+        Reports({Report("s1", "working")});
+        QTRY_VERIFY_WITH_TIMEOUT(Evaluations() > before, TIMEOUT_MS);
+        QVERIFY(IsRunning(pid));
+        QVERIFY(Holding());
+        QCOMPARE(Holds().size(), 1);
+    }
+
+    // The backend in this process, its messages to roostd caught: two
+    // sessions.list are asked, and the answers come in the order that would
+    // let a stale one decide. The first says `working`, the last `idle`; no
+    // hold may start, which the document would tell with `holding: true`.
+    void OnlyTheLatestAnswerCounts() {
+        QList<QJsonObject> sent;
+        keepawake::KeepAwake awake([&sent](const QByteArray& message) {
+            sent.append(QJsonDocument::fromJson(message).object());
+        });
+        const auto idOf = [&sent](const QString& method, int nth) {
+            int seen = 0;
+            for (const QJsonObject& message : sent) {
+                if (message.value("method").toString() == method &&
+                    seen++ == nth) {
+                    return message.value("id");
+                }
+            }
+            return QJsonValue();
+        };
+        const auto answer = [&awake](const QJsonValue& id,
+                                     const QJsonObject& result) {
+            awake.Handle(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"},
+                                                   {"id", id},
+                                                   {"result", result}})
+                             .toJson(QJsonDocument::Compact));
+        };
+        awake.Start();
+        answer(idOf("store.get", 0),
+               {{"document",
+                 QJsonObject{{"settings", QJsonObject{{"enabled", true}}}}}});
+        // The first list is asked by the switch, the second by an event.
+        const QJsonValue first = idOf("sessions.list", 0);
+        QVERIFY(first.isDouble());
+        awake.Handle(
+            QJsonDocument(
+                QJsonObject{
+                    {"jsonrpc", "2.0"},
+                    {"method", "bus.event"},
+                    {"params", QJsonObject{{"name", "session.stateChanged"},
+                                           {"payload", QJsonObject{}}}}})
+                .toJson(QJsonDocument::Compact));
+        const QJsonValue last = idOf("sessions.list", 1);
+        QVERIFY(last.isDouble());
+        answer(first, {{"sessions", QJsonArray{QJsonObject{
+                                        {"id", "s1"}, {"state", "working"}}}},
+                       {"unavailable", QJsonArray{}}});
+        answer(last,
+               {{"sessions", QJsonArray{}}, {"unavailable", QJsonArray{}}});
+        for (const QJsonObject& message : sent) {
+            QVERIFY(!message.value("params")
+                         .toObject()
+                         .value("patch")
+                         .toObject()
+                         .value("state")
+                         .toObject()
+                         .value("holding")
+                         .toBool());
+        }
     }
 };
 

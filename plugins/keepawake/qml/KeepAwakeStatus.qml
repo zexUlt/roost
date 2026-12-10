@@ -15,6 +15,19 @@ Item {
 
     implicitWidth: holding ? label.implicitWidth + 12 : 0
 
+    Accessible.role: Accessible.StaticText
+    Accessible.name: holding ? "Keeping the computer awake while sessions work" : ""
+
+    HoverHandler {
+        id: hover
+
+        enabled: root.holding
+    }
+
+    ToolTip.visible: hover.hovered && root.holding
+    ToolTip.text: "Keeping the computer awake while sessions work"
+    ToolTip.delay: 600
+
     function showDocument(document) {
         holding = !!document && typeof document.state === "object" && document.state !== null && document.state.holding === true;
     }
@@ -32,9 +45,9 @@ Item {
         anchors.centerIn: parent
         visible: root.holding
         text: "Awake"
-        font: Roost.theme.metaFont
+        font: Roost.theme.uiFont
         color: Roost.theme.textSecondary
-        Accessible.name: "Keeping the computer awake while a session works"
+        Accessible.ignored: true
     }
 
     Connections {

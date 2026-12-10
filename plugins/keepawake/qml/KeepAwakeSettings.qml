@@ -15,12 +15,17 @@ Item {
 
     // Set by the window before Component.onCompleted.
     property string pluginId
+    // Why the backend cannot hold the computer awake (state.error); empty when
+    // it can.
+    property string errorText: ""
 
     implicitHeight: column.implicitHeight
 
     function showDocument(document) {
         const settings = document && typeof document.settings === "object" && document.settings !== null ? document.settings : {};
         enabledSwitch.checked = settings.enabled === true;
+        const state = document && typeof document.state === "object" && document.state !== null ? document.state : {};
+        errorText = typeof state.error === "string" ? state.error : "";
     }
 
     function read() {
@@ -100,6 +105,17 @@ Item {
             font: Roost.theme.metaFont
             color: Roost.theme.textSecondary
             wrapMode: Text.Wrap
+        }
+
+        Label {
+            objectName: "keepAwakeError"
+            Layout.fillWidth: true
+            visible: root.errorText !== ""
+            text: "Cannot keep the computer awake: " + root.errorText
+            font: Roost.theme.metaFont
+            color: Roost.theme.error
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.AlertMessage
         }
     }
 

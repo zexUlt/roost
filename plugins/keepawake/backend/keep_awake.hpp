@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QByteArrayView>
+#include <QElapsedTimer>
 #include <QFuture>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -28,8 +29,9 @@ namespace roost::keepawake {
 // `session.*` and `store.changed` (bus.subscribe) and for its own document
 // (store.get). The document has two keys. `settings` is written by the user
 // and read here: {"enabled": false}, off when it is missing or no boolean.
-// `state` is written here, by store.patch: {"holding": bool}, whether the hold
-// is running, for the mark in the window; it is written at the start and at
+// `state` is written here, by store.patch: {"holding": bool, "error": string},
+// whether the hold is running, for the mark in the window, and why it cannot
+// be, for the settings page; it is written at the start and at
 // each change.
 //
 // Each session.stateChanged, session.removed and session.adapterStarted, and
@@ -42,7 +44,13 @@ namespace roost::keepawake {
 // working" sleep infinity`. It runs in a session of its own, with a watchdog
 // (plugin::ChildLifeline) that kills its group when this backend ends however
 // it ends, so that no hold outlives roostd. A hold that ends by itself is one
-// warning on stderr and is not started again before the next event.
+// warning on stderr and is started again after a delay that doubles while it
+// keeps ending at once. A hold that cannot be started (no program, a refusal)
+// is not tried again before the next event; `state.error` of the document
+// says why, until a hold runs or the switch goes off.
+//
+// A sessions.list answer with an `unavailable` agent (an adapter that is
+// restarting) does not change the count of working sessions.
 class KeepAwake : public QObject {
     Q_OBJECT
 
@@ -89,10 +97,17 @@ private:
     // The hold: null while there is none.
     std::unique_ptr<QProcess> Hold_;
     plugin::ChildLifeline Lifeline_;
-    // The hold ended by itself since the last event.
+    // The hold could not be started since the last event.
     bool Failed_ = false;
-    // The `holding` last written to the document.
+    // A hold that ended by itself waits for its timer to be started again.
+    bool Retrying_ = false;
+    int RestartDelayMs_ = 500;
+    QElapsedTimer Started_;
+    // Why the hold cannot be started, for the document; empty when it can.
+    QString Error_;
+    // The `holding` and `error` last written to the document.
     std::optional<bool> Published_;
+    QString PublishedError_;
 };
 
 }  // namespace roost::keepawake
