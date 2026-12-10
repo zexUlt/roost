@@ -82,9 +82,10 @@ QFuture<RunResult> ClaudeRun::Start() {
         Process_.setWorkingDirectory(directory);
     }
     Process_.setStandardInputFile(QProcess::nullDevice());
-    // A group of its own to kill on a timeout, and default signal handlers.
+    // Default signal handlers. The session, a group of its own to kill on a
+    // timeout, is made by Lifeline_.Arm, which also makes claude die with the
+    // adapter, however that ends.
     Process_.setUnixProcessParameters(
-        QProcess::UnixProcessFlag::CreateNewSession |
         QProcess::UnixProcessFlag::ResetSignalHandlers);
 
     connect(&Process_, &QProcess::errorOccurred, this,
@@ -113,6 +114,12 @@ QFuture<RunResult> ClaudeRun::Start() {
                                 .arg(verb)
                                 .arg(Request_.Timeout.count())));
     });
+    if (const auto armed = Lifeline_.Arm(Process_); !armed) {
+        Finish(std::unexpected(
+            QStringLiteral("no pipe for the lifeline of claude %1: %2")
+                .arg(verb, armed.error())));
+        return future;
+    }
     TimeoutTimer_.start(Request_.Timeout);
     Process_.start();
     return future;

@@ -248,10 +248,10 @@ void Adapter::Poll() {
     if (const QString home = plugin::HomeDirectory(); !home.isEmpty()) {
         process->setWorkingDirectory(home);
     }
-    // A group of its own to kill on a timeout, and default signal handlers,
-    // as roostd gives its backends.
+    // Default signal handlers, as roostd gives its backends. The session, a
+    // group of its own to kill on a timeout, is made by Lifeline_.Arm, which
+    // also makes claude die with the adapter, however that ends.
     process->setUnixProcessParameters(
-        QProcess::UnixProcessFlag::CreateNewSession |
         QProcess::UnixProcessFlag::ResetSignalHandlers);
 
     // Exactly one of these ends a run; the process is gone after it.
@@ -299,6 +299,12 @@ void Adapter::Poll() {
             QStringLiteral("claude agents did not finish in %1 ms")
                 .arg(Options_.PollTimeout.count())));
     });
+    if (const auto armed = Lifeline_.Arm(*process); !armed) {
+        finish(std::unexpected(
+            QStringLiteral("no pipe for the lifeline of claude agents: %1")
+                .arg(armed.error())));
+        return;
+    }
     TimeoutTimer_.start(Options_.PollTimeout);
     process->start();
 }

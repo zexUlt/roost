@@ -58,20 +58,30 @@ void CloseAllBut(int keep) {
     CloseAllBut(lifeline);
     pollfd watched{lifeline, POLLIN, 0};
     for (;;) {
+        // EOF first: the command may exit on its own EOF before the watchdog
+        // looks, and its children in the group are still to be killed.
+        if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
+            char goodbye;
+            const ssize_t got = ::read(lifeline, &goodbye, 1);
+            if (got < 0 && errno == EINTR) {
+                continue;
+            }
+            // A byte is the backend saying that the command ended as it
+            // should: what the command left in the background lives on.
+            if (got > 0) {
+                break;
+            }
+            // EOF with no byte: the backend is gone or dropped the command.
+            // The watchdog is in the group, so the group id is not reused
+            // while it lives, even if the command is gone.
+            ::killpg(::getpgrp(), SIGKILL);
+            break;
+        }
         // The command is gone and the watchdog was handed to init: nothing
         // left to guard.
         if (::getppid() != command) {
-            ::_exit(0);
+            break;
         }
-        if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
-            break;  // Nobody writes, so EOF.
-        }
-    }
-    // EOF also comes from a normal end of the run, when the command has left
-    // and its pid may be reused. While the command is still the parent, even
-    // as a zombie, the pid and its group cannot belong to anyone else.
-    if (::getppid() == command) {
-        ::killpg(command, SIGKILL);
     }
     ::_exit(0);
 }
@@ -83,15 +93,34 @@ ChildLifeline::~ChildLifeline() { Close(); }
 std::expected<void, QString> ChildLifeline::Open(PipeFunction pipe) {
     Close();
     int ends[2] = {-1, -1};
-    if (pipe(ends) != 0) {
+#ifdef __linux__
+    // Close-on-exec from the start, no window for a concurrent fork; macOS has
+    // no pipe2. A substituted pipe function is called as it is.
+    const int made = pipe == &::pipe ? ::pipe2(ends, O_CLOEXEC) : pipe(ends);
+#else
+    const int made = pipe(ends);
+#endif
+    if (made != 0) {
         return std::unexpected(QString::fromLocal8Bit(std::strerror(errno)));
     }
+#ifndef __linux__
     for (const int fd : ends) {
         ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     }
+#endif
     Read_ = ends[0];
     Write_ = ends[1];
     return {};
+}
+
+void ChildLifeline::Release() {
+    if (Write_ >= 0) {
+        // One byte in an empty pipe does not block; the read end is ours, so
+        // there is no SIGPIPE. If it fails, the watchdog sees EOF and kills.
+        const char goodbye = 0;
+        [[maybe_unused]] const ssize_t written = ::write(Write_, &goodbye, 1);
+    }
+    Close();
 }
 
 void ChildLifeline::Close() {
@@ -101,6 +130,28 @@ void ChildLifeline::Close() {
             *fd = -1;
         }
     }
+}
+
+std::expected<void, QString> ChildLifeline::Arm(QProcess& process,
+                                                PipeFunction pipe) {
+    if (auto opened = Open(pipe); !opened) {
+        return opened;
+    }
+    process.setChildProcessModifier(
+        [&process, readEnd = Read_, writeEnd = Write_] {
+            if (::setsid() == -1) {
+                process.failChildProcessModifier("setsid", errno);
+            }
+            if (!Guard(readEnd, writeEnd)) {
+                // Without the watchdog a killed backend would leave the agent
+                // behind, so the start fails instead.
+                process.failChildProcessModifier("fork of the watchdog", errno);
+            }
+            // The watchdog has its own copy; this one would keep the pipe
+            // open until the exec.
+            ::close(writeEnd);
+        });
+    return {};
 }
 
 bool ChildLifeline::Guard(int readEnd, int writeEnd) {

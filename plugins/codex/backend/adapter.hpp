@@ -15,6 +15,7 @@
 #include <optional>
 #include <vector>
 
+#include "common/child_lifeline.hpp"
 #include "common/json_rpc.hpp"
 
 namespace roost::codex {
@@ -60,6 +61,7 @@ private:
     Send Send_;
     jsonrpc::Dispatcher Dispatcher_;
     QProcess Process_;
+    plugin::ChildLifeline Lifeline_;
     QTimer PollTimer_;
     QTimer TimeoutTimer_;
     QDeadlineTimer PollDeadline_;
