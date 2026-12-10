@@ -2397,9 +2397,15 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
-        // A user key: HELLO has the user's Ctrl+Alt+H.
+        // A user key: HELLO has the user's Ctrl+Alt+H. The keys are read
+        // first: before keymap.get the rows hold only the plugin's keys and
+        // every row is marked.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         QQuickItem* mark = ButtonOf(*window, HELLO, "keymapChanged");
+        QVERIFY(mark);
         QCOMPARE(mark->property("text").toString(), QString("*"));
         QCOMPARE(NameOf(mark), QString("Changed from the default keys"));
         // The mark stands right after the title's text, not at the far end of
@@ -2411,20 +2417,29 @@ private slots:
                     title->mapToScene(QPointF(title->implicitWidth(), 0)).x() <
                 8,
             "the mark is away from the title");
-        // The pointer on the mark shows the tip (it has a delay).
+        // The pointer on the mark shows the tip (it has a delay). The rows are
+        // a Repeater over a model that is read again after a keymap write, so
+        // the mark is found again on every try.
         QObject* tip = nullptr;
         QPoint last(-1, -1);
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                const QPoint at = mark->mapToScene(QPointF(mark->width() / 2,
-                                                           mark->height() / 2))
-                                      .toPoint();
+                QQuickItem* current = ButtonOf(*window, HELLO, "keymapChanged");
+                if (current == nullptr) {
+                    return false;
+                }
+                const QPoint at =
+                    current
+                        ->mapToScene(QPointF(current->width() / 2,
+                                             current->height() / 2))
+                        .toPoint();
                 if (at != last) {
                     last = at;
                     QTest::mouseMove(window->Window(), at + QPoint(-5, 0));
                     QTest::mouseMove(window->Window(), at);
                 }
-                tip = QQmlProperty(mark, "ToolTip.toolTip", qmlContext(mark))
+                tip = QQmlProperty(current, "ToolTip.toolTip",
+                                   qmlContext(current))
                           .read()
                           .value<QObject*>();
                 return tip != nullptr && tip->property("visible").toBool();
@@ -2432,7 +2447,9 @@ private slots:
             10000);
         QCOMPARE(tip->property("text").toString(),
                  QString("Changed from the default keys"));
-        // A default row: no mark, and the row is not changed.
+        // A default row: no mark, and the row is not changed (the keys were
+        // read above, so OTHER is the default row already).
+        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
         QVERIFY(!MarkIsShown(*window, OTHER));
         VerifyNotChanged(*window, OTHER);
 
@@ -2450,6 +2467,9 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         ClickInRow(*window, HELLO, "resetKeysButton");
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -2465,6 +2485,9 @@ private slots:
         auto window = OpenWindow();
         QVERIFY(window);
         Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, HELLO),
+                                  (QStringList{"Ctrl+Alt+H", "Ctrl+Alt+J"}),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(MarkIsShown(*window, HELLO), TIMEOUT_MS);
         WaitForLeastSize(*window);
         const auto places = [&](const QString& command) {
@@ -2477,7 +2500,10 @@ private slots:
             }
             return at;
         };
-        // HELLO and OTHER stand in the same columns, marked or not.
+        // HELLO and OTHER stand in the same columns, marked or not. OTHER is
+        // the default row once its keys are read.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
         const QList<QPointF> marked = places(HELLO);
         const QList<QPointF> plain = places(OTHER);
         QVERIFY(!MarkIsShown(*window, OTHER));
