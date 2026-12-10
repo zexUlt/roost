@@ -4,6 +4,7 @@
 #include <QByteArrayView>
 #include <QElapsedTimer>
 #include <QFuture>
+#include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QObject>
@@ -49,8 +50,9 @@ namespace roost::keepawake {
 // is not tried again before the next event; `state.error` of the document
 // says why, until a hold runs or the switch goes off.
 //
-// A sessions.list answer with an `unavailable` agent (an adapter that is
-// restarting) does not change the count of working sessions.
+// The count is kept for each agent. A sessions.list answer with an
+// `unavailable` agent (an adapter that is restarting) leaves the count of that
+// agent as it was (0 if there was none); the other agents are counted anew.
 class KeepAwake : public QObject {
     Q_OBJECT
 
@@ -63,6 +65,18 @@ public:
 
     KeepAwake(const KeepAwake&) = delete;
     KeepAwake& operator=(const KeepAwake&) = delete;
+
+    // The first and the most delay of the restart of a hold that ended by
+    // itself, and how long a hold must have lived to be healthy (0: always).
+    // For a test; the defaults are 500 ms, 30 s and 10 s.
+    void SetRestartDelays(int firstMs, int maxMs) {
+        FirstRestartMs_ = firstMs;
+        MaxRestartMs_ = maxMs;
+        RestartDelayMs_ = firstMs;
+    }
+    void SetHealthyMs(qint64 healthyMs) { HealthyMs_ = healthyMs; }
+    // The delay the next restart will wait.
+    int RestartDelayMs() const { return RestartDelayMs_; }
 
     // Subscribes and reads the document.
     void Start();
@@ -92,6 +106,7 @@ private:
     std::map<qint64, Answer> Pending_;
     bool Enabled_ = false;
     int Working_ = 0;
+    QHash<QString, int> WorkingByAgent_;
     // The number of the last sessions.list sent.
     int ListGeneration_ = 0;
     // The hold: null while there is none.
@@ -101,6 +116,9 @@ private:
     bool Failed_ = false;
     // A hold that ended by itself waits for its timer to be started again.
     bool Retrying_ = false;
+    int FirstRestartMs_ = 500;
+    int MaxRestartMs_ = 30000;
+    qint64 HealthyMs_ = 10000;
     int RestartDelayMs_ = 500;
     QElapsedTimer Started_;
     // Why the hold cannot be started, for the document; empty when it can.

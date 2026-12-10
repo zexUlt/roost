@@ -19,12 +19,13 @@ namespace {
 
 const QString PLUGIN = QStringLiteral("keepawake");
 
-// The delay before a hold that ended by itself is started again: doubled each
-// time, so that a program that dies at once does not spin; back to the first
-// after a hold that lived HEALTHY_MS.
-constexpr int FIRST_RESTART_MS = 500;
-constexpr int MAX_RESTART_MS = 30000;
-constexpr qint64 HEALTHY_MS = 10000;
+// What the user reads when the hold cannot be started.
+#ifdef Q_OS_MACOS
+const QString HOLD_MISSING = QStringLiteral("caffeinate not found");
+#else
+const QString HOLD_MISSING = QStringLiteral(
+    "systemd-inhibit not found. Install systemd or turn this off.");
+#endif
 
 // One line on stderr with the prefix "<4>" (warning), which roostd logs as a
 // warning of the plugin.
@@ -147,6 +148,7 @@ void KeepAwake::Refresh() {
     Failed_ = false;
     if (!Enabled_) {
         Working_ = 0;
+        WorkingByAgent_.clear();
         Evaluate();
         return;
     }
@@ -165,21 +167,32 @@ void KeepAwake::Refresh() {
                 return;
             }
             // An adapter that is restarting is missing from the list, and its
-            // working sessions with it: the count of before stays.
-            const bool incomplete = !response.value(QStringLiteral("result"))
-                                         .toObject()
-                                         .value(QStringLiteral("unavailable"))
-                                         .toArray()
-                                         .isEmpty();
-            if (!incomplete) {
-                Working_ = 0;
-                for (const QJsonValue& session : sessions.toArray()) {
-                    if (session.toObject()
-                            .value(QStringLiteral("state"))
-                            .toString() == QStringLiteral("working")) {
-                        ++Working_;
-                    }
+            // working sessions with it: its count of before stays, the others
+            // are counted anew.
+            QHash<QString, int> counts;
+            for (const QJsonValue& agent :
+                 response.value(QStringLiteral("result"))
+                     .toObject()
+                     .value(QStringLiteral("unavailable"))
+                     .toArray()) {
+                const QString name =
+                    agent.toObject().value(QStringLiteral("agent")).toString();
+                counts[name] = WorkingByAgent_.value(name, 0);
+            }
+            for (const QJsonValue& session : sessions.toArray()) {
+                const QJsonObject object = session.toObject();
+                const QString agent =
+                    object.value(QStringLiteral("agent")).toString();
+                if (!counts.contains(agent) &&
+                    object.value(QStringLiteral("state")).toString() ==
+                        QStringLiteral("working")) {
+                    ++counts[agent];
                 }
+            }
+            WorkingByAgent_ = counts;
+            Working_ = 0;
+            for (const int count : counts) {
+                Working_ += count;
             }
             Evaluate();
         });
@@ -226,6 +239,7 @@ void KeepAwake::StartHold() {
                  .arg(opened.error()));
         return;
     }
+    Started_.invalidate();
     auto hold = std::make_unique<QProcess>();
 #ifdef Q_OS_MACOS
     // Idle sleep, not display sleep; also ends with roostd, its parent.
@@ -271,18 +285,19 @@ void KeepAwake::StartHold() {
         Lifeline_.Close();
         Hold_.release()->deleteLater();
         if (restart) {
-            if (Started_.hasExpired(HEALTHY_MS)) {
-                RestartDelayMs_ = FIRST_RESTART_MS;
+            if (Started_.elapsed() >= HealthyMs_) {
+                RestartDelayMs_ = FirstRestartMs_;
             }
             Retrying_ = true;
             QTimer::singleShot(RestartDelayMs_, this, [this] {
                 Retrying_ = false;
                 Evaluate();
             });
-            RestartDelayMs_ = std::min(RestartDelayMs_ * 2, MAX_RESTART_MS);
+            RestartDelayMs_ = std::min(RestartDelayMs_ * 2, MaxRestartMs_);
         } else {
             Failed_ = true;
-            Error_ = why;
+            // The details are in the log; the user is told what to do.
+            Error_ = HOLD_MISSING;
         }
         Evaluate();
     };
@@ -313,6 +328,10 @@ void KeepAwake::StopHold() {
     }
     // Disconnected: the end is no news, it was asked for.
     Hold_->disconnect(this);
+    // A hold that was asked to stop before it started has no time to count.
+    if (Started_.isValid() && Started_.elapsed() >= HealthyMs_) {
+        RestartDelayMs_ = FirstRestartMs_;
+    }
     plugin::StopRun(*Hold_);
     Hold_.reset();
     Lifeline_.Close();

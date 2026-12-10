@@ -249,6 +249,66 @@ private:
                    : QString();
     }
 
+    // The backend in this process, its messages to roostd caught, the switch
+    // on: the tests answer its sessions.list themselves.
+    struct Local {
+        QList<QJsonObject> Sent;
+        std::unique_ptr<keepawake::KeepAwake> Awake;
+
+        Local() {
+            Awake = std::make_unique<keepawake::KeepAwake>(
+                [this](const QByteArray& message) {
+                    Sent.append(QJsonDocument::fromJson(message).object());
+                });
+            Awake->Start();
+            Answer(
+                "store.get",
+                {{"document",
+                  QJsonObject{{"settings", QJsonObject{{"enabled", true}}}}}});
+        }
+
+        // Answers the last request of the method.
+        void Answer(const QString& method, const QJsonObject& result) {
+            for (auto it = Sent.crbegin(); it != Sent.crend(); ++it) {
+                if (it->value("method").toString() == method) {
+                    Awake->Handle(
+                        QJsonDocument(QJsonObject{{"jsonrpc", "2.0"},
+                                                  {"id", it->value("id")},
+                                                  {"result", result}})
+                            .toJson(QJsonDocument::Compact));
+                    return;
+                }
+            }
+            QFAIL("no such request");
+        }
+
+        // A session changed; sessions.list answers with these sessions
+        // ({agent: state}) and these unavailable agents.
+        void Sessions(const QMap<QString, QString>& states,
+                      const QStringList& unavailable) {
+            Awake->Handle(
+                QJsonDocument(
+                    QJsonObject{
+                        {"jsonrpc", "2.0"},
+                        {"method", "bus.event"},
+                        {"params", QJsonObject{{"name", "session.stateChanged"},
+                                               {"payload", QJsonObject{}}}}})
+                    .toJson(QJsonDocument::Compact));
+            QJsonArray sessions;
+            for (auto it = states.begin(); it != states.end(); ++it) {
+                sessions.append(QJsonObject{{"agent", it.key()},
+                                            {"id", it.key() + "-1"},
+                                            {"state", it.value()}});
+            }
+            QJsonArray down;
+            for (const QString& agent : unavailable) {
+                down.append(QJsonObject{{"agent", agent}, {"reason", "down"}});
+            }
+            Answer("sessions.list",
+                   {{"sessions", sessions}, {"unavailable", down}});
+        }
+    };
+
     std::unique_ptr<ScopedEnv> Path_;
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<RoostdProcess> Roostd_;
@@ -373,7 +433,9 @@ private slots:
         QVERIFY(Start());
         SetSwitch(true);
         SessionsAre({{"s1", "working"}});
-        QTRY_VERIFY_WITH_TIMEOUT(!StateError().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(StateError().endsWith("not found") ||
+                                     StateError().contains("not found."),
+                                 TIMEOUT_MS);
         QVERIFY(!Holding());
 
         // The switch off takes the message away.
@@ -398,6 +460,58 @@ private slots:
         QVERIFY(IsRunning(pid));
         QVERIFY(Holding());
         QCOMPARE(Holds().size(), 1);
+    }
+
+    // One adapter that is always down must not freeze the count of the others.
+    void AnUnavailableAgentDoesNotFreezeTheOthers() {
+        Local local;
+        local.Sessions({{"a", "working"}}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1, TIMEOUT_MS);
+        const qint64 pid = Holds().first();
+        QVERIFY(IsRunning(pid));
+
+        // `a` goes idle while `b` is down: `b` had no working session.
+        local.Sessions({{"a", "idle"}}, {"b"});
+        QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
+    }
+
+    // `b` is down from the first answer: `a` working still holds.
+    void AnAgentThatIsDownFromTheStartDoesNotPreventTheHold() {
+        Local local;
+        local.Sessions({{"a", "working"}}, {"b"});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1, TIMEOUT_MS);
+        QVERIFY(IsRunning(Holds().first()));
+    }
+
+    // The delay of the restart doubles up to the most while a hold dies at
+    // once, and goes back to the first when a healthy hold is stopped.
+    void TheRestartDelayDoublesAndGoesBackAfterAHealthyHold() {
+        const auto putFake = [this](const QString& body) {
+            for (const QString& program : {"caffeinate", "systemd-inhibit"}) {
+                QFile file(Path("bin/" + program));
+                QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                QVERIFY(file.write(("#!/bin/sh\necho \"$$\" >> '" +
+                                    Path("hold.pids") + "'\n" + body)
+                                       .toUtf8()) > 0);
+            }
+        };
+        putFake("exit 0\n");
+        Local local;
+        local.Awake->SetRestartDelays(1, 8);
+        local.Awake->SetHealthyMs(1000000);
+        local.Sessions({{"a", "working"}}, {});
+        QTRY_COMPARE_WITH_TIMEOUT(local.Awake->RestartDelayMs(), 8, TIMEOUT_MS);
+
+        // A hold that lives: the next restart starts it.
+        putFake("touch '" + Path("live") + "'\nexec sleep 100000\n");
+        local.Awake->SetHealthyMs(0);
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Path("live")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(IsRunning(Holds().last()), TIMEOUT_MS);
+        const qint64 pid = Holds().last();
+
+        local.Sessions({{"a", "idle"}}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
+        QCOMPARE(local.Awake->RestartDelayMs(), 1);
     }
 
     // The backend in this process, its messages to roostd caught: two
