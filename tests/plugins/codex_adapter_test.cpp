@@ -74,6 +74,11 @@ int AppServer() {
             QFileInfo(qEnvironmentVariable("HOME")).canonicalFilePath()) {
         return 1;
     }
+    // The adapter set it in main(); its child has it from there.
+    if (scenario == "stderr-env" &&
+        qEnvironmentVariable("QT_FORCE_STDERR_LOGGING") != "1") {
+        return 1;
+    }
     const QDir project(qEnvironmentVariable("ROOST_TEST_PROJECT"));
     const QString failed = project.filePath("bad-page-sent");
     const QString recover = project.filePath("recover");
@@ -203,6 +208,7 @@ private:
                 const QString& timeoutMs = "4000") {
         QProcessEnvironment environment =
             QProcessEnvironment::systemEnvironment();
+        environment.remove("QT_FORCE_STDERR_LOGGING");
         environment.insert("ROOST_TEST_PROJECT", WorkDirectory());
         environment.insert("HOME", Project_.filePath("home"));
         environment.insert("ROOST_TEST_SCENARIO", scenario);
@@ -474,6 +480,15 @@ private slots:
             QVERIFY(file.open(QIODevice::WriteOnly));
         }
         QVERIFY(Launch("plain", QCoreApplication::applicationFilePath()));
+        QCOMPARE(Call("agent.listSessions").value("result").toArray().size(),
+                 2);
+    }
+
+    // A Qt with journald support logs there, not to stderr, in a process with
+    // no terminal (a backend has its own session): the adapter asks for stderr
+    // with the environment, which the codex it starts inherits.
+    void TheAdapterForcesQtLoggingToStderr() {
+        QVERIFY(Launch("stderr-env", QCoreApplication::applicationFilePath()));
         QCOMPARE(Call("agent.listSessions").value("result").toArray().size(),
                  2);
     }
