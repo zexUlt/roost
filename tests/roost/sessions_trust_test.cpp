@@ -507,6 +507,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(DialogOpen(), TIMEOUT_MS);
         QCOMPARE(Object("sessionsTrustTitle")->property("text").toString(),
                  QString("Trust this folder?"));
+        // The keyboard is on Cancel, with the ring of the focus.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Part("sessionsTrustCancel")->property("visualFocus").toBool(),
+            TIMEOUT_MS);
         const QString folder =
             Canonical(home ? Dir_->filePath("home") : BinPath("work/alpha"));
         QVERIFY2(DialogText().contains(folder), qPrintable(DialogText()));

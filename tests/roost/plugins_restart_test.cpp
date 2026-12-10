@@ -291,6 +291,8 @@ private:
         WaitDialog();
         QTRY_VERIFY_WITH_TIMEOUT(InDialog("cancelButton")->hasActiveFocus(),
                                  TIMEOUT_MS);
+        // With the ring of the focus (`visualFocus`), as Tab would give it.
+        QVERIFY(InDialog("cancelButton")->property("visualFocus").toBool());
     }
     // The key on Cancel closes the question and restarts nothing; the barrier
     // is the `closed` of the dialog, and the keyboard is back on the button.

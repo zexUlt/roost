@@ -25,6 +25,9 @@ Dialog {
 
     onClosed: root.focusedInput = ""
 
+    // The keyboard starts on Close, with the ring of the focus (TabFocusReason).
+    onAboutToShow: root.standardButton(Dialog.Close).forceActiveFocus(Qt.TabFocusReason)
+
     // Shows the state of the panel; opens the dialog if it is not open. A new
     // state of an open dialog makes the boxes anew, and the one that had the
     // keyboard is deleted with it: the keyboard goes to the new box of the

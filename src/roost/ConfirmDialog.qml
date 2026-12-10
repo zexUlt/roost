@@ -46,7 +46,9 @@ Dialog {
 
     // The keyboard starts on Cancel: a key pressed by mistake does not do
     // what the dialog warns about.
-    onAboutToShow: cancelButton.forceActiveFocus()
+    // TabFocusReason: only that reason (or Backtab, Shortcut) lights the ring
+    // of the focus (`visualFocus`); the plain one leaves the button unmarked.
+    onAboutToShow: cancelButton.forceActiveFocus(Qt.TabFocusReason)
 
     // A bare wrapping Label as contentItem gave a binding loop on implicitHeight; a Layout does not.
     contentItem: ColumnLayout {

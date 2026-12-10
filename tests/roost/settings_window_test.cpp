@@ -5379,6 +5379,10 @@ Item {
             TIMEOUT_MS);
         QVERIFY(DialogIsOpen(*window));
         QVERIFY(window->Find("keyConflictConfirm")->isVisible());
+        // The keyboard is on Cancel, with the ring of the focus.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keyCaptureCancel")->property("visualFocus").toBool(),
+            TIMEOUT_MS);
         // The main button names the action (19-ux.md), not "Confirm".
         QCOMPARE(
             window->Find("keyConflictConfirm")->property("text").toString(),

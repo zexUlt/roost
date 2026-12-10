@@ -70,7 +70,7 @@ Dialog {
     // not do what it warns about.
     onConflictChanged: {
         if (conflict !== "") {
-            cancelButton.forceActiveFocus();
+            cancelButton.forceActiveFocus(Qt.TabFocusReason);
         } else if (visible) {
             capture.forceActiveFocus();
         }

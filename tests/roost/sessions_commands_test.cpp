@@ -236,6 +236,10 @@ private:
         PressListCommand(key, modifiers);
         QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(CancelHasTheKeyboard(), TIMEOUT_MS);
+        // The ring of the focus is on it: it is drawn for `visualFocus`, which
+        // a focus given with the plain reason does not set (issue 736).
+        QVERIFY(
+            Part("sessionsQuestionCancel")->property("visualFocus").toBool());
     }
     // Tab from Cancel to the main button and Space on it.
     void Answer() {
