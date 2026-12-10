@@ -37,6 +37,15 @@ void CollectingHandler(QtMsgType, const QMessageLogContext&,
     PREVIOUS_MESSAGES.append(message);
 }
 
+// How many descriptors the process has open.
+int OpenDescriptors() {
+    int open = 0;
+    for (int fd = 0; fd < 4096; ++fd) {
+        open += ::fcntl(fd, F_GETFD) != -1 ? 1 : 0;
+    }
+    return open;
+}
+
 QStringList Lines(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -268,7 +277,8 @@ private slots:
         QVERIFY(fd >= 0);
         InstallLogCounting();
         const quint64 warnings = InstalledLogCounts().Warnings();
-        constexpr int switches = 100;
+        // Bounded: the replaced sinks stay open until UninstallLogHandler.
+        constexpr int switches = 30;
         // The records the writers make between two switches, as the least.
         constexpr int recordsBetween = 20;
 
@@ -278,8 +288,8 @@ private slots:
         for (int writer = 0; writer < WRITERS; ++writer) {
             writers.emplace_back([&] {
                 while (!stop.load()) {
-                    qWarning("switched");
-                    logged.fetch_add(1);
+                    // The id is the record's own: each is seen once.
+                    qWarning("switched %d", logged.fetch_add(1));
                 }
             });
         }
@@ -289,6 +299,7 @@ private slots:
                 std::this_thread::yield();
             }
         };
+        const int descriptors = OpenDescriptors();
         bool sinkOpened = true;
         for (int round = 0; round < switches; ++round) {
             InstallLogCounting();
@@ -306,17 +317,45 @@ private slots:
             writer.join();
         }
         ::close(fd);
+        // The sinks of the pairs that were replaced are closed with the last.
+        UninstallLogHandler();
+        // One less than before the rounds: fd itself is closed.
+        QCOMPARE(OpenDescriptors(), descriptors - 1);
 
         QVERIFY(sinkOpened);
         const int total = logged.load();
         QCOMPARE(InstalledLogCounts().Warnings(),
                  warnings + static_cast<quint64>(total));
         const std::lock_guard lock(PREVIOUS_MUTEX);
-        // Every record once: in the file, or with the previous handler.
-        QCOMPARE(Lines(path).size() + PREVIOUS_MESSAGES.size(),
-                 qsizetype{total});
-        QVERIFY(!Lines(path).isEmpty());
+        const QStringList lines = Lines(path);
+        QVERIFY(!lines.isEmpty());
         QVERIFY(!PREVIOUS_MESSAGES.isEmpty());
+        // Every record once: in the file, or with the previous handler, by id.
+        const QRegularExpression idOfLine(
+            QStringLiteral(R"( switched (\d+)$)"));
+        QList<int> seen(total, 0);
+        const auto see = [&](const QString& id) {
+            bool ok = false;
+            const int number = id.toInt(&ok);
+            QVERIFY2(ok && number >= 0 && number < total, qPrintable(id));
+            ++seen[number];
+        };
+        for (const QString& line : lines) {
+            const auto match = idOfLine.match(line);
+            QVERIFY2(match.hasMatch(), qPrintable(line));
+            see(match.captured(1));
+        }
+        for (const QString& message : std::as_const(PREVIOUS_MESSAGES)) {
+            QVERIFY2(message.startsWith(QStringLiteral("switched ")),
+                     qPrintable(message));
+            see(message.mid(9));
+        }
+        for (int id = 0; id < total; ++id) {
+            QVERIFY2(seen[id] == 1,
+                     qPrintable(QStringLiteral("record %1 seen %2 times")
+                                    .arg(id)
+                                    .arg(seen[id])));
+        }
     }
 
     // The warnings of the QML engine have the file of the context in Latin-1,
@@ -330,25 +369,32 @@ private slots:
         QTest::addColumn<bool>("messageHasUrl");
         QTest::addColumn<bool>("filed");
         QTest::addColumn<bool>("colonAtTheLength");
+        QTest::addColumn<bool>("colonAfterTheUrl");
 
-        QTest::newRow("ascii") << "plugin" << false << true << true << false;
-        QTest::newRow("cyrillic") << "плагин" << false << true << true << false;
+        QTest::newRow("ascii")
+            << "plugin" << false << true << true << false << true;
+        QTest::newRow("cyrillic")
+            << "плагин" << false << true << true << false << true;
         QTest::newRow("latin-1 letter")
-            << "plugín" << false << true << true << false;
+            << "plugín" << false << true << true << false << true;
         QTest::newRow("beyond the BMP")
-            << "plug\U0001F600in" << false << true << true << false;
+            << "plug\U0001F600in" << false << true << true << false << true;
         QTest::newRow("console.log, cyrillic")
-            << "плагин" << true << false << true << false;
+            << "плагин" << true << false << true << false << true;
         // console.warn(text): the message is not the engine's, and a ':' lies
         // at the place where the URL of the file would end. Its start is not
         // the file (it is not what the context is, made with toLatin1), so
         // the record is filed by the context.
         QTest::newRow("console.warn, a colon at the length of the file")
-            << "plugin" << true << false << true << true;
+            << "plugin" << true << false << true << true << true;
         // Not what the engine writes: a "?" in the file of the context, and a
         // message that does not begin with the URL. The file is not known.
         QTest::newRow("no URL in the message")
-            << "плагин" << false << false << false << false;
+            << "плагин" << false << false << false << false << true;
+        // The message begins with the URL, but no ':' follows it: it is not
+        // the "<url>:<line>: <error>" of the engine, and is not filed.
+        QTest::newRow("the URL with no colon after it")
+            << "плагин" << false << true << false << false << false;
     }
 
     void TheFileOfAnEngineWarningIsTakenFromItsMessage() {
@@ -357,6 +403,7 @@ private slots:
         QFETCH(bool, messageHasUrl);
         QFETCH(bool, filed);
         QFETCH(bool, colonAtTheLength);
+        QFETCH(bool, colonAfterTheUrl);
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString path = dir.filePath("window.log");
@@ -368,9 +415,12 @@ private slots:
         const QString url =
             QUrl::fromLocalFile(plugin + "/Said.qml").toString();
         const QByteArray file = utf8File ? url.toUtf8() : url.toLatin1();
-        QByteArray message = messageHasUrl
-                                 ? (url + QStringLiteral(":2: said")).toUtf8()
-                                 : QByteArrayLiteral("said");
+        QByteArray message =
+            messageHasUrl
+                ? (url + (colonAfterTheUrl ? QStringLiteral(":2: said")
+                                           : QStringLiteral(" said")))
+                      .toUtf8()
+                : QByteArrayLiteral("said");
         if (colonAtTheLength) {
             message = QByteArray(file.size(), 'x') + ":2: said";
         }

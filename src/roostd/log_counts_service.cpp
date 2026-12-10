@@ -42,7 +42,11 @@ LogCountsService::LogCountsService(Server& server, const LogCounter& counter,
     Counter_.SetObserver(this);
     // A read-modify-write, not a plain store of the flag: the loads below may
     // not move above it (a sequentially consistent store does not hold back
-    // later relaxed loads on ARM), so a record that was not told is read.
+    // later relaxed loads on ARM). That orders the loads after a record that
+    // saw the observer and set the flag. A record that did not see it never
+    // touches the flag, so the C++ model gives no synchronisation with it: the
+    // loads may miss its count, and the event for it comes with the next
+    // record. The answer of the method reads the counter itself and is right.
     Pending_.exchange(false);
     PublishedWarnings_ = Counter_.Warnings();
     PublishedErrors_ = Counter_.Errors();
@@ -50,7 +54,7 @@ LogCountsService::LogCountsService(Server& server, const LogCounter& counter,
 
 LogCountsService::~LogCountsService() {
     // Returns after the threads that are inside CountsChanged have left it.
-    Counter_.SetObserver(nullptr);
+    Counter_.RemoveObserver(this);
 }
 
 void LogCountsService::CountsChanged() noexcept {

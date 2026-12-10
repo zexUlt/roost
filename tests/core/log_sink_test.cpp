@@ -1,7 +1,9 @@
 // The log line from Qt's message pattern, the file sink and the counter. The
 // line is compared byte for byte with what the formatter of roost.log made
 // before the pattern (copied below as the reference). Writers are child
-// processes of this test itself. Temporary directories only: never the real log
+// processes of this test itself (the `--append` ones open with rotation off on
+// purpose: the case is appending, not rotating; rotation at open has its own
+// tests). Temporary directories only: never the real log
 // directory of the user.
 
 #include <QCoreApplication>
@@ -361,6 +363,30 @@ private slots:
         QCOMPARE(Read(path), QByteArray("new\n"));
     }
 
+    // A second open that rotates while the first sink is still open: what the
+    // first one writes goes on into its file, now `path.1` (it holds the
+    // descriptor, not the name), and the second one's lines are in `path`;
+    // none is lost. A third open in a row would rename over `path.1`
+    // (RotateLog, log_file.cpp), and the lines of the first are gone: by
+    // design, the log keeps one older file.
+    void RotationAtOpenWhileAnotherWriterHasTheFileLosesNoLine() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("two.log");
+        auto first = LogSink::Open(path);
+        QVERIFY(first);
+        first->Write("first 1\n");
+        auto second = LogSink::Open(path, /*rotateAbove=*/1);
+        QVERIFY(second);
+        first->Write("first 2\n");
+        second->Write("second 1\n");
+        first->Write("first 3\n");
+        second->Write("second 2\n");
+
+        QCOMPARE(Read(path + ".1"), QByteArray("first 1\nfirst 2\nfirst 3\n"));
+        QCOMPARE(Read(path), QByteArray("second 1\nsecond 2\n"));
+    }
+
     void LargeLineIsOneLineInTheFile() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -396,7 +422,7 @@ private slots:
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString path = dir.filePath("shared.log");
-        // Open (and rotate) once here, as both would at their start.
+        // The file is made here; the children open it with rotation off.
         {
             QVERIFY(LogSink::Open(path));
         }

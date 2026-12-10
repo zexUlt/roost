@@ -65,7 +65,8 @@ Logs::Logs(QString directory, const LogCounter& windowCounter, int intervalMs,
       Window_(windowCounter),
       Now_(std::move(now)),
       SeenMs_(Now_()),
-      Timer_(this) {
+      Timer_(this),
+      Looks_(this) {
     Timer_.setSingleShot(true);
     Timer_.setInterval(intervalMs);
     connect(&Timer_, &QTimer::timeout, this, &Logs::Check);
@@ -84,7 +85,7 @@ Logs::Logs(QString directory, const LogCounter& windowCounter, int intervalMs,
 
 Logs::~Logs() {
     // Returns after the threads that are inside CountsChanged have left it.
-    Window_.SetObserver(nullptr);
+    Window_.RemoveObserver(this);
 }
 
 void Logs::CountsChanged() noexcept {

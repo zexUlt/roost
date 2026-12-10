@@ -28,13 +28,13 @@ enum class LogPassOn {
 // swaps the sink and `passOn` together (a record sees the pair of one call,
 // never the sink of one and the `passOn` of the other), so a thread that logs
 // meanwhile loses no count, and its record reaches the old pair or the new one,
-// whole. The old pair is not deleted, its sink included (a thread may be inside
-// the handler with it): one is left behind per call, and the processes make
-// two at most. The first call has one gap: Qt returns the previous
-// handler only as it swaps ours in, so a record that another thread logs in
-// between is printed to stderr instead of going to the previous handler
-// (the processes make the first call before they start threads). The message
-// pattern is the caller's to set (InstallLogMessagePattern).
+// whole. The old pair is not deleted then, its sink included (a thread may be
+// inside the handler with it): it stays open until UninstallLogHandler. The
+// first call has one gap: Qt returns the previous handler only as it swaps ours
+// in, so a record that another thread logs in between is printed to stderr
+// instead of going to the previous handler (the processes make the first call
+// before they start threads). The message pattern is the caller's to set
+// (InstallLogMessagePattern).
 void InstallLogHandler(LogSink sink, LogPassOn passOn);
 
 // Counts every message and leaves the rest to the handler that was installed
@@ -47,7 +47,8 @@ void InstallLogCounting();
 // installed; they stay when the handler is removed.
 const LogCounter& InstalledLogCounts();
 
-// Puts the previous handler back and closes the sink. For tests.
+// Puts the previous handler back and closes the sink and the sinks that later
+// calls replaced. For tests.
 void UninstallLogHandler();
 
 // The category of the records of a plugin: "roost.plugin.<id>", the one the

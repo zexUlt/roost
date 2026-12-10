@@ -118,19 +118,31 @@ public:
         return Errors_.load(std::memory_order_relaxed);
     }
 
-    // Tells `observer` after every record that moved a count; null takes it
-    // back, and returns only after every call that was already inside the
-    // observer has finished, so the observer may be destroyed after it. One
-    // observer at a time; any thread. The counter is const for those who only
-    // read it, the observer is not part of its counts.
+    // Tells `observer` after every record that moved a count. One observer at
+    // a time (a second one takes the slot, with a warning); any thread. The
+    // counter is const for those who only read it, the observer is not part of
+    // its counts.
     void SetObserver(LogCountObserver* observer) const noexcept;
+
+    // Takes `observer` back, if the slot is still its (one that another has
+    // taken since is left), and returns only after every call that was already
+    // inside an observer has finished, so `observer` may be destroyed after it.
+    void RemoveObserver(LogCountObserver* observer) const noexcept;
+
+    // How many times RemoveObserver has looked at a call still inside an
+    // observer and waited for it, in all. A test waits for it to move to know
+    // that a RemoveObserver is waiting.
+    quint64 ObserverWaits() const noexcept {
+        return Waits_.load(std::memory_order_relaxed);
+    }
 
 private:
     std::atomic<quint64> Warnings_{0};
     std::atomic<quint64> Errors_{0};
     mutable std::atomic<LogCountObserver*> Observer_{nullptr};
-    // The calls to the observer in progress, for SetObserver(nullptr).
+    // The calls to the observer in progress, for RemoveObserver.
     mutable std::atomic<int> Notifying_{0};
+    mutable std::atomic<quint64> Waits_{0};
 };
 
 }  // namespace roost

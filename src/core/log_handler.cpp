@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace roost {
 
@@ -30,9 +31,11 @@ struct Sinking {
 // message in between sees one or the other. The handler itself stays installed
 // when the sink is replaced (Install), so no record of the replacement goes
 // uncounted or skips the previous handler. A Sinking that Install replaced is
-// never deleted (a thread may still be inside Handle with it): a few per
-// process, one per call. Only UninstallLogHandler deletes the current one.
+// not deleted then (a thread may still be inside Handle with it): it is kept in
+// RETIRED, and UninstallLogHandler deletes it with the current one.
 std::atomic<const Sinking*> ACTIVE{nullptr};
+std::mutex RETIRED_MUTEX;
+std::vector<const Sinking*> RETIRED;
 std::atomic<QtMessageHandler> PREVIOUS_HANDLER{nullptr};
 std::atomic<bool> INSTALLED{false};
 LogCounter COUNTER;
@@ -150,10 +153,15 @@ void Handle(QtMsgType type, const QMessageLogContext& original,
 namespace {
 
 void Install(std::optional<LogSink> sink, LogPassOn passOn) {
-    // The one that is replaced stays: see ACTIVE.
-    ACTIVE.store(new Sinking{.Sink = std::move(sink),
-                             .PassOn = passOn == LogPassOn::ToPreviousHandler},
-                 std::memory_order_release);
+    // The one that is replaced is kept, not deleted: see ACTIVE.
+    const Sinking* const replaced = ACTIVE.exchange(
+        new Sinking{.Sink = std::move(sink),
+                    .PassOn = passOn == LogPassOn::ToPreviousHandler},
+        std::memory_order_acq_rel);
+    if (replaced != nullptr) {
+        const std::lock_guard lock(RETIRED_MUTEX);
+        RETIRED.push_back(replaced);
+    }
     if (!INSTALLED.exchange(true)) {
         // Qt hands the previous handler over only as it swaps in ours, so for
         // the one record that another thread logs between the two calls the
@@ -217,6 +225,11 @@ void UninstallLogHandler() {
     PREVIOUS_HANDLER.store(nullptr);
     // No thread logs meanwhile (the contract of this function).
     delete ACTIVE.exchange(nullptr);
+    const std::lock_guard lock(RETIRED_MUTEX);
+    for (const Sinking* const retired : RETIRED) {
+        delete retired;
+    }
+    RETIRED.clear();
 }
 
 }  // namespace roost
