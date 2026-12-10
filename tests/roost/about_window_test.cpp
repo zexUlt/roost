@@ -289,6 +289,43 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         QVERIFY(!About_->isVisible());
     }
+
+    // The close key of the platform (StandardKey.Close): Cmd+W on macOS, where
+    // Qt's Control is Command, and Ctrl+W on Linux.
+    void TheCloseKeyClosesTheWindow() {
+        QTest::failOnWarning(testing::WarningFilter());
+        Open();
+        QVERIFY(QTest::qWaitForWindowActive(About_));
+        QTest::keyClick(About_, Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!About_->isVisible(), TIMEOUT_MS);
+    }
+
+    // macOS: a title and a close button, no minimize, zoom or full-screen
+    // button; with CustomizeWindowHint and no WindowFullscreenButtonHint Qt
+    // sets FullScreenAuxiliary, and the window opens over a full-screen main
+    // window. Linux keeps the flags of a plain window.
+    void TheFlagsOfTheWindowAreThoseOfThePlatform() {
+        Open();
+        const Qt::WindowFlags flags = About_->flags();
+#ifdef Q_OS_MACOS
+        QVERIFY(flags.testFlag(Qt::Window));
+        QVERIFY(flags.testFlag(Qt::CustomizeWindowHint));
+        QVERIFY(flags.testFlag(Qt::WindowTitleHint));
+        QVERIFY(flags.testFlag(Qt::WindowCloseButtonHint));
+        QVERIFY(!flags.testFlag(Qt::WindowMinimizeButtonHint));
+        QVERIFY(!flags.testFlag(Qt::WindowMaximizeButtonHint));
+        QVERIFY(!flags.testFlag(Qt::WindowFullscreenButtonHint));
+#else
+        QCOMPARE(flags, Qt::WindowFlags(Qt::Window));
+#endif
+    }
+
+    // The window has one size: the least and the greatest are the shown one.
+    void TheWindowHasOneSize() {
+        Open();
+        QCOMPARE(About_->minimumSize(), About_->size());
+        QCOMPARE(About_->maximumSize(), About_->size());
+    }
 };
 
 QTEST_MAIN(AboutWindowTest)
