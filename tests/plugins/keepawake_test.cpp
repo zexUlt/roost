@@ -1,0 +1,336 @@
+// The keep-awake plugin (M8): the real roostd with the real plugin and a
+// fixture agent backend that reports the changes of state of its sessions. The
+// hold is a fake caffeinate and a fake systemd-inhibit first in PATH, never the
+// real one: each records its pid and arguments in files of the test's own
+// directory and waits until it is killed.
+
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+#include <signal.h>
+
+#include <memory>
+
+#include "core/rpc_client.hpp"
+#include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
+
+using namespace roost;
+using roost::testing::RoostdProcess;
+using roost::testing::ScopedEnv;
+
+namespace {
+
+constexpr int TIMEOUT_MS = 10000;
+const QString AGENT = QStringLiteral("fix-agent");
+const QString PLUGIN = QStringLiteral("keepawake");
+
+bool WaitFor(const QFuture<rpc::Result>& future) {
+    if (future.isFinished()) {
+        return true;
+    }
+    QEventLoop loop;
+    QFutureWatcher<rpc::Result> watcher;
+    QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop,
+                     &QEventLoop::quit);
+    QTimer::singleShot(TIMEOUT_MS, &loop, &QEventLoop::quit);
+    watcher.setFuture(future);
+    loop.exec();
+    return future.isFinished();
+}
+
+QString MessageOf(const rpc::Result& result) {
+    return result ? QString() : result.error().Message;
+}
+
+// What the fixture backend sends roostd as the change of a session.
+QJsonObject Report(const QString& id, const QString& state) {
+    return {
+        {"jsonrpc", "2.0"},
+        {"method", "session.stateChanged"},
+        {"params", QJsonObject{{"agent", AGENT},
+                               {"session", QJsonObject{{"id", id},
+                                                       {"title", ""},
+                                                       {"cwd", ""},
+                                                       {"state", state}}}}}};
+}
+
+// The parent of a process: the backend, for a hold.
+qint64 ParentOf(qint64 pid) {
+    QProcess ps;
+    ps.start("ps", {"-o", "ppid=", "-p", QString::number(pid)});
+    return ps.waitForFinished(TIMEOUT_MS)
+               ? ps.readAllStandardOutput().trimmed().toLongLong()
+               : 0;
+}
+
+bool IsRunning(qint64 pid) {
+    QProcess ps;
+    ps.start("ps", {"-o", "stat=", "-p", QString::number(pid)});
+    if (!ps.waitForFinished(TIMEOUT_MS)) {
+        return true;
+    }
+    const QByteArray state = ps.readAllStandardOutput().trimmed();
+    // A zombie of a process nobody reaps is gone for this purpose.
+    return !state.isEmpty() && !state.startsWith('Z');
+}
+
+}  // namespace
+
+class KeepAwakeTest : public QObject {
+    Q_OBJECT
+
+private:
+    QString Path(const QString& name) const { return Work_->filePath(name); }
+
+    QStringList Lines(const QString& name) const {
+        QFile file(Path(name));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QString::fromUtf8(file.readAll())
+            .split(u'\n', Qt::SkipEmptyParts);
+    }
+
+    // The pids the fakes have recorded, one for each hold that was started.
+    QList<qint64> Holds() const {
+        QList<qint64> pids;
+        for (const QString& line : Lines("hold.pids")) {
+            pids.append(line.toLongLong());
+        }
+        return pids;
+    }
+
+    // The fakes of both platforms: the one that is not run is no harm. Each
+    // records "$$" (the pid stays, exec) and its arguments, then waits.
+    bool PutFakes() {
+        const QString bin = Path("bin");
+        if (!QDir().mkpath(bin)) {
+            return false;
+        }
+        for (const QString& program : {"caffeinate", "systemd-inhibit"}) {
+            QFile file(bin + "/" + program);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return false;
+            }
+            const QString script =
+                QStringLiteral(
+                    "#!/bin/sh\n"
+                    "echo \"$$\" >> '%1'\n"
+                    "echo \"%3 $*\" >> '%2'\n"
+                    "exec sleep 100000\n")
+                    .arg(Path("hold.pids"), Path("hold.args"), program);
+            if (file.write(script.toUtf8()) < 0 ||
+                !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                                     QFile::ExeOwner)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // What roostd and its backends wrote to stderr (roostd --log).
+    QString Log() const {
+        QFile file(Path("roostd.log"));
+        return file.open(QIODevice::ReadOnly)
+                   ? QString::fromUtf8(file.readAll())
+                   : QString();
+    }
+
+    // How many times the backend has taken stock (a line of its log for each
+    // event it has handled): a barrier, whether it started a hold or not.
+    qsizetype Evaluations() const { return Log().count("keepawake: enabled="); }
+
+    bool Start() {
+        Roostd_ = std::make_unique<RoostdProcess>();
+        if (!Roostd_->IsValid() ||
+            !Roostd_->AddFixturePlugin("fix", FIXTURE_BACKEND_PATH) ||
+            !QFile::link(KEEPAWAKE_PLUGIN_DIR,
+                         Roostd_->PluginsPath() + "/keepawake") ||
+            !Roostd_->Start(ROOSTD_PATH, {"--log", Path("roostd.log")})) {
+            return false;
+        }
+        Client_ = std::make_unique<RpcClient>();
+        const QFuture<rpc::Result> hello =
+            Client_->Connect(Roostd_->SocketPath());
+        // The backend has taken stock of the first document: it is started,
+        // subscribed, and has read the switch.
+        return WaitFor(hello) && hello.result() &&
+               QTest::qWaitFor([this] { return Evaluations() > 0; },
+                               TIMEOUT_MS);
+    }
+
+    rpc::Result Call(const QString& method, const QJsonValue& params) {
+        const QFuture<rpc::Result> future = Client_->Request(method, params);
+        if (!WaitFor(future)) {
+            return std::unexpected(rpc::Error{.Message = "timed out"});
+        }
+        return future.result();
+    }
+
+    void Reports(const QJsonArray& messages) {
+        const rpc::Result sent = Call(
+            "commands.run",
+            QJsonObject{{"command", "fixture.notify"}, {"args", messages}});
+        QVERIFY2(sent, qPrintable(MessageOf(sent)));
+    }
+
+    // The agent now lists these sessions ({id: state}), and tells roostd of a
+    // change, which is what the backend takes stock on. The fixture agent
+    // answers sessions.list from agent.json, not from the reports.
+    void SessionsAre(const QMap<QString, QString>& states) {
+        QJsonArray listed;
+        for (auto it = states.begin(); it != states.end(); ++it) {
+            listed.append(QJsonObject{{"id", it.key()}, {"state", it.value()}});
+        }
+        QFile file(Roostd_->PluginsPath() + "/fix/agent.json");
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(
+            file.write(QJsonDocument(
+                           QJsonObject{
+                               {"agent.listSessions",
+                                QJsonObject{
+                                    {AGENT, QJsonObject{{"result", listed}}}}}})
+                           .toJson()) > 0);
+        file.close();
+        Reports({Report(states.firstKey(), states.first())});
+    }
+
+    void SetSwitch(bool enabled) {
+        const rpc::Result patched = Call(
+            "store.patch",
+            QJsonObject{
+                {"plugin", PLUGIN},
+                {"patch", QJsonObject{{"settings",
+                                       QJsonObject{{"enabled", enabled}}}}}});
+        QVERIFY2(patched, qPrintable(MessageOf(patched)));
+    }
+
+    // `state.holding` of the document, what the mark of the window shows.
+    bool Holding() {
+        const rpc::Result got =
+            Call("store.get", QJsonObject{{"plugin", PLUGIN}});
+        return got && got->toObject()
+                          .value("document")
+                          .toObject()
+                          .value("state")
+                          .toObject()
+                          .value("holding")
+                          .toBool();
+    }
+
+    std::unique_ptr<ScopedEnv> Path_;
+    std::unique_ptr<QTemporaryDir> Work_;
+    std::unique_ptr<RoostdProcess> Roostd_;
+    std::unique_ptr<RpcClient> Client_;
+
+private slots:
+    void init() {
+        Work_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Work_->isValid());
+        QVERIFY(PutFakes());
+        Path_ = std::make_unique<ScopedEnv>(
+            "PATH", Path("bin").toUtf8() + ":" + qgetenv("PATH"));
+    }
+
+    void cleanup() {
+        Client_.reset();
+        Roostd_.reset();
+        Path_.reset();
+        // A hold that a test left behind is not left running.
+        for (const qint64 pid : Holds()) {
+            ::kill(static_cast<pid_t>(pid), SIGKILL);
+        }
+    }
+
+    void NothingStartsWhileTheSwitchIsOff() {
+        QVERIFY(Start());
+        const qsizetype before = Evaluations();
+        SessionsAre({{"s1", "working"}});
+        // The backend took stock of the event: whatever it would have started
+        // is started by now.
+        QTRY_VERIFY_WITH_TIMEOUT(Evaluations() > before, TIMEOUT_MS);
+        QVERIFY(Holds().isEmpty());
+        QVERIFY(!Holding());
+    }
+
+    void TheHoldLivesWhileASessionWorks() {
+        QVERIFY(Start());
+        SetSwitch(true);
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Holding(), TIMEOUT_MS);
+        const qint64 first = Holds().first();
+        QVERIFY(IsRunning(first));
+#ifdef Q_OS_MACOS
+        QCOMPARE(Lines("hold.args"),
+                 (QStringList{QStringLiteral("caffeinate -i -w %1")
+                                  .arg(Roostd_->ProcessId())}));
+#else
+        QCOMPARE(Lines("hold.args"),
+                 (QStringList{"systemd-inhibit --what=sleep "
+                              "--why=roost: sessions working sleep infinity"}));
+#endif
+
+        // A second session works, the first stops: one hold goes on.
+        const qsizetype before = Evaluations();
+        SessionsAre({{"s1", "idle"}, {"s2", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Evaluations() > before, TIMEOUT_MS);
+        QCOMPARE(Holds().size(), 1);
+        QVERIFY(IsRunning(first));
+
+        // The last one stops: the hold goes.
+        SessionsAre({{"s1", "idle"}, {"s2", "idle"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(first), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Holding(), TIMEOUT_MS);
+
+        // Work again: a new hold.
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 2, TIMEOUT_MS);
+        QVERIFY(IsRunning(Holds().last()));
+    }
+
+    void SwitchingOffReleasesTheHold() {
+        QVERIFY(Start());
+        SetSwitch(true);
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1 && Holding(), TIMEOUT_MS);
+        const qint64 pid = Holds().first();
+
+        SetSwitch(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Holding(), TIMEOUT_MS);
+    }
+
+    // The hold is a child of the backend, which is a child of roostd. A
+    // backend that exits stops its hold itself; one that is killed cannot, and
+    // then the watchdog of the lifeline does. A hold that outlives them keeps
+    // the computer awake for good.
+    void NoHoldOutlivesRoostd() {
+        QVERIFY(Start());
+        SetSwitch(true);
+        SessionsAre({{"s1", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Holds().size() == 1, TIMEOUT_MS);
+        const qint64 pid = Holds().first();
+        QVERIFY(IsRunning(pid));
+
+        const qint64 backend = ParentOf(pid);
+        QVERIFY(backend > 1);
+        QCOMPARE(::kill(static_cast<pid_t>(backend), SIGKILL), 0);
+        QCOMPARE(::kill(static_cast<pid_t>(Roostd_->ProcessId()), SIGKILL), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsRunning(pid), TIMEOUT_MS);
+    }
+};
+
+QTEST_MAIN(KeepAwakeTest)
+#include "keepawake_test.moc"

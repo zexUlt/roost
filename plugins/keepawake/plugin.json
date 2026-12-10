@@ -1,0 +1,13 @@
+{
+  "id": "keepawake",
+  "name": "Keep awake",
+  "version": "0.1.0",
+  "api": "0",
+  "backend": { "command": ["backend/keepawake-backend"] },
+  "contributes": {
+    "settings": { "qml": "qml/KeepAwakeSettings.qml", "title": "Keep awake" },
+    "statusItems": [
+      { "id": "mark", "align": "right", "qml": "qml/KeepAwakeStatus.qml" }
+    ]
+  }
+}
