@@ -95,6 +95,12 @@ Dialog {
             implicitHeight: root.conflict === "" ? hint.implicitHeight + 24 : 0
             focus: true
             activeFocusOnTab: true
+            // Hidden with the warning: the chain skips it then, and the ring is
+            // Move key, Cancel. Explicit: on macOS Tab skips buttons unless
+            // Full Keyboard Access is on.
+            visible: root.conflict === ""
+            KeyNavigation.tab: moveButton
+            KeyNavigation.backtab: cancelButton
             Accessible.role: Accessible.EditableText
             Accessible.name: "Press the new key for " + root.commandTitle
             Keys.onPressed: event => {
@@ -208,7 +214,7 @@ Dialog {
             }
             // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
             KeyNavigation.tab: cancelButton
-            KeyNavigation.backtab: cancelButton
+            KeyNavigation.backtab: capture
         }
 
         FormButton {
@@ -218,9 +224,8 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
-            // Without the warning there is no main button: the capture area.
-            KeyNavigation.tab: moveButton.visible ? moveButton : capture
-            KeyNavigation.backtab: moveButton.visible ? moveButton : capture
+            KeyNavigation.tab: capture
+            KeyNavigation.backtab: moveButton
         }
     }
 }

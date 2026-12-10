@@ -23,6 +23,7 @@
 #include "helpers/announcements.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
@@ -501,6 +502,33 @@ private slots:
         QMetaObject::invokeMethod(Window_, "reportBug");
         QTRY_VERIFY(Dialog()->property("visible").toBool());
         QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+    }
+
+    // Tab as on a Mac with Full Keyboard Access off walks the form: the field,
+    // the box, Create, Cancel, and back (issue 736).
+    void TabWalksTheWholeFormWithoutFullKeyboardAccess() {
+        const testing::ScopedTabFocusTextControls textControlsOnly;
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* field = Window_->findChild<QQuickItem*>("descriptionField");
+        QVERIFY(field != nullptr);
+        field->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        for (const char* name :
+             {"includeSettingsBox", "createButton", "cancelButton"}) {
+            QTest::keyClick(Window_, Qt::Key_Tab);
+            auto* item = Window_->findChild<QQuickItem*>(name);
+            QVERIFY(item != nullptr);
+            QTRY_VERIFY_WITH_TIMEOUT(item->hasActiveFocus(), TIMEOUT_MS);
+        }
+        for (const char* name :
+             {"createButton", "includeSettingsBox", "descriptionField"}) {
+            QTest::keyClick(Window_, Qt::Key_Backtab, Qt::ShiftModifier);
+            auto* item = Window_->findChild<QQuickItem*>(name);
+            QVERIFY(item != nullptr);
+            QTRY_VERIFY_WITH_TIMEOUT(item->hasActiveFocus(), TIMEOUT_MS);
+        }
+        QVERIFY(field->property("text").toString().isEmpty());
     }
 
     // The error of Create sits under the box: in a low window it is scrolled

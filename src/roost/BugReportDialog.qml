@@ -162,6 +162,15 @@ Dialog {
                         root.reveal(askLabel, 0);
                     }
                     placeholderText: "Describe the problem and how to reproduce it"
+                    // Explicit: on macOS Tab skips buttons unless Full Keyboard
+                    // Access is on. One ring over the visible controls (the
+                    // chain skips the hidden ones): the field, the box, the
+                    // result buttons, Create, Cancel.
+                    // Before the field: it would insert a tab character and
+                    // keep the keyboard.
+                    KeyNavigation.priority: KeyNavigation.BeforeItem
+                    KeyNavigation.tab: settingsBox
+                    KeyNavigation.backtab: cancelButton
                 }
             }
 
@@ -203,6 +212,8 @@ Dialog {
                 font: Roost.theme.rowFont
                 spacing: 8
                 onToggled: root.refresh()
+                KeyNavigation.tab: showButton
+                KeyNavigation.backtab: descriptionField
                 onActiveFocusChanged: if (activeFocus)
                     root.reveal(settingsBox, 2 + Roost.theme.cursorRingWidth)
                 // The files above the box change on toggle and move it.
@@ -322,6 +333,8 @@ Dialog {
                         root.reveal(showButton, 2 + Roost.theme.cursorRingWidth)
                     text: Qt.platform.os === "osx" ? "Show in Finder" : "Show in Folder"
                     onClicked: bugReport.showInFolder()
+                    KeyNavigation.tab: issueButton
+                    KeyNavigation.backtab: settingsBox
                 }
 
                 FormButton {
@@ -332,6 +345,8 @@ Dialog {
                         root.reveal(issueButton, 2 + Roost.theme.cursorRingWidth)
                     text: "Open GitHub Issue"
                     onClicked: bugReport.openIssue(descriptionField.text)
+                    KeyNavigation.tab: createButton
+                    KeyNavigation.backtab: showButton
                 }
             }
         }
@@ -352,6 +367,8 @@ Dialog {
             visible: !root.done
             DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
             onClicked: root.create()
+            KeyNavigation.tab: cancelButton
+            KeyNavigation.backtab: issueButton
         }
 
         FormButton {
@@ -361,6 +378,8 @@ Dialog {
             text: root.done ? "Close" : "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
+            KeyNavigation.tab: descriptionField
+            KeyNavigation.backtab: createButton
         }
     }
 }

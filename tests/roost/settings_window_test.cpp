@@ -45,6 +45,7 @@
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
@@ -5273,6 +5274,8 @@ Item {
     // keyboard is elsewhere, the ring of `focus` (which replaces the frame)
     // while the area has it.
     void TheCaptureAreaShowsTheRingWhileItHasTheKeyboard() {
+        // Tab as on a Mac with Full Keyboard Access off (issue 736).
+        const roost::testing::ScopedTabFocusTextControls textControlsOnly;
         KeymapEdited_ = true;
         auto window = OpenWindow();
         QVERIFY(window);
@@ -5290,6 +5293,13 @@ Item {
         QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(),
                                   theme->cursorRingWidth(), TIMEOUT_MS);
         QCOMPARE(border("border.color").value<QColor>(), theme->focus());
+        // Shift+Tab from the area reaches Cancel too, and Tab comes back.
+        QTest::keyClick(window->Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("keyCaptureCancel")->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("keyCapture")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         // Tab leaves the area for a button: the frame is the hairline again.
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -5297,6 +5307,10 @@ Item {
         QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(), 1,
                                   TIMEOUT_MS);
         QCOMPARE(border("border.color").value<QColor>(), theme->line());
+        // And back: Shift+Tab from the button returns to the area.
+        QTest::keyClick(window->Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("keyCapture")->hasActiveFocus(),
+                                 TIMEOUT_MS);
     }
 
     // The handle of the scroll bar of the page is a token (`textMuted`

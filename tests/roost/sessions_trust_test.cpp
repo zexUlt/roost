@@ -28,6 +28,7 @@
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
 #include "helpers/snapshot.hpp"
+#include "helpers/tab_focus_text_controls.hpp"
 #include "qml_api/roost_singleton.hpp"
 
 using namespace roost;
@@ -530,6 +531,17 @@ private slots:
         QVERIFY(FormOpen());
         QVERIFY(Notice().isEmpty());
         QCOMPARE(Runs(), 1);
+        {
+            // Tab as on a Mac with Full Keyboard Access off: the dialog
+            // chains its buttons itself (issue 736).
+            const ScopedTabFocusTextControls textControlsOnly;
+            Tab();
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Part("sessionsTrustButton")->hasActiveFocus(), TIMEOUT_MS);
+            Press(Qt::Key_Backtab, Qt::ShiftModifier);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Part("sessionsTrustCancel")->hasActiveFocus(), TIMEOUT_MS);
+        }
         Snap(home ? "1-dialog-home" : "1-dialog-directory");
     }
 
