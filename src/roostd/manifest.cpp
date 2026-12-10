@@ -15,6 +15,7 @@
 
 #include "core/bus.hpp"
 #include "core/key_chord.hpp"
+#include "core/plugin_path.hpp"
 #include "core/store.hpp"
 
 // Needed while the SDK is 0.x; only the version macros are read.
@@ -119,18 +120,6 @@ QString MenuProblemOf(const QJsonValue& value) {
                               : QStringLiteral("a value that is no string"));
 }
 
-// The path a manifest names, resolved, if it stays inside the plugin
-// directory. The check is on the text: a symlink is not followed, as the
-// plugin's own code runs as the user anyway.
-std::optional<QString> InsidePlugin(const QString& directory,
-                                    const QString& path) {
-    const QString resolved = QDir::cleanPath(directory + u'/' + path);
-    if (QDir::isAbsolutePath(path) || !resolved.startsWith(directory + u'/')) {
-        return std::nullopt;
-    }
-    return resolved;
-}
-
 Checked ParseBackend(const QJsonValue& value, PluginManifest& manifest) {
     if (value.isUndefined()) {
         return {};
@@ -149,7 +138,7 @@ Checked ParseBackend(const QJsonValue& value, PluginManifest& manifest) {
     }
     const QString program = manifest.Backend.front();
     const std::optional<QString> resolved =
-        InsidePlugin(manifest.Directory, program);
+        PathInsidePlugin(manifest.Directory, program);
     if (!resolved) {
         return Fail(QStringLiteral("backend program \"%1\" must be a path "
                                    "inside the plugin directory")
@@ -250,7 +239,7 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
     const QJsonValue path = native.value("qmlImportPath");
     if (!path.isUndefined()) {
         if (!path.isString() ||
-            !InsidePlugin(manifest.Directory, path.toString())) {
+            !PathInsidePlugin(manifest.Directory, path.toString())) {
             return Fail(
                 QStringLiteral("\"native.qmlImportPath\" must be a "
                                "path inside the plugin directory"));
@@ -272,7 +261,7 @@ Checked ParseNative(const QJsonValue& value, PluginManifest& manifest) {
             return Fail(QStringLiteral("\"native.library\" must be a string"));
         }
         const QString libraryPath = library.toString();
-        if (!InsidePlugin(manifest.Directory, libraryPath)) {
+        if (!PathInsidePlugin(manifest.Directory, libraryPath)) {
             return Fail(
                 QStringLiteral("\"native.library\" must be a path "
                                "inside the plugin directory"));
@@ -462,7 +451,7 @@ Checked CheckWindowParts(const QJsonObject& contributes,
     if (settings.isObject()) {
         const QJsonObject page = settings.toObject();
         const QJsonValue qml = page.value("qml");
-        if (!qml.isString() || !InsidePlugin(directory, qml.toString())) {
+        if (!qml.isString() || !PathInsidePlugin(directory, qml.toString())) {
             return Fail(
                 QStringLiteral("\"contributes.settings.qml\" must be a path "
                                "inside the plugin directory"));
@@ -474,7 +463,8 @@ Checked CheckWindowParts(const QJsonObject& contributes,
         }
         return {};
     }
-    if (!settings.isString() || !InsidePlugin(directory, settings.toString())) {
+    if (!settings.isString() ||
+        !PathInsidePlugin(directory, settings.toString())) {
         return Fail(
             QStringLiteral("\"contributes.settings\" must be a path "
                            "inside the plugin directory, or an object "

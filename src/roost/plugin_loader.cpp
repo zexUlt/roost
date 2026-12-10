@@ -1,6 +1,5 @@
 #include "roost/plugin_loader.hpp"
 
-#include <QDir>
 #include <QFileInfo>
 #include <QJSEngine>
 #include <QJsonArray>
@@ -14,6 +13,7 @@
 #include <map>
 #include <tuple>
 
+#include "core/plugin_path.hpp"
 #include "core/store.hpp"
 #include "roostd/manifest.hpp"
 
@@ -22,17 +22,9 @@ namespace roost {
 namespace {
 
 // The path a manifest names, resolved, if it stays inside the plugin
-// directory. The same rule as roostd's check of backend paths: on the text,
-// symlinks are not followed.
+// directory; empty if not (PathInsidePlugin, the rule roostd uses too).
 QString InsidePlugin(const QString& directory, const QString& path) {
-    if (directory.isEmpty() || !QDir::isAbsolutePath(directory)) {
-        return {};
-    }
-    const QString resolved = QDir::cleanPath(directory + u'/' + path);
-    if (QDir::isAbsolutePath(path) || !resolved.startsWith(directory + u'/')) {
-        return {};
-    }
-    return resolved;
+    return PathInsidePlugin(directory, path).value_or(QString());
 }
 
 // The names in a problem, where a panel has its id (PanelProblem).

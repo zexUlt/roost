@@ -109,6 +109,7 @@ roost_add_qt_test(rpc_value_text_test core/rpc_value_text_test.cpp)
 roost_add_qt_test(rpc_client_peer_pid_test core/rpc_client_peer_pid_test.cpp
     roost_test_helpers)
 roost_add_qt_test(key_chord_test core/key_chord_test.cpp)
+roost_add_qt_test(plugin_path_test core/plugin_path_test.cpp)
 roost_add_qt_test(store_test core/store_test.cpp roost_test_helpers)
 # The log line from Qt's message pattern, the file sink and the counter; real
 # files in temporary directories, child processes of the test itself that append
