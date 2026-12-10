@@ -458,7 +458,9 @@ private slots:
         // QTimer::start restarts a running timer (it is not idempotent), so a
         // record that armed it again would push the look away by an interval,
         // and under a steady stream no look would come. A restart is a new
-        // timer id.
+        // timer id on Qt with timer-id serials (qtbase 21e9875d62, in 6.8.1
+        // and later; CI has 6.12). On 6.8.0, which the minimum of CMake still
+        // allows, a restart keeps the id and this check catches nothing there.
         const int armed = timer->timerId();
 
         Counter().Count(QtCriticalMsg);
@@ -487,6 +489,23 @@ private slots:
         QCOMPARE(again.warnings(), 1);
         Counter().Count(QtWarningMsg);
         QTRY_COMPARE_WITH_TIMEOUT(again.warnings(), 2, TIMEOUT_MS);
+    }
+
+    // The counter has one observer. A second Logs takes the slot (with a
+    // warning), and the first one going away must not clear the slot of the
+    // second: it is not the observer in it.
+    void ALogsThatWasReplacedDoesNotTakeTheSlotOfTheOneThatReplacedIt() {
+        auto first =
+            std::make_unique<Logs>(QStringLiteral("/unused"), Counter(),
+                                   FAST_INTERVAL_MS, TestClock());
+        QTest::ignoreMessage(
+            QtWarningMsg, "LogCounter: an observer is replaced by another one");
+        Logs second(QStringLiteral("/unused"), Counter(), FAST_INTERVAL_MS,
+                    TestClock());
+        first.reset();
+
+        Counter().Count(QtWarningMsg);
+        QTRY_COMPARE_WITH_TIMEOUT(second.warnings(), 1, TIMEOUT_MS);
     }
 
     void TheCountsAreTheWindowsPlusRoostds() {

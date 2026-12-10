@@ -164,11 +164,25 @@ void LogCounter::Count(QtMsgType type) noexcept {
 }
 
 void LogCounter::SetObserver(LogCountObserver* observer) const noexcept {
-    Observer_.store(observer);
-    if (observer == nullptr) {
-        while (Notifying_.load() != 0) {
-            std::this_thread::yield();
-        }
+    Q_ASSERT(observer != nullptr);
+    const LogCountObserver* const previous = Observer_.exchange(observer);
+    if (previous != nullptr && previous != observer) {
+        // Not an assert: the slot is one, and the first one's counts stop, but
+        // nothing else is lost.
+        qWarning("LogCounter: an observer is replaced by another one");
+    }
+}
+
+void LogCounter::RemoveObserver(LogCountObserver* observer) const noexcept {
+    // Only if the slot is still this observer's: another one may have taken
+    // it since, and it is not to be cleared.
+    LogCountObserver* expected = observer;
+    Observer_.compare_exchange_strong(expected, nullptr);
+    // Also when the slot was another's: a call that loaded this observer
+    // before the other took the slot may still be inside it.
+    while (Notifying_.load() != 0) {
+        Waits_.fetch_add(1, std::memory_order_relaxed);
+        std::this_thread::yield();
     }
 }
 

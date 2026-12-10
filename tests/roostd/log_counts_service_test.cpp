@@ -294,9 +294,13 @@ private slots:
         QVERIFY(Published().isEmpty());
     }
 
-    // SetObserver(nullptr) returns only after the call that is inside the
-    // observer has left it, so the observer may be destroyed after it. The
-    // observer here is held inside the call until the test lets it go.
+    // RemoveObserver returns only after the call that is inside the observer
+    // has left it, so the observer may be destroyed after it. The observer
+    // here is held inside the call until the test lets it go. The barrier is
+    // ObserverWaits: it moves only once the taker is in the wait for the call,
+    // and from then on a right RemoveObserver cannot return before the test
+    // lets the call go. One that does not wait never moves it, and the test
+    // fails at the timeout.
     void TakingTheObserverBackWaitsForTheCallInsideIt() {
         struct Holding final : LogCountObserver {
             void CountsChanged() noexcept override {
@@ -321,17 +325,20 @@ private slots:
         const bool inside =
             QTest::qWaitFor([&] { return observer.Held.load(); }, TIMEOUT_MS);
         std::thread taker;
+        bool waiting = false;
         bool takenBack = false;
         bool returnedEarly = false;
         if (inside) {
+            const quint64 waits = counter.ObserverWaits();
             taker = std::thread([&] {
-                counter.SetObserver(nullptr);
+                counter.RemoveObserver(&observer);
                 taken.store(true);
             });
-            // The observer is no longer told once taker has stored the null:
-            // a record that does not call it shows that, and so that taker
-            // is waiting for the call inside (or, if it does not wait, has
-            // returned or is about to).
+            // The taker is in the wait for the call inside.
+            waiting = QTest::qWaitFor(
+                [&] { return counter.ObserverWaits() > waits; }, TIMEOUT_MS);
+            // The observer is no longer told once the taker has cleared the
+            // slot: a record that does not call it shows that.
             takenBack = QTest::qWaitFor(
                 [&] {
                     const int calls = observer.Calls.load();
@@ -339,12 +346,7 @@ private slots:
                     return observer.Calls.load() == calls;
                 },
                 TIMEOUT_MS);
-            // The bound is for a SetObserver that does not wait: it is then
-            // past the store already, so it returns in no time. A right one
-            // never returns here, whatever the time. Debt (#575): a pause, not
-            // a barrier; a broken one whose thread gets no CPU for 200 ms
-            // passes. Right code cannot fail here.
-            returnedEarly = QTest::qWaitFor([&] { return taken.load(); }, 200);
+            returnedEarly = taken.load();
         }
         observer.Let.store(true);
         logger.join();
@@ -353,10 +355,33 @@ private slots:
         }
 
         QVERIFY(inside);
+        QVERIFY(waiting);
         QVERIFY(takenBack);
-        QVERIFY2(!returnedEarly,
-                 "SetObserver(nullptr) returned inside the call");
+        QVERIFY2(!returnedEarly, "RemoveObserver returned inside the call");
         QVERIFY(taken.load());
+    }
+
+    // An observer that another one has replaced does not clear the slot of
+    // the new one when it goes.
+    void AnObserverThatWasReplacedDoesNotTakeTheSlotOfTheOne() {
+        struct Counting final : LogCountObserver {
+            void CountsChanged() noexcept override { Calls.fetch_add(1); }
+            std::atomic<int> Calls{0};
+        } first, second;
+        LogCounter& counter = Counter();
+        counter.SetObserver(&first);
+        QTest::ignoreMessage(
+            QtWarningMsg, "LogCounter: an observer is replaced by another one");
+        counter.SetObserver(&second);
+
+        counter.RemoveObserver(&first);
+        counter.Count(QtWarningMsg);
+        QCOMPARE(second.Calls.load(), 1);
+        QCOMPARE(first.Calls.load(), 0);
+
+        counter.RemoveObserver(&second);
+        counter.Count(QtWarningMsg);
+        QCOMPARE(second.Calls.load(), 1);
     }
 
     // The flag is cleared by the look, not by the wake-up: a stream of records

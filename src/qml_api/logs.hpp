@@ -26,6 +26,8 @@ namespace roost {
 // its own, so that the signal is not one of Roost.logs.
 class LogsLooks : public QObject {
     Q_OBJECT
+public:
+    explicit LogsLooks(QObject* parent = nullptr) : QObject(parent) {}
 signals:
     void Checked();
 };
