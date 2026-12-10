@@ -517,6 +517,46 @@ private slots:
         QVERIFY(!PanelByInstance("terminal")->hasActiveFocus());
     }
 
+    // The undo of the edit hides the lists again and names the hidden list for
+    // the keyboard: that request must not wait for the list and hand it the
+    // keyboard when a click of the mouse shows the lists much later.
+    void AMouseClickOnTheStripAfterUndoLeavesTheKeyboard() {
+        BootTwoPairs();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Click("list", "listsButton");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("listsStripButton"), TIMEOUT_MS);
+        Strip("listsStripButton")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Strip("listsStripButton")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!Root()->property("listsHidden").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        Api_->Commands().Run("layout.undo");
+        QTRY_VERIFY_WITH_TIMEOUT(Root()->property("listsHidden").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(roost::testing::WaitForLayout(Window(), TIMEOUT_MS));
+        // The request for the hidden list is not kept: while it is, the view
+        // does not return the keyboard to a panel by itself.
+        QVERIFY(Root()
+                    ->findChild<QObject*>("layoutView")
+                    ->property("pendingFocus")
+                    .toString()
+                    .isEmpty());
+        TerminalOf("terminal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalOf("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        ClickStrip();
+        QTRY_VERIFY_WITH_TIMEOUT(!Root()->property("listsHidden").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(roost::testing::WaitForLayout(Window(), TIMEOUT_MS));
+        QVERIFY(TerminalOf("terminal")->hasActiveFocus());
+        QVERIFY(!PanelByInstance("list")->hasActiveFocus());
+    }
+
     // The button of the head runs its command as a person's: through
     // `runByPerson`, so that a failure is in the strip and the next command of
     // a person takes an old one away (the service says `Started`).

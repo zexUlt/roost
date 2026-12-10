@@ -332,9 +332,12 @@ Item {
             return;
         }
         // A slot of a list that comes back is shown a moment after the edit:
-        // PanelSlot asks again when it is shown and has a width.
+        // PanelSlot asks again when it is shown and has a width. Any other
+        // slot, hidden or not, takes the request now: a list that stays
+        // collapsed would keep it and take the keyboard from a later click.
         const slot = view.slotOf(view.pendingFocus);
-        if (slot !== null && slot.visible && slot.width > 0) {
+        const coming = slot !== null && !view.listsHidden && view.listTypes.includes(slot.panelType);
+        if (slot !== null && (!coming || (slot.visible && slot.width > 0))) {
             view.pendingFocus = "";
             slot.forceActiveFocus();
         }
