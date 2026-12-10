@@ -17,7 +17,7 @@ FocusScope {
     // list) and the empty state under it, three lines of the status text (it
     // wraps by words and elides what does not fit, so the width is not paid
     // for; #688, #698). The window reads them (PanelSlot.qml).
-    readonly property real minimumWidth: Math.max(200, head.headingX + 80 + Roost.theme.panelPadding)
+    readonly property real minimumWidth: Math.max(200, head.headingX + head.titleMin + Roost.theme.panelPadding)
     readonly property real minimumHeight: head.height + 24 + 3 * statusMetrics.lineSpacing
 
     // The agent respawned `ref`: the shell calls this (the list panel's signal
@@ -342,6 +342,8 @@ FocusScope {
         height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
         // Where the title starts: the panel padding, no button before it.
         readonly property real headingX: 20
+        // Room for the title, which elides.
+        readonly property real titleMin: 80
 
         Column {
             id: heading
@@ -390,8 +392,8 @@ FocusScope {
             readonly property var worst: popup ? popup.worst : null
             readonly property string full: popup ? popup.count + (worst ? " \u00b7 " + worst.count + " " + worst.word : "") : ""
             readonly property string compact: popup ? popup.count + (worst ? " " + popup.worstGlyph : "") : ""
-            // Room for the title (80), the icon and the full words.
-            readonly property bool narrow: head.width - head.headingX - 80 - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
+            // Room for the title (titleMin), the icon and the full words.
+            readonly property bool narrow: head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
 
             anchors.right: parent.right
             anchors.rightMargin: Roost.theme.panelPadding

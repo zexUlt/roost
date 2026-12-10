@@ -2504,7 +2504,7 @@ FocusScope {
         // The rows are cut at the panel edge, not drawn over its neighbour.
         clip: true
 
-        // 76 high, or as high as the two lines with the padding above and below
+        // 76 high, or as high as the title's line with the padding above and below
         // when a large font of the interface needs more (as the head of the
         // terminal).
         Item {
