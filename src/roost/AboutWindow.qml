@@ -22,6 +22,10 @@ ApplicationWindow {
     // "Сообщения"). It goes after `noticeMs`.
     property string notice: ""
     property int noticeMs: 3000
+    // The one size of the window. Wide enough for the row of buttons at any
+    // window font; the lines wrap.
+    readonly property real fixedWidth: Math.max(360, buttons.implicitWidth + 2 * Roost.theme.panelPadding)
+    readonly property real fixedHeight: content.implicitHeight + 2 * Roost.theme.panelPadding
 
     // The user pressed the button of the project page.
     signal linkOpened(url page)
@@ -51,9 +55,20 @@ ApplicationWindow {
 
     objectName: "aboutWindow"
     title: "About roost"
-    // Wide enough for the row of buttons at any window font; the lines wrap.
-    width: Math.max(360, buttons.implicitWidth + 2 * Roost.theme.panelPadding)
-    height: content.implicitHeight + 2 * Roost.theme.panelPadding
+    // On macOS: a title and a close button, no minimize, zoom or full-screen
+    // button. With Qt.CustomizeWindowHint and no Qt.WindowFullscreenButtonHint
+    // Qt gives the window the collection behaviour FullScreenAuxiliary instead
+    // of FullScreenPrimary (QCocoaWindow::setWindowFlags in qtbase), so while
+    // the main window is full screen this one opens over it and not as a space
+    // of its own. Linux keeps the flags of a plain window.
+    flags: Qt.platform.os === "osx" ? (Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint) : Qt.Window
+    width: root.fixedWidth
+    height: root.fixedHeight
+    // The window has one size: it is not resized by hand.
+    minimumWidth: root.fixedWidth
+    maximumWidth: root.fixedWidth
+    minimumHeight: root.fixedHeight
+    maximumHeight: root.fixedHeight
     visible: false
     // A window of its own, not a sheet of the main one.
     transientParent: null
@@ -75,6 +90,18 @@ ApplicationWindow {
         toolTipText: Roost.theme.text
         mid: Roost.theme.textMuted
         dark: Roost.theme.textSecondary
+    }
+
+    // Read by KeyMatcher: the Shortcut of this window (Cmd+W) is tried before
+    // the table, so the matcher does not take the shortcut override of a key
+    // here.
+    readonly property bool shortcutsFirst: true
+
+    // Cmd+W (Ctrl+W on Linux) closes the window.
+    Shortcut {
+        context: Qt.WindowShortcut
+        sequences: [StandardKey.Close]
+        onActivated: root.close()
     }
 
     AboutInfo {
