@@ -2046,6 +2046,78 @@ private slots:
         QVERIFY(updates.canDownload() || packageAssetName("9.9.9").isEmpty());
     }
 
+    // The page does not name a release of this repository: one failure, said
+    // once, and nothing is offered.
+    void ALatestPageWithoutATagIsAFailure_data() {
+        QTest::addColumn<int>("pageStatus");
+        QTest::addColumn<QByteArray>("location");
+        QTest::addColumn<QString>("failure");
+        const QString noTag = "no redirect to a release tag";
+        // Resolved against the page's own address, which is the loopback
+        // server here, so outside the repository.
+        QTest::newRow("relative Location")
+            << 302 << QByteArray("/zexUlt/roost/releases/tag/v9.9.9") << noTag;
+        QTest::newRow("tag that is not a version")
+            << 302
+            << QByteArray(
+                   "https://github.com/zexUlt/roost/releases/tag/nightly")
+            << QString();
+        QTest::newRow("Location outside the repository")
+            << 302
+            << QByteArray(
+                   "https://github.com/other/roost/releases/tag/"
+                   "v9.9.9")
+            << noTag;
+        QTest::newRow("no releases yet")
+            << 302 << QByteArray("https://github.com/zexUlt/roost/releases")
+            << noTag;
+        QTest::newRow("429 of the page") << 429 << QByteArray() << "HTTP 429";
+        QTest::newRow("200 and no redirect") << 200 << QByteArray() << noTag;
+    }
+
+    void ALatestPageWithoutATagIsAFailure() {
+        QFETCH(int, pageStatus);
+        QFETCH(QByteArray, location);
+        QFETCH(QString, failure);
+        Serve(200, {});
+        Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
+        Server_->Serve("/github/releases/latest",
+                       pageStatus == 302
+                           ? ReleaseServer::Route::Redirecting(location)
+                           : ReleaseServer::Route::Failing(pageStatus, {}));
+        if (!failure.isEmpty()) {
+            QTest::ignoreMessage(
+                QtWarningMsg,
+                QRegularExpression(FAILED_WARNING.pattern() + ": " +
+                                   QRegularExpression::escape(failure)));
+        }
+        Updates updates;
+        CheckAs(updates, "0.8.0", {});
+        QCOMPARE(Server_->AskedFor("/github/releases/latest"), 1);
+        QCOMPARE(updates.available(), QString());
+        QCOMPARE(updates.checkResult(), failure.isEmpty()
+                                            ? QString("Up to date")
+                                            : "Check failed: " + failure);
+    }
+
+    // With the beta on and the limit used up on the first check there is no
+    // answer of the beta: the round does not say "Up to date".
+    void ABetaNeverCheckedForTheLimitIsNotUpToDate() {
+        Serve(200, {});
+        Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
+        Server_->Serve("/github/releases/latest",
+                       ReleaseServer::Route::Redirecting(
+                           "https://github.com/zexUlt/roost/releases/tag/"
+                           "v0.8.0"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::RateLimited());
+        Updates updates;
+        CheckAs(updates, "0.8.0", BetaOn());
+        QCOMPARE(updates.available(), QString());
+        QCOMPARE(updates.checkResult(),
+                 QString("Beta not checked: GitHub API rate limit, try later"));
+    }
+
     // A 403 that is not the limit stays a failure.
     void AForbiddenWithoutTheLimitIsStillAFailure() {
         Serve(403, "{}");

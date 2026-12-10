@@ -314,6 +314,7 @@ void Updates::follow(const QJsonObject& settings) {
         }
         Beta_ = {};
         LastBetaFailure_.clear();
+        BetaLimited_ = false;
         chooseOffer();
         if (endsRound) {
             endRound();
@@ -624,12 +625,15 @@ void Updates::onInstalled(const std::expected<InstallDone, QString>& result) {
     Quit_();
 }
 
-QNetworkReply* Updates::Ask(const QUrl& url) {
+QNetworkReply* Updates::ask(const QUrl& url, bool redirectIsAnswer) {
     QNetworkRequest request(url);
     request.setTransferTimeout(TRANSFER_TIMEOUT_MS);
-    // The redirect of `releases/latest` is the answer, not to be followed.
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::ManualRedirectPolicy);
+    // The redirect of `releases/latest` is the answer, not to be followed; the
+    // API's own redirects (a moved repository) are.
+    if (redirectIsAnswer) {
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::ManualRedirectPolicy);
+    }
     request.setRawHeader("Accept", "application/vnd.github+json");
     // The GitHub API refuses a request without one.
     request.setRawHeader(
@@ -656,7 +660,7 @@ void Updates::startCheck() {
     bool started = false;
     if (Reply_ == nullptr) {
         started = true;
-        QNetworkReply* const reply = Ask(QUrl(
+        QNetworkReply* const reply = ask(QUrl(
             override.isEmpty() ? QString::fromLatin1(RELEASES_URL) : override));
         Reply_ = reply;
         connect(reply, &QNetworkReply::finished, this,
@@ -664,7 +668,7 @@ void Updates::startCheck() {
     }
     if (BetaEnabled_ && BetaReply_ == nullptr) {
         started = true;
-        QNetworkReply* const reply = Ask(betaReleaseUrl(override));
+        QNetworkReply* const reply = ask(betaReleaseUrl(override));
         BetaReply_ = reply;
         connect(reply, &QNetworkReply::finished, this,
                 [this, reply] { onReply(reply); });
@@ -674,6 +678,7 @@ void Updates::startCheck() {
         // it runs.
         CheckResult_.clear();
         CheckFound_ = false;
+        BetaLimited_ = false;
         emit changed();
     }
 }
@@ -706,6 +711,11 @@ void Updates::endRound() {
     } else if (!Latest_.isEmpty()) {
         CheckResult_ = QStringLiteral("roost v%1 is out").arg(Latest_);
         CheckFound_ = true;
+    } else if (BetaEnabled_ && BetaLimited_ && Beta_.Version.isEmpty()) {
+        // Not "Up to date": the beta was not asked, and there is no earlier
+        // answer of it.
+        CheckResult_ = QStringLiteral(
+            "Beta not checked: GitHub API rate limit, try later");
     } else {
         CheckResult_ = QStringLiteral("Up to date");
     }
@@ -774,7 +784,7 @@ QString failureOf(QNetworkReply& reply, int status) {
 // is rate-limited: the tag is in the redirect, the assets are at the known
 // addresses under it (design.md §17).
 void Updates::readLatestPage(QNetworkReply& reply, int status) {
-    if (status < 300 || status > 399) {
+    if (status == 0 || status >= 400) {
         failed(status != 0 ? QStringLiteral("HTTP %1").arg(status)
                            : failureOf(reply, status));
         return;
@@ -784,9 +794,8 @@ void Updates::readLatestPage(QNetworkReply& reply, int status) {
     static const QString TAG_PREFIX =
         QLatin1StringView(RELEASE_PAGE_PREFIX) + QStringLiteral("tag/");
     const QString page = target.toString();
-    if (!page.startsWith(TAG_PREFIX)) {
-        failed(QStringLiteral(
-            "the answer has a release page outside the repository"));
+    if (status < 300 || status > 399 || !page.startsWith(TAG_PREFIX)) {
+        failed(QStringLiteral("no redirect to a release tag"));
         return;
     }
     const QString tag = page.mid(TAG_PREFIX.size());
@@ -817,7 +826,7 @@ void Updates::readAnswer(QNetworkReply& reply) {
     if (rateLimited(reply, status)) {
         // Not a failure: the limit is of the IP, and the page of the release
         // is not under it. The round goes on with this request.
-        QNetworkReply* const next = Ask(fallback);
+        QNetworkReply* const next = ask(fallback, true);
         Reply_ = next;
         connect(next, &QNetworkReply::finished, this,
                 [this, next] { onReply(next); });
@@ -870,6 +879,7 @@ void Updates::readBetaAnswer(QNetworkReply& reply) {
     // The beta release is only in the API (its version is in `name`): while
     // the limit lasts the answer stays as it was, until the next check.
     if (rateLimited(reply, status)) {
+        BetaLimited_ = true;
         return;
     }
     if (const QString reason = failureOf(reply, status); !reason.isEmpty()) {
