@@ -987,11 +987,29 @@ private slots:
         QQuickWindow* const settings =
             OpenSettings({{"plugin", "notifications"}});
         QVERIFY(settings != nullptr);
+        // Named finds the first item of the name, and the first
+        // "pluginSettings" is a page of another plugin that is hidden: wait
+        // for the controls of the page itself.
         QTRY_VERIFY_WITH_TIMEOUT(
-            Named(settings, "pluginSettings") != nullptr &&
-                Named(settings, "pluginSettings")->isVisible() &&
-                Named(settings, "addCommand") != nullptr &&
+            Named(settings, "addCommand") != nullptr &&
+                Named(settings, "addCommand")->isVisible() &&
                 Named(settings, "addCommand")->width() > 0,
+            TIMEOUT_MS);
+        Judge(SweepProblems(settings));
+    }
+
+    // The page of the keep-awake plugin, the second built-in page.
+    void ThePageOfKeepAwakeFitsAtEveryWidthOfTheSettingsWindow() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickWindow* const settings = OpenSettings({{"plugin", "keepawake"}});
+        QVERIFY(settings != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Named(settings, "enabledSwitch") != nullptr &&
+                Named(settings, "enabledSwitch")->isVisible() &&
+                Named(settings, "enabledSwitch")->width() > 0,
             TIMEOUT_MS);
         Judge(SweepProblems(settings));
     }
