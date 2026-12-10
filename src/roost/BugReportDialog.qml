@@ -115,6 +115,8 @@ Dialog {
         clip: true
 
         ColumnLayout {
+            id: column
+
             width: scroll.availableWidth
             spacing: 8
 
@@ -133,7 +135,7 @@ Dialog {
                 // At a low window the field is no higher than the visible
                 // body, so that its cursor is never under the edge of the
                 // outer scroll; two lines are the floor.
-                Layout.preferredHeight: Math.min(140, Math.max(2 * askLabel.implicitHeight, scroll.availableHeight - askLabel.height - 8))
+                Layout.preferredHeight: Math.min(140, Math.max(2 * askLabel.implicitHeight, scroll.availableHeight - askLabel.height - column.spacing))
                 visible: !root.done
 
                 background: Rectangle {
@@ -154,8 +156,11 @@ Dialog {
                     selectionColor: Roost.theme.selection
                     selectedTextColor: Roost.theme.textStrong
                     background: null
-                    onActiveFocusChanged: if (activeFocus)
-                        root.reveal(descriptionScroll, 0)
+                    onActiveFocusChanged: if (activeFocus) {
+                        root.reveal(descriptionScroll, 0);
+                        // Shift+Tab back: the label above the field stays in view.
+                        root.reveal(askLabel, 0);
+                    }
                     placeholderText: "Describe the problem and how to reproduce it"
                 }
             }
@@ -199,6 +204,9 @@ Dialog {
                 spacing: 8
                 onToggled: root.refresh()
                 onActiveFocusChanged: if (activeFocus)
+                    root.reveal(settingsBox, 2 + Roost.theme.cursorRingWidth)
+                // The files above the box change on toggle and move it.
+                onYChanged: if (activeFocus)
                     root.reveal(settingsBox, 2 + Roost.theme.cursorRingWidth)
 
                 indicator: Rectangle {
@@ -249,6 +257,23 @@ Dialog {
                 color: Roost.theme.windowError
                 text: bugReport.error
                 visible: bugReport.error !== "" && !root.done
+                // The error sits under the box, out of view in a low window.
+                onVisibleChanged: if (visible)
+                    root.reveal(errorText, 0)
+                onYChanged: if (visible)
+                    root.reveal(errorText, 0)
+
+                // The scroll range grows after the item is placed: the reveal
+                // of the placement alone is clamped by the old range.
+                Connections {
+                    target: scroll.contentItem
+
+                    function onContentHeightChanged() {
+                        if (errorText.visible) {
+                            root.reveal(errorText, 0);
+                        }
+                    }
+                }
                 // An error that the user must hear when it comes: the focus is
                 // not on it. `create` calls this at each failure, not at each
                 // change of the text.

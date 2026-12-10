@@ -502,6 +502,51 @@ private slots:
         QTRY_VERIFY(Dialog()->property("visible").toBool());
         QCOMPARE(flick->property("contentY").toDouble(), 0.0);
     }
+
+    // The error of Create sits under the box: in a low window it is scrolled
+    // into view when it comes.
+    void AnErrorIsScrolledIntoView() {
+        Window_->setHeight(Window_->minimumHeight());
+        QTRY_COMPARE_WITH_TIMEOUT(Window_->height(), Window_->minimumHeight(),
+                                  TIMEOUT_MS);
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* body = Dialog()->property("contentItem").value<QQuickItem*>();
+        QVERIFY(body != nullptr);
+        auto* flick = body->property("contentItem").value<QQuickItem*>();
+        QVERIFY(flick != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Dialog()->property("height").toDouble() <= Window_->height(),
+            TIMEOUT_MS);
+        // The body is lower than the error line, still lower than the form.
+        auto* box = Window_->findChild<QQuickItem*>("includeSettingsBox");
+        QVERIFY(box != nullptr);
+        const int lack = int(2 * box->height() - body->height());
+        if (lack > 0) {
+            Window_->setHeight(Window_->minimumHeight() + lack);
+            QTRY_VERIFY_WITH_TIMEOUT(body->height() >= 2 * box->height(),
+                                     TIMEOUT_MS);
+        }
+        QFile blocker(Dir_.filePath("blocker"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        Dialog()->setProperty("outputDirectory", Dir_.filePath("blocker/out"));
+        QVERIFY(QMetaObject::invokeMethod(
+            Window_->findChild<QObject*>("createButton"), "clicked"));
+        auto* errorText = Window_->findChild<QQuickItem*>("errorText");
+        QVERIFY(errorText != nullptr);
+        QVERIFY(flick->property("contentHeight").toDouble() >
+                flick->property("height").toDouble());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPointF at = errorText->mapToItem(body, QPointF(0, 0));
+                return errorText->isVisible() &&
+                       flick->property("contentY").toDouble() > 0 &&
+                       at.y() >= 0 &&
+                       at.y() + errorText->height() <= body->height();
+            }(),
+            TIMEOUT_MS);
+    }
 };
 
 QTEST_MAIN(BugReportDialogTest)
