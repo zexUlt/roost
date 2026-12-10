@@ -153,7 +153,8 @@ private:
     }
 
     // How many times the backend has taken stock (a line of its log for each
-    // event it has handled): a barrier, whether it started a hold or not.
+    // event it has handled, written only under ROOST_TEST_KEEPAWAKE_TRACE): a
+    // barrier, whether it started a hold or not.
     qsizetype Evaluations() const { return Log().count("keepawake: enabled="); }
 
     bool Start() {
@@ -311,6 +312,8 @@ private:
     };
 
     std::unique_ptr<ScopedEnv> Path_;
+    // Makes the backend print a line for each stock-taking: the barrier.
+    std::unique_ptr<ScopedEnv> Trace_;
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<RoostdProcess> Roostd_;
     std::unique_ptr<RpcClient> Client_;
@@ -320,6 +323,7 @@ private slots:
         Work_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Work_->isValid());
         QVERIFY(PutFakes());
+        Trace_ = std::make_unique<ScopedEnv>("ROOST_TEST_KEEPAWAKE_TRACE", "1");
         Path_ = std::make_unique<ScopedEnv>(
             "PATH", Path("bin").toUtf8() + ":" + qgetenv("PATH"));
     }
@@ -328,6 +332,7 @@ private slots:
         Client_.reset();
         Roostd_.reset();
         Path_.reset();
+        Trace_.reset();
         // A hold that a test left behind is not left running.
         for (const qint64 pid : Holds()) {
             ::kill(static_cast<pid_t>(pid), SIGKILL);

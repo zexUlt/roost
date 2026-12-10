@@ -209,10 +209,15 @@ void KeepAwake::Evaluate() {
         StopHold();
     }
     const bool holding = Hold_ != nullptr;
-    // For the log, and a barrier for a test: one line for each stock-taking.
-    std::fprintf(stderr, "keepawake: enabled=%d working=%d holding=%d\n",
-                 Enabled_, Working_, holding);
-    std::fflush(stderr);
+    // A barrier for tests only (one line for each stock-taking); not in the
+    // production log, where it would be a line for every session change.
+    static const bool TRACE =
+        qEnvironmentVariableIsSet("ROOST_TEST_KEEPAWAKE_TRACE");
+    if (TRACE) {
+        std::fprintf(stderr, "keepawake: enabled=%d working=%d holding=%d\n",
+                     Enabled_, Working_, holding);
+        std::fflush(stderr);
+    }
     if (Published_ != holding || PublishedError_ != Error_) {
         Published_ = holding;
         PublishedError_ = Error_;
