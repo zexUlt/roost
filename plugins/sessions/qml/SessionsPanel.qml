@@ -47,7 +47,7 @@ FocusScope {
     // window does not resize when the view changes; the metrics of a platform
     // differ: on Linux "Sessions" is a pixel wider than 200 leaves it, #692).
     // The button of the lists takes its width and a gap before the title.
-    readonly property real minimumWidth: Math.max(200, Math.ceil(20 + listsToggle.width + 8 + Math.max(title.implicitWidth, otherTitle.implicitWidth) + 8 + newButton.width + Roost.theme.panelPadding))
+    readonly property real minimumWidth: Math.max(200, Math.ceil(listsToggle.x + listsToggle.width + 8 + Math.max(title.implicitWidth, otherTitle.implicitWidth) + 8 + newButton.width + Roost.theme.panelPadding))
 
     // The lowest it may be: the head whole with room below it, so that the
     // head is never cut by the panel (#698).

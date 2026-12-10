@@ -20,6 +20,7 @@
 
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/layout_commands.hpp"
 
 using namespace roost;
@@ -542,10 +543,12 @@ private slots:
             TerminalOf("terminal")->property("session").toMap().value("id"),
             QVariant(id));
         QCOMPARE(TerminalOf("terminal")->status(), QString("open"));
-        // The strip (42 and the gap of 12) takes some of it.
+        // The strip and the gap after it take some of it.
         QTRY_VERIFY_WITH_TIMEOUT(
             SlotByInstance("terminal")->width() >=
-                terminalWidth + listWidth + list2Width - 54,
+                terminalWidth + listWidth + list2Width -
+                    Root()->findChild<QQuickItem*>("listsStrip")->width() -
+                    Theme::panelGap(),
             TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
 

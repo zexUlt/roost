@@ -164,6 +164,15 @@ Item {
     // The panel the layout commands act on: the one that has the keyboard,
     // else the one that had it last, else the first one. "" without a layout.
     function targetInstance() {
+        // The button of the strip is in no slot: with the keyboard on it, the
+        // command (toggleLists) is aimed at the first list, so that the list
+        // that comes back takes the keyboard. Its slot may not be shown yet.
+        if (stripButton.activeFocus) {
+            const list = view.firstLeaf(view.tree, view.listTypes, false);
+            if (list !== null) {
+                return list.instance;
+            }
+        }
         for (const id of Object.keys(view.slots)) {
             if (view.slots[id].activeFocus) {
                 return id;
@@ -322,8 +331,10 @@ Item {
         if (view.popupOpen()) {
             return;
         }
+        // A slot of a list that comes back is shown a moment after the edit:
+        // PanelSlot asks again when it is shown and has a width.
         const slot = view.slotOf(view.pendingFocus);
-        if (slot !== null) {
+        if (slot !== null && slot.visible && slot.width > 0) {
             view.pendingFocus = "";
             slot.forceActiveFocus();
         }
@@ -424,7 +435,7 @@ Item {
 
     // The first leaf of one of the types (any type for null) whose slot is
     // shown: a leaf on a tab that is not shown cannot take the keyboard.
-    function firstLeaf(node, types) {
+    function firstLeaf(node, types, shownOnly = true) {
         if (node === null) {
             return null;
         }
@@ -433,10 +444,10 @@ Item {
                 return null;
             }
             const slot = view.slotOf(node.instance);
-            return slot !== null && slot.visible ? node : null;
+            return slot !== null && (!shownOnly || slot.visible) ? node : null;
         }
         for (const child of node.children) {
-            const found = firstLeaf(child, types);
+            const found = firstLeaf(child, types, shownOnly);
             if (found !== null) {
                 return found;
             }
@@ -895,45 +906,6 @@ Item {
             // The middle of the 76 high head of a list (the button is 34 high).
             y: 38 - height / 2
         }
-    }
-
-    // With the keyboard the list comes back with it (the button of the strip
-    // has the keyboard when it shows them); a click leaves the keyboard where it
-    // is.
-    onListsHiddenChanged: {
-        if (!view.listsHidden && stripButton.visualFocus) {
-            const list = view.firstLeaf(view.tree, view.listTypes);
-            if (list !== null) {
-                view.lastFocused = list.instance;
-                view.focusWhenShown(list.instance, 100);
-            }
-        }
-    }
-
-    // The keyboard goes to the slot once it is visible again (the layout shows
-    // the lists a moment after the state changes); `tries` bounds the wait.
-    function focusWhenShown(instance, tries) {
-        const slot = view.slotOf(instance);
-        if (slot !== null && slot.visible && slot.width > 0) {
-            slot.forceActiveFocus();
-        } else if (tries > 0) {
-            focusRetry.instance = instance;
-            focusRetry.tries = tries - 1;
-            focusRetry.restart();
-        }
-    }
-
-    // The wait of focusWhenShown is in time (about two seconds), not in turns
-    // of the event loop: the layout may take several frames to give the slot
-    // its width.
-    Timer {
-        id: focusRetry
-
-        property string instance: ""
-        property int tries: 0
-
-        interval: 20
-        onTriggered: view.focusWhenShown(instance, tries)
     }
 
     LayoutNode {

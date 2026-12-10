@@ -128,6 +128,12 @@ Item {
                         root.view.lastFocused = slot.instanceId;
                     }
                 }
+                onVisibleChanged: if (root.view.pendingFocus === slot.instanceId) {
+                    Qt.callLater(root.view.applyPendingFocus);
+                }
+                onWidthChanged: if (root.view.pendingFocus === slot.instanceId) {
+                    Qt.callLater(root.view.applyPendingFocus);
+                }
                 onMenuRequested: (x, y) => {
                     slot.forceActiveFocus();
                     root.view.openMenu(slot, x, y);

@@ -18,6 +18,7 @@
 
 #include <optional>
 
+#include "helpers/layout_check.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -482,6 +483,11 @@ private slots:
         QCOMPARE(inList->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::TabFocus));
         QCOMPARE(inList->property("text").toString(), QString("Hide lists"));
+        // The terminal had the keyboard last: the command of the strip button
+        // must not hand the keyboard back to it.
+        TerminalOf("terminal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalOf("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         Click("list", "listsButton");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("listsStripButton"), TIMEOUT_MS);
         const QQuickItem* const inStrip = Strip("listsStripButton");
@@ -504,6 +510,11 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list")->hasActiveFocus(),
                                  TIMEOUT_MS);
+        // The barrier: a late move of the keyboard (to the terminal that had
+        // it) would come in these frames, and the list must still have it.
+        QVERIFY(roost::testing::WaitForLayout(Window(), TIMEOUT_MS));
+        QVERIFY(PanelByInstance("list")->hasActiveFocus());
+        QVERIFY(!PanelByInstance("terminal")->hasActiveFocus());
     }
 
     // The button of the head runs its command as a person's: through
@@ -547,7 +558,9 @@ private slots:
         Click("list", "listsButton");
         QTRY_VERIFY_WITH_TIMEOUT(Root()->property("listsHidden").toBool(),
                                  TIMEOUT_MS);
-        QVERIFY(terminal->hasActiveFocus());
+        // The slot of a panel waits to be shown and sized before it takes the
+        // keyboard.
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
 
         // Each key in a read of its own: the next one goes after the screen
         // has shown the one before.

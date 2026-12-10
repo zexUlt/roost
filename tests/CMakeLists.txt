@@ -1463,7 +1463,8 @@ add_dependencies(terminal_edit_keys_test roostd fake_tui claude-adapter sessions
 # buttons "Lists" and "Commands", clicked in the real window.
 roost_add_qt_test(terminal_head_test roost/terminal_head_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
-    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+    roost_test_sessions_window roost_test_layout_check roost_test_helpers
+    Qt6::Qml Qt6::Quick)
 target_compile_definitions(terminal_head_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
