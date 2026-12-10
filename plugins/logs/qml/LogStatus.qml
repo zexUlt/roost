@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
 
-// The status item of the log plugin (contributes.statusItems,
-// design.md §6, "Журнал: панель и строка состояния"): the warnings and the errors
-// that the user has not seen, a triangle and a circle of Tabler Icons
+// The status item of the log plugin (contributes.statusItems, design.md §6,
+// "Журнал: панель и строка состояния"): the warnings and the errors that the
+// user has not seen, a triangle and a circle of Tabler Icons
 // (THIRD_PARTY_LICENSES) with the number of each, from Roost.logs. A click
 // opens the log panel, or closes it when it is the one on screen. The icon and
 // the number have the colour of their level while there is something to see
@@ -13,7 +13,10 @@ import Roost.Api
 //
 // It also gives the command logs.togglePanel its handler (the manifest
 // declares the command, its key and its place in the palette): the item is
-// always in the window, and the panel is made at its first opening.
+// always in the window, and the panel is made at its first opening. The
+// handler stays here, not in the shell: it opens a panel of this plugin, and a
+// window without the item (a test window) has no panel area to open it in
+// either.
 Item {
     id: root
 

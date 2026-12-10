@@ -310,6 +310,15 @@ public:
 
     void Press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 
+    // Whether the press of the key matches no binding of the keymap in any
+    // panel (once the table is loaded): a case that presses a key to show that
+    // the list does not take it must use one that nothing else takes either,
+    // or a command of a plugin runs (Cmd+J is logs.togglePanel on macOS, whose
+    // status item this window does not have). A press that the matcher turns
+    // into no chord matches nothing. Check it before pressing.
+    bool KeyIsUnbound(Qt::Key key,
+                      Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+
     // Runs a command of the list the way its default key does, or, for a
     // command with no default key, the way the palette does (the command id
     // through `RunByPerson`, which is what Enter in the palette runs). The
