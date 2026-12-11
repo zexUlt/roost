@@ -127,6 +127,11 @@ class Theme : public QObject {
     Q_PROPERTY(QFont smallFont READ smallFont NOTIFY changed)
     // The font of the terminals; the default is DefaultTerminalFont().
     Q_PROPERTY(QFont terminalFont READ terminalFont NOTIFY changed)
+    // Which Option keys act as Alt in the terminals on macOS: "off", "left",
+    // "right" or "both" (settings.macosOptionAsAlt, "both" without it or
+    // with a value that is not one of these, which is a problem).
+    Q_PROPERTY(
+        QString terminalOptionAsAlt READ terminalOptionAsAlt NOTIFY changed)
     // The font of the window: the application's default font, or the family of
     // settings.uiFont (the terminal's, for "Same as terminal"), at the size of
     // settings.uiFontSize if there is one. The window (Main.qml) takes it as
@@ -270,6 +275,7 @@ public:
     QFont metaFont() const;
     QFont smallFont() const;
     QFont terminalFont() const { return TerminalFont_; }
+    QString terminalOptionAsAlt() const { return TerminalOptionAsAlt_; }
     QFont uiFont() const { return UiFont_; }
     QFont defaultTerminalFont() const { return DefaultTerminalFont_; }
     QFont defaultUiFont() const { return DefaultUiFont_; }
@@ -349,6 +355,7 @@ private:
     QFont DefaultTerminalFont_;
     QFont DefaultUiFont_;
     QFont TerminalFont_;
+    QString TerminalOptionAsAlt_ = QStringLiteral("both");
     QFont UiFont_;
     QList<SettingProblem> Problems_;
 };

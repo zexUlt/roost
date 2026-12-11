@@ -491,6 +491,7 @@ FocusScope {
         session: root.session
         // The family and size of settings.terminalFont, in every window.
         font: Roost.theme.terminalFont
+        optionAsAlt: Roost.theme.terminalOptionAsAlt
 
         // Another panel that shows the same session took it over: this one
         // takes it back when it gets the focus or Enter.

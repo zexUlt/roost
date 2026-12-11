@@ -99,6 +99,11 @@ class TerminalItem : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QFont font READ font WRITE setFont NOTIFY fontChanged)
+    // Which Option keys act as Alt on macOS: "off", "left", "right" or "both"
+    // (settings.macosOptionAsAlt). Another value is refused with a warning.
+    // No effect elsewhere.
+    Q_PROPERTY(QString optionAsAlt READ optionAsAlt WRITE setOptionAsAlt NOTIFY
+                   optionAsAltChanged)
     Q_PROPERTY(qreal cellWidth READ cellWidth NOTIFY cellSizeChanged)
     Q_PROPERTY(qreal cellHeight READ cellHeight NOTIFY cellSizeChanged)
     // Whole cells that fit in the item: at least 1, at most
@@ -143,6 +148,8 @@ public:
 
     QFont font() const;
     void setFont(const QFont& font);
+    QString optionAsAlt() const;
+    void setOptionAsAlt(const QString& mode);
     qreal cellWidth() const;
     qreal cellHeight() const;
     int columns() const;
@@ -202,6 +209,7 @@ public:
 
 signals:
     void fontChanged();
+    void optionAsAltChanged();
     void cellSizeChanged();
     void gridSizeChanged();
     void hasSelectionChanged();

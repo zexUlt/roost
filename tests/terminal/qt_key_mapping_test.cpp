@@ -27,9 +27,11 @@ enum EPlatform { Linux, Mac, MacOptionComposes };
 QtKeyOptions Options(int platform) {
     switch (platform) {
         case Mac:
-            return {.SwapControlAndMeta = true, .OptionAsAlt = true};
+            return {.SwapControlAndMeta = true,
+                    .OptionAsAlt = roost::EOptionAsAlt::Both};
         case MacOptionComposes:
-            return {.SwapControlAndMeta = true, .OptionAsAlt = false};
+            return {.SwapControlAndMeta = true,
+                    .OptionAsAlt = roost::EOptionAsAlt::Off};
         default:
             return {};
     }
@@ -249,6 +251,67 @@ private slots:
         const auto bytes = encoder->Encode(*event);
         QVERIFY(bytes.has_value());
         QCOMPARE(*bytes, expected);
+    }
+
+    // Option+X on a layout that composes "≈", for each setting and each
+    // Option key: where Option is Alt the bytes are ESC x, elsewhere the
+    // layout's character. The bytes come from the real encoder, which tells
+    // Option from Alt on macOS only.
+    void OptionAsAltModes_data() {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<bool>("rightKey");
+        QTest::addColumn<bool>("asAlt");
+
+        using roost::EOptionAsAlt;
+        const auto row = [](const char* name, EOptionAsAlt mode, bool right,
+                            bool asAlt) {
+            QTest::newRow(name) << static_cast<int>(mode) << right << asAlt;
+        };
+        row("off_left", EOptionAsAlt::Off, false, false);
+        row("off_right", EOptionAsAlt::Off, true, false);
+        row("left_left", EOptionAsAlt::Left, false, true);
+        row("left_right", EOptionAsAlt::Left, true, false);
+        row("right_left", EOptionAsAlt::Right, false, false);
+        row("right_right", EOptionAsAlt::Right, true, true);
+        row("both_left", EOptionAsAlt::Both, false, true);
+        row("both_right", EOptionAsAlt::Both, true, true);
+    }
+
+    void OptionAsAltModes() {
+        QFETCH(int, mode);
+        QFETCH(bool, rightKey);
+        QFETCH(bool, asAlt);
+
+        const QtKeyOptions options{
+            .SwapControlAndMeta = true,
+            .OptionAsAlt = static_cast<roost::EOptionAsAlt>(mode)};
+        // NSEvent.modifierFlags of Option: NSEventModifierFlagOption and the
+        // device bit of the side.
+        constexpr quint32 optionFlag = 0x80000;
+        constexpr quint32 leftBit = 0x20;
+        constexpr quint32 rightBit = 0x40;
+        const quint32 native = optionFlag | (rightKey ? rightBit : leftBit);
+        const auto event =
+            MapQtKey(Qt::Key_X, Qt::AltModifier, "\xe2\x89\x88", std::nullopt,
+                     EKeyAction::Press, options, native);
+        QVERIFY(event.has_value());
+        QCOMPARE(event->Mods.AltRight, rightKey);
+        QCOMPARE(event->Text, asAlt ? QString("x") : QString("\xe2\x89\x88"));
+        QCOMPARE(event->ConsumedMods.Alt, !asAlt);
+
+#ifdef Q_OS_MACOS
+        auto encoder = roost::VtKeyEncoder::Create();
+        QVERIFY(encoder.has_value());
+        encoder->SetMacosOptionAsAlt(options.OptionAsAlt);
+        auto terminal = roost::VtTerminal::Create(80, 24);
+        QVERIFY(terminal.has_value());
+        QVERIFY(encoder->SyncFrom(*terminal).has_value());
+        const auto bytes = encoder->Encode(*event);
+        QVERIFY(bytes.has_value());
+        QCOMPARE(*bytes, asAlt ? QByteArray("\x1b"
+                                            "x")
+                               : QByteArray("\xe2\x89\x88"));
+#endif
     }
 
     void MapsToNothing_data() {

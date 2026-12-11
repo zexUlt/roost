@@ -413,6 +413,28 @@ void TerminalItem::setStatus(const QString& status, const QString& message) {
 
 QFont TerminalItem::font() const { return Renderer_.Font(); }
 
+QString TerminalItem::optionAsAlt() const {
+    return OptionAsAltName(KeyOptions_.OptionAsAlt);
+}
+
+void TerminalItem::setOptionAsAlt(const QString& mode) {
+    const auto parsed = ParseOptionAsAlt(mode);
+    if (!parsed) {
+        qWarning(
+            "TerminalItem: optionAsAlt \"%s\" is not off, left, right or both",
+            qPrintable(mode));
+        return;
+    }
+    if (*parsed == KeyOptions_.OptionAsAlt) {
+        return;
+    }
+    KeyOptions_.OptionAsAlt = *parsed;
+    if (KeyEncoder_) {
+        KeyEncoder_->SetMacosOptionAsAlt(*parsed);
+    }
+    emit optionAsAltChanged();
+}
+
 void TerminalItem::setFont(const QFont& font) {
     if (font == Renderer_.Font()) {
         return;
@@ -535,8 +557,9 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
     if (!KeyEncoder_) {
         return;
     }
-    const auto key = MapQtKey(event->key(), event->modifiers(), event->text(),
-                              nativeKey, action, KeyOptions_);
+    const auto key =
+        MapQtKey(event->key(), event->modifiers(), event->text(), nativeKey,
+                 action, KeyOptions_, event->nativeModifiers());
     if (!key) {
         return;
     }

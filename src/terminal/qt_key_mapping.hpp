@@ -25,24 +25,38 @@ namespace roost {
 // not compose.
 //
 // Qt does not report the state of Caps Lock and Num Lock in the modifiers of
-// a key event, nor which side of a modifier is down.
+// a key event. Which side of a modifier is down it does not report either,
+// except as the native modifiers of macOS (NSEvent.modifierFlags, passed on
+// by qnsview_keys.mm): see IsRightOption.
 struct QtKeyOptions {
     // Qt's Control is the Command key and its Meta is the Control key.
     bool SwapControlAndMeta = false;
-    // Option acts as Alt: the key is sent as ESC plus the character the key
-    // has without Option, and the composed text is dropped. Only applies
-    // with SwapControlAndMeta (macOS), where Option composes; on other
-    // platforms Alt already acts as Alt.
-    bool OptionAsAlt = false;
+    // Which Option keys act as Alt: the key is sent as ESC plus the character
+    // the key has without Option, and the composed text is dropped. The other
+    // Option key (and both, when Off) composes: the layout's character is
+    // typed. Only applies with SwapControlAndMeta (macOS), where Option
+    // composes; on other platforms Alt already acts as Alt.
+    EOptionAsAlt OptionAsAlt = EOptionAsAlt::Off;
     // Which platform's native key codes the events carry, to find the
     // physical key of a letter typed on a non-Latin layout. None: no key is
     // known, and such a letter is text only.
     ENativeKeyCodes NativeKeys = ENativeKeyCodes::None;
 
     // The conventions of the platform the program runs on; on macOS Option is
-    // Alt, since a terminal has more use for Alt+B than for a composed "∫".
+    // Alt (both keys), since a terminal has more use for Alt+B than for a
+    // composed "∫". The setting `macosOptionAsAlt` changes it.
     static QtKeyOptions ForThisPlatform();
 };
+
+// The setting's spelling of a mode ("off", "left", "right", "both") and back;
+// nothing for another text.
+std::optional<EOptionAsAlt> ParseOptionAsAlt(const QString& text);
+QString OptionAsAltName(EOptionAsAlt mode);
+
+// Whether the Option key of a macOS key event is the right one: bit
+// NX_DEVICERALTKEYMASK (0x40) of the native modifiers, which Qt sets from
+// NSEvent.modifierFlags. False elsewhere and when Qt has no native modifiers.
+bool IsRightOption(quint32 nativeModifiers);
 
 // The encoder's event for a Qt key event (Qt::Key, modifiers, text), or
 // nothing when the event carries no key the encoder can use: a dead key or
@@ -73,8 +87,8 @@ struct QtKeyOptions {
 std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
                                  const QString& text,
                                  std::optional<quint32> nativeKey,
-                                 EKeyAction action,
-                                 const QtKeyOptions& options);
+                                 EKeyAction action, const QtKeyOptions& options,
+                                 quint32 nativeModifiers = 0);
 
 // Whether the key is the platform's copy shortcut, as Ghostty binds it:
 // Command+C on macOS (Qt's Control there), Ctrl+Shift+C elsewhere. Plain
