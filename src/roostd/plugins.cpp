@@ -138,7 +138,16 @@ QJsonObject PluginHost::ListJson() const {
     };
 }
 
-PluginHost::~PluginHost() = default;
+// All backends are asked to stop before any is waited for: ~Backend waits for
+// its process, and one after another the waits add up (a TSan build takes
+// seconds per backend).
+PluginHost::~PluginHost() {
+    Bridges_.clear();
+    for (const auto& [id, backend] : Backends_) {
+        Subscribed_.at(id)->Clear();
+        backend->RequestStop();
+    }
+}
 
 DisabledPlugins ReadDisabledPlugins(const Store& store) {
     const auto settings = store.Load(QStringLiteral("settings"));

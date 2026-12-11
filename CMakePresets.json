@@ -103,7 +103,8 @@
       "environment": {
         "TSAN_OPTIONS": "halt_on_error=0:second_deadlock_stack=1",
         "QTEST_FUNCTION_TIMEOUT": "300000",
-        "QTEST_DISABLE_STACK_DUMP": "1"
+        "QTEST_DISABLE_STACK_DUMP": "1",
+        "ROOST_TEST_TIMEOUT_SCALE": "6"
       },
       "filter": { "include": { "label": "threads_std" } },
       "description": "Serial: under TSan the tests are several times slower, and a report has to name one test, not a neighbour's load",
