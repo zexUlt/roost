@@ -188,7 +188,7 @@ char32_t UsCharacter(EKey key, bool shift) {
 QtKeyOptions QtKeyOptions::ForThisPlatform() {
 #ifdef Q_OS_MACOS
     return {.SwapControlAndMeta = true,
-            .OptionAsAlt = EOptionAsAlt::Both,
+            .OptionAsAlt = EOptionAsAlt::Left,
             .NativeKeys = ENativeKeyCodes::MacVirtualKey};
 #else
     return {.NativeKeys = ENativeKeyCodes::XkbKeycode};

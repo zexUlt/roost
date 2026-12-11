@@ -1,9 +1,10 @@
 // Option as Alt (settings.macosOptionAsAlt, SettingsWindow.qml, Theme): the box
 // on the Appearance page writes the key, the theme of every window follows it
 // (Roost.theme.terminalOptionAsAlt, which the terminals bind), a value that is
-// not a mode is a problem and shows Both, and the reset button removes the key.
-// A settings window against one real roostd; ROOST_CONFIG is the directory of
-// roostd's own temporary tree, so the settings of the user are never read.
+// not a mode is a problem and shows Left Option, and the reset button removes
+// the key. A settings window against one real roostd; ROOST_CONFIG is the
+// directory of roostd's own temporary tree, so the settings of the user are
+// never read.
 
 #include <QDir>
 #include <QFile>
@@ -208,19 +209,19 @@ private slots:
         Config_.reset();
     }
 
-    // Without the key both Option keys are Alt, as before the setting.
-    void WithoutTheKeyBothOptionKeysAreAlt() {
+    // Without the key the left Option key is Alt and the right one is not.
+    void WithoutTheKeyTheLeftOptionKeyIsAlt() {
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         auto window = OpenReadWindow();
         QVERIFY(window);
-        QCOMPARE(window->Mode(), QString("both"));
-        QCOMPARE(window->BoxIndex(), BOTH);
+        QCOMPARE(window->Mode(), QString("left"));
+        QCOMPARE(window->BoxIndex(), LEFT);
         QVERIFY(!window->Find("optionAsAltReset")->isVisible());
         QVERIFY(window->Problems().isEmpty());
 #ifdef Q_OS_MACOS
         QVERIFY(window->Find("optionAsAltRow")->isVisible());
 #endif
-        window->Snapshot("both");
+        window->Snapshot("left");
     }
 
     // A choice is in settings.json and in the theme of every window.
@@ -232,7 +233,7 @@ private slots:
         QVERIFY(second);
 
         const QStringList names{"off", "left", "right", "both"};
-        for (const int index : {LEFT, RIGHT, OFF}) {
+        for (const int index : {BOTH, RIGHT, OFF}) {
             QVERIFY(first->Choose(index));
             QTRY_COMPARE_WITH_TIMEOUT(first->Mode(), names[index], TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(second->Mode(), names[index], TIMEOUT_MS);
@@ -252,7 +253,7 @@ private slots:
 #endif
     }
 
-    // The reset button removes the key: Both again.
+    // The reset button removes the key: Left again.
     void ResetRemovesTheKey() {
         QVERIFY(WriteSettings(QJsonObject{{"macosOptionAsAlt", "right"}}));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
@@ -262,14 +263,15 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window->BoxIndex(), RIGHT, TIMEOUT_MS);
 
         QVERIFY(window->Reset());
-        QTRY_COMPARE_WITH_TIMEOUT(window->Mode(), QString("both"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->Mode(), QString("left"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!Settings().contains("macosOptionAsAlt"),
                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(window->BoxIndex(), BOTH, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->BoxIndex(), LEFT, TIMEOUT_MS);
     }
 
-    // A value that is not a mode is a problem, and the window shows Both.
-    void AnUnknownValueIsAProblemAndBoth() {
+    // A value that is not a mode is a problem, and the window shows Left
+    // Option.
+    void AnUnknownValueIsAProblemAndLeft() {
         QVERIFY(WriteSettings(QJsonObject{{"macosOptionAsAlt", "sometimes"}}));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         auto window = OpenReadWindow();
@@ -281,8 +283,8 @@ private slots:
         // Only macOS has the setting: the value is no problem there.
         QVERIFY(window->Problems().isEmpty());
 #endif
-        QCOMPARE(window->Mode(), QString("both"));
-        QCOMPARE(window->BoxIndex(), BOTH);
+        QCOMPARE(window->Mode(), QString("left"));
+        QCOMPARE(window->BoxIndex(), LEFT);
     }
 };
 

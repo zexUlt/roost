@@ -266,19 +266,19 @@ void Theme::followFonts(const QJsonObject& settings) {
         }
     }
 
-    QString optionAsAlt = QStringLiteral("both");
+    QString optionAsAlt = QStringLiteral("left");
     if (const QJsonValue stored = settings.value("macosOptionAsAlt");
         !stored.isUndefined()) {
         if (ParseOptionAsAlt(stored.toString())) {
             optionAsAlt = stored.toString();
         } else if (QtKeyOptions::ForThisPlatform().SwapControlAndMeta) {
             // Only macOS has the setting; elsewhere the value means nothing.
-            problems.append(
-                {.Setting = QStringLiteral("macosOptionAsAlt"),
-                 .Text = QStringLiteral("settings.macosOptionAsAlt is ignored: "
-                                        "it is not \"off\", \"left\", "
-                                        "\"right\" or \"both\"; both Option "
-                                        "keys act as Alt")});
+            problems.append({.Setting = QStringLiteral("macosOptionAsAlt"),
+                             .Text = QStringLiteral(
+                                 "settings.macosOptionAsAlt is ignored: "
+                                 "it is not \"off\", \"left\", "
+                                 "\"right\" or \"both\"; the left Option "
+                                 "key acts as Alt")});
         }
     }
 

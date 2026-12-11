@@ -128,7 +128,7 @@ class Theme : public QObject {
     // The font of the terminals; the default is DefaultTerminalFont().
     Q_PROPERTY(QFont terminalFont READ terminalFont NOTIFY changed)
     // Which Option keys act as Alt in the terminals on macOS: "off", "left",
-    // "right" or "both" (settings.macosOptionAsAlt, "both" without it or
+    // "right" or "both" (settings.macosOptionAsAlt, "left" without it or
     // with a value that is not one of these, which is a problem).
     Q_PROPERTY(
         QString terminalOptionAsAlt READ terminalOptionAsAlt NOTIFY changed)
@@ -355,7 +355,7 @@ private:
     QFont DefaultTerminalFont_;
     QFont DefaultUiFont_;
     QFont TerminalFont_;
-    QString TerminalOptionAsAlt_ = QStringLiteral("both");
+    QString TerminalOptionAsAlt_ = QStringLiteral("left");
     QFont UiFont_;
     QList<SettingProblem> Problems_;
 };

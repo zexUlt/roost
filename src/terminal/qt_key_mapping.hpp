@@ -42,9 +42,10 @@ struct QtKeyOptions {
     // known, and such a letter is text only.
     ENativeKeyCodes NativeKeys = ENativeKeyCodes::None;
 
-    // The conventions of the platform the program runs on; on macOS Option is
-    // Alt (both keys), since a terminal has more use for Alt+B than for a
-    // composed "∫". The setting `macosOptionAsAlt` changes it.
+    // The conventions of the platform the program runs on; on macOS the left
+    // Option is Alt, since a terminal has more use for Alt+B than for a
+    // composed "∫", and the right one types the layout's characters. The
+    // setting `macosOptionAsAlt` changes it.
     static QtKeyOptions ForThisPlatform();
 };
 

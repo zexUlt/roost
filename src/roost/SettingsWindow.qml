@@ -170,7 +170,7 @@ ApplicationWindow {
     readonly property var focusColor: settingsDocument.focusColor ?? ({})
     readonly property var focusPresets: ["base", "contrast", "custom"]
     // The values of settings.macosOptionAsAlt, in the order of the box; a
-    // missing or unknown one shows Both, as the theme takes it.
+    // missing or unknown one shows Left Option, as the theme takes it.
     readonly property var optionAsAltModes: ["off", "left", "right", "both"]
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
@@ -688,7 +688,7 @@ ApplicationWindow {
         // it (and says so in its problems), not an empty box.
         focusPresetBox.currentIndex = Math.max(0, focusPresets.indexOf(focusColor.preset ?? "base"));
         const optionAsAlt = optionAsAltModes.indexOf(settingsDocument.macosOptionAsAlt);
-        optionAsAltBox.currentIndex = optionAsAlt >= 0 ? optionAsAlt : optionAsAltModes.indexOf("both");
+        optionAsAltBox.currentIndex = optionAsAlt >= 0 ? optionAsAlt : optionAsAltModes.indexOf("left");
         updatesCheckSwitch.checked = updatesCheck;
         updatesBetaSwitch.checked = updatesBeta;
         for (let at = 0; at < pluginRows.count; ++at) {
