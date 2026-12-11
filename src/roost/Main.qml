@@ -425,7 +425,8 @@ ApplicationWindow {
         case "logs.togglePanel":
             return Roost.bottomPanel !== null && Roost.bottomPanel.current === "logs.log" ? "Hide Log" : "Show Log";
         case "terminal.toggleShell":
-            return shellArea.open ? "Hide Shell" : "Show Shell";
+            // The key hides the area only from the shell; elsewhere it moves the keyboard in (toggleShell).
+            return shellArea.open && shellArea.terminal.activeFocus ? "Hide Shell" : "Show Shell";
         case "layout.toggleLists":
             return root.listsHidden ? "Show Lists" : "Hide Lists";
         case "sessions.toggleCompact":

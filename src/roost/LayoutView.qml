@@ -51,25 +51,20 @@ Item {
     // The instance of the list at the left edge of the layout, whose card
     // keeps the whole height; "" when the lists are hidden or none is there.
     readonly property string leftListInstance: {
-        const find = (node, onLeft) => {
+        const find = node => {
             if (node === null) {
                 return "";
             }
             if (node.kind === "leaf") {
-                return onLeft && view.listTypes.includes(node.panel) ? node.instance : "";
+                return view.listTypes.includes(node.panel) ? node.instance : "";
             }
             if (node.kind === "tabs") {
                 return "";
             }
-            for (let index = 0; index < node.children.length; ++index) {
-                const found = find(node.children[index], onLeft && (!node.horizontal || index === 0));
-                if (found !== "") {
-                    return found;
-                }
-            }
-            return "";
+            // Under a vertical split no list reaches the bottom edge: the area takes the whole width.
+            return node.horizontal ? find(node.children[0]) : "";
         };
-        return view.listsHidden ? "" : find(view.tree, true);
+        return view.listsHidden ? "" : find(view.tree);
     }
     // Where the shell area starts and ends across the layout: under the
     // work area, so past the list at the left edge or the strip of the hidden

@@ -134,6 +134,7 @@ Item {
             }
             if (error) {
                 deadText = "Could not start the shell: " + (error.message ?? error) + ". Press Enter to try again.";
+                Accessible.announce(deadText, Accessible.Assertive);
                 return;
             }
             shellId = result.id;
@@ -149,6 +150,7 @@ Item {
         } else if (shellId !== "") {
             const what = found !== null ? "exited with code " + found[1] : terminal.statusMessage.startsWith("was ") ? terminal.statusMessage : "ended: " + terminal.statusMessage;
             deadText = "The shell " + what + ". Press Enter to start a new shell.";
+            Accessible.announce(deadText, Accessible.Assertive);
         }
     }
 

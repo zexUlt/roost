@@ -20,6 +20,7 @@
 
 #include <optional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -40,12 +41,17 @@ constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = Qt::ControlModifier;
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
     Qt::ControlModifier | Qt::AltModifier;
 constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = Qt::ControlModifier;
+constexpr Qt::KeyboardModifiers SPLIT_DOWN_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_D;
 #else
 constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = TOGGLE_MODIFIERS;
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS = TOGGLE_MODIFIERS;
 constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = TOGGLE_MODIFIERS;
+constexpr Qt::KeyboardModifiers SPLIT_DOWN_MODIFIERS = TOGGLE_MODIFIERS;
+constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_E;
 #endif
 
 }  // namespace
@@ -600,6 +606,67 @@ private slots:
             AreaIs("open") && ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // The item of View says what the key does now: from the shell it hides
+    // the area, from anywhere else it moves the keyboard in.
+    void TheMenuTitleSaysWhatTheKeyDoes() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto title = [this] {
+            const QQuickItem* const item =
+                Root()->findChild<QQuickItem*>("menuItem:terminal.toggleShell");
+            return item == nullptr ? QString()
+                                   : item->property("text")
+                                         .toString()
+                                         .section(u'\t', 0, 0)
+                                         .remove(QChar(0x2060));
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(title(), QString("Hide Shell"), TIMEOUT_MS);
+        BackToList();
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellTerminal()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(AreaIs("open"));
+        QTRY_COMPARE_WITH_TIMEOUT(title(), QString("Show Shell"), TIMEOUT_MS);
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(title(), QString("Hide Shell"), TIMEOUT_MS);
+    }
+
+    // The list split vertically does not reach the bottom edge: the area has
+    // the whole width and no strip under the list stays empty.
+    void ASplitListLeavesNoHoleUnderIt() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        BackToList();
+        const int before = SlotCount();
+        Press(SPLIT_DOWN_KEY, SPLIT_DOWN_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotCount() > before, TIMEOUT_MS);
+        ToggleByKey();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const view = LayoutViewItem();
+        QTRY_COMPARE_WITH_TIMEOUT(Area()->mapToItem(view, QPointF()).x(), 0.0,
+                                  TIMEOUT_MS);
+        QCOMPARE(Area()->width(), view->width());
+        // Nothing of the layout lies under the top edge of the area.
+        const qreal top = Area()->mapToItem(view, QPointF()).y();
+        for (const QQuickItem* slot : LiveSlots()) {
+            QVERIFY2(slot->mapToItem(view, QPointF(0, slot->height())).y() <=
+                         top + 1,
+                     "a panel reaches under the area");
+        }
+        QVERIFY(SaveSnapshot(Window(), "list-split-vertically"));
+    }
+
     // roostd goes: the shells go with it, the area closes and tells nothing of
     // a shell that is not there when the window connects again.
     void ARestartOfRoostdClosesTheArea() {
@@ -703,11 +770,17 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        const Announcements announced;
         TypeLine("kill -9 $$");
         QTRY_VERIFY_WITH_TIMEOUT(AreaIs("dead"), TIMEOUT_MS);
-        QCOMPARE(Area()->property("deadText").toString(),
-                 QString("The shell was killed by a signal. Press Enter to "
-                         "start a new shell."));
+        const QString text =
+            "The shell was killed by a signal. Press Enter to start a new "
+            "shell.";
+        QCOMPARE(Area()->property("deadText").toString(), text);
+        // A screen reader hears the end as it does a session's.
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Assertive);
     }
 };
 
