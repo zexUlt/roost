@@ -408,6 +408,22 @@ private slots:
         QVERIFY(!Item("restartButton")->hasActiveFocus());
     }
 
+    // The question of the banner closes itself when the connection comes back:
+    // a restart of a healthy roostd is not offered.
+    void TheQuestionOfTheBannerClosesWhenTheConnectionIsBack() {
+        StartOld();
+        Boot();
+        WaitRefused();
+        QVERIFY(QTest::qWaitForWindowExposed(Window()));
+        MouseClick(Item("restartButton"));
+        WaitDialog();
+        QSignalSpy closed(Dialog(), SIGNAL(closed()));
+        QVERIFY(closed.isValid());
+        QVERIFY(Root()->setProperty("connection", "connected"));
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+        QVERIFY(!DialogOpen());
+    }
+
     // The same with the keyboard (Escape, Enter on Cancel): the keyboard is
     // back on the button it was on.
     void EscapeOnTheQuestionOfTheBannerSendsNothing() {

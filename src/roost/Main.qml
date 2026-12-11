@@ -27,6 +27,8 @@ ApplicationWindow {
     // Written by C++.
     property bool daemonRestartable: false
     property bool daemonRestarting: false
+    // Commands the window cannot run: out of the palette and of the Keys page.
+    readonly property var hiddenCommands: daemonRestartable ? [] : ["shell.restartDaemon"]
     property string daemonFailure: ""
     // Strings: the problems of roostd's plugins, of the panels and of links.
     property var problems: []
@@ -1251,7 +1253,7 @@ ApplicationWindow {
             Roost.commands.registerCommand("shell.settings", args => root.openSettings(args));
             Roost.commands.registerCommand("shell.about", () => root.openAbout());
             Roost.commands.registerCommand("shell.reloadPlugins", () => Roost.call("plugins.reload"));
-            Roost.commands.registerCommand("shell.restartDaemon", () => restartDialog.ask(null));
+            Roost.commands.registerCommand("shell.restartDaemon", () => paletteRestartDialog.ask(null));
             Roost.commands.registerCommand("terminal.fontBigger", () => root.changeFontSize(1));
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
@@ -1292,15 +1294,26 @@ ApplicationWindow {
 
         lists: layoutView
         anchorField: field
-        hiddenCommands: root.daemonRestartable ? [] : ["shell.restartDaemon"]
+        hiddenCommands: root.hiddenCommands
     }
 
     RestartDialog {
         id: restartDialog
 
-        // The banner of a refused connection, and the palette command while
-        // the window can restart roostd.
-        needed: (root.connection === "refused" && root.restartOffered) || (root.daemonRestartable && !root.daemonRestarting)
+        // The banner of a refused connection.
+        needed: root.connection === "refused" && root.restartOffered
+        onRestartConfirmed: root.restartRequested()
+        onKeyboardLost: Qt.callLater(layoutView.returnKeyboard)
+    }
+
+    // The palette command: its own question, so that the banner's one keeps
+    // closing itself when the connection comes back. Like the button of the
+    // Plugins page, not while the list of disabled plugins is being written.
+    RestartDialog {
+        id: paletteRestartDialog
+
+        objectName: "paletteRestartDialog"
+        needed: root.daemonRestartable && !root.daemonRestarting && settingsWindow.pendingDisabled === null
         onRestartConfirmed: root.restartRequested()
         onKeyboardLost: Qt.callLater(layoutView.returnKeyboard)
     }
@@ -1309,6 +1322,7 @@ ApplicationWindow {
         id: settingsWindow
 
         restartable: root.daemonRestartable
+        hiddenCommands: root.hiddenCommands
         restarting: root.daemonRestarting
         restartFailure: root.daemonFailure
         onRestartRequested: root.restartRequested()

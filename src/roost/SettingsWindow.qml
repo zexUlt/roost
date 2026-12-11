@@ -55,6 +55,8 @@ ApplicationWindow {
     // what was sent. Null when there is none; dropped at the answer and at each
     // read.
     property var pendingDisabled: null
+    // Ids of commands that the Keys page does not list.
+    property var hiddenCommands: []
     // A write of `plugins.disabled` that roostd has not answered.
     property bool disabledWriteOpen: false
     property var keymap: []
@@ -829,7 +831,7 @@ ApplicationWindow {
         }
         for (const plugin of pluginList) {
             for (const item of plugin.contributes?.commands ?? []) {
-                if (typeof item.id === "string" && !(item.id in commands)) {
+                if (typeof item.id === "string" && !(item.id in commands) && !hiddenCommands.includes(item.id)) {
                     let rows = null;
                     if (plugin.id === shellPluginId) {
                         const own = shellCategories.find(c => item.id.startsWith(c.prefix));

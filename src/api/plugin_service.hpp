@@ -46,7 +46,6 @@ signals:
     void Changed();
 
 private:
-    void Subscribe();
     void Take(const rpc::Result& answer);
 
     IoThread& Io_;

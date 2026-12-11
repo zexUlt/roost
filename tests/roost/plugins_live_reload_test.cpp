@@ -183,7 +183,9 @@ private:
         QTest::keyClick(Window(), Qt::Key_Return);
     }
 
-    QObject* Dialog() { return Root()->findChild<QObject*>("restartDialog"); }
+    QObject* Dialog() {
+        return Root()->findChild<QObject*>("paletteRestartDialog");
+    }
 
     QTemporaryDir* Dir_ = nullptr;
     std::unique_ptr<QTemporaryDir> Owned_;
@@ -322,8 +324,18 @@ private slots:
 
         QSignalSpy closed(Dialog(), SIGNAL(closed()));
         QVERIFY(closed.isValid());
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
         QVERIFY(QMetaObject::invokeMethod(Dialog(), "reject"));
         QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, TIMEOUT_MS);
+        // Barrier: the restart is asynchronous, so a round trip on the same
+        // connection after the question closed is answered by the same roostd
+        // only if nothing replaced it meanwhile.
+        QSignalSpy changed(&Api_->Plugins(), &api::PluginService::Changed);
+        Api_->Plugins().Fetch();
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, TIMEOUT_MS);
+        QCOMPARE(restarts.count(), 0);
+        QVERIFY(Api_->IsConnected());
         QVERIFY(testing::DetachedDaemons::IsAlive(pid));
         QCOMPARE(testing::DetachedDaemons::PidOf(Lock()), pid);
 
@@ -338,6 +350,26 @@ private slots:
             testing::DetachedDaemons::PidOf(Lock()) > 1 &&
                 testing::DetachedDaemons::PidOf(Lock()) != pid,
             TIMEOUT_MS);
+    }
+
+    // While the list of disabled plugins is being written (the settings
+    // window has it pending) the palette does not ask for the restart.
+    void RestartRoostdWaitsForThePendingDisabledList() {
+        Boot();
+        auto* settings = Root()->findChild<QObject*>("settingsWindow");
+        QVERIFY(settings != nullptr);
+        QVERIFY(settings->setProperty("pendingDisabled",
+                                      QVariant::fromValue(QStringList{"x"})));
+        QSignalSpy restarts(Root(), SIGNAL(restartRequested()));
+        QVERIFY(restarts.isValid());
+
+        RunFromPalette("restart roostd", "shell.restartDaemon");
+        // Barrier: a round trip after the command ran.
+        QSignalSpy changed(&Api_->Plugins(), &api::PluginService::Changed);
+        Api_->Plugins().Fetch();
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, TIMEOUT_MS);
+        QVERIFY(Dialog() == nullptr || !Dialog()->property("visible").toBool());
+        QCOMPARE(restarts.count(), 0);
     }
 
     // A fetch that is asked for while one is in flight is not lost: two calls
