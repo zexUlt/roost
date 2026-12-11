@@ -2280,7 +2280,9 @@ private slots:
             window->Object->setProperty("hiddenCommands", QStringList{HELLO}));
         QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keymapRow").size(), 1,
                                   TIMEOUT_MS);
-        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
+        // The row left is rebuilt with the list: its keys come with it.
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
+                                  QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
     }
 
     // The keys of the list commands that the built manifests of `sessions` and
