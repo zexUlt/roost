@@ -6,7 +6,8 @@
 # mode, and loads the hooks after them.
 if [[ -n ${ROOST_BASH_INJECT-} ]]; then
     set +o posix
-    shopt -u inherit_errexit
+    # The option came in bash 4.4; 4.0-4.3 would print an error.
+    shopt -u inherit_errexit 2>/dev/null
     [[ ${HISTFILE-} == ~/.sh_history ]] && HISTFILE=~/.bash_history
     [[ ${MAILCHECK-} == 600 ]] && MAILCHECK=60
     unset ROOST_BASH_INJECT POSIXLY_CORRECT
