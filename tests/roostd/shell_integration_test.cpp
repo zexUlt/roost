@@ -41,8 +41,6 @@ namespace {
 
 constexpr int TIMEOUT_MS = 15000;
 
-const QString DIR = QStringLiteral("/scripts");
-
 QProcessEnvironment Environment(
     const QList<std::pair<QString, QString>>& variables = {}) {
     QProcessEnvironment environment;
@@ -174,22 +172,45 @@ private:
         return true;
     }
 
+    // A directory of scripts of the layout of shell-integration, empty files
+    // in it, except for `without`.
+    QString Scripts(const QString& without = QString()) {
+        const QString dir = Dir_->filePath("scripts");
+        for (const QString& file :
+             {QStringLiteral("zsh/.zshenv"),
+              QStringLiteral("zsh/roost-integration.zsh"),
+              QStringLiteral("bash/roost.bash"),
+              QStringLiteral("fish-xdg/fish/vendor_conf.d/"
+                             "roost-shell-integration.fish")}) {
+            if (file == without) {
+                QFile::remove(dir + "/" + file);
+            } else if (!QFileInfo::exists(dir + "/" + file)) {
+                WriteFile(dir + "/" + file, "");
+            }
+        }
+        return dir;
+    }
+
     // The files of the user, in a HOME of their own: what each shell reads as
-    // its login (or, for fish, its interactive) start.
-    bool WriteHome(const QString& shell) {
+    // its login (or, for fish, its interactive) start. `more` goes at the end
+    // of the file that sets the prompt.
+    bool WriteHome(const QString& shell, const QByteArray& more = {}) {
         const QString home = Dir_->filePath("home");
         const QByteArray prompt = shell == "zsh" ? "PS1='%# '\n" : "PS1='$ '\n";
         if (shell == "zsh") {
             return WriteFile(home + "/.zshenv", "export USERENV_RAN=yes\n") &&
                    WriteFile(home + "/.zshrc",
-                             "export USERRC_RAN=yes\n" + prompt);
+                             "export USERRC_RAN=yes\n" + prompt + more);
         }
         if (shell == "bash") {
             return WriteFile(home + "/.bash_profile",
-                             "export USERRC_RAN=yes\n" + prompt);
+                             "export USERRC_RAN=yes\n" + prompt + more) &&
+                   WriteFile(
+                       home + "/.bash_logout",
+                       "echo logout > '" + home.toUtf8() + "/logout.out'\n");
         }
         return WriteFile(home + "/.config/fish/config.fish",
-                         "set -gx USERRC_RAN yes\n");
+                         "set -gx USERRC_RAN yes\n" + more);
     }
 
     // Starts the shell in the test's HOME and opens its channel.
@@ -205,8 +226,11 @@ private:
         for (const QString& argument : arguments) {
             command.append(argument);
         }
+        // No program: the default shell, $SHELL -l.
         const rpc::Result spawned = shell.Client->Call(
-            "shell.spawn", QJsonObject{{"command", command}});
+            "shell.spawn", program.isEmpty()
+                               ? QJsonObject{}
+                               : QJsonObject{{"command", command}});
         if (!spawned) {
             qWarning("shell.spawn: %s",
                      qUtf8Printable(spawned.error().Message));
@@ -259,52 +283,121 @@ private slots:
 
     // The arguments and variables each shell is started with.
     void ZshGetsAZdotdirAndKeepsTheUsers() {
+        const QString dir = Scripts();
         const auto none =
-            InjectShellIntegration("/bin/zsh", {"-l"}, DIR, Environment());
+            InjectShellIntegration("/bin/zsh", {"-l"}, dir, Environment());
         QVERIFY(none);
         QCOMPARE(none->Arguments, QStringList{"-l"});
-        QCOMPARE(none->Environment, QStringList{"ZDOTDIR=/scripts/zsh"});
+        QCOMPARE(none->Environment, QStringList{"ZDOTDIR=" + dir + "/zsh"});
         const auto set = InjectShellIntegration(
-            "zsh", {"-l"}, DIR, Environment({{"ZDOTDIR", "/home/u/.zsh"}}));
+            "zsh", {"-l"}, dir, Environment({{"ZDOTDIR", "/home/u/.zsh"}}));
         QVERIFY(set);
         QCOMPARE(set->Environment,
-                 (QStringList{"ZDOTDIR=/scripts/zsh",
+                 (QStringList{"ZDOTDIR=" + dir + "/zsh",
                               "ROOST_ZSH_ZDOTDIR=/home/u/.zsh"}));
     }
 
-    void BashGetsAnRcfileAndTheScriptTakesTheLoginOver() {
+    void BashStartsInPosixModeWithOurScriptAsEnv() {
+        const QString path = Find("bash");
+        if (path.isEmpty() || BashMajorVersion(path) < 4) {
+            QSKIP("no bash 4 or newer");
+        }
+        const QString dir = Scripts();
         const auto login =
-            InjectShellIntegration("/usr/bin/bash", {"-l"}, DIR, Environment());
+            InjectShellIntegration(path, {"-l"}, dir, Environment());
         QVERIFY(login);
-        QCOMPARE(login->Arguments,
-                 (QStringList{"--rcfile", "/scripts/bash/roost.bash"}));
-        QCOMPARE(login->Environment, QStringList{"ROOST_BASH_INJECT=login"});
-        const auto plain =
-            InjectShellIntegration("bash", {"-i"}, DIR, Environment());
+        QCOMPARE(login->Arguments, (QStringList{"--posix", "-l"}));
+        QCOMPARE(login->Environment,
+                 (QStringList{"ENV=" + dir + "/bash/roost.bash",
+                              "ROOST_BASH_INJECT=1"}));
+        const auto plain = InjectShellIntegration(
+            "bash", {"-i"}, dir, Environment({{"ENV", "/home/u/env.sh"}}));
         QVERIFY(plain);
-        QCOMPARE(plain->Arguments,
-                 (QStringList{"--rcfile", "/scripts/bash/roost.bash", "-i"}));
-        QCOMPARE(plain->Environment, QStringList{"ROOST_BASH_INJECT=1"});
+        QCOMPARE(plain->Arguments, (QStringList{"--posix", "-i"}));
+        QCOMPARE(plain->Environment,
+                 (QStringList{"ENV=" + dir + "/bash/roost.bash",
+                              "ROOST_BASH_INJECT=1",
+                              "ROOST_BASH_ENV=/home/u/env.sh"}));
+        // The user asked for POSIX mode himself.
+        QVERIFY(!InjectShellIntegration(
+            path, {"-l"}, dir, Environment({{"POSIXLY_CORRECT", "y"}})));
+    }
+
+    void BashOlderThan4AndUnknownBashGetNothing() {
+        // The bash of macOS is 3.2; it reads no ENV in POSIX mode.
+        if (QFileInfo("/bin/bash").isExecutable() &&
+            BashMajorVersion("/bin/bash") < 4) {
+            QVERIFY(!InjectShellIntegration("/bin/bash", {"-l"}, Scripts(),
+                                            Environment()));
+        }
+        QVERIFY(!InjectShellIntegration("/no/such/bash", {"-l"}, Scripts(),
+                                        Environment()));
+        QCOMPARE(BashMajorVersion("/no/such/bash"), 0);
     }
 
     void FishGetsAVendorDirectoryInFrontOfTheDataDirectories() {
+        const QString dir = Scripts();
         const auto fish =
-            InjectShellIntegration("/opt/homebrew/bin/fish", {"-l"}, DIR,
+            InjectShellIntegration("/opt/homebrew/bin/fish", {"-l"}, dir,
                                    Environment({{"XDG_DATA_DIRS", "/a:/b"}}));
         QVERIFY(fish);
         QCOMPARE(fish->Arguments, QStringList{"-l"});
         QCOMPARE(fish->Environment,
-                 (QStringList{"ROOST_FISH_XDG_DIR=/scripts/fish-xdg",
-                              "XDG_DATA_DIRS=/scripts/fish-xdg:/a:/b"}));
+                 (QStringList{"ROOST_FISH_XDG_DIR=" + dir + "/fish-xdg",
+                              "XDG_DATA_DIRS=" + dir + "/fish-xdg:/a:/b"}));
+    }
+
+    // fish reads the two default directories when the variable is unset, so
+    // they are named, and the script gets a marker to unset the variable.
+    void FishWithNoDataDirectoriesGetsTheDefaultsAndAMarker() {
+        const QString dir = Scripts();
+        const auto fish =
+            InjectShellIntegration("fish", {"-l"}, dir, Environment());
+        QVERIFY(fish);
+        QCOMPARE(fish->Environment,
+                 (QStringList{"ROOST_FISH_XDG_DIR=" + dir + "/fish-xdg",
+                              "XDG_DATA_DIRS=" + dir +
+                                  "/fish-xdg:/usr/local/share:/usr/share",
+                              "ROOST_FISH_XDG_UNSET=1"}));
+    }
+
+    // A directory without the file a shell starts from: no injection, the
+    // shell starts as it would without us.
+    void ADirectoryWithoutTheEntryFileOfTheShellGetsNothing_data() {
+        QTest::addColumn<QString>("shell");
+        QTest::addColumn<QString>("file");
+        QTest::newRow("zsh") << "zsh" << "zsh/.zshenv";
+        QTest::newRow("zsh script") << "zsh" << "zsh/roost-integration.zsh";
+        QTest::newRow("bash") << "bash" << "bash/roost.bash";
+        QTest::newRow("fish")
+            << "fish"
+            << "fish-xdg/fish/vendor_conf.d/roost-shell-integration.fish";
+    }
+
+    void ADirectoryWithoutTheEntryFileOfTheShellGetsNothing() {
+        QFETCH(QString, shell);
+        QFETCH(QString, file);
+        QString program = shell;
+        if (shell == "bash") {
+            program = Find("bash");
+            if (program.isEmpty() || BashMajorVersion(program) < 4) {
+                QSKIP("no bash 4 or newer");
+            }
+        }
+        QVERIFY(
+            InjectShellIntegration(program, {"-l"}, Scripts(), Environment()));
+        QVERIFY(!InjectShellIntegration(program, {"-l"}, Scripts(file),
+                                        Environment()));
     }
 
     void OtherShellsAndOtherArgumentsAreLeftAlone() {
-        QVERIFY(!InjectShellIntegration("/bin/sh", {"-l"}, DIR, Environment()));
-        QVERIFY(!InjectShellIntegration("/bin/cat", {}, DIR, Environment()));
+        const QString dir = Scripts();
+        QVERIFY(!InjectShellIntegration("/bin/sh", {"-l"}, dir, Environment()));
+        QVERIFY(!InjectShellIntegration("/bin/cat", {}, dir, Environment()));
         QVERIFY(
-            !InjectShellIntegration("zsh", {"-c", "ls"}, DIR, Environment()));
+            !InjectShellIntegration("zsh", {"-c", "ls"}, dir, Environment()));
         QVERIFY(
-            !InjectShellIntegration("bash", {"script.sh"}, DIR, Environment()));
+            !InjectShellIntegration("bash", {"script.sh"}, dir, Environment()));
         QVERIFY(
             !InjectShellIntegration("zsh", {"-l"}, QString(), Environment()));
     }
@@ -357,7 +450,7 @@ private slots:
         QTest::newRow("zsh") << "zsh" << QStringList{"-l"};
         QTest::newRow("bash") << "bash" << QStringList{"-l"};
         QTest::newRow("fish") << "fish" << QStringList{"-l"};
-        // The bash of macOS is 3.2, with no PS0.
+        // The bash of macOS is 3.2: started as it is, with no integration.
         QTest::newRow("/bin/bash") << "/bin/bash" << QStringList{"-l"};
     }
 
@@ -369,6 +462,8 @@ private slots:
             QSKIP(qPrintable(shell + " is not installed"));
         }
         const QString name = QFileInfo(path).fileName();
+        // bash 3.2 gets nothing: it must start as it would without us.
+        const bool injected = name != "bash" || BashMajorVersion(path) >= 4;
         EnvironmentGuard guard;
         SetUpEnvironment(guard);
         QVERIFY(WriteHome(name));
@@ -394,26 +489,37 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains("left=0"),
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
 
-        // cd, to a directory that needs escaping.
+        // cd, to a directory that needs escaping. (Without integration only
+        // fish 4 and newer reports it, by itself.)
         const QString target = Dir_->filePath("a dir é");
         QVERIFY(QDir().mkpath(target));
         Send(sh, "cd '" + target.toUtf8() + "'");
-        QTRY_COMPARE_WITH_TIMEOUT(sh.Client->WorkingDirectory(), target,
-                                  TIMEOUT_MS);
+        if (injected) {
+            QTRY_COMPARE_WITH_TIMEOUT(sh.Client->WorkingDirectory(), target,
+                                      TIMEOUT_MS);
+        }
 
         // The mark of a command that ends with code 7, and the prompt marks.
         Send(sh, "sh -c 'exit 7'");
-        QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Raw.contains("\x1b]133;D;7\a"),
+        if (!injected) {
+            Send(sh, "echo barrier=$((40 + 2))");
+            QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
+                                     TIMEOUT_MS);
+            QVERIFY(!sh.Client->Raw.contains("\x1b]7;"));
+            QVERIFY(!sh.Client->Raw.contains("\x1b]133;"));
+            return;
+        }
+        QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Raw.contains("\x1b]133;D;7"),
                                   sh.Client->Raw.right(400).constData(),
                                   TIMEOUT_MS);
-        QVERIFY(sh.Client->Raw.contains("\x1b]133;A\a"));
-        QVERIFY(sh.Client->Raw.contains("\x1b]133;D;0\a"));
+        QVERIFY(sh.Client->Raw.contains("\x1b]133;A"));
+        QVERIFY(sh.Client->Raw.contains("\x1b]133;D;0"));
         if (name == "zsh" || name == "fish") {
-            QVERIFY(sh.Client->Raw.contains("\x1b]133;C\a"));
+            QVERIFY(sh.Client->Raw.contains("\x1b]133;C"));
         }
         if (name == "zsh" || name == "bash") {
             // The end of the prompt is in the prompt itself.
-            QVERIFY(sh.Client->Raw.contains("\x1b]133;B\a"));
+            QVERIFY(sh.Client->Raw.contains("\x1b]133;B"));
         }
     }
 
@@ -446,6 +552,219 @@ private slots:
         client->Rpc.SendInput(channel, "cd '" + target.toUtf8() + "'\n");
         QTRY_COMPARE_WITH_TIMEOUT(client->WorkingDirectory(), target,
                                   TIMEOUT_MS);
+    }
+
+    // The user's .zshenv runs at the top level, as without integration: what
+    // it declares stays, its loop variables are its own, and an EXIT trap
+    // waits for the exit.
+    void ZshKeepsWhatTheUsersZshenvDeclares() {
+        const QString path = Find("zsh");
+        if (path.isEmpty()) {
+            QSKIP("zsh is not installed");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        QVERIFY(WriteHome("zsh"));
+        const QString home = Dir_->filePath("home");
+        QVERIFY(WriteFile(home + "/.zshenv",
+                          "export USERENV_RAN=yes\n"
+                          "typeset -U path; path=(/x $path)\n"
+                          "typeset MYVAR=x\n"
+                          "for dir in a; do :; done\n"
+                          "trap 'echo fired > " +
+                              home.toUtf8() + "/trap.out' EXIT\n"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "echo hasx=$([[ ${path[(r)/x]} == /x ]] && echo y)");
+        Send(sh, "echo myvar=$MYVAR uniq=${(t)path}");
+        Send(sh,
+             "echo trap=$([[ -e " + home.toUtf8() + "/trap.out ]] && echo y)");
+        Send(sh, "echo barrier=$((40 + 2))");
+        QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
+                                  sh.Client->Tail().constData(), TIMEOUT_MS);
+        const QByteArray screen = sh.Client->Screen();
+        QVERIFY2(screen.contains("hasx=y"), screen.constData());
+        QVERIFY2(screen.contains("myvar=x uniq=array-tied-unique-special"),
+                 screen.constData());
+        QVERIFY2(!screen.contains("trap=y"), screen.constData());
+        QVERIFY2(!screen.contains("no such file"), screen.constData());
+        const QString target = Dir_->filePath("sub");
+        QVERIFY(QDir().mkpath(target));
+        Send(sh, "cd '" + target.toUtf8() + "'");
+        QTRY_COMPARE_WITH_TIMEOUT(sh.Client->WorkingDirectory(), target,
+                                  TIMEOUT_MS);
+    }
+
+    // The ZDOTDIR the user had is the one the shell and its children see, and
+    // the files in it are the ones that run.
+    void ZshKeepsTheUsersZdotdir() {
+        const QString path = Find("zsh");
+        if (path.isEmpty()) {
+            QSKIP("zsh is not installed");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        const QString zdotdir = Dir_->filePath("home/zd");
+        guard.Set("ZDOTDIR", zdotdir.toUtf8());
+        QVERIFY(WriteFile(zdotdir + "/.zshenv", "export USERENV_RAN=yes\n"));
+        QVERIFY(WriteFile(zdotdir + "/.zshrc",
+                          "export USERRC_RAN=yes\nPS1='%# '\n"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "[[ $ZDOTDIR == */home/zd ]] && echo zd=same");
+        Send(sh, "echo rc=$USERRC_RAN env=$USERENV_RAN");
+        Send(sh, "env | grep -c '^ROOST_ZSH' | sed s/^/left=/");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            sh.Client->Screen().contains("left=0") &&
+                sh.Client->Screen().contains("zd=same") &&
+                sh.Client->Screen().contains("rc=yes env=yes"),
+            sh.Client->Tail().constData(), TIMEOUT_MS);
+    }
+
+    void FishKeepsTheDataDirectoriesTheUserHad_data() {
+        QTest::addColumn<QByteArray>("dirs");
+        QTest::addColumn<QByteArray>("expected");
+        QTest::newRow("unset") << QByteArray() << QByteArray("n=0");
+        QTest::newRow("set")
+            << QByteArray("/a:/b") << QByteArray("got=XDG_DATA_DIRS=/a:/b");
+    }
+
+    void FishKeepsTheDataDirectoriesTheUserHad() {
+        QFETCH(QByteArray, dirs);
+        QFETCH(QByteArray, expected);
+        const QString path = Find("fish");
+        if (path.isEmpty()) {
+            QSKIP("fish is not installed");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        if (!dirs.isEmpty()) {
+            guard.Set("XDG_DATA_DIRS", dirs);
+        }
+        QVERIFY(WriteHome("fish"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, dirs.isEmpty()
+                     ? "env | grep -c '^XDG_DATA_DIRS=' | sed s/^/n=/"
+                     : "env | grep '^XDG_DATA_DIRS=' | sed s/^/got=/");
+        QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains(expected),
+                                  sh.Client->Tail().constData(), TIMEOUT_MS);
+    }
+
+    // fish 4 sends OSC 7 and OSC 133 itself: our script adds no hooks to it.
+    void FishGetsHooksOnlyBefore4() {
+        const QString path = Find("fish");
+        if (path.isEmpty()) {
+            QSKIP("fish is not installed");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        QVERIFY(WriteHome("fish"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "echo major=(string split . -- $version)[1]");
+        Send(sh, "echo hook=(functions -q _roost_osc7; and echo y; or echo n)");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QRegularExpression("hook=[yn]")
+                .match(QString::fromUtf8(sh.Client->Screen()))
+                .hasMatch(),
+            TIMEOUT_MS);
+        const QByteArray screen = sh.Client->Screen();
+        const auto major =
+            QRegularExpression("major=(\\d+)").match(QString::fromUtf8(screen));
+        QVERIFY2(major.hasMatch(), screen.right(300).constData());
+        QVERIFY2(screen.contains(major.captured(1).toInt() >= 4 ? "hook=n"
+                                                                : "hook=y"),
+                 screen.constData());
+    }
+
+    // The default shell of the window is `$SHELL -l`: for bash it stays a
+    // login shell, with the logout of the user.
+    void BashStaysALoginShell() {
+        const QString path = Find("bash");
+        if (path.isEmpty() || BashMajorVersion(path) < 4) {
+            QSKIP("no bash 4 or newer");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        guard.Set("SHELL", path.toUtf8());
+        QVERIFY(WriteHome("bash"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn({}, {});
+        QVERIFY(sh.Channel);
+        Send(sh,
+             "echo login=$(shopt -q login_shell && echo y || echo n) "
+             "rc=$USERRC_RAN");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            sh.Client->Screen().contains("login=y rc=yes"),
+            sh.Client->Tail().constData(), TIMEOUT_MS);
+        // `logout` is only for a login shell; it runs ~/.bash_logout.
+        Send(sh, "logout");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QFileInfo::exists(Dir_->filePath("home/logout.out")), TIMEOUT_MS);
+    }
+
+    void ACommandIsClosedByDOnlyOnce_data() {
+        QTest::addColumn<QString>("shell");
+        QTest::newRow("zsh") << "zsh";
+        QTest::newRow("bash") << "bash";
+    }
+
+    // An empty line sends no D: the command of the last D has been closed.
+    void ACommandIsClosedByDOnlyOnce() {
+        QFETCH(QString, shell);
+        const QString path = Find(shell);
+        if (path.isEmpty() || (shell == "bash" && BashMajorVersion(path) < 5)) {
+            QSKIP(qPrintable("no " + shell + " to test"));
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        QVERIFY(WriteHome(shell));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "false");
+        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Raw.contains("\x1b]133;D;1\a"),
+                                 TIMEOUT_MS);
+        Send(sh, "");
+        Send(sh, "echo barrier=$((40 + 2))");
+        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Raw.contains("\x1b]133;D;0"),
+                                 TIMEOUT_MS);
+        QCOMPARE(sh.Client->Raw.count("\x1b]133;D;1\a"), 1);
+        QCOMPARE(sh.Client->Raw.count("\x1b]133;D;"), 2);
+    }
+
+    // A PROMPT_COMMAND that builds PS1 (a prompt theme) does not drop the
+    // mark of the prompt's end: ours is added after it.
+    void BashMarksThePromptACommandOfTheUserBuilds() {
+        const QString path = Find("bash");
+        if (path.isEmpty() || BashMajorVersion(path) < 4) {
+            QSKIP("no bash 4 or newer");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        QVERIFY(WriteHome("bash", "PROMPT_COMMAND='PS1=\"custom> \"'\n"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "echo barrier=$((40 + 2))");
+        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
+                                 TIMEOUT_MS);
+        QVERIFY2(sh.Client->Raw.contains("custom> \x1b]133;B\a"),
+                 sh.Client->Raw.right(400).constData());
     }
 
     void AShellReportsNothingWhenTheSettingIsOff_data() {

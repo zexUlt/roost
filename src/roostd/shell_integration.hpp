@@ -19,9 +19,16 @@ struct ShellInjection {
     QStringList Environment;
 };
 
+// The major version of the bash at `program` (a path, or a name looked up in
+// PATH), from `<bash> --version`: run once per path, then remembered. 0 if the
+// program is not found or does not answer.
+int BashMajorVersion(const QString& program);
+
 // The injection for zsh, bash or fish, by the name of the program. Nothing for
 // another program, for arguments other than -l, --login, -i, --interactive
-// (a script or -c is not a shell to watch). `environment` is the one the shell
+// (a script or -c is not a shell to watch), for a directory that lacks the
+// file the shell starts from, and for a bash older than 4 (it reads no ENV in
+// POSIX mode). `environment` is the one the shell
 // inherits.
 std::optional<ShellInjection> InjectShellIntegration(
     const QString& program, const QStringList& arguments,

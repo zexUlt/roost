@@ -283,6 +283,18 @@ for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt; do
     fi
 done
 
+# The scripts of the shell integration: a directory without the file a shell
+# starts from would start zsh without the user's files, so roostd injects
+# nothing then (src/roostd/shell_integration.cpp).
+for file in zsh/.zshenv zsh/roost-integration.zsh bash/roost.bash \
+    fish-xdg/fish/vendor_conf.d/roost-shell-integration.fish; do
+    if [ -s "$app/Contents/Resources/shell-integration/$file" ]; then
+        echo "ok:   shell-integration/$file"
+    else
+        fail "Contents/Resources/shell-integration/$file is missing or empty"
+    fi
+done
+
 # ---------------------------------------------------------------------------
 # The icon: the file Info.plist names is in Resources, and iconutil takes it
 # apart into an iconset that has the largest picture (512x512@2x).

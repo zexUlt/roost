@@ -1,11 +1,19 @@
-# roost shell integration, bash. roostd starts bash as `bash --rcfile <this file>`
-# and takes -l off: bash reads the rcfile instead of ~/.bashrc, and nothing of
-# the user's has run yet. This file reads what bash would have read (the login
-# files for -l, ~/.bashrc without it) and loads the hooks after them.
+# roost shell integration, bash 4 and newer. roostd starts bash as
+# `bash --posix [-l]` with ENV pointing at this file: in POSIX mode an
+# interactive bash reads ENV and nothing else, and the shell stays a login shell
+# when it is one (shopt login_shell, logout, ~/.bash_logout). This file turns
+# POSIX mode off, puts ENV back, reads the files bash would have read in that
+# mode, and loads the hooks after them.
 if [[ -n ${ROOST_BASH_INJECT-} ]]; then
-    _roost_inject=$ROOST_BASH_INJECT
-    unset ROOST_BASH_INJECT
-    if [[ $_roost_inject == login ]]; then
+    set +o posix
+    unset ROOST_BASH_INJECT POSIXLY_CORRECT
+    if [[ -n ${ROOST_BASH_ENV+x} ]]; then
+        ENV=$ROOST_BASH_ENV
+    else
+        unset ENV
+    fi
+    unset ROOST_BASH_ENV
+    if shopt -q login_shell; then
         [[ -r /etc/profile ]] && source /etc/profile
         for _roost_file in ~/.bash_profile ~/.bash_login ~/.profile; do
             if [[ -r $_roost_file ]]; then
@@ -13,16 +21,30 @@ if [[ -n ${ROOST_BASH_INJECT-} ]]; then
                 break
             fi
         done
-    elif [[ -r ~/.bashrc ]]; then
-        source ~/.bashrc
+    else
+        # Where bash is built with a system bashrc (Debian, Ubuntu).
+        [[ -r /etc/bash.bashrc ]] && source /etc/bash.bashrc
+        [[ -r ~/.bashrc ]] && source ~/.bashrc
     fi
-    unset _roost_inject _roost_file
+    unset _roost_file
 fi
 
 # The rest only for an interactive shell, and once.
 if [[ $- == *i* && -z ${_roost_loaded-} ]]; then
     _roost_loaded=1
-    _roost_first=1
+    # _roost_ran: a command has started since the last prompt, so a D mark is
+    # due. PS0 (bash 4.4+) says so; without it every prompt after the first
+    # counts.
+    _roost_ran=0
+    _roost_always=1
+    # PS0 is printed after a command is read, before it runs: bash 4.4+.
+    if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
+        _roost_always=0
+        _roost_nothing=
+        # The offset is an arithmetic expression, run in this shell: it sets
+        # the flag and expands to nothing.
+        PS0+='${_roost_nothing:_roost_ran=1:0}'$'\e]133;C\a'
+    fi
 
     # OSC 7 with the directory as a percent-encoded file:// URL.
     _roost_osc7() {
@@ -32,7 +54,6 @@ if [[ $- == *i* && -z ${_roost_loaded-} ]]; then
             case $c in
             [-A-Za-z0-9/._~]) out+=$c ;;
             *)
-                # bash 3.2 sign-extends the code of a byte above 127.
                 printf -v c '%d' "'$c"
                 printf -v c '%%%02X' $((c & 255))
                 out+=$c
@@ -42,26 +63,30 @@ if [[ $- == *i* && -z ${_roost_loaded-} ]]; then
         printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "$out"
     }
 
+    # First in PROMPT_COMMAND: the status of the command is still $?.
     _roost_precmd() {
         local ret=$?
-        if ((_roost_first)); then
-            _roost_first=0
-        else
+        if ((_roost_ran)); then
             printf '\e]133;D;%d\a' $ret
         fi
+        _roost_ran=$_roost_always
         _roost_osc7
         printf '\e]133;A\a'
+        return $ret
+    }
+
+    # Last in PROMPT_COMMAND: after a PROMPT_COMMAND that builds PS1.
+    _roost_mark_end() {
+        local ret=$?
         [[ $PS1 == *'133;B'* ]] || PS1+='\[\e]133;B\a\]'
         return $ret
     }
 
     if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
-        PROMPT_COMMAND=(_roost_precmd "${PROMPT_COMMAND[@]}")
+        PROMPT_COMMAND=(_roost_precmd "${PROMPT_COMMAND[@]}" _roost_mark_end)
     else
-        PROMPT_COMMAND="_roost_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-    fi
-    # PS0 is printed after a command is read, before it runs: bash 4.4+.
-    if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
-        PS0+=$'\e]133;C\a'
+        _roost_nl=$'\n'
+        PROMPT_COMMAND="_roost_precmd${PROMPT_COMMAND:+$_roost_nl$PROMPT_COMMAND}${_roost_nl}_roost_mark_end"
+        unset _roost_nl
     fi
 fi

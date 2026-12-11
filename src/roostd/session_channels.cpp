@@ -449,10 +449,12 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
         const QString scripts =
             ShellIntegrationDirectory(QCoreApplication::applicationDirPath());
         if (scripts.isEmpty()) {
-            qWarning(
-                "roostd: shell integration is on, but its scripts are not "
-                "next to %s; the shell starts without",
-                qUtf8Printable(QCoreApplication::applicationDirPath()));
+            if (!std::exchange(LoggedNoScripts_, true)) {
+                qWarning(
+                    "roostd: shell integration is on, but its scripts are "
+                    "not next to %s; the shells start without",
+                    qUtf8Printable(QCoreApplication::applicationDirPath()));
+            }
         } else if (const auto injection = InjectShellIntegration(
                        spec.Program, spec.Arguments, scripts,
                        QProcessEnvironment::systemEnvironment())) {
