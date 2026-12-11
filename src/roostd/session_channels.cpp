@@ -1,5 +1,6 @@
 #include "roostd/session_channels.hpp"
 
+#include <QDir>
 #include <QFuture>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -248,7 +249,7 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
                 return;
             }
         }
-    } else if (open->Spec && open->Key.Agent != SHELL_AGENT) {
+    } else if (open->Spec) {
         auto opened = Pool_.Open(open->Key, *open->Spec, open->Size);
         if (!opened) {
             finish(std::unexpected(InternalError(opened.error())));
@@ -372,7 +373,7 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
     PtySpec spec;
     spec.Program = argv.takeFirst();
     spec.Arguments = argv;
-    spec.WorkingDirectory = cwd.toString();
+    spec.WorkingDirectory = cwd.toString(QDir::homePath());
     const QString id = QStringLiteral("shell-%1").arg(++LastShell_);
     auto session =
         Pool_.Spawn(WarmSessionKey{.Agent = SHELL_AGENT, .Session = id}, spec,

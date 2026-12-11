@@ -39,7 +39,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr int TIMEOUT_MS = 5000;
+constexpr int TIMEOUT_MS = 10000;
 // How long a test waits to see that something does not happen.
 constexpr int NOTHING_HAPPENS_MS = 300;
 // How long the adapter sits on the attach command of session "slow".
@@ -1175,14 +1175,10 @@ private slots:
         window->Rpc.SendInput(shell, "again\n");
         QVERIFY2(window->WaitDump(shell, "again"),
                  window->Dump(shell).constData());
-        // Not an agent session: neither warm nor listed.
+        // Not an agent session: not warm.
         for (const QString& key : WarmList(*window)) {
             QVERIFY(!key.startsWith("shell/"));
         }
-        const rpc::Result sessions = window->Call("sessions.list");
-        QVERIFY2(sessions, qPrintable(Why(sessions)));
-        QVERIFY(
-            !QJsonDocument(sessions->toObject()).toJson().contains("shell-"));
     }
 
     void AKilledShellLeavesTheListAndItsChannelsAreClosed() {

@@ -383,6 +383,10 @@ Checked ParseAgents(const QJsonValue& value, PluginManifest& manifest) {
                 "an agent needs an id of lowercase letters, digits, '.', '_' "
                 "and '-'"));
         }
+        if (id.toString() == QStringLiteral("shell")) {
+            return Fail(QStringLiteral(
+                "the agent \"shell\" is reserved for the window's shells"));
+        }
         const QJsonValue capabilities = agent.value("capabilities");
         if (!capabilities.isUndefined() && !capabilities.isArray()) {
             return Fail(
