@@ -717,15 +717,21 @@ private slots:
         const QQuickItem* panel = PanelByInstance("terminal");
         const QQuickItem* head = HeadItem("terminal", "terminalHead");
         TerminalItem* const terminal = TerminalOf("terminal");
+        const QQuickItem* title = HeadItem("terminal", "terminalTitle");
+        QVERIFY(title != nullptr);
         const qreal inset =
             Singleton_->theme()->property("cornerInset").toReal();
+        // The first cell starts at the left edge of the terminal item.
         const auto lies = [&] {
             return terminal->y() == head->height() &&
                    terminal->height() ==
                        panel->height() - head->height() - inset &&
-                   terminal->x() == inset;
+                   terminal->mapToScene(QPointF(0, 0)).x() ==
+                       title->mapToScene(QPointF(0, 0)).x() &&
+                   terminal->width() == panel->width() - terminal->x() - inset;
         };
         QTRY_VERIFY_WITH_TIMEOUT(lies(), TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "terminal-text-inset"));
         QTRY_VERIFY2_WITH_TIMEOUT(
             ScreenOf("terminal").contains(PtySize("terminal")),
             qPrintable(ScreenReport("terminal")), TIMEOUT_MS);
