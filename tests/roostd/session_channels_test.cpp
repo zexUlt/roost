@@ -1301,8 +1301,23 @@ private slots:
         const QString home = Dir_->filePath("home");
         QVERIFY(QDir().mkpath(home));
         // Restored at the end: the environment is the process's.
-        const QList<QByteArray> saved{qgetenv("SHELL"), qgetenv("HOME"),
-                                      qgetenv("TERM"), qgetenv("TMUX")};
+        const std::vector<const char*> names{"SHELL",
+                                             "HOME",
+                                             "TERM",
+                                             "TMUX",
+                                             "TERM_PROGRAM",
+                                             "TERM_SESSION_ID",
+                                             "ITERM_PROFILE",
+                                             "GHOSTTY_RESOURCES_DIR",
+                                             "KITTY_WINDOW_ID",
+                                             "LC_TERMINAL",
+                                             "WEZTERM_PANE"};
+        std::vector<std::optional<QByteArray>> saved;
+        for (const char* name : names) {
+            saved.push_back(qEnvironmentVariableIsSet(name)
+                                ? std::optional(qgetenv(name))
+                                : std::nullopt);
+        }
         qputenv("SHELL", shell.toUtf8());
         qputenv("HOME", home.toUtf8());
         qputenv("TERM", "dumb");
@@ -1312,16 +1327,16 @@ private slots:
         qputenv("GHOSTTY_RESOURCES_DIR", "/x");
         qputenv("KITTY_WINDOW_ID", "1");
         qputenv("TMUX", "/tmp/tmux,1,0");
+        qputenv("LC_TERMINAL", "iTerm2");
+        qputenv("WEZTERM_PANE", "3");
         const auto restore = qScopeGuard([&] {
-            qputenv("SHELL", saved[0]);
-            qputenv("HOME", saved[1]);
-            qputenv("TERM", saved[2]);
-            for (const char* name :
-                 {"TERM_PROGRAM", "TERM_SESSION_ID", "ITERM_PROFILE",
-                  "GHOSTTY_RESOURCES_DIR", "KITTY_WINDOW_ID"}) {
-                qunsetenv(name);
+            for (size_t i = 0; i < names.size(); ++i) {
+                if (saved[i]) {
+                    qputenv(names[i], *saved[i]);
+                } else {
+                    qunsetenv(names[i]);
+                }
             }
-            qputenv("TMUX", saved[3]);
         });
         // The directory is not there: the shell starts in $HOME.
         const rpc::Result spawned = window->Call(
@@ -1340,8 +1355,9 @@ private slots:
             QVERIFY2(lines.contains(line), qPrintable(line));
         }
         for (const QString& line : lines) {
-            for (const char* name : {"TERM_SESSION_ID=", "ITERM_", "GHOSTTY_",
-                                     "KITTY_", "TMUX="}) {
+            for (const char* name :
+                 {"TERM_SESSION_ID=", "ITERM_", "GHOSTTY_", "KITTY_",
+                  "TMUX=", "LC_TERMINAL", "WEZTERM_"}) {
                 QVERIFY2(!line.startsWith(name), qPrintable(line));
             }
         }

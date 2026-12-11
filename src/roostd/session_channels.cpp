@@ -28,8 +28,7 @@ constexpr PtySize DEFAULT_SIZE{};
 
 const QString SHELL_AGENT = QStringLiteral("shell");
 
-// $SHELL, else the passwd shell (roostd under launchd has no $SHELL), else
-// /bin/sh.
+// $SHELL, else the passwd shell, else /bin/sh.
 QString LoginShell() {
     QString shell = qEnvironmentVariable("SHELL");
     if (shell.isEmpty()) {
@@ -52,6 +51,14 @@ QStringList ShellEnvironment() {
             QStringLiteral("ITERM_*"),
             QStringLiteral("GHOSTTY_*"),
             QStringLiteral("KITTY_*"),
+            QStringLiteral("LC_TERMINAL"),
+            QStringLiteral("LC_TERMINAL_VERSION"),
+            QStringLiteral("WEZTERM_*"),
+            QStringLiteral("VTE_VERSION"),
+            QStringLiteral("KONSOLE_*"),
+            QStringLiteral("ALACRITTY_*"),
+            QStringLiteral("STY"),
+            QStringLiteral("ZELLIJ*"),
             QStringLiteral("TMUX"),
             QStringLiteral("TMUX_PANE"),
             QStringLiteral("TERM=xterm-256color"),
