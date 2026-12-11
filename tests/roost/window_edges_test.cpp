@@ -197,16 +197,18 @@ private slots:
         QVERIFY(loader->property("nativeBar").toBool());
         QTRY_COMPARE_WITH_TIMEOUT(loader->height(), 0.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(layoutView->y(), top - row, TIMEOUT_MS);
+        // Flush: no row and no margin between the toolbar and the layout.
+        QCOMPARE(layoutView->x(), 0.0);
+        QCOMPARE(layoutView->y(), toolBar->y() + toolBar->height());
 #else
         QVERIFY(!loader->isVisible());
         QCOMPARE(loader->height(), 0.0);
         // No row takes room above the toolbar: it is the first item of the
-        // window, and the layout lies under it at the margin of the window,
-        // the one it has to the left (the banner is hidden when connected).
+        // window, and the layout lies flush under it and to the left edge (the
+        // banner is hidden when connected).
         QCOMPARE(toolBar->y(), 0.0);
-        QVERIFY(layoutView->x() > 0);
-        QCOMPARE(layoutView->y(),
-                 toolBar->y() + toolBar->height() + layoutView->x());
+        QCOMPARE(layoutView->x(), 0.0);
+        QCOMPARE(layoutView->y(), toolBar->y() + toolBar->height());
 #endif
     }
 

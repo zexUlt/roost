@@ -548,6 +548,9 @@ FocusScope {
             id: linkTip
 
             objectName: "linkTip"
+            // No gap to the window edge: the card reaches it, and a popup with
+            // the default margin would be pushed off its corner.
+            margins: 0
             x: 0
             y: terminal.hoveredLinkCell.bottom > terminal.height - height ? 0 : terminal.height - height
             width: Math.min(implicitWidth, terminal.width)
