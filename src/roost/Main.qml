@@ -316,6 +316,22 @@ ApplicationWindow {
         onTriggered: edit === "" ? root.runMenuCommand(commandId) : root.editText(edit, commandId)
     }
 
+    // Copy and paste are the terminal's: the shell area's one when it has the
+    // keyboard (TerminalPanel declines then), else not ours. Registered at the
+    // first opening of the area, not with the other commands: a window that
+    // never shows the shell has no local handler, and then the key is not sent
+    // to roostd and the terminal copies by itself (shell_commands_test).
+    property bool shellClipboardRegistered: false
+
+    function registerShellClipboard() {
+        if (shellClipboardRegistered || Roost.commands === null) {
+            return;
+        }
+        shellClipboardRegistered = true;
+        Roost.commands.registerCommand("terminal.copy", () => shellArea.terminal.activeFocus ? shellArea.terminal.copy() : Roost.commands.decline);
+        Roost.commands.registerCommand("terminal.paste", () => shellArea.terminal.activeFocus ? shellArea.terminal.pasteClipboard() : Roost.commands.decline);
+    }
+
     // The command terminal.toggleShell: a closed area opens and the shell has
     // the keyboard (as a click on the button of the status bar does); an open
     // one with the keyboard elsewhere gives it the keyboard; with the keyboard
@@ -1218,6 +1234,9 @@ ApplicationWindow {
                 startDirectory: () => root.shellDirectory()
                 // The keyboard was in the area: the layout takes it back.
                 onHidden: Qt.callLater(root.leaveShell)
+                onOpenChanged: if (open) {
+                    root.registerShellClipboard();
+                }
             }
         }
 
@@ -1332,10 +1351,6 @@ ApplicationWindow {
             Roost.commands.registerCommand("shell.reloadPlugins", () => Roost.call("plugins.reload"));
             Roost.commands.registerCommand("shell.restartDaemon", () => paletteRestartDialog.ask(null));
             Roost.commands.registerCommand("terminal.toggleShell", () => root.toggleShell());
-            // Copy and paste of the shell area's terminal while it has the
-            // keyboard; TerminalPanel declines then, and these decline else.
-            Roost.commands.registerCommand("terminal.copy", () => shellArea.terminal.activeFocus ? shellArea.terminal.copy() : Roost.commands.decline);
-            Roost.commands.registerCommand("terminal.paste", () => shellArea.terminal.activeFocus ? shellArea.terminal.pasteClipboard() : Roost.commands.decline);
             Roost.commands.registerCommand("terminal.fontBigger", () => root.changeFontSize(1));
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
