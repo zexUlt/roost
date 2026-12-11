@@ -1979,3 +1979,14 @@ add_dependencies(logs_module_test logs_qml)
 # The reader runs in a thread of its own and hands batches to the model through
 # queued signals (Qt's queue, so not threads_std).
 set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
+
+roost_add_qt_test(shell_mockups_test roost/shell_mockups_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(shell_mockups_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(shell_mockups_test roostd fake_tui claude-adapter
+    sessions_qml logs_qml)

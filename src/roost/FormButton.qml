@@ -12,6 +12,8 @@ Button {
 
     // The main button of the dialog: the accepting one.
     property bool primary: false
+    // With `primary`: the action cannot be taken back; `error` in place of `primary`.
+    property bool destructive: false
 
     implicitHeight: 34
     leftPadding: 12
@@ -30,7 +32,7 @@ Button {
     background: Rectangle {
         implicitWidth: 64
         radius: Roost.theme.radiusControl
-        color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
+        color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.destructive ? (control.hovered || control.down ? Qt.darker(Roost.theme.error, 1.15) : Roost.theme.error) : (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary)) : (control.hovered || control.down ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
         border.width: control.flat && control.enabled && !control.primary ? 0 : 1
         border.color: control.primary && control.enabled ? color : Roost.theme.line
 

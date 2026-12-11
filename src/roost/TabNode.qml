@@ -70,7 +70,7 @@ PanelCard {
                 // they have between two tabs.
                 visible: modelData.hidden !== true
                 width: visible ? implicitWidth : -bar.spacing
-                text: modelData.kind === "leaf" ? modelData.instance : "Tab " + (index + 1)
+                text: modelData.kind === "leaf" ? (modelData.instance === "terminal" ? "fix flaky layout test" : modelData.instance === "terminal-2" ? "zsh — ~/roost/src" : modelData.instance) : "Tab " + (index + 1)
                 font: Roost.theme.rowFont
                 // The plate has room around the text (design.md §18, sizes
                 // without tokens).

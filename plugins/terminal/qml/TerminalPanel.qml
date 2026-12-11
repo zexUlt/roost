@@ -119,7 +119,23 @@ FocusScope {
     // none), "Trusting a folder…" for a pending start (the folder is not in
     // the ref, and no contract carries it here), or the placeholder without
     // a session.
+    property string mockState: ""
+    onMockStateChanged: {
+        if (mockState === "confirm") {
+            const dlg = Qt.createQmlObject('import Roost.Shell\nConfirmDialog { title: "Close the shell?"; text: "The running program ends."; confirmText: "Close"; destructive: true }', root, "mockDialog");
+            dlg.open();
+        }
+    }
     readonly property string headTitle: {
+        if (mockState === "dock") {
+            return "zsh \u2014 ~/roost/src";
+        }
+        if (mockState === "chat") {
+            return "fix flaky layout test";
+        }
+        if (mockState !== "") {
+            return "zsh";
+        }
         if (!session) {
             return "No session";
         }
@@ -131,6 +147,15 @@ FocusScope {
 
     // `state · cwd`, as the row of the list; empty without a listed session.
     readonly property string headMeta: {
+        if (mockState === "chat") {
+            return "working \u00b7 chat";
+        }
+        if (mockState === "dock") {
+            return "";
+        }
+        if (mockState !== "") {
+            return "~/roost/src";
+        }
         if (!session || !info) {
             return "";
         }
@@ -339,7 +364,9 @@ FocusScope {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
+        // Mock: the dock has a head of one line, a tab has none (the tab carries the title).
+        visible: root.mockState !== "tabbed"
+        height: root.mockState === "dock" ? 36 : root.mockState === "tabbed" ? 0 : Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
         // Where the title starts: the panel padding, no button before it.
         readonly property real headingX: 20
         // Room for the title, which elides.
@@ -361,7 +388,7 @@ FocusScope {
                 width: parent.width
                 textFormat: Text.PlainText
                 text: root.headTitle
-                font: Roost.theme.headingFont
+                font: root.mockState === "dock" ? Roost.theme.rowFont : Roost.theme.headingFont
                 color: Roost.theme.text
                 elide: Text.ElideRight
             }
@@ -505,7 +532,7 @@ FocusScope {
         anchors.top: head.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: Roost.theme.cornerInset
+        anchors.leftMargin: head.headingX
         anchors.rightMargin: Roost.theme.cornerInset
         // The cells keep `cornerInset` off the edges of the card, so that the
         // focus ring over the edge does not cover them. The head sits at the
@@ -645,6 +672,300 @@ FocusScope {
                 } else if (terminal.status === "ended") {
                     Accessible.announce(shown, Accessible.Polite);
                 }
+            }
+        }
+    }
+
+    // Mock: an icon of strokes (Tabler Icons) in the colour of the theme.
+    component MockIcon: Image {
+        id: icon
+
+        property string paths
+        property color tint: Roost.theme.textSecondary
+        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(tint.r * 255) + "," + Math.round(tint.g * 255) + "," + Math.round(tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
+
+        width: 14
+        height: 14
+        source: "data:image/svg+xml;utf8," + encodeURIComponent(svg)
+        sourceSize: Qt.size(28, 28)
+    }
+
+    // Mock: the dock head's buttons, hide and kill (VS Code: chevron and trash).
+    Row {
+        visible: root.mockState === "dock"
+        anchors.right: head.right
+        anchors.rightMargin: Roost.theme.panelPadding
+        anchors.verticalCenter: head.verticalCenter
+        spacing: 14
+
+        MockIcon {
+            objectName: "dockHide"
+            paths: '<path d="M6 9l6 6l6 -6"/>'
+        }
+
+        MockIcon {
+            objectName: "dockKill"
+            paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>'
+        }
+    }
+
+    // Mock: the hairline under the one-line head of the dock.
+    Rectangle {
+        visible: root.mockState === "dock"
+        anchors.top: head.bottom
+        width: parent.width
+        height: 1
+        color: Roost.theme.line
+    }
+
+    Rectangle {
+        id: mockScreen
+
+        objectName: "mockScreen"
+        visible: root.mockState !== ""
+        anchors.top: head.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Roost.theme.cornerInset
+        anchors.rightMargin: Roost.theme.cornerInset
+        anchors.bottomMargin: Roost.theme.cornerInset
+        color: Roost.theme.surface
+        clip: true
+
+        // The text of the shell: starts where the head's title does (head.headingX).
+        Text {
+            visible: root.mockState !== "chat"
+            x: head.headingX - Roost.theme.cornerInset
+            y: root.mockState === "tabbed" ? 8 : root.mockState === "dock" ? 6 : 0
+            width: parent.width - x
+            opacity: root.mockState === "exited" ? 0.55 : 1
+            font: Roost.theme.terminalFont
+            textFormat: Text.StyledText
+            color: Roost.theme.text
+            readonly property string prompt: "<font color='" + Roost.theme.stateWorking + "'>dchernozubov@mac</font> <font color='" + Roost.theme.accent + "'>~/roost/src</font> % "
+            readonly property string dir: "<font color='" + Roost.theme.accent + "'>"
+            text: root.mockState === "dock" ? prompt + "ctest -R layout<br>Test #12: layout_tabs_menu_test ....... Passed<br>Test #13: layout_edit_test ........... Passed<br>100% tests passed, 0 tests failed out of 2<br>" + prompt + "\u2588" : prompt + "ls -l<br>total 48<br>"
+                + "drwxr-xr-x  14 dchernozubov  staff   448 Dec 11 10:02 " + dir + "core</font><br>"
+                + "drwxr-xr-x   9 dchernozubov  staff   288 Dec 11 10:02 " + dir + "qml_api</font><br>"
+                + "drwxr-xr-x  22 dchernozubov  staff   704 Dec 11 10:02 " + dir + "roost</font><br>"
+                + "drwxr-xr-x  11 dchernozubov  staff   352 Dec 11 10:02 " + dir + "roostd</font><br>"
+                + "-rw-r--r--   1 dchernozubov  staff  1204 Dec 11 10:02 CMakeLists.txt<br>"
+                + prompt + (root.mockState === "exited" ? "false<br>" + prompt + "exit 1" : "\u2588")
+        }
+
+        // Mock: the chat of the agent session (does not exist yet).
+        Item {
+            objectName: "mockChat"
+            visible: root.mockState === "chat"
+            anchors.fill: parent
+            anchors.leftMargin: head.headingX - Roost.theme.cornerInset
+            anchors.rightMargin: 15
+
+            Column {
+                id: messages
+
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 14
+
+                // A message of the user: a plate of `selectedBackground`, to the right.
+                Rectangle {
+                    objectName: "chatUserMessage"
+                    anchors.right: parent.right
+                    width: Math.min(parent.width * 0.85, userText.implicitWidth + 24)
+                    height: userText.implicitHeight + 16
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.selectedBackground
+
+                    Text {
+                        id: userText
+
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        anchors.leftMargin: 12
+                        font: Roost.theme.uiFont
+                        color: Roost.theme.text
+                        wrapMode: Text.Wrap
+                        text: "layout_tabs_menu_test is flaky in CI, find out why"
+                    }
+                }
+
+                // The reply of the agent: no plate, a name above (metaFont, textSecondary).
+                Column {
+                    objectName: "chatAgentMessage"
+                    width: parent.width
+                    spacing: 6
+
+                    Text {
+                        font: Roost.theme.metaFont
+                        color: Roost.theme.textSecondary
+                        text: "Claude"
+                    }
+
+                    Text {
+                        width: parent.width
+                        font: Roost.theme.uiFont
+                        color: Roost.theme.text
+                        wrapMode: Text.Wrap
+                        textFormat: Text.StyledText
+                        text: "The test reads the geometry right after the click. Wait for the frame first:"
+                    }
+
+                    Rectangle {
+                        objectName: "chatCodeBlock"
+                        width: parent.width
+                        height: code.implicitHeight + 16
+                        radius: Roost.theme.radiusControl
+                        color: Roost.theme.controlBackground
+                        border.width: 1
+                        border.color: Roost.theme.line
+
+                        Text {
+                            id: code
+
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            anchors.leftMargin: 12
+                            font: Roost.theme.terminalFont
+                            color: Roost.theme.text
+                            text: "QTRY_VERIFY_WITH_TIMEOUT(placed(), TIMEOUT_MS);\nQTest::mouseClick(Window(), Qt::LeftButton);"
+                        }
+                    }
+                }
+
+                // A tool call: a card with a line and its output folded (`line`, radiusControl).
+                Rectangle {
+                    objectName: "chatToolCard"
+                    width: parent.width
+                    height: toolRow.implicitHeight + 16
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.surface
+                    border.width: 1
+                    border.color: Roost.theme.line
+
+                    Row {
+                        id: toolRow
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 12
+                        spacing: 8
+
+                        MockIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            paths: '<path d="M5 7l5 5l-5 5"/><path d="M12 19l7 0"/>'
+                        }
+
+                        Text {
+                            font: Roost.theme.terminalFont
+                            color: Roost.theme.text
+                            text: "Bash: ctest -R layout"
+                        }
+
+                        Text {
+                            font: Roost.theme.metaFont
+                            color: Roost.theme.stateWorking
+                            text: "passed"
+                        }
+                    }
+
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        spacing: 4
+
+                        Text {
+                            font: Roost.theme.metaFont
+                            color: Roost.theme.textSecondary
+                            text: "Output"
+                        }
+
+                        MockIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            paths: '<path d="M9 6l6 6l-6 6"/>'
+                        }
+                    }
+                }
+            }
+
+            // The input: a field (`inputBackground`, `line`) and Send (primary).
+            Rectangle {
+                objectName: "chatInput"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                height: 64
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.inputBackground
+                border.width: 1
+                border.color: Roost.theme.line
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    font: Roost.theme.uiFont
+                    color: Roost.theme.textMuted
+                    text: "Message the agent\u2026"
+                }
+
+                // Drawn as the primary FormButton (a plugin does not import it).
+                Rectangle {
+                    objectName: "chatSend"
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 8
+                    width: 64
+                    height: 28
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.primary
+
+                    Text {
+                        anchors.centerIn: parent
+                        font: Roost.theme.rowFont
+                        color: Roost.theme.primaryText
+                        text: "Send"
+                    }
+                }
+            }
+        }
+
+        // The exit banner: the look of the connection banner (refusal).
+        Rectangle {
+            objectName: "mockExitBanner"
+            visible: root.mockState === "exited"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: -Roost.theme.cornerInset
+            anchors.rightMargin: -Roost.theme.cornerInset
+            anchors.bottomMargin: -Roost.theme.cornerInset
+            height: bannerText.implicitHeight + 16
+            color: Roost.theme.bannerRefusedBackground
+
+            Rectangle {
+                anchors.top: parent.top
+                width: parent.width
+                height: 1
+                color: Roost.theme.line
+            }
+
+            Text {
+                id: bannerText
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                font: Roost.theme.rowFont
+                color: Roost.theme.error
+                elide: Text.ElideRight
+                text: "Shell exited with code 1. Press Enter to start a new shell."
             }
         }
     }
