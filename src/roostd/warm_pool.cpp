@@ -32,6 +32,10 @@ WarmSession::WarmSession(WarmSessionKey key, VtTerminal terminal,
 
 PtySize WarmSession::Size() const { return Pty_->Size(); }
 
+void WarmSession::SetOutputPaused(bool paused) { Pty_->SetReadPaused(paused); }
+
+bool WarmSession::IsOutputPaused() const { return Pty_->IsReadPaused(); }
+
 qint64 WarmSession::ProcessId() const { return Pty_->ProcessId(); }
 
 std::expected<QByteArray, QString> WarmSession::Snapshot() const {
