@@ -295,7 +295,10 @@ private slots:
         TypeLine(
             "(until [ -e \"$HOME/go\" ]; do sleep 0.1; done; "
             "echo late-output) &");
-        QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("[1]"), TIMEOUT_MS);
+        // The echo of the typed line has `$((1+1))`, only the output has 2.
+        TypeLine("echo job-started-$((1+1))");
+        QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("job-started-2"),
+                                 TIMEOUT_MS);
 
         ClickItem(button);
         QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
@@ -344,6 +347,9 @@ private slots:
 
     // Edit > Paste and Edit > Copy are the shell's while it has the keyboard.
     void TheEditMenuCopiesAndPastesInTheShell() {
+#ifndef Q_OS_MACOS
+        QSKIP("The menu bar is only on macOS");
+#endif
         BootWindow();
         if (QTest::currentTestFailed()) {
             return;
@@ -609,6 +615,9 @@ private slots:
     // The item of View says what the key does now: from the shell it hides
     // the area, from anywhere else it moves the keyboard in.
     void TheMenuTitleSaysWhatTheKeyDoes() {
+#ifndef Q_OS_MACOS
+        QSKIP("The menu bar is only on macOS");
+#endif
         BootWindow();
         if (QTest::currentTestFailed()) {
             return;
