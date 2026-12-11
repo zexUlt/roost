@@ -277,6 +277,55 @@ private:
                 .toPoint());
     }
 
+    // A plugin without a backend that declares itself a source of pull
+    // requests; its document is written by the test (the window may).
+    bool AddSource(const QString& id) {
+        const QString dir = Dir_->filePath("plugins/" + id);
+        return QDir().mkpath(dir) &&
+               WriteFile(dir + "/plugin.json",
+                         QJsonDocument(
+                             QJsonObject{{"id", id},
+                                         {"name", id},
+                                         {"version", "0.1.0"},
+                                         {"api", "0"},
+                                         {"contributes",
+                                          QJsonObject{{"pullsSource", true}}}})
+                             .toJson());
+    }
+
+    QJsonObject SourcePull(int number, const QString& state,
+                           const QString& checks) {
+        return QJsonObject{
+            {"number", number},
+            {"repo", "team/proj"},
+            {"title", QString("Review %1").arg(number)},
+            {"state", state},
+            {"draft", false},
+            {"url",
+             QString("https://review.example.com/review/%1").arg(number)},
+            {"checks", checks},
+            {"review", ""},
+            {"status", "ok"}};
+    }
+
+    void PutSource(const QString& id, const QJsonObject& document) {
+        const QFuture<rpc::Result> set = Api_->Store().Set(id, document);
+        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+    }
+
+    // The lines of the problem text of the open popup, sorted (the order of
+    // the sources is the order of plugins.list).
+    QStringList ProblemLines() {
+        const QList<QQuickItem*> lines = InWindow("pullsProblem");
+        if (lines.size() != 1) {
+            return {};
+        }
+        QStringList text =
+            lines.first()->property("text").toString().split('\n');
+        text.sort();
+        return text;
+    }
+
     std::unique_ptr<QTemporaryDir> Work_;
     std::unique_ptr<ScopedEnv> GhDir_;
     std::unique_ptr<UrlSink> Sink_;
@@ -606,42 +655,6 @@ private slots:
             TIMEOUT_MS);
     }
 
-    // A plugin without a backend that declares itself a source of pull
-    // requests; its document is written by the test (the window may).
-    bool AddSource(const QString& id) {
-        const QString dir = Dir_->filePath("plugins/" + id);
-        return QDir().mkpath(dir) &&
-               WriteFile(dir + "/plugin.json",
-                         QJsonDocument(
-                             QJsonObject{{"id", id},
-                                         {"name", id},
-                                         {"version", "0.1.0"},
-                                         {"api", "0"},
-                                         {"contributes",
-                                          QJsonObject{{"pullsSource", true}}}})
-                             .toJson());
-    }
-
-    QJsonObject SourcePull(int number, const QString& state,
-                           const QString& checks) {
-        return QJsonObject{
-            {"number", number},
-            {"repo", "team/proj"},
-            {"title", QString("Review %1").arg(number)},
-            {"state", state},
-            {"draft", false},
-            {"url",
-             QString("https://review.example.com/review/%1").arg(number)},
-            {"checks", checks},
-            {"review", ""},
-            {"status", "ok"}};
-    }
-
-    void PutSource(const QString& id, const QJsonObject& document) {
-        const QFuture<rpc::Result> set = Api_->Store().Set(id, document);
-        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
-    }
-
     void TwoSourcesGiveTheMarkTheirPullRequestsOfTheSameSession() {
         QJsonArray children;
         children.append(PutPull(13, "r", "OPEN", Succeeded()));
@@ -667,19 +680,48 @@ private slots:
         Boot(4, FAKE_CLAUDE, false,
              [&] { return Children(children) && AddSource("othersource"); });
         ShowAlphaInTerminal();
+        // No `repo`: the label comes from the address.
+        QJsonObject noRepo = SourcePull(94, "open", "failing");
+        noRepo.remove("repo");
+        noRepo["url"] = "https://github.com/o/zet/pull/94";
+        PutSource("othersource",
+                  {{"pulls",
+                    QJsonObject{{"claude/" + ALPHA,
+                                 QJsonArray{SourcePull(77, "open", "failing"),
+                                            noRepo}}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr &&
+                PullsButton()->property("full").toString().startsWith("3"),
+            TIMEOUT_MS);
+        Click(PullsButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(),
+                                  (QStringList{"zet#94 Review 94, failing",
+                                               "proj#77 Review 77, failing",
+                                               "r#13 Title of 13, passing"}),
+                                  TIMEOUT_MS);
+    }
+
+    void OnePullRequestOfTwoSourcesCountsOnce() {
+        QJsonArray children;
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        Boot(4, FAKE_CLAUDE, false,
+             [&] { return Children(children) && AddSource("othersource"); });
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), "1 PR",
+                                  TIMEOUT_MS);
+        // The address of the pull request 13 of `pulls`, one more of its
+        // own, and a value that is not a list under another key.
+        QJsonObject same = SourcePull(13, "open", "passing");
+        same["url"] = "https://github.com/o/r/pull/13";
         PutSource(
             "othersource",
             {{"pulls",
               QJsonObject{{"claude/" + ALPHA,
-                           QJsonArray{SourcePull(77, "open", "failing")}}}}});
-        QTRY_VERIFY_WITH_TIMEOUT(
-            PullsButton() != nullptr &&
-                PullsButton()->property("full").toString().startsWith("2"),
-            TIMEOUT_MS);
-        Click(PullsButton());
-        QTRY_COMPARE_WITH_TIMEOUT(Rows(),
-                                  (QStringList{"proj#77 Review 77, failing",
-                                               "r#13 Title of 13, passing"}),
+                           QJsonArray{same, SourcePull(77, "open", "passing")}},
+                          {"claude/other", "not a list"}}}});
+        // 13 counts once; "3 PR" means no dedupe.
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), "2 PR",
                                   TIMEOUT_MS);
     }
 
@@ -702,19 +744,6 @@ private slots:
         const QStringList both{"gh is not logged in: run gh auth login",
                                "the review tool is not logged in"};
         QTRY_COMPARE_WITH_TIMEOUT(ProblemLines(), both, TIMEOUT_MS);
-    }
-
-    // The lines of the problem text of the open popup, sorted (the order of
-    // the sources is the order of plugins.list).
-    QStringList ProblemLines() {
-        const QList<QQuickItem*> lines = InWindow("pullsProblem");
-        if (lines.size() != 1) {
-            return {};
-        }
-        QStringList text =
-            lines.first()->property("text").toString().split('\n');
-        text.sort();
-        return text;
     }
 };
 

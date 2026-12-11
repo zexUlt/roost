@@ -29,7 +29,17 @@ Item {
                 continue;
             }
             for (const [key, list] of Object.entries(document.pulls ?? {})) {
-                merged[key] = (merged[key] ?? []).concat(list);
+                if (!Array.isArray(list)) {
+                    continue;
+                }
+                const have = merged[key] ?? [];
+                for (const pull of list) {
+                    if (pull?.url && have.some(other => other?.url === pull.url)) {
+                        continue;
+                    }
+                    have.push(pull);
+                }
+                merged[key] = have;
             }
             if (document.problem) {
                 problems.push(String(document.problem));
