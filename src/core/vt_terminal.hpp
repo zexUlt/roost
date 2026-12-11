@@ -71,6 +71,15 @@ public:
     void Write(QByteArrayView bytes);
     // Both sizes must be from 1 to MAX_SIZE, as for Create.
     std::expected<void, QString> Resize(quint16 columns, quint16 rows);
+    // Keeps about this many rows of history above the screen: the library
+    // prunes whole pages, so it is within a page or so either way. Lowering the
+    // limit drops the oldest rows at once. A new terminal has the library's
+    // default, about one page (GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES in
+    // libghostty-vt's include/ghostty/vt/terminal.h). A snapshot carries the
+    // limit to the restored terminal.
+    std::expected<void, QString> SetScrollbackLines(std::size_t lines);
+    // The rows of history held now.
+    std::size_t ScrollbackRows() const;
     // The terminal state in the form FromSnapshot reads. Fails when the library
     // cannot encode it ("cannot take a snapshot: <reason>").
     std::expected<QByteArray, QString> Snapshot() const;

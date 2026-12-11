@@ -9,6 +9,7 @@
 #include <expected>
 #include <utility>
 
+#include "core/frame.hpp"
 #include "core/vt_terminal.hpp"
 #include "roostd/warm_pool.hpp"
 
@@ -338,6 +339,47 @@ private slots:
         QVERIFY(evicted->IsClosed());
         QVERIFY(!evicted->Resize({.Columns = 100, .Rows = 30}));
         evicted->Write("x");
+    }
+
+    // 100,000 lines of 199 digits: the snapshot is over a frame by a seventh.
+    // About 84,000 lines fit, and the cut keeps nearly all of them.
+    void ASnapshotCutToFitKeepsMostOfWhatFitsAndTheLimitComesBack() {
+        WarmPool pool;
+        pool.SetShellScrollback(100000);
+        auto session =
+            pool.Spawn(Key("shell"),
+                       Shell("awk 'BEGIN { for (i = 0; i < 100000; ++i) "
+                             "printf \"%0199d\\n\", i }'; echo FIRST; read x; "
+                             "seq 1 40000; echo SECOND; read y"),
+                       {.Columns = 200, .Rows = 24});
+        QVERIFY2(session, qPrintable(ErrorOf(session)));
+        QByteArray tail;
+        connect(*session, &WarmSession::Output, *session,
+                [&tail](const QByteArray& bytes) {
+                    tail = (tail + bytes).right(64);
+                });
+        const auto rowsOf = [](const QByteArray& snapshot) {
+            const auto terminal = VtTerminal::FromSnapshot(snapshot);
+            return terminal ? terminal->ScrollbackRows() : std::size_t{0};
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(tail.contains("FIRST"), 4 * TIMEOUT_MS);
+        const auto whole = (*session)->Snapshot();
+        QVERIFY(whole);
+        QCOMPARE_GT(whole->size(), MAX_CHANNEL_BYTES);
+        const std::size_t fits = rowsOf(*whole) * MAX_CHANNEL_BYTES /
+                                 static_cast<std::size_t>(whole->size());
+
+        const auto cut = (*session)->SnapshotWithin(MAX_CHANNEL_BYTES);
+        QVERIFY2(cut, qPrintable(ErrorOf(cut)));
+        QCOMPARE_LE(cut->size(), MAX_CHANNEL_BYTES);
+        QCOMPARE_GE(rowsOf(*cut), fits * 8 / 10);
+
+        // The cut is not the new limit: more output grows the history back.
+        (*session)->Write("go\n");
+        QTRY_VERIFY_WITH_TIMEOUT(tail.contains("SECOND"), 4 * TIMEOUT_MS);
+        const auto grown = (*session)->Snapshot();
+        QVERIFY(grown);
+        QCOMPARE_GT(rowsOf(*grown), rowsOf(*cut) + 20000);
     }
 
     void DestroyingThePoolKillsItsPrograms() {
