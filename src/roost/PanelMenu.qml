@@ -13,6 +13,8 @@ RoostMenu {
     property var view: null
     // The panel types that "Split with…" offers: ids.
     property var panelTypes: []
+    // Those of them that belong to an experimental plugin.
+    property var experimentalPanelTypes: []
     // The panel the menu is open on, and what can be done with it.
     property string instance
     property var info: ({
@@ -73,6 +75,7 @@ RoostMenu {
 
                 objectName: "menuSplitWith_" + type + (toRight ? "_right" : "_down")
                 text: (toRight ? "Right: " : "Down: ") + type
+                note: root.experimentalPanelTypes.includes(type) ? "experimental" : ""
                 onTriggered: root.run(toRight ? "splitRight" : "splitDown", {
                     panel: type
                 })

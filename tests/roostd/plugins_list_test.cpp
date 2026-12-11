@@ -131,11 +131,12 @@ private slots:
         QVERIFY(Start());
         const rpc::Result result = List();
         QVERIFY(result);
-        QCOMPARE(*result,
-                 QJsonValue(QJsonObject{{"plugins", QJsonArray()},
-                                        {"problems", QJsonArray()},
-                                        {"disabled", QJsonArray()},
-                                        {"disabledNames", QJsonObject()}}));
+        QCOMPARE(*result, QJsonValue(QJsonObject{
+                              {"plugins", QJsonArray()},
+                              {"problems", QJsonArray()},
+                              {"disabled", QJsonArray()},
+                              {"disabledNames", QJsonObject()},
+                              {"disabledExperimental", QJsonArray()}}));
     }
 
     void ListsPluginsInLoadOrder() {

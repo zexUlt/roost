@@ -556,6 +556,26 @@ private slots:
         QVERIFY(info.has_value());
         QCOMPARE(info->Plugin, QString("foo"));
         QVERIFY(!Loader_->Info("hello").has_value());
+        QVERIFY(!info->Experimental);
+    }
+
+    void AnExperimentalPluginSaysItInTheInfoOfItsPanels() {
+        QVERIFY(AddPlugin("foo", {Panel("hello", "hello.qml")},
+                          {{"hello.qml", ItemPanel("hello")}}));
+        const QString manifestPath =
+            Daemon_->PluginsPath() + "/foo/plugin.json";
+        QFile file(manifestPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject manifest = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        manifest.insert("experimental", true);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(manifest).toJson());
+        file.close();
+        QVERIFY(Boot());
+        const auto info = Loader_->Info("foo.hello");
+        QVERIFY(info.has_value());
+        QVERIFY(info->Experimental);
     }
 
     void ADottedPanelNameIsAProblemAndOnlyThatPanelIsNotCreated() {

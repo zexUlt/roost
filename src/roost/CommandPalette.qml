@@ -169,6 +169,7 @@ Popup {
                     "commandId": session.cwd,
                     "title": session.title || session.id,
                     "plugin": session.agent,
+                    "experimental": false,
                     "key": session.state,
                     "conflict": "",
                     "overridden": false,
@@ -496,6 +497,7 @@ Popup {
                 required property string commandId
                 required property string title
                 required property string plugin
+                required property bool experimental
                 required property string key
                 required property string conflict
                 required property bool overridden
@@ -567,7 +569,7 @@ Popup {
                             font: Roost.theme.smallFont
                             color: Roost.theme.textMuted
                             textFormat: Text.PlainText
-                            text: row.plugin + " · " + row.commandId
+                            text: row.plugin + (row.experimental ? " · experimental" : "") + " · " + row.commandId
                         }
 
                         Label {
