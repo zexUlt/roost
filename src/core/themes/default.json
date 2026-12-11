@@ -38,6 +38,7 @@
     "canvas": "#f3f6f8",
     "surface": "#ffffff",
     "line": "#dde4ea",
+    "divider": "#b4c0cb",
     "selectedBackground": "#e9f1ff",
     "focus": "#225fc2",
     "attention": "#8b500b",

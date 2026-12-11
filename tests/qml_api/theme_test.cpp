@@ -44,6 +44,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"canvas", "#f3f6f8"},
     {"surface", "#ffffff"},
     {"line", "#dde4ea"},
+    {"divider", "#b4c0cb"},
     {"panelBackground", "#ffffff"},
     {"overlayBackground", "#f2ffffff"},
     // The palette of the window for Qt Quick Controls.

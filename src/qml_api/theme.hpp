@@ -79,6 +79,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor canvas READ canvas NOTIFY changed)
     Q_PROPERTY(QColor surface READ surface NOTIFY changed)
     Q_PROPERTY(QColor line READ line NOTIFY changed)
+    // The divider between two panels: darker than the line, still flat.
+    Q_PROPERTY(QColor divider READ divider NOTIFY changed)
     // A selected row, a chosen filter, a hovered item of a list.
     Q_PROPERTY(QColor selectedBackground READ selectedBackground NOTIFY changed)
     Q_PROPERTY(QColor hoverBackground READ hoverBackground NOTIFY changed)
@@ -101,9 +103,8 @@ class Theme : public QObject {
     // Sizes in logical pixels: the radii, the spaces of the window and of a
     // list, the rings of the focus. Constants of the style, not of a theme.
     Q_PROPERTY(int radiusCard READ radiusCard CONSTANT)
-    // How far a square background or a square of cells must stay from the edge
-    // of a card, so that its corner lies inside the arc of radiusCard and the
-    // line.
+    // How far a square of cells must stay from the edge of a card, so that the
+    // focus ring, drawn inside the card over its edge, does not cover it.
     Q_PROPERTY(int cornerInset READ cornerInset CONSTANT)
     Q_PROPERTY(int radiusControl READ radiusControl CONSTANT)
     Q_PROPERTY(int radiusSmall READ radiusSmall CONSTANT)
@@ -211,6 +212,7 @@ public:
     QColor canvas() const { return Canvas_; }
     QColor surface() const { return Surface_; }
     QColor line() const { return Line_; }
+    QColor divider() const { return Divider_; }
     QColor selectedBackground() const { return SelectedBackground_; }
     QColor hoverBackground() const { return HoverBackground_; }
     QColor focus() const { return Focus_; }
@@ -222,8 +224,7 @@ public:
     QColor primaryHover() const { return PrimaryHover_; }
     QColor primaryText() const { return PrimaryText_; }
     static constexpr int radiusCard() { return 12; }
-    // The corner of the arc is radiusCard * (1 - 1/sqrt(2)) off each edge,
-    // rounded up, and a pixel for the line.
+    // radiusCard * (1 - 1/sqrt(2)) rounded up, and a pixel: more than the ring.
     static constexpr int cornerInset() {
         constexpr double off = radiusCard() * (1.0 - 0.70710678118654752440);
         constexpr int whole = static_cast<int>(off);
@@ -321,6 +322,7 @@ private:
     QColor Canvas_;
     QColor Surface_;
     QColor Line_;
+    QColor Divider_;
     QColor SelectedBackground_;
     QColor HoverBackground_;
     QColor Focus_;

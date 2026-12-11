@@ -507,9 +507,9 @@ FocusScope {
         anchors.right: parent.right
         anchors.leftMargin: Roost.theme.cornerInset
         anchors.rightMargin: Roost.theme.cornerInset
-        // The cells are square: off the rounded corners of the card, where
-        // the square lies inside the arc of radiusCard (and its line). The
-        // head covers the top corners, so there is no inset under it. Not
+        // The cells keep `cornerInset` off the edges of the card, so that the
+        // focus ring over the edge does not cover them. The head sits at the
+        // top, so there is no inset under it. Not
         // anchored to the bottom: a card shorter than the head would give a
         // negative height.
         height: Math.max(0, root.height - head.height - Roost.theme.cornerInset)
@@ -548,6 +548,9 @@ FocusScope {
             id: linkTip
 
             objectName: "linkTip"
+            // No gap to the window edge: the card reaches it, and a popup with
+            // the default margin would be pushed off its corner.
+            margins: 0
             x: 0
             y: terminal.hoveredLinkCell.bottom > terminal.height - height ? 0 : terminal.height - height
             width: Math.min(implicitWidth, terminal.width)

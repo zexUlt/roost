@@ -1,8 +1,8 @@
 // What shows at the edges of the window, against the light design
-// (design.md §18): the gap between two cards is the canvas, and the row of the
-// menu bar takes no room where Qt makes the menu bar native. In the real window
-// against a real roostd. With ROOST_TEST_SNAPSHOTS set to a directory, the
-// window is saved there as a picture.
+// (design.md §18): the cards lie flush up to the edges of the window, and the
+// row of the menu bar takes no room where Qt makes the menu bar native. In the
+// real window against a real roostd. With ROOST_TEST_SNAPSHOTS set to a
+// directory, the window is saved there as a picture.
 
 #include <QDir>
 #include <QTest>
@@ -71,12 +71,10 @@ private slots:
         Home_.reset();
     }
 
-    // The handle of the split lies in the gap between the cards and draws
-    // nothing: the gap, and the margin around the cards, show the canvas. A
-    // card shows its own colour at the same height. (#266: the gap showed the
-    // white of the old window background; by the light design it is the
-    // canvas, so this is a guard, not a fix.)
-    void TheGapBetweenTheCardsShowsTheCanvas() {
+    // The cards lie flush: the handle of the split is the one line between
+    // them, in the theme colour `divider`, and the cards reach the edges of the
+    // window: no margin, no canvas.
+    void TheCardsAreFlushAndTheDividerIsTheLine() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
@@ -91,15 +89,27 @@ private slots:
         const QColor canvas = Token("canvas");
         const QColor surface = Token("surface");
         QVERIFY(canvas != surface);
-        const QPointF gap = handle->mapToScene(
-            QPointF(handle->width() / 2, handle->height() / 2));
-        QCOMPARE(picture.pixelColor(gap.toPoint()).rgba(), canvas.rgba());
-        // The margin under the cards.
-        QCOMPARE(picture.pixelColor(picture.width() / 2, picture.height() - 4)
-                     .rgba(),
-                 canvas.rgba());
+        const QPointF gap =
+            handle->mapToScene(QPointF(0, handle->height() / 2));
+        QCOMPARE(handle->width(), 1.0);
+        QCOMPARE(picture.pixelColor(gap.toPoint()).rgba(),
+                 Token("divider").rgba());
+        QVERIFY(Token("divider") != Token("line"));
+        // The layout has no margin: it reaches both side edges of the
+        // window, and the outermost pixels belong to the cards (the ring
+        // of the focused one, the surface, a terminal), not to the canvas.
+        QQuickItem* view = Child("layoutView");
+        QVERIFY(view != nullptr);
+        const QRectF viewRect = view->mapRectToScene(view->boundingRect());
+        QCOMPARE(viewRect.left(), 0.0);
+        QCOMPARE(viewRect.right(), static_cast<qreal>(picture.width()));
+        const int midY = qRound(viewRect.center().y());
+        QVERIFY(picture.pixelColor(0, midY) != canvas);
+        QVERIFY(picture.pixelColor(picture.width() - 1, midY) != canvas);
+        QVERIFY(picture.pixelColor(picture.width() / 4,
+                                   qRound(viewRect.bottom()) - 1) != canvas);
         // A pixel inside the card of the list, away from its text: a corner
-        // of the card, past the outline and the rounded arc.
+        // of the card.
         const QPointF inside = list->mapToScene(QPointF(8, list->height() - 8));
         QCOMPARE(picture.pixelColor(inside.toPoint()).rgba(), surface.rgba());
 
@@ -108,6 +118,50 @@ private slots:
             QVERIFY(QDir().mkpath(directory));
             QVERIFY(picture.save(QDir(directory).filePath("gap-canvas.png")));
         }
+    }
+
+    // The ring of the focused card lies inside the card, on its edge pixels;
+    // it does not reach the divider or the neighbour: the divider is still
+    // `divider`, the pixel right of it the surface of the neighbour card.
+    void TheFocusRingLiesInsideTheFocusedCard() {
+        BootPair();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* slot = SlotByInstance("list");
+        QVERIFY(slot != nullptr);
+        slot->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* card = slot;
+        while (card != nullptr && card->objectName() != "panelCard") {
+            card = card->parentItem();
+        }
+        QVERIFY(card != nullptr);
+        QQuickItem* ring = card->findChild<QQuickItem*>("panelCardRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QQuickItem* handle = Child("splitHandle");
+        QVERIFY(handle != nullptr);
+
+        const QRectF cardRect = card->mapRectToScene(card->boundingRect());
+        const QRectF ringRect = ring->mapRectToScene(ring->boundingRect());
+        QVERIFY(cardRect.contains(ringRect));
+
+        // After a frame with the ring in it.
+        QSignalSpy swapped(Window(), &QQuickWindow::frameSwapped);
+        Window()->update();
+        QVERIFY(swapped.wait(TIMEOUT_MS));
+        const QImage picture = Picture();
+        const QColor focus = Token("focus");
+        const QPointF divider = handle->mapToScene(QPointF(0, 40));
+        const int right = qRound(cardRect.right());
+        QCOMPARE(qRound(divider.x()), right);
+        QCOMPARE(picture.pixelColor(right - 1, qRound(divider.y())).rgba(),
+                 focus.rgba());
+        QCOMPARE(picture.pixelColor(right, qRound(divider.y())).rgba(),
+                 Token("divider").rgba());
+        QCOMPARE(picture.pixelColor(right + 1, qRound(divider.y())).rgba(),
+                 Token("surface").rgba());
     }
 
     // macOS: a MenuBar that Qt makes native has the height 0
@@ -143,16 +197,18 @@ private slots:
         QVERIFY(loader->property("nativeBar").toBool());
         QTRY_COMPARE_WITH_TIMEOUT(loader->height(), 0.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(layoutView->y(), top - row, TIMEOUT_MS);
+        // Flush: no row and no margin between the toolbar and the layout.
+        QCOMPARE(layoutView->x(), 0.0);
+        QCOMPARE(layoutView->y(), toolBar->y() + toolBar->height());
 #else
         QVERIFY(!loader->isVisible());
         QCOMPARE(loader->height(), 0.0);
         // No row takes room above the toolbar: it is the first item of the
-        // window, and the layout lies under it at the margin of the window,
-        // the one it has to the left (the banner is hidden when connected).
+        // window, and the layout lies flush under it and to the left edge (the
+        // banner is hidden when connected).
         QCOMPARE(toolBar->y(), 0.0);
-        QVERIFY(layoutView->x() > 0);
-        QCOMPARE(layoutView->y(),
-                 toolBar->y() + toolBar->height() + layoutView->x());
+        QCOMPARE(layoutView->x(), 0.0);
+        QCOMPARE(layoutView->y(), toolBar->y() + toolBar->height());
 #endif
     }
 

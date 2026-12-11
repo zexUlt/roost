@@ -376,7 +376,6 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(RingOnlyOn("list"), TIMEOUT_MS);
         QCOMPARE(CardOf("list")->objectName(), QString("tabsCard"));
         QCOMPARE(Shown("panelCardFace"), 1);
-        QCOMPARE(Shown("panelCardOutline"), 1);
         Snapshot("nested");
         if (QTest::currentTestFailed()) {
             return;
@@ -414,7 +413,6 @@ private slots:
         Focus("list");
         QTRY_VERIFY_WITH_TIMEOUT(RingOnlyOn("list"), TIMEOUT_MS);
         QCOMPARE(Shown("panelCardFace"), 1);
-        QCOMPARE(Shown("panelCardOutline"), 1);
         QCOMPARE(CardOf("list")->objectName(), QString("tabsCard"));
         // The card is the outer stack's: the inner one is bare.
         for (QQuickItem* card : Root()->findChildren<QQuickItem*>("tabsCard")) {
@@ -422,10 +420,10 @@ private slots:
         }
     }
 
-    // The gap between two cards is the handle, and the handle takes a press
-    // in the gap and 2 px into each card (the catch of #224 is 2 px to either
-    // side of the line, and the edge of the card is that line), not farther.
-    void TheHandleOfASplitOfCardsTakesTheGapAndTwoPixelsOfTheCards() {
+    // The cards lie flush: the handle is a line of 1 px between them and
+    // takes a press on it and 2 px into each card (the catch of #224), not
+    // farther.
+    void TheHandleOfASplitOfCardsIsALineThatTakesTwoPixelsOfTheCards() {
         BootPair();
         if (QTest::currentTestFailed()) {
             return;
@@ -433,13 +431,12 @@ private slots:
         const QList<QQuickItem*> handles = Handles();
         QCOMPARE(handles.size(), 1);
         QQuickItem* handle = handles.first();
-        QCOMPARE(handle->width(), 12.0);
+        QCOMPARE(handle->width(), 1.0);
         QVERIFY(Takes(handle, 0));
-        QVERIFY(Takes(handle, 11));
         QVERIFY(Takes(handle, -2));
-        QVERIFY(Takes(handle, 13));
+        QVERIFY(Takes(handle, 2));
         QVERIFY(!Takes(handle, -3));
-        QVERIFY(!Takes(handle, 14));
+        QVERIFY(!Takes(handle, 3));
     }
 
     // The ringed panel is closed: the shell hands the keyboard to the
