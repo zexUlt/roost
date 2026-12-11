@@ -459,7 +459,8 @@ private slots:
              command("px.copy", "Copy", "Edit")}));
         // The window's own Copy without its key is "Copy" alone.
         QVERIFY(WriteKeymap(
-            R"([{"mac": "Cmd+C", "when": "terminal.view", "command": null}])"));
+            R"([{"mac": "Cmd+C", "when": "terminal.view", "command": null},
+                {"mac": "Cmd+C", "when": "terminal.shell", "command": null}])"));
         Boot();
         if (QTest::currentTestFailed()) {
             return;

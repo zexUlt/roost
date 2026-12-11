@@ -44,6 +44,62 @@ Item {
         const isList = leaf => view.listTypes.includes(leaf.panel);
         return leaves.findIndex(isList) > leaves.findIndex(leaf => !isList(leaf));
     }
+    // The room at the bottom that the shell area takes (ShellArea.qml): the
+    // panels that touch the bottom edge of the layout, except the list at its
+    // left edge, end that much higher and the area lies in the place left.
+    property real bottomReserve: 0
+    // The instance of the list at the left edge of the layout, whose card
+    // keeps the whole height; "" when the lists are hidden or none is there.
+    readonly property string leftListInstance: {
+        const find = (node, onLeft) => {
+            if (node === null) {
+                return "";
+            }
+            if (node.kind === "leaf") {
+                return onLeft && view.listTypes.includes(node.panel) ? node.instance : "";
+            }
+            if (node.kind === "tabs") {
+                return "";
+            }
+            for (let index = 0; index < node.children.length; ++index) {
+                const found = find(node.children[index], onLeft && (!node.horizontal || index === 0));
+                if (found !== "") {
+                    return found;
+                }
+            }
+            return "";
+        };
+        return view.listsHidden ? "" : find(view.tree, true);
+    }
+    // Where the shell area starts and ends across the layout: under the
+    // work area, so past the list at the left edge or the strip of the hidden
+    // lists.
+    readonly property real workLeft: {
+        if (view.leftListInstance === "") {
+            return view.stripAtEnd ? 0 : view.stripRoom;
+        }
+        const slot = view.slotOf(view.leftListInstance);
+        return slot === null || !slot.visible ? 0 : slot.mapToItem(view, slot.width, 0).x;
+    }
+    readonly property real workRight: view.stripAtEnd ? view.stripRoom : 0
+
+    // Whether the node at `path` has its bottom edge on the bottom edge of the
+    // layout: it is the last child of every split above it that stacks its
+    // children one under the other.
+    function touchesBottom(path) {
+        let node = view.tree;
+        for (const index of path) {
+            if (node === null || node.kind === "leaf") {
+                return false;
+            }
+            if (node.kind === "split" && !node.horizontal && index !== node.children.length - 1) {
+                return false;
+            }
+            node = node.children[index];
+        }
+        return true;
+    }
+
     // Instance id -> its PanelSlot; replaced as a whole when a slot comes or
     // goes, so that a binding that reads it follows.
     property var slots: ({})
@@ -132,7 +188,7 @@ Item {
         let inView = false;
         let inSlot = false;
         for (let item = focused; item !== null && !inView; item = item.parent) {
-            inSlot = inSlot || item.objectName === "panelSlot";
+            inSlot = inSlot || item.objectName === "panelSlot" || item.objectName === "shellPanel";
             inView = item === view;
         }
         if (focused === null || focused === view.Window.contentItem || (inView && !inSlot)) {

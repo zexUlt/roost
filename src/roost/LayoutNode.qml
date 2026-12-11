@@ -30,6 +30,19 @@ Item {
     property real leafMinWidth: root.defaultMinimum
     property real leafMinHeight: root.defaultMinimum
 
+    // The room the shell area takes from the bottom of this node (a leaf or a
+    // stack of tabs that touches the bottom of the layout; not the list that
+    // keeps the whole height, not a page of a stack: its stack has the room).
+    readonly property real bottomRoom: {
+        if (root.stacked || root.node === null || root.node.kind === "split" || root.view.bottomReserve <= 0) {
+            return 0;
+        }
+        if (root.node.kind === "leaf" && root.node.instance === root.view.leftListInstance) {
+            return 0;
+        }
+        return root.view.touchesBottom(root.path) ? root.view.bottomReserve : 0;
+    }
+
     // A split or a stack of tabs is loaded by file name: SplitNode and TabNode
     // use this type for their children, and a type that used them back would
     // be a cycle the QML engine refuses.
@@ -37,6 +50,7 @@ Item {
         id: structure
 
         anchors.fill: parent
+        anchors.bottomMargin: root.bottomRoom
         source: {
             switch (root.node === null ? "" : root.node.kind) {
             case "split":
@@ -58,6 +72,7 @@ Item {
 
     Loader {
         anchors.fill: parent
+        anchors.bottomMargin: root.bottomRoom
         sourceComponent: root.node !== null && root.node.kind === "leaf" ? leafComponent : null
     }
 

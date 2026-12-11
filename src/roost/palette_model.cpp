@@ -60,6 +60,8 @@ bool IsEditingKey(const QString& key) {
 
 // The panel type of the built-in terminal, as `when` names it.
 constexpr QLatin1StringView TERMINAL_PANEL{"terminal.view"};
+// The terminal of the shell area (ShellArea.qml): the same needs.
+constexpr QLatin1StringView SHELL_PANEL{"terminal.shell"};
 
 // Whether the key is one that the terminal needs (design.md §16, "Ввод
 // текста"): Ctrl with a letter is a control character for the program, and
@@ -68,7 +70,8 @@ constexpr QLatin1StringView TERMINAL_PANEL{"terminal.view"};
 // program's input line is moved by. Only a key that is active in the terminal
 // can take it from there.
 bool CapturesInput(const TableKey& key, EPlatform platform) {
-    if (!key.When.isEmpty() && key.When != TERMINAL_PANEL) {
+    if (!key.When.isEmpty() && key.When != TERMINAL_PANEL &&
+        key.When != SHELL_PANEL) {
         return false;
     }
     if (IsEditingKey(key.Chord.Key)) {

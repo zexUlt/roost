@@ -65,7 +65,9 @@
       { "command": "shell.palette", "key": "Ctrl+Shift+P", "mac": "Cmd+Shift+P" },
       { "command": "shell.settings", "mac": "Cmd+," },
       { "command": "terminal.copy", "key": "Ctrl+Shift+C", "mac": "Cmd+C", "when": "terminal.view" },
-      { "command": "terminal.paste", "key": "Ctrl+Shift+V", "mac": "Cmd+V", "when": "terminal.view" }
+      { "command": "terminal.copy", "key": "Ctrl+Shift+C", "mac": "Cmd+C", "when": "terminal.shell" },
+      { "command": "terminal.paste", "key": "Ctrl+Shift+V", "mac": "Cmd+V", "when": "terminal.view" },
+      { "command": "terminal.paste", "key": "Ctrl+Shift+V", "mac": "Cmd+V", "when": "terminal.shell" }
     ]
   }
 }

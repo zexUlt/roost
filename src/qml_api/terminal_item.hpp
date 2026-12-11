@@ -210,6 +210,9 @@ signals:
     // The program rang the bell (BEL). Bells that come together may give one
     // signal; one the session rang before it was shown gives none.
     void bell();
+    // The session wrote output (once for a batch), shown or not: a window
+    // that keeps the item out of sight tells by it that there is news.
+    void output();
     void sessionRefChanged();
     // status or statusMessage changed.
     void statusChanged();

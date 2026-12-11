@@ -602,9 +602,10 @@ private slots:
         // Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere; the same for copy.
         QCOMPARE(CellOf("shell.palette", "key").toString(), PALETTE_KEY);
         QCOMPARE(CellOf("shell.palette", "capturesInput").toBool(), !IS_MAC);
-        QCOMPARE(
-            CellOf("terminal.copy", "key").toString(),
-            IS_MAC ? "Cmd+C (terminal.view)" : "Ctrl+Shift+C (terminal.view)");
+        QCOMPARE(CellOf("terminal.copy", "key").toString(),
+                 IS_MAC ? "Cmd+C (terminal.view), Cmd+C (terminal.shell)"
+                        : "Ctrl+Shift+C (terminal.view), Ctrl+Shift+C "
+                          "(terminal.shell)");
         QCOMPARE(CellOf("terminal.copy", "capturesInput").toBool(), !IS_MAC);
     }
 

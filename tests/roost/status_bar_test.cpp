@@ -2,11 +2,11 @@
 // the manifest key `contributes.statusItems`: fixture plugins in the plugins
 // directory of the real roostd, the real window (Main.qml), the real loader
 // and roost::StatusItems. An item is shown in the bar with its `pluginId`, in
-// the order of align, order, plugin id and item id; the bar is hidden without
-// items; an entry that does not hold or an item that cannot be loaded is a
-// problem of the loader and the others still show; an item goes with its
-// plugin. ROOST_CONFIG is roostd's own temporary tree, so the real settings of
-// the user are never read.
+// the order of align, order, plugin id and item id; the bar holds only its own
+// button without items; an entry that does not hold or an item that cannot be
+// loaded is a problem of the loader and the others still show; an item goes
+// with its plugin. ROOST_CONFIG is roostd's own temporary tree, so the real
+// settings of the user are never read.
 
 #include <QDir>
 #include <QFile>
@@ -379,7 +379,7 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window->Window(), "two-sides"));
     }
 
-    void TheBarIsHiddenWithoutItems() {
+    void TheBarWithoutItemsHoldsTheShellButtonOnly() {
         QVERIFY(AddPlugin("plain", QJsonValue::Undefined));
         QVERIFY(AddPlugin("empty", QJsonArray{}));
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
@@ -390,7 +390,9 @@ private slots:
         QVERIFY(window->Loader->PluginDirectories().contains("empty"));
         QQuickItem* bar = window->Bar();
         QVERIFY(bar != nullptr);
-        QVERIFY(!bar->isVisible());
+        QVERIFY(bar->isVisible());
+        QVERIFY(bar->findChild<QQuickItem*>("shellStatusButton") != nullptr);
+        QVERIFY(bar->findChild<QQuickItem*>("statusItemHost") == nullptr);
         QVERIFY(window->Items->Ids().isEmpty());
         QVERIFY(Problems(*window).isEmpty());
     }
@@ -507,8 +509,8 @@ private slots:
     }
 
     // A plugin that roostd no longer lists (switched off in the settings, or
-    // its directory gone) takes its items with it, and the bar is hidden when
-    // none is left.
+    // its directory gone) takes its items with it, and the bar keeps the button
+    // of the shell area when none is left.
     void AnItemGoesWithItsPlugin() {
         QFETCH(const bool, removed);
         QVERIFY(
@@ -570,10 +572,11 @@ private slots:
         QVERIFY(restartWithout({"drop", "keep"}));
         QTRY_VERIFY_WITH_TIMEOUT(window->Items->Ids().isEmpty(), TIMEOUT_MS);
         QVERIFY(kept.isNull());
-        QVERIFY(!window->Bar()->isVisible());
-        QTRY_COMPARE_WITH_TIMEOUT(
-            window->Root()->property("minimumHeight").toDouble(),
-            minimumWith - barHeight, TIMEOUT_MS);
+        // The bar stays: the button of the shell area is its own.
+        QVERIFY(window->Bar()->isVisible());
+        QCOMPARE(window->Bar()->height(), barHeight);
+        QCOMPARE(window->Root()->property("minimumHeight").toDouble(),
+                 minimumWith);
     }
 
     // An item cannot draw beyond its place in the bar: its red child is wider
@@ -685,7 +688,8 @@ private slots:
             HasProblem(*window->Loader, "noitem", "(status) no-item", "Item"),
             qPrintable(problems.join('\n')));
         QVERIFY(window->Items->Ids().isEmpty());
-        QVERIFY(!window->Bar()->isVisible());
+        QVERIFY(window->Bar()->findChild<QQuickItem*>("statusItemHost") ==
+                nullptr);
     }
 
 private:

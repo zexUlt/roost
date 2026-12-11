@@ -1478,6 +1478,19 @@ target_compile_definitions(terminal_head_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(terminal_head_test roostd fake_tui claude-adapter codex-adapter sessions_qml)
 
+# The shell area under the work area: the key and the button of the status bar,
+# the directory of the shell, hiding, killing with a question, the exit codes.
+roost_add_qt_test(shell_area_test roost/shell_area_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_layout_check roost_test_helpers
+    Qt6::Qml Qt6::Quick)
+target_compile_definitions(shell_area_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(shell_area_test roostd fake_tui claude-adapter codex-adapter sessions_qml logs_qml)
+
 # Warm terminals in the window: a switch to a warm session is one frame, and a
 # window that restarts finds its session warm in roostd. Same setup as
 # terminal_panel_test, with a proxy that counts the opens.

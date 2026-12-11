@@ -12,6 +12,9 @@ Button {
 
     // The main button of the dialog: the accepting one.
     property bool primary: false
+    // The main button of a dialog whose action cannot be taken back: filled
+    // with the colour of the error instead of the primary one.
+    property bool destructive: false
 
     implicitHeight: 34
     leftPadding: 12
@@ -24,15 +27,15 @@ Button {
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        color: !control.enabled ? Roost.theme.textMuted : control.primary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        color: !control.enabled ? Roost.theme.textMuted : control.primary || control.destructive ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
     }
 
     background: Rectangle {
         implicitWidth: 64
         radius: Roost.theme.radiusControl
-        color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
-        border.width: control.flat && control.enabled && !control.primary ? 0 : 1
-        border.color: control.primary && control.enabled ? color : Roost.theme.line
+        color: !control.enabled ? Roost.theme.controlBackground : control.destructive ? (control.hovered || control.down ? Qt.darker(Roost.theme.error, 1.15) : Roost.theme.error) : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
+        border.width: control.flat && control.enabled && !control.primary && !control.destructive ? 0 : 1
+        border.color: (control.primary || control.destructive) && control.enabled ? color : Roost.theme.line
 
         // The ring of the focus, outside with a gap of 2 px.
         Rectangle {
