@@ -255,6 +255,14 @@ std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
         event.Text = CtrlText(key, event.Mods.Shift);
     }
 
+    if (options.SwapControlAndMeta && event.Mods.Alt && !optionAsAlt &&
+        key >= 0x20 && key < 0x7f && event.Text.isEmpty()) {
+        // A dead key (Option+E on the US layout): Option is not Alt here, so
+        // the key must not leave as Alt+letter. Not taking it leaves it to the
+        // input method, which composes it with the next key.
+        return std::nullopt;
+    }
+
     if (event.Key == EKey::Unidentified) {
         if (event.Text.isEmpty()) {
             return std::nullopt;

@@ -141,6 +141,8 @@ class TerminalItem : public QQuickItem {
 public:
     explicit TerminalItem(QQuickItem* parent = nullptr);
 
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
     // From C++ only. The item shares the session; null shows nothing. For a
     // session that C++ owns (SingleSession). Do not mix it with the `session`
     // property, whose pane sets and clears the shared session on its own.
@@ -231,6 +233,10 @@ protected:
     void componentComplete() override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
+    // Dead keys and composed input (Option+E, then E: é): the platform's input
+    // method gets the keys the item does not take and commits the result.
+    // Preedit is not shown.
+    void inputMethodEvent(QInputMethodEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;

@@ -241,9 +241,15 @@ private slots:
                 TIMEOUT_MS);
             QTRY_COMPARE_WITH_TIMEOUT(second->BoxIndex(), index, TIMEOUT_MS);
         }
+#ifdef Q_OS_MACOS
         QTRY_VERIFY_WITH_TIMEOUT(first->Find("optionAsAltReset")->isVisible(),
                                  TIMEOUT_MS);
         first->Snapshot("off");
+#else
+        // The row is macOS only: the key is written, the row stays hidden.
+        QVERIFY(!first->Find("optionAsAltRow")->isVisible());
+        QVERIFY(!first->Find("optionAsAltReset")->isVisible());
+#endif
     }
 
     // The reset button removes the key: Both again.
@@ -253,7 +259,7 @@ private slots:
         auto window = OpenReadWindow();
         QVERIFY(window);
         QTRY_COMPARE_WITH_TIMEOUT(window->Mode(), QString("right"), TIMEOUT_MS);
-        QCOMPARE(window->BoxIndex(), RIGHT);
+        QTRY_COMPARE_WITH_TIMEOUT(window->BoxIndex(), RIGHT, TIMEOUT_MS);
 
         QVERIFY(window->Reset());
         QTRY_COMPARE_WITH_TIMEOUT(window->Mode(), QString("both"), TIMEOUT_MS);
@@ -268,8 +274,13 @@ private slots:
         QVERIFY(Daemon_->Start(ROOSTD_PATH));
         auto window = OpenReadWindow();
         QVERIFY(window);
+#ifdef Q_OS_MACOS
         QTRY_VERIFY_WITH_TIMEOUT(!window->Problems().isEmpty(), TIMEOUT_MS);
         QVERIFY(window->Problems().first().contains("macosOptionAsAlt"));
+#else
+        // Only macOS has the setting: the value is no problem there.
+        QVERIFY(window->Problems().isEmpty());
+#endif
         QCOMPARE(window->Mode(), QString("both"));
         QCOMPARE(window->BoxIndex(), BOTH);
     }

@@ -314,6 +314,24 @@ private slots:
 #endif
     }
 
+    // Option+E on the US layout is a dead key: Qt gives the key with Alt and no
+    // text. Where Option is not Alt it must not leave as Alt+e (the input
+    // method composes it); where it is Alt it stays Alt+e.
+    void ADeadOptionKeyIsNotAltWhereOptionIsNotAlt() {
+        const auto map = [](roost::EOptionAsAlt mode) {
+            return MapQtKey(Qt::Key_E, Qt::AltModifier, {}, std::nullopt,
+                            EKeyAction::Press,
+                            {.SwapControlAndMeta = true, .OptionAsAlt = mode},
+                            0x80000 | 0x20);
+        };
+        QVERIFY(!map(roost::EOptionAsAlt::Off).has_value());
+        QVERIFY(!map(roost::EOptionAsAlt::Right).has_value());
+        const auto alt = map(roost::EOptionAsAlt::Both);
+        QVERIFY(alt.has_value());
+        QVERIFY(alt->Mods.Alt);
+        QCOMPARE(alt->Text, QString("e"));
+    }
+
     void MapsToNothing_data() {
         QTest::addColumn<int>("qtKey");
         QTest::addColumn<QString>("text");

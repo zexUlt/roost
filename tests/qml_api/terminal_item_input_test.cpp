@@ -9,6 +9,7 @@
 #include "terminal/renderer.hpp"
 #include "terminal/terminal_session.hpp"
 
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -247,6 +248,48 @@ private slots:
     }
 
 #ifdef Q_OS_MACOS
+    // The side of Option rides in nativeModifiers (NSEvent.modifierFlags): in
+    // mode left the right Option types the layout's character, the left one
+    // is Alt; a dead key (no text) is neither, the input method gets it.
+    void OptionAsAltFollowsTheSideThroughTheItem() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        Item_->setOptionAsAlt("left");
+        const QString composed = QString::fromUtf8("\xe2\x89\x88");
+        const auto press = [&](quint32 native, const QString& text) {
+            QKeyEvent event(QEvent::KeyPress, Qt::Key_X, Qt::AltModifier, 0, 0,
+                            native, text);
+            event.setAccepted(false);
+            QCoreApplication::sendEvent(&Window_, &event);
+            return event.isAccepted();
+        };
+        QVERIFY(press(0x80040, composed));
+        QCOMPARE(Last(input), composed.toUtf8());
+        QVERIFY(press(0x80020, composed));
+        QCOMPARE(Last(input), QByteArray("\x1bx"));
+        QCOMPARE(input.count(), 2);
+
+        // Option+E: no text. The right Option is not Alt in this mode. Under
+        // Kitty flags it would leave as ESC [ 101 ; 3 u, in legacy as nothing.
+        Write(*Session_, "\x1b[>1u");
+        QKeyEvent dead(QEvent::KeyPress, Qt::Key_E, Qt::AltModifier, 0, 0,
+                       0x80040, QString());
+        dead.setAccepted(false);
+        QCoreApplication::sendEvent(&Window_, &dead);
+        QVERIFY(!dead.isAccepted());
+        QCOMPARE(input.count(), 2);
+    }
+
+    void ACommittedStringReachesTheProgram() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        QInputMethodEvent event;
+        event.setCommitString(QString::fromUtf8("\xc3\xa9"));
+        QCoreApplication::sendEvent(Item_, &event);
+        QCOMPARE(input.count(), 1);
+        QCOMPARE(Last(input), QByteArray("\xc3\xa9"));
+    }
+
     void CommandKeyTypesNothing() {
         Show(NewSession());
         QSignalSpy input(Item_, &TerminalItem::input);

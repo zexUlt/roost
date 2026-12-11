@@ -271,7 +271,8 @@ void Theme::followFonts(const QJsonObject& settings) {
         !stored.isUndefined()) {
         if (ParseOptionAsAlt(stored.toString())) {
             optionAsAlt = stored.toString();
-        } else {
+        } else if (QtKeyOptions::ForThisPlatform().SwapControlAndMeta) {
+            // Only macOS has the setting; elsewhere the value means nothing.
             problems.append(
                 {.Setting = QStringLiteral("macosOptionAsAlt"),
                  .Text = QStringLiteral("settings.macosOptionAsAlt is ignored: "

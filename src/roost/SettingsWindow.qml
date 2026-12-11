@@ -2309,6 +2309,7 @@ ApplicationWindow {
 
                     SettingProblems {
                         objectName: "optionAsAltProblems"
+                        visible: Qt.platform.os === "osx" && text !== ""
                         setting: "macosOptionAsAlt"
                     }
 
