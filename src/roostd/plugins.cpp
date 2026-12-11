@@ -1,5 +1,6 @@
 #include "roostd/plugins.hpp"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -83,24 +84,7 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
                 return rpc::Ready(
                     Unavailable(QStringLiteral("plugins are not loaded")));
             }
-            QJsonArray loaded;
-            for (const PluginManifest& plugin : self->Registry_.Plugins()) {
-                const QJsonObject entry = self->Registry_.ListEntry(plugin);
-                loaded.append(entry);
-            }
-            QJsonObject disabledNames;
-            for (const auto& [id, name] :
-                 self->Registry_.DisabledNames().asKeyValueRange()) {
-                disabledNames.insert(id, name);
-            }
-            const QJsonObject list{
-                {QStringLiteral("plugins"), loaded},
-                {QStringLiteral("problems"),
-                 QJsonArray::fromStringList(self->Registry_.Problems())},
-                {QStringLiteral("disabled"),
-                 QJsonArray::fromStringList(self->Registry_.Disabled())},
-                {QStringLiteral("disabledNames"), disabledNames},
-            };
+            const QJsonObject list = self->ListJson();
             // Refused rather than closing the connection.
             if (!Server::AnswerFitsAFrame(list)) {
                 return rpc::Ready(std::unexpected(rpc::Error::FromCode(
@@ -110,9 +94,48 @@ PluginHost::PluginHost(Server& server, BackendOptions options, QObject* parent)
             return rpc::Ready(list);
         });
     Q_ASSERT(plugins);
+    // The same answer as plugins.list, after the plugin directories are read
+    // again.
+    const bool reloading = Server_.Register(
+        QStringLiteral("plugins.reload"),
+        [self](const rpc::Call& /*call*/) -> QFuture<rpc::Result> {
+            if (!self) {
+                return rpc::Ready(
+                    Unavailable(QStringLiteral("plugins are not loaded")));
+            }
+            self->Reload();
+            const QJsonObject list = self->ListJson();
+            if (!Server::AnswerFitsAFrame(list)) {
+                return rpc::Ready(std::unexpected(rpc::Error::FromCode(
+                    rpc::EErrorCode::InternalError,
+                    QStringLiteral("the plugin list does not fit a frame"))));
+            }
+            return rpc::Ready(list);
+        });
+    Q_ASSERT(reloading);
     Q_UNUSED(registered);
     Q_UNUSED(listing);
     Q_UNUSED(plugins);
+    Q_UNUSED(reloading);
+}
+
+QJsonObject PluginHost::ListJson() const {
+    QJsonArray loaded;
+    for (const PluginManifest& plugin : Registry_.Plugins()) {
+        loaded.append(Registry_.ListEntry(plugin));
+    }
+    QJsonObject disabledNames;
+    for (const auto& [id, name] : Registry_.DisabledNames().asKeyValueRange()) {
+        disabledNames.insert(id, name);
+    }
+    return {
+        {QStringLiteral("plugins"), loaded},
+        {QStringLiteral("problems"),
+         QJsonArray::fromStringList(Registry_.Problems())},
+        {QStringLiteral("disabled"),
+         QJsonArray::fromStringList(Registry_.Disabled())},
+        {QStringLiteral("disabledNames"), disabledNames},
+    };
 }
 
 PluginHost::~PluginHost() = default;
@@ -157,34 +180,104 @@ DisabledPlugins ReadDisabledPlugins(const Store& store) {
 void PluginHost::Load(const QStringList& searchPath,
                       const DisabledPlugins& disabled,
                       const QStringList& builtIn) {
-    if (Loaded_) {
-        return;
+    LoadReading(searchPath, [disabled] { return disabled; }, builtIn);
+}
+
+void PluginHost::LoadReading(const QStringList& searchPath,
+                             DisabledReader disabled,
+                             const QStringList& builtIn) {
+    SearchPath_ = searchPath;
+    BuiltIn_ = builtIn;
+    Disabled_ = std::move(disabled);
+    Rescan(false);
+}
+
+void PluginHost::Reload() { Rescan(true); }
+
+namespace {
+
+// What decides that a plugin changed: where it is, its manifest as written and
+// the file its backend runs.
+// shortcut: only the first word of the backend command is looked at, so a
+// script run by an interpreter (`python3 x.py`) is not noticed; look at the
+// script too if a plugin is written that way.
+QByteArray FingerprintOf(const PluginManifest& plugin) {
+    QByteArray print = plugin.Directory.toUtf8();
+    QFile manifest(plugin.Directory + QStringLiteral("/plugin.json"));
+    if (manifest.open(QIODevice::ReadOnly)) {
+        print += '\0' + manifest.readAll();
     }
-    Loaded_ = true;
+    if (!plugin.Backend.isEmpty()) {
+        const QFileInfo program(plugin.Backend.first());
+        print += '\0' + QByteArray::number(program.size()) + ':' +
+                 QByteArray::number(program.lastModified().toMSecsSinceEpoch());
+    }
+    return print;
+}
+
+}  // namespace
+
+void PluginHost::Rescan(bool reload) {
+    const QJsonObject before = ListJson();
+    const DisabledPlugins disabled =
+        Disabled_ ? Disabled_() : DisabledPlugins{};
+    PluginRegistry next;
     if (!disabled.Problem.isEmpty()) {
-        Registry_.AddProblem(disabled.Problem);
+        next.AddProblem(disabled.Problem);
     }
-    for (const QString& directory : FindPluginDirectories(searchPath)) {
+    for (const QString& directory : FindPluginDirectories(SearchPath_)) {
         auto manifest = LoadManifest(directory);
         if (!manifest) {
-            Registry_.AddProblem(manifest.error());
+            next.AddProblem(manifest.error());
             continue;
         }
         if (disabled.Ids.contains(manifest->Id)) {
             qInfo("roostd: plugin %s is disabled by the settings",
                   qUtf8Printable(manifest->Id));
-            Registry_.AddDisabled(manifest->Id, manifest->Name);
+            next.AddDisabled(manifest->Id, manifest->Name);
             continue;
         }
         manifest->BuiltIn =
-            builtIn.contains(QFileInfo(manifest->Directory).path());
-        Registry_.Add(*std::move(manifest));
+            BuiltIn_.contains(QFileInfo(manifest->Directory).path());
+        next.Add(*std::move(manifest));
     }
-    for (const PluginManifest& plugin : Registry_.Plugins()) {
-        if (plugin.Backend.isEmpty()) {
-            continue;
+    std::unordered_map<QString, QByteArray> prints;
+    for (const PluginManifest& plugin : next.Plugins()) {
+        prints.emplace(plugin.Id, FingerprintOf(plugin));
+    }
+
+    // The backends of plugins that are gone or changed, and one that gave up,
+    // which gets a new try. The bridges hold references to the backends: they
+    // go first.
+    QStringList stopped;
+    for (const auto& entry : Backends_) {
+        const QString& id = entry.first;
+        const PluginManifest* now = next.Find(id);
+        if (now == nullptr || now->Backend.isEmpty() ||
+            prints.at(id) != Prints_[id] || GaveUp_.contains(id)) {
+            stopped.append(id);
         }
-        StartBackend(plugin);
+    }
+    if (!stopped.isEmpty()) {
+        Bridges_.clear();
+    }
+    for (const QString& id : stopped) {
+        Subscribed_.at(id)->Clear();
+        Backends_.erase(id);
+        Subscribed_.erase(id);
+        GaveUp_.remove(id);
+    }
+    Registry_ = std::move(next);
+    Prints_ = std::move(prints);
+
+    for (const PluginManifest& plugin : Registry_.Plugins()) {
+        if (!plugin.Backend.isEmpty() && BackendOf(plugin.Id) == nullptr) {
+            StartBackend(plugin, reload);
+        }
+    }
+    // The agent owner may change for a plugin that did not.
+    Bridges_.clear();
+    for (const PluginManifest& plugin : Registry_.Plugins()) {
         for (const PluginAgent& agent : plugin.Agents) {
             // An agent lost to an earlier plugin stays with that one; one
             // the plugin declares twice gets one bridge.
@@ -194,6 +287,10 @@ void PluginHost::Load(const QStringList& searchPath,
                     agent.Id, agent.Capabilities, *BackendOf(plugin.Id)));
             }
         }
+    }
+    if (reload && ListJson() != before) {
+        Server_.Bus().Publish(QStringLiteral("plugins.changed"), QJsonObject{});
+        emit Changed();
     }
 }
 
@@ -503,7 +600,7 @@ void PluginHost::OnListed(const QString& pluginId, const QJsonObject& params) {
                           QJsonObject{{QStringLiteral("agent"), agent}});
 }
 
-void PluginHost::StartBackend(const PluginManifest& plugin) {
+void PluginHost::StartBackend(const PluginManifest& plugin, bool announce) {
     auto backend = std::make_unique<Backend>(plugin.Id, plugin.Backend,
                                              plugin.Directory, Options_);
     const QString id = plugin.Id;
@@ -539,6 +636,7 @@ void PluginHost::StartBackend(const PluginManifest& plugin) {
         });
     connect(backend.get(), &Backend::GaveUp, this,
             [this, id](const QString& reason) {
+                GaveUp_.insert(id);
                 qWarning(
                     "roostd: gave up on the backend of %s: %s; it is not "
                     "restarted",
@@ -568,8 +666,10 @@ void PluginHost::StartBackend(const PluginManifest& plugin) {
     if (!agents.isEmpty()) {
         // A start that follows a stop is a restart, whether the process ran
         // before or failed to start (then QProcess::started never fired for
-        // it). The very first successful start, with nothing before it, is not.
-        const auto stopped = std::make_shared<bool>(false);
+        // it). The very first successful start, with nothing before it, is not;
+        // one a reload makes is announced, as the window has not seen the
+        // agents.
+        const auto stopped = std::make_shared<bool>(announce);
         connect(backend.get(), &Backend::Crashed, this,
                 [stopped](const QString&, qint64) { *stopped = true; });
         connect(backend.get(), &Backend::Started, this,

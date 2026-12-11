@@ -1,0 +1,376 @@
+// PluginHost::Reload and plugins.reload: the plugin directories read again,
+// with the real PluginHost, Server and fixture backends of this process; the
+// keymap that follows the plugins runs in the real roostd.
+
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+#include <signal.h>
+
+#include <cerrno>
+#include <chrono>
+#include <memory>
+
+#include "core/protocol.hpp"
+#include "core/rpc_client.hpp"
+#include "helpers/roostd_process.hpp"
+#include "roostd/plugins.hpp"
+#include "roostd/server.hpp"
+
+using namespace roost;
+using namespace std::chrono_literals;
+
+namespace {
+
+constexpr int TIMEOUT_MS = 10000;
+
+constexpr int UNAVAILABLE =
+    static_cast<int>(protocol::EErrorCode::BackendUnavailable);
+
+template <typename TValue>
+bool WaitFor(const QFuture<TValue>& future) {
+    return QTest::qWaitFor([&] { return future.isFinished(); }, TIMEOUT_MS);
+}
+
+BackendOptions Fast() {
+    return BackendOptions{
+        .FirstRestartDelay = 10ms,
+        .MaxRestartDelay = 10ms,
+        .MaxRestarts = 5,
+        .StableRun = 60s,
+        .StopTimeout = 1s,
+    };
+}
+
+bool IsAlive(qint64 pid) {
+    return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
+}
+
+// A plugin directory under `root`; the backend of the fixture, if `backend`.
+// Written again, it changes the manifest and leaves the backend link.
+bool WritePlugin(const QString& root, const QString& directoryName,
+                 const QString& id, const QStringList& commands,
+                 const QString& version = "1", bool backend = true) {
+    const QDir directory(root + u'/' + directoryName);
+    QJsonArray declared;
+    for (const QString& command : commands) {
+        declared.append(QJsonObject{{"id", command}, {"title", command}});
+    }
+    QJsonObject manifest{
+        {"id", id},
+        {"version", version},
+        {"api", PLUGIN_API},
+        {"contributes", QJsonObject{{"commands", declared}}},
+    };
+    if (backend) {
+        if (!directory.mkpath(".") ||
+            (!QFileInfo::exists(directory.filePath("backend")) &&
+             !QFile::link(FIXTURE_BACKEND_PATH,
+                          directory.filePath("backend")))) {
+            return false;
+        }
+        manifest.insert("backend",
+                        QJsonObject{{"command", QJsonArray{"backend"}}});
+    }
+    QFile file(directory.filePath("plugin.json"));
+    return directory.mkpath(".") && file.open(QIODevice::WriteOnly) &&
+           file.write(QJsonDocument(manifest).toJson()) > 0;
+}
+
+}  // namespace
+
+class PluginsReloadTest : public QObject {
+    Q_OBJECT
+
+private:
+    QString Root() const { return Dir_->filePath("plugins"); }
+
+    bool Add(const QString& id, const QStringList& commands,
+             const QString& version = "1") {
+        return WritePlugin(Root(), id, id, commands, version);
+    }
+
+    bool Start(const QStringList& path = {}) {
+        Server_ = std::make_unique<Server>();
+        if (!Server_->Listen(Dir_->filePath("roostd.sock"))) {
+            return false;
+        }
+        Host_ = std::make_unique<PluginHost>(*Server_, Fast());
+        Host_->Load(path.isEmpty() ? QStringList{Root()} : path);
+        Client_ = std::make_unique<RpcClient>();
+        const QFuture<rpc::Result> hello =
+            Client_->Connect(Dir_->filePath("roostd.sock"));
+        return WaitFor(hello) && hello.result();
+    }
+
+    rpc::Result Call(const QString& method,
+                     const QJsonValue& params = QJsonValue::Undefined) {
+        const QFuture<rpc::Result> future = Client_->Request(method, params);
+        if (!WaitFor(future)) {
+            return std::unexpected(rpc::Error{.Message = "timed out"});
+        }
+        return future.result();
+    }
+
+    static QStringList IdsOf(const rpc::Result& answer) {
+        QStringList ids;
+        if (answer) {
+            for (const QJsonValue& plugin :
+                 answer->toObject().value("plugins").toArray()) {
+                ids.append(plugin.toObject().value("id").toString());
+            }
+        }
+        return ids;
+    }
+
+    qint64 PidOf(const QString& id) const {
+        return Host_->BackendOf(id)->ProcessId();
+    }
+
+    std::unique_ptr<QTemporaryDir> Dir_;
+    std::unique_ptr<Server> Server_;
+    std::unique_ptr<PluginHost> Host_;
+    std::unique_ptr<RpcClient> Client_;
+
+private slots:
+    void init() {
+        Dir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Dir_->isValid());
+    }
+
+    void cleanup() {
+        Client_.reset();
+        Host_.reset();
+        Server_.reset();
+    }
+
+    void AnAddedDirectoryIsLoadedAndItsBackendAnswers() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        const rpc::Result missing =
+            Call("commands.run", QJsonObject{{"command", "fixture.echo"}});
+        QVERIFY(!missing);
+        QCOMPARE(missing.error().Code,
+                 static_cast<int>(rpc::EErrorCode::InvalidParams));
+        QVERIFY(Add("two", {"fixture.echo"}));
+        const rpc::Result reloaded = Call("plugins.reload");
+        QCOMPARE(IdsOf(reloaded), (QStringList{"one", "two"}));
+        const rpc::Result echo =
+            Call("commands.run",
+                 QJsonObject{{"command", "fixture.echo"}, {"args", 7}});
+        QVERIFY(echo);
+        QCOMPARE(*echo, QJsonValue(7));
+        QCOMPARE(IdsOf(Call("plugins.list")), (QStringList{"one", "two"}));
+    }
+
+    void ARemovedDirectoryEndsItsBackendAndLeavesTheList() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Add("two", {"fixture.echo"}));
+        QVERIFY(Start());
+        const qint64 pid = PidOf("two");
+        QVERIFY(IsAlive(pid));
+        QVERIFY(QDir(Root() + "/two").removeRecursively());
+        QCOMPARE(IdsOf(Call("plugins.reload")), (QStringList{"one"}));
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(pid), TIMEOUT_MS);
+        QVERIFY(Host_->BackendOf("two") == nullptr);
+        QVERIFY(Host_->BackendOf("one") != nullptr);
+    }
+
+    void AChangedManifestRestartsOnlyThatBackend() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Add("two", {"fixture.echo"}));
+        QVERIFY(Start());
+        const Backend* const one = Host_->BackendOf("one");
+        const qint64 onePid = PidOf("one");
+        const qint64 twoPid = PidOf("two");
+        QVERIFY(Add("two", {"fixture.echo"}, "2"));
+        QVERIFY(Call("plugins.reload"));
+        QCOMPARE(Host_->BackendOf("one"), one);
+        QCOMPARE(PidOf("one"), onePid);
+        QVERIFY(IsAlive(onePid));
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(twoPid), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("two")->IsRunning(),
+                                 TIMEOUT_MS);
+        QVERIFY(PidOf("two") != twoPid);
+        const rpc::Result echo =
+            Call("commands.run", QJsonObject{{"command", "fixture.echo"}});
+        QVERIFY(echo);
+    }
+
+    void ABrokenManifestIsAProblemAndTheOthersRun() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        const qint64 pid = PidOf("one");
+        QVERIFY(QDir().mkpath(Root() + "/bad"));
+        QFile broken(Root() + "/bad/plugin.json");
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("{ not json");
+        broken.close();
+        const rpc::Result reloaded = Call("plugins.reload");
+        QVERIFY(reloaded);
+        QCOMPARE(IdsOf(reloaded), (QStringList{"one"}));
+        QCOMPARE(reloaded->toObject().value("problems").toArray().size(), 1);
+        QCOMPARE(PidOf("one"), pid);
+        const rpc::Result run =
+            Call("commands.run", QJsonObject{{"command", "fixture.pid"}});
+        QVERIFY(run);
+        QCOMPARE(run->toInteger(), pid);
+    }
+
+    void AnIdChangeUnloadsTheOldAndLoadsTheNew() {
+        QVERIFY(WritePlugin(Root(), "dir", "old", {"fixture.echo"}));
+        QVERIFY(Start());
+        const qint64 oldPid = PidOf("old");
+        QVERIFY(WritePlugin(Root(), "dir", "new", {"fixture.echo"}));
+        QCOMPARE(IdsOf(Call("plugins.reload")), (QStringList{"new"}));
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(oldPid), TIMEOUT_MS);
+        QVERIFY(Host_->BackendOf("old") == nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("new")->IsRunning(),
+                                 TIMEOUT_MS);
+        QVERIFY(Call("commands.run", QJsonObject{{"command", "fixture.echo"}}));
+    }
+
+    void TheLoserOfAnIdTakesOverWhenTheWinnerIsRemoved() {
+        const QString first = Dir_->filePath("first");
+        const QString second = Dir_->filePath("second");
+        QVERIFY(WritePlugin(first, "dup", "dup", {"fixture.echo"}, "1"));
+        QVERIFY(WritePlugin(second, "dup", "dup", {"fixture.echo"}, "2"));
+        QVERIFY(Start({first, second}));
+        QCOMPARE(Host_->Registry().Find("dup")->Version, "1");
+        const qint64 pid = PidOf("dup");
+        QVERIFY(QDir(first + "/dup").removeRecursively());
+        QCOMPARE(IdsOf(Call("plugins.reload")), (QStringList{"dup"}));
+        QCOMPARE(Host_->Registry().Find("dup")->Version, "2");
+        QCOMPARE(Host_->Registry().Find("dup")->Directory, second + "/dup");
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(pid), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("dup")->IsRunning(),
+                                 TIMEOUT_MS);
+    }
+
+    void ARequestInFlightFailsWithBackendUnavailable() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Add("two", {"fixture.hang"}));
+        QVERIFY(Start());
+        const QFuture<rpc::Result> hanging = Client_->Request(
+            "commands.run", QJsonObject{{"command", "fixture.hang"}});
+        // The server handles the requests of a connection in order: when this
+        // answers, the hanging one has been passed to the backend.
+        QVERIFY(Call("plugins.list"));
+        QVERIFY(!hanging.isFinished());
+        QVERIFY(QDir(Root() + "/two").removeRecursively());
+        QVERIFY(Call("plugins.reload"));
+        QVERIFY(WaitFor(hanging));
+        QVERIFY(!hanging.result());
+        QCOMPARE(hanging.result().error().Code, UNAVAILABLE);
+        // Nothing is the worse for it: the other backend and the server
+        // answer.
+        QVERIFY(Call("commands.run", QJsonObject{{"command", "fixture.pid"}}));
+        QCOMPARE(IdsOf(Call("plugins.list")), (QStringList{"one"}));
+    }
+
+    void AnUnchangedRescanPublishesNothing() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        QSignalSpy events(Client_.get(), &RpcClient::NotificationReceived);
+        QVERIFY(Call("bus.subscribe", QJsonObject{{"pattern", "plugins.*"}}));
+        QVERIFY(Call("plugins.reload"));
+        // The barrier: a change after the rescan; its answer comes after what
+        // the rescan would have published, on the same connection.
+        QVERIFY(Add("two", {"fixture.echo"}));
+        QVERIFY(Call("plugins.reload"));
+        QTRY_VERIFY_WITH_TIMEOUT(events.count() >= 1, TIMEOUT_MS);
+        QCOMPARE(events.count(), 1);
+        const QJsonObject event =
+            events.at(0).at(1).value<QJsonValue>().toObject();
+        QCOMPARE(event.value("name").toString(), "plugins.changed");
+    }
+};
+
+// The real roostd: the keymap is published again when a reload changes the
+// plugins that supply keys.
+class PluginsReloadKeymapTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void KeymapChangedFollowsAPluginWithKeys() {
+        roost::testing::RoostdProcess daemon;
+        QVERIFY(daemon.IsValid());
+        const auto keyed = [&](const QString& id, const QString& key) {
+            const QDir directory(daemon.PluginsPath() + u'/' + id);
+            QFile file(directory.filePath("plugin.json"));
+            const QJsonObject manifest{
+                {"id", id},
+                {"version", "1"},
+                {"api", PLUGIN_API},
+                {"contributes",
+                 QJsonObject{
+                     {"commands", QJsonArray{QJsonObject{{"id", id + ".go"},
+                                                         {"title", "go"}}}},
+                     {"keybindings",
+                      QJsonArray{QJsonObject{{"command", id + ".go"},
+                                             {"key", key}}}}}}};
+            return directory.mkpath(".") && file.open(QIODevice::WriteOnly) &&
+                   file.write(QJsonDocument(manifest).toJson()) > 0;
+        };
+        QVERIFY(keyed("alpha", "Ctrl+Alt+A"));
+        QVERIFY(daemon.Start(ROOSTD_PATH));
+        RpcClient client;
+        QFuture<rpc::Result> hello = client.Connect(daemon.SocketPath());
+        QVERIFY(WaitFor(hello) && hello.result());
+        QSignalSpy events(&client, &RpcClient::NotificationReceived);
+        const auto call = [&](const QString& method, const QJsonObject& p) {
+            const QFuture<rpc::Result> future = client.Request(method, p);
+            return WaitFor(future) ? future.result()
+                                   : rpc::Result(std::unexpected(rpc::Error{}));
+        };
+        QVERIFY(call("bus.subscribe", {{"pattern", "keymap.*"}}));
+        // keymap.changed goes to the platforms a connection asked for.
+        QVERIFY(call("keymap.get", {{"platform", "linux"}}));
+        QVERIFY(keyed("beta", "Ctrl+Alt+B"));
+        QVERIFY(call("plugins.reload", {}));
+        const auto hasBeta = [&] {
+            for (const QList<QVariant>& notification : events) {
+                const QJsonObject event =
+                    notification[1].value<QJsonValue>().toObject();
+                if (event.value("name") != "keymap.changed") {
+                    continue;
+                }
+                for (const QJsonValue& binding : event.value("payload")
+                                                     .toObject()
+                                                     .value("bindings")
+                                                     .toArray()) {
+                    if (binding.toObject().value("command") == "beta.go") {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(hasBeta(), TIMEOUT_MS);
+    }
+};
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    int status = 0;
+    {
+        PluginsReloadTest test;
+        status |= QTest::qExec(&test, argc, argv);
+    }
+    {
+        PluginsReloadKeymapTest test;
+        status |= QTest::qExec(&test, argc, argv);
+    }
+    return status;
+}
+
+#include "plugins_reload_test.moc"
