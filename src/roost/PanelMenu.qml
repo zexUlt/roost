@@ -75,27 +75,7 @@ RoostMenu {
 
                 objectName: "menuSplitWith_" + type + (toRight ? "_right" : "_down")
                 text: (toRight ? "Right: " : "Down: ") + type
-                contentItem: Row {
-                    spacing: 8
-
-                    Text {
-                        text: parent.parent.text
-                        font: parent.parent.font
-                        height: parent.parent.availableHeight
-                        verticalAlignment: Text.AlignVCenter
-                        color: Roost.theme.text
-                    }
-
-                    Text {
-                        objectName: "experimentalMark"
-                        visible: root.experimentalPanelTypes.includes(type)
-                        text: "experimental"
-                        font: parent.parent.font
-                        height: parent.parent.availableHeight
-                        verticalAlignment: Text.AlignVCenter
-                        color: Roost.theme.textMuted
-                    }
-                }
+                note: root.experimentalPanelTypes.includes(type) ? "experimental" : ""
                 onTriggered: root.run(toRight ? "splitRight" : "splitDown", {
                     panel: type
                 })

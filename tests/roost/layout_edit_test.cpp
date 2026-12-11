@@ -349,8 +349,9 @@ private:
     }
 
     // A plugin of the case with two more panel types: `gauge` gives a Level
-    // and a SessionRef, `meter` takes a Level.
-    void WriteProbePlugin() {
+    // and a SessionRef, `meter` takes a Level. It says it is experimental
+    // unless `experimental` is false.
+    void WriteProbePlugin(bool experimental = true) {
         const QString dir = Dir_->filePath("plugins/probe");
         QVERIFY(QDir().mkpath(dir));
         const auto write = [&dir](const char* name, const QByteArray& text) {
@@ -358,8 +359,10 @@ private:
             QVERIFY(file.open(QIODevice::WriteOnly));
             QVERIFY(file.write(text) > 0);
         };
-        write("plugin.json", R"({
+        write("plugin.json", QByteArray(R"({
   "id": "probe", "version": "0.1.0", "api": "0",
+  "experimental": )") + (experimental ? "true" : "false") +
+                                 R"(,
   "contributes": {"panels": [
     {"id": "gauge", "qml": "Gauge.qml", "inputs": {},
      "outputs": {"level": "Level", "picked": "SessionRef"}},
@@ -1781,6 +1784,7 @@ private slots:
 
     void ARightClickOnAPanelOpensItsMenu() {
         FailOnWarnings();
+        WriteProbePlugin();
         Boot();
         if (QTest::currentTestFailed()) {
             return;
@@ -1812,8 +1816,10 @@ private slots:
                     "menuSplitWith_sessions.list_right") != nullptr);
         QVERIFY(Root()->findChild<QObject*>(
                     "menuSplitWith_terminal.view_down") != nullptr);
-        // The mark of an experimental plugin is the shell's list of its panel
-        // types: shown for those, hidden for the rest.
+        // The mark of an experimental plugin: the manifest of the probe says
+        // `experimental`, roostd lists it, the loader keeps it and the shell
+        // hands the panel types to the menu. Shown for those, hidden for the
+        // rest.
         const auto marked = [this](const char* row) {
             QObject* menuRow = Root()->findChild<QObject*>(row);
             auto* content =
@@ -1823,11 +1829,12 @@ private slots:
             QQuickItem* mark =
                 content == nullptr
                     ? nullptr
-                    : content->findChild<QQuickItem*>("experimentalMark");
+                    : content->findChild<QQuickItem*>("menuRowNote");
             if (mark == nullptr) {
-                qWarning("no experimentalMark in %s", row);
+                qWarning("no menuRowNote in %s", row);
             }
-            return mark != nullptr && mark->isVisible();
+            return mark != nullptr && mark->isVisible() &&
+                   mark->property("text").toString() == "experimental";
         };
         // The marks are in the rows of the submenu: open it.
         QVERIFY(QMetaObject::invokeMethod(
@@ -1837,13 +1844,25 @@ private slots:
                                      ->property("visible")
                                      .toBool(),
                                  TIMEOUT_MS);
-        QVERIFY(!marked("menuSplitWith_terminal.view_down"));
-        QVERIFY(Root()->setProperty("experimentalPanelTypes",
-                                    QStringList{"terminal.view"}));
-        QTRY_VERIFY_WITH_TIMEOUT(marked("menuSplitWith_terminal.view_down"),
+        QTRY_VERIFY_WITH_TIMEOUT(marked("menuSplitWith_probe.gauge_down"),
                                  TIMEOUT_MS);
+        QVERIFY(marked("menuSplitWith_probe.meter_right"));
+        QVERIFY(!marked("menuSplitWith_terminal.view_down"));
         QVERIFY(!marked("menuSplitWith_sessions.list_right"));
-        QVERIFY(Root()->setProperty("experimentalPanelTypes", QStringList{}));
+        // The flag goes from the manifest: after plugins.reload the window
+        // loads the plugin again and the mark goes.
+        WriteProbePlugin(false);
+        const QFuture<rpc::Result> reloaded = Api_->Plugins().Reload();
+        QVERIFY(
+            QTest::qWaitFor([&] { return reloaded.isFinished(); }, TIMEOUT_MS));
+        QVERIFY(reloaded.result().has_value());
+        // The row is there, without the mark (not a row that went for a
+        // moment).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Root()->findChild<QObject*>("menuSplitWith_probe.gauge_down") !=
+                    nullptr &&
+                !marked("menuSplitWith_probe.gauge_down"),
+            TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(
             Root()->findChild<QObject*>("menuSplitWith"), "close"));
 

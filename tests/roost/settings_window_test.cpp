@@ -4482,6 +4482,45 @@ private slots:
             testing::SaveSnapshot(window->Window(), "plugins-experimental"));
     }
 
+    // A plugin that roostd skipped (`plugins.disabled`) keeps the mark: the
+    // answer says it in `disabledExperimental`.
+    void ADisabledExperimentalPluginKeepsTheMarkInItsRow() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, QString(), true));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["alpha"]}})"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginRows(*window).contains("alpha"),
+                                 TIMEOUT_MS);
+        QQuickItem* mark =
+            FindItem(PluginRow(*window, "alpha"), "pluginExperimental");
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
+    }
+
+    // The page of an experimental plugin has the mark in the side list.
+    void TheSideListMarksTheSettingsPageOfAnExperimentalPlugin() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "gamma", "qml/Settings.qml",
+                          {{"qml/Settings.qml", FIXTURE_PAGE}},
+                          QJsonValue::Undefined, QString(), true));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("gamma · experimental"),
+            TIMEOUT_MS);
+        QVERIFY(CategoryTitles(*window).contains(FIXTURE));
+    }
+
     // A switch writes `plugins.disabled`: the whole array in one patch, with
     // the other ids (an uninstalled one too) in their order and every id once.
     // A second window sees it.

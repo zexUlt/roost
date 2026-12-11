@@ -203,7 +203,8 @@ public:
     // Notes an installed plugin that was left out because the settings disable
     // it (plugins.disabled), with its name. Once per id, in the order of the
     // calls; a second plugin with the id keeps the name of the first.
-    void AddDisabled(const QString& pluginId, const QString& name);
+    void AddDisabled(const QString& pluginId, const QString& name,
+                     bool experimental);
 
     // Null if there is no such plugin.
     const PluginManifest* Find(const QString& pluginId) const;
@@ -240,6 +241,11 @@ public:
     // order. Not a problem: the user asked for it.
     const QStringList& Disabled() const { return Disabled_; }
 
+    // The ids of those of them whose manifest says `experimental: true`.
+    const QStringList& DisabledExperimental() const {
+        return DisabledExperimental_;
+    }
+
     // The names of those plugins, by id.
     const QHash<QString, QString>& DisabledNames() const {
         return DisabledNames_;
@@ -274,6 +280,7 @@ private:
     QStringList Problems_;
     QStringList Disabled_;
     QHash<QString, QString> DisabledNames_;
+    QStringList DisabledExperimental_;
     std::vector<KeyContribution> KeyContributions_;
     QStringList KeyProblems_;
     EPlatform Platform_;

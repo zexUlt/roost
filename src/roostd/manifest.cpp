@@ -877,10 +877,14 @@ void PluginRegistry::AddProblem(QString problem) {
     Problems_.append(std::move(problem));
 }
 
-void PluginRegistry::AddDisabled(const QString& pluginId, const QString& name) {
+void PluginRegistry::AddDisabled(const QString& pluginId, const QString& name,
+                                 bool experimental) {
     if (!Disabled_.contains(pluginId)) {
         Disabled_.append(pluginId);
         DisabledNames_.insert(pluginId, name);
+        if (experimental) {
+            DisabledExperimental_.append(pluginId);
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Roost.Api
 
 // An item of a RoostMenu: 34 high, the hovered or highlighted one on
@@ -12,12 +13,29 @@ MenuItem {
     rightPadding: 12
     font: Roost.theme.rowFont
 
-    contentItem: Text {
-        text: control.text
-        font: control.font
-        elide: Text.ElideRight
-        verticalAlignment: Text.AlignVCenter
-        color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
+    // A muted word after the text ("experimental"); "" for none.
+    property string note: ""
+
+    contentItem: RowLayout {
+        spacing: 8
+
+        Text {
+            Layout.fillWidth: true
+            text: control.text
+            font: control.font
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
+        }
+
+        Text {
+            objectName: "menuRowNote"
+            visible: control.note !== ""
+            text: control.note
+            font: control.font
+            verticalAlignment: Text.AlignVCenter
+            color: Roost.theme.textMuted
+        }
     }
 
     background: Rectangle {
