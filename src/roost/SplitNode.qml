@@ -31,7 +31,7 @@ SplitView {
 
     orientation: split.node !== null && !split.node.horizontal ? Qt.Vertical : Qt.Horizontal
 
-    // The handle is the one line of 1 px between two panels, in `line`.
+    // The handle is the one line of 1 px between two panels, in `divider`.
     readonly property int handleSize: 1
     // How far from the handle a press still takes the divider. The #224 catch
     // is 2 px to either side of the line; the zone reaches 2 px into each
@@ -47,7 +47,7 @@ SplitView {
 
         Rectangle {
             anchors.fill: parent
-            color: Roost.theme.line
+            color: Roost.theme.divider
         }
 
         // SplitView finds the divider with contains(). The mask widens the

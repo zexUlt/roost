@@ -1127,8 +1127,7 @@ ApplicationWindow {
             id: layoutView
 
             objectName: "layoutView"
-            // The margin of the window: the room of the cards and of the ring.
-            Layout.margins: Roost.theme.windowMargin
+            // No margin: the cards reach the edges of the window, the ring lies inside the card.
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.verticalStretchFactor: 1

@@ -79,6 +79,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor canvas READ canvas NOTIFY changed)
     Q_PROPERTY(QColor surface READ surface NOTIFY changed)
     Q_PROPERTY(QColor line READ line NOTIFY changed)
+    // The divider between two panels: darker than the line, still flat.
+    Q_PROPERTY(QColor divider READ divider NOTIFY changed)
     // A selected row, a chosen filter, a hovered item of a list.
     Q_PROPERTY(QColor selectedBackground READ selectedBackground NOTIFY changed)
     Q_PROPERTY(QColor hoverBackground READ hoverBackground NOTIFY changed)
@@ -210,6 +212,7 @@ public:
     QColor canvas() const { return Canvas_; }
     QColor surface() const { return Surface_; }
     QColor line() const { return Line_; }
+    QColor divider() const { return Divider_; }
     QColor selectedBackground() const { return SelectedBackground_; }
     QColor hoverBackground() const { return HoverBackground_; }
     QColor focus() const { return Focus_; }
@@ -319,6 +322,7 @@ private:
     QColor Canvas_;
     QColor Surface_;
     QColor Line_;
+    QColor Divider_;
     QColor SelectedBackground_;
     QColor HoverBackground_;
     QColor Focus_;

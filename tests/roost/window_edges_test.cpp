@@ -1,8 +1,8 @@
 // What shows at the edges of the window, against the light design
-// (design.md §18): the gap between two cards is the canvas, and the row of the
-// menu bar takes no room where Qt makes the menu bar native. In the real window
-// against a real roostd. With ROOST_TEST_SNAPSHOTS set to a directory, the
-// window is saved there as a picture.
+// (design.md §18): the cards lie flush up to the edges of the window, and the
+// row of the menu bar takes no room where Qt makes the menu bar native. In the
+// real window against a real roostd. With ROOST_TEST_SNAPSHOTS set to a
+// directory, the window is saved there as a picture.
 
 #include <QDir>
 #include <QTest>
@@ -72,8 +72,8 @@ private slots:
     }
 
     // The cards lie flush: the handle of the split is the one line between
-    // them, in the theme colour `line`, and the margin around the cards shows
-    // the canvas.
+    // them, in the theme colour `divider`, and the cards reach the edges of the
+    // window: no margin, no canvas.
     void TheCardsAreFlushAndTheDividerIsTheLine() {
         BootPair();
         if (QTest::currentTestFailed()) {
@@ -93,11 +93,21 @@ private slots:
             handle->mapToScene(QPointF(0, handle->height() / 2));
         QCOMPARE(handle->width(), 1.0);
         QCOMPARE(picture.pixelColor(gap.toPoint()).rgba(),
-                 Token("line").rgba());
-        // The margin under the cards.
-        QCOMPARE(picture.pixelColor(picture.width() / 2, picture.height() - 4)
-                     .rgba(),
-                 canvas.rgba());
+                 Token("divider").rgba());
+        QVERIFY(Token("divider") != Token("line"));
+        // The layout has no margin: it reaches both side edges of the
+        // window, and the outermost pixels belong to the cards (the ring
+        // of the focused one, the surface, a terminal), not to the canvas.
+        QQuickItem* view = Child("layoutView");
+        QVERIFY(view != nullptr);
+        const QRectF viewRect = view->mapRectToScene(view->boundingRect());
+        QCOMPARE(viewRect.left(), 0.0);
+        QCOMPARE(viewRect.right(), static_cast<qreal>(picture.width()));
+        const int midY = qRound(viewRect.center().y());
+        QVERIFY(picture.pixelColor(0, midY) != canvas);
+        QVERIFY(picture.pixelColor(picture.width() - 1, midY) != canvas);
+        QVERIFY(picture.pixelColor(picture.width() / 4,
+                                   qRound(viewRect.bottom()) - 1) != canvas);
         // A pixel inside the card of the list, away from its text: a corner
         // of the card.
         const QPointF inside = list->mapToScene(QPointF(8, list->height() - 8));
@@ -112,7 +122,7 @@ private slots:
 
     // The ring of the focused card lies inside the card, on its edge pixels;
     // it does not reach the divider or the neighbour: the divider is still
-    // `line`, the pixel right of it the surface of the neighbour card.
+    // `divider`, the pixel right of it the surface of the neighbour card.
     void TheFocusRingLiesInsideTheFocusedCard() {
         BootPair();
         if (QTest::currentTestFailed()) {
@@ -149,7 +159,7 @@ private slots:
         QCOMPARE(picture.pixelColor(right - 1, qRound(divider.y())).rgba(),
                  focus.rgba());
         QCOMPARE(picture.pixelColor(right, qRound(divider.y())).rgba(),
-                 Token("line").rgba());
+                 Token("divider").rgba());
         QCOMPARE(picture.pixelColor(right + 1, qRound(divider.y())).rgba(),
                  Token("surface").rgba());
     }

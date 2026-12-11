@@ -330,6 +330,7 @@ bool Theme::load(const QJsonObject& tokens) {
         Token{"canvas", &Theme::Canvas_},
         Token{"surface", &Theme::Surface_},
         Token{"line", &Theme::Line_},
+        Token{"divider", &Theme::Divider_},
         Token{"selectedBackground", &Theme::SelectedBackground_},
         Token{"hoverBackground", &Theme::HoverBackground_},
         Token{"focus", &Theme::Focus_},
