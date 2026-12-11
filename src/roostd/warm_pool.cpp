@@ -98,6 +98,42 @@ std::expected<WarmSession*, QString> WarmPool::Open(const WarmSessionKey& key,
         Touch(warm);
         return warm;
     }
+    auto started = Start(key, spec, size);
+    if (!started) {
+        return started;
+    }
+    WarmSession* session = *started;
+    connect(session, &WarmSession::Closed, this,
+            [this, session] { Forget(session); });
+    Sessions_.insert(key, session);
+    Touch(session);
+    EvictExtra();
+    return session;
+}
+
+std::expected<WarmSession*, QString> WarmPool::Spawn(const WarmSessionKey& key,
+                                                     const PtySpec& spec,
+                                                     PtySize size) {
+    auto started = Start(key, spec, size);
+    if (!started) {
+        return started;
+    }
+    WarmSession* session = *started;
+    Spawned_.insert(session);
+    connect(session, &WarmSession::Closed, this,
+            [this, session] { Spawned_.remove(session); });
+    return session;
+}
+
+void WarmPool::Hangup(WarmSession* session, const QString& reason) {
+    if (!session->IsClosed()) {
+        session->Evict(reason);
+    }
+}
+
+std::expected<WarmSession*, QString> WarmPool::Start(const WarmSessionKey& key,
+                                                     const PtySpec& spec,
+                                                     PtySize size) {
     auto terminal = VtTerminal::Create(size.Columns, size.Rows);
     if (!terminal) {
         return std::unexpected(terminal.error());
@@ -116,17 +152,16 @@ std::expected<WarmSession*, QString> WarmPool::Open(const WarmSessionKey& key,
         delete session;
         return std::unexpected(started.error());
     }
-    connect(session, &WarmSession::Closed, this,
-            [this, session] { Forget(session); });
-    Sessions_.insert(key, session);
-    Touch(session);
-    EvictExtra();
     return session;
 }
 
 void WarmPool::SetColors(const TerminalColors& colors) {
     Colors_ = colors;
-    for (WarmSession* session : Sessions_) {
+    QList<WarmSession*> all(Sessions_.cbegin(), Sessions_.cend());
+    for (WarmSession* spawned : std::as_const(Spawned_)) {
+        all.append(spawned);
+    }
+    for (WarmSession* session : all) {
         if (const auto set = session->SetColors(colors); !set) {
             qWarning(
                 "roostd: cannot set the colours of %s %s: %s; it keeps "

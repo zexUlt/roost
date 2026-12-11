@@ -53,6 +53,26 @@ class PluginHost;
 // "evicted" for the least recently viewed session and "removed" when the
 // daemon's bus announced session.removed {agent, id} for it.
 //
+// Shells (design.md §3) are sessions of the agent "shell", outside the pool:
+//
+//   shell.spawn {command?, cwd?, columns?, rows?}   {id}
+//     Starts a shell of the calling connection: command is an array of the
+//     program and its arguments (default: $SHELL, else /bin/sh), cwd the
+//     working directory, columns and rows as for session.open (default
+//     80x24). InvalidParams for bad params; InternalError if it does not
+//     start.
+//   shell.kill {id}                                 null
+//     Hangs the shell up; its channels get session.closed with the reason
+//     "killed". InvalidParams if the connection has no such shell.
+//   shells.list                                     {shells}
+//     The shells of the calling connection, each {id}.
+//
+// session.open {agent: "shell", session: id} opens a channel of the shell of
+// the calling connection; nothing else is different. A shell is never listed
+// by sessions.warm and never evicted. It ends when it is killed, when its
+// program exits (session.closed with the reason "exited with code N"), and
+// when its connection closes. The agent name "shell" is reserved.
+//
 // The size belongs to the session, not to a channel: a size given by
 // session.open or session.resize is the size of the session for all of its
 // channels, and the other channels are not told.
@@ -90,6 +110,11 @@ private:
         QMetaObject::Connection ClosedLink;
     };
 
+    struct Shell {
+        QPointer<WarmSession> Session;
+        Server::ConnectionId Owner;
+    };
+
     struct ConnectionChannels {
         std::uint32_t Last = 0;
         QHash<std::uint32_t, Channel> ByNumber;
@@ -100,6 +125,12 @@ private:
     QFuture<rpc::Result> Close(const rpc::Call& call);
     QFuture<rpc::Result> View(const rpc::Call& call);
     QFuture<rpc::Result> Warm(const rpc::Call& call);
+    QFuture<rpc::Result> SpawnShell(const rpc::Call& call);
+    QFuture<rpc::Result> KillShell(const rpc::Call& call);
+    QFuture<rpc::Result> ListShells(const rpc::Call& call);
+
+    // The warm session of the key, or the shell if the agent is "shell".
+    WarmSession* FindSession(const WarmSessionKey& key) const;
 
     // The last step of Open, always from the event loop: the answer reaches
     // the client only once the dispatcher is waiting for it.
@@ -123,6 +154,8 @@ private:
     PluginHost& Plugins_;
     WarmPool Pool_;
     QHash<Server::ConnectionId, ConnectionChannels> Connections_;
+    QHash<QString, Shell> Shells_;
+    quint64 LastShell_ = 0;
     std::optional<EventBus::SubscriptionId> RemovedSubscription_;
 };
 

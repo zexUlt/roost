@@ -21,6 +21,8 @@ namespace {
 
 constexpr PtySize DEFAULT_SIZE{};
 
+const QString SHELL_AGENT = QStringLiteral("shell");
+
 rpc::Error InvalidParamsError(const QString& message) {
     return rpc::Error::FromCode(rpc::EErrorCode::InvalidParams, message);
 }
@@ -114,6 +116,9 @@ SessionChannels::SessionChannels(Server& server, PluginHost& plugins,
     add(QStringLiteral("session.close"), &SessionChannels::Close);
     add(QStringLiteral("session.view"), &SessionChannels::View);
     add(QStringLiteral("sessions.warm"), &SessionChannels::Warm);
+    add(QStringLiteral("shell.spawn"), &SessionChannels::SpawnShell);
+    add(QStringLiteral("shell.kill"), &SessionChannels::KillShell);
+    add(QStringLiteral("shells.list"), &SessionChannels::ListShells);
 
     connect(&Server_, &Server::InputReceived, this, &SessionChannels::OnInput);
     connect(&Server_, &Server::ConnectionClosed, this,
@@ -178,7 +183,16 @@ QFuture<rpc::Result> SessionChannels::Open(const rpc::Call& call) {
             Qt::QueuedConnection);
     };
 
-    if (Pool_.Find(open->Key) != nullptr) {
+    if (open->Key.Agent == SHELL_AGENT) {
+        const auto shell = Shells_.constFind(open->Key.Session);
+        const auto connection = Server_.ConnectionOf(call.Peer);
+        if (shell == Shells_.cend() || !connection ||
+            shell->Owner != *connection) {
+            return rpc::Ready(InvalidParams(
+                QStringLiteral("no shell %1").arg(open->Key.Session)));
+        }
+    }
+    if (FindSession(open->Key) != nullptr) {
         complete();
         return answer;
     }
@@ -226,7 +240,7 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
     }
 
     // Warm by now, if it was when asked or another open attached first.
-    WarmSession* session = Pool_.Find(open->Key);
+    WarmSession* session = FindSession(open->Key);
     if (session != nullptr) {
         if (open->Requested && session->Size() != *open->Requested) {
             if (auto resized = session->Resize(*open->Requested); !resized) {
@@ -234,7 +248,7 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
                 return;
             }
         }
-    } else if (open->Spec) {
+    } else if (open->Spec && open->Key.Agent != SHELL_AGENT) {
         auto opened = Pool_.Open(open->Key, *open->Spec, open->Size);
         if (!opened) {
             finish(std::unexpected(InternalError(opened.error())));
@@ -316,6 +330,87 @@ WarmSession* SessionChannels::SessionOf(Server::ConnectionId connection,
     }
     const auto channel = it->ByNumber.constFind(number);
     return channel == it->ByNumber.cend() ? nullptr : channel->Session.data();
+}
+
+WarmSession* SessionChannels::FindSession(const WarmSessionKey& key) const {
+    if (key.Agent == SHELL_AGENT) {
+        return Shells_.value(key.Session).Session.data();
+    }
+    return Pool_.Find(key);
+}
+
+QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
+    const QJsonObject params = call.Params.toObject();
+    const auto connection = Server_.ConnectionOf(call.Peer);
+    if (!connection) {
+        return rpc::Ready(std::unexpected(
+            InternalError(QStringLiteral("the connection is closed"))));
+    }
+    const auto columns = OptionalDimension(params, QStringLiteral("columns"));
+    const auto rows = OptionalDimension(params, QStringLiteral("rows"));
+    const QJsonValue command = params.value(QStringLiteral("command"));
+    const QJsonValue cwd = params.value(QStringLiteral("cwd"));
+    QStringList argv;
+    bool commandOk = command.isUndefined() || command.isArray();
+    for (const QJsonValue& word : command.toArray()) {
+        commandOk = commandOk && word.isString();
+        argv.append(word.toString());
+    }
+    if (!columns || !rows || columns->has_value() != rows->has_value() ||
+        !commandOk || (command.isArray() && argv.isEmpty()) ||
+        !(cwd.isUndefined() || cwd.isString())) {
+        return rpc::Ready(InvalidParams(
+            QStringLiteral("shell.spawn takes {command?, cwd?, columns?, "
+                           "rows?}: command is a non-empty array of strings, "
+                           "cwd a string; ") +
+            SizeHint() + QStringLiteral(", given both or neither")));
+    }
+    if (argv.isEmpty()) {
+        const QString login = qEnvironmentVariable("SHELL");
+        argv.append(login.isEmpty() ? QStringLiteral("/bin/sh") : login);
+    }
+    PtySpec spec;
+    spec.Program = argv.takeFirst();
+    spec.Arguments = argv;
+    spec.WorkingDirectory = cwd.toString();
+    const QString id = QStringLiteral("shell-%1").arg(++LastShell_);
+    auto session =
+        Pool_.Spawn(WarmSessionKey{.Agent = SHELL_AGENT, .Session = id}, spec,
+                    PtySize{.Columns = columns->value_or(DEFAULT_SIZE.Columns),
+                            .Rows = rows->value_or(DEFAULT_SIZE.Rows)});
+    if (!session) {
+        return rpc::Ready(std::unexpected(InternalError(session.error())));
+    }
+    Shells_.insert(id, Shell{.Session = *session, .Owner = *connection});
+    // Closed comes once, whatever ends it: the shell leaves the list.
+    connect(*session, &WarmSession::Closed, this,
+            [this, id] { Shells_.remove(id); });
+    return rpc::Ready(QJsonObject{{QStringLiteral("id"), id}});
+}
+
+QFuture<rpc::Result> SessionChannels::KillShell(const rpc::Call& call) {
+    const QJsonValue id = call.Params.toObject().value(QStringLiteral("id"));
+    const auto connection = Server_.ConnectionOf(call.Peer);
+    const auto shell =
+        id.isString() ? Shells_.constFind(id.toString()) : Shells_.cend();
+    if (shell == Shells_.cend() || !connection || shell->Owner != *connection) {
+        return rpc::Ready(InvalidParams(
+            QStringLiteral("shell.kill takes {id}: the id of a shell of this "
+                           "connection")));
+    }
+    Pool_.Hangup(shell->Session, QStringLiteral("killed"));
+    return rpc::Ready(QJsonValue());
+}
+
+QFuture<rpc::Result> SessionChannels::ListShells(const rpc::Call& call) {
+    QJsonArray shells;
+    const auto connection = Server_.ConnectionOf(call.Peer);
+    for (auto it = Shells_.cbegin(); it != Shells_.cend(); ++it) {
+        if (connection && it->Owner == *connection) {
+            shells.append(QJsonObject{{QStringLiteral("id"), it.key()}});
+        }
+    }
+    return rpc::Ready(QJsonObject{{QStringLiteral("shells"), shells}});
 }
 
 QFuture<rpc::Result> SessionChannels::Resize(const rpc::Call& call) {
@@ -414,6 +509,18 @@ void SessionChannels::OnSessionClosed(Server::ConnectionId connection,
 }
 
 void SessionChannels::OnConnectionClosed(Server::ConnectionId connection) {
+    // Closed removes the shell from the map: collect first.
+    QList<QPointer<WarmSession>> owned;
+    for (const Shell& shell : std::as_const(Shells_)) {
+        if (shell.Owner == connection) {
+            owned.append(shell.Session);
+        }
+    }
+    for (const QPointer<WarmSession>& session : owned) {
+        if (session) {
+            Pool_.Hangup(session, QStringLiteral("connection closed"));
+        }
+    }
     const auto it = Connections_.find(connection);
     if (it == Connections_.end()) {
         return;
