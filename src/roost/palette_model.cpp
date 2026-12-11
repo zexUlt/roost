@@ -600,6 +600,28 @@ void PaletteModel::setMenu(const QString& menu) {
     emit menuChanged();
 }
 
+int PaletteModel::total() const {
+    return static_cast<int>(
+        std::ranges::count_if(Entries_, [this](const Entry& entry) {
+            return !Hidden_.contains(entry.CommandId);
+        }));
+}
+
+void PaletteModel::setHiddenCommands(const QStringList& hidden) {
+    if (hidden == Hidden_) {
+        return;
+    }
+    const int before = total();
+    beginResetModel();
+    Hidden_ = hidden;
+    Shown_ = Shown();
+    endResetModel();
+    if (total() != before) {
+        emit totalChanged();
+    }
+    emit hiddenCommandsChanged();
+}
+
 void PaletteModel::setLeadingSeparator(bool leading) {
     if (leading == LeadingSeparator_) {
         return;
@@ -716,8 +738,9 @@ std::vector<int> PaletteModel::Shown() const {
     if (Menu_.isEmpty()) {
         for (std::size_t index = 0; index < Entries_.size(); ++index) {
             const Entry& entry = Entries_[index];
-            if (Matches(Filter_, entry.Title) ||
-                Matches(Filter_, entry.CommandId)) {
+            if (!Hidden_.contains(entry.CommandId) &&
+                (Matches(Filter_, entry.Title) ||
+                 Matches(Filter_, entry.CommandId))) {
                 shown.push_back(static_cast<int>(index));
             }
         }
@@ -730,6 +753,7 @@ std::vector<int> PaletteModel::Shown() const {
     for (std::size_t index = 0; index < Entries_.size(); ++index) {
         const Entry& entry = Entries_[index];
         if (entry.Menu != Menu_ || entry.Fixed ||
+            Hidden_.contains(entry.CommandId) ||
             !(Matches(Filter_, entry.Title) ||
               Matches(Filter_, entry.CommandId))) {
             continue;

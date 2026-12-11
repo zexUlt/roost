@@ -157,6 +157,8 @@
 | `shell.reportBug` | `Cmd+Shift+B`, только `mac` | `Main.qml`: диалог отчёта об ошибке |
 | `shell.palette` | `Ctrl+Shift+P`, `mac`: `Cmd+Shift+P`, без `when` | `Main.qml`: палитра команд (см. «Палитра») |
 | `shell.settings` | `Cmd+,`, только `mac` | `Main.qml`: окно настроек (05-plugins.md); необязательные `args` — `{category: "appearance"\|"keys"\|"updates"}` или `{plugin: "<id>"}` открывают его на этой категории, без `args` окно открывается на последней выбранной |
+| `shell.reloadPlugins` | нет | `Main.qml`: `Roost.call("plugins.reload")`, `roostd` читает каталоги плагинов заново (05-plugins.md) |
+| `shell.restartDaemon` | нет | `Main.qml`: вопрос «Restart roostd?» (`RestartDialog`), после «Restart» — замена `roostd`; в палитре нет, пока окно не умеет его запускать (`--no-spawn`: `PaletteModel.hiddenCommands`) |
 | `shell.about` | нет | `Main.qml`: окно «About roost» (05-plugins.md); ещё пунктом меню roost (macOS) и кнопкой «About…» панели инструментов (Linux) |
 | `terminal.copy` | `Ctrl+Shift+C`, `mac`: `Cmd+C`, `when` `terminal.view` | `TerminalPanel.qml`: копирует выделение терминала |
 | `terminal.lineStart`, `terminal.lineEnd` | только `mac`: `Cmd+Left`, `Cmd+Right`, `when` `terminal.view` (вклад плагина `terminal`) | `TerminalPanel.qml`: шлёт программе `\x01` и `\x05` (начало и конец строки ввода) в любом режиме клавиатуры, как умолчания Ghostty на macOS; `repeat: true` |

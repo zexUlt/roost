@@ -2268,6 +2268,21 @@ private slots:
                  QUrl::fromLocalFile(KeymapPath()));
     }
 
+    // A command that the window hides (hiddenCommands) has no row on the Keys
+    // page.
+    void AHiddenCommandHasNoKeysRow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keymapRow").size(), 2,
+                                  TIMEOUT_MS);
+        QVERIFY(
+            window->Object->setProperty("hiddenCommands", QStringList{HELLO}));
+        QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keymapRow").size(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(KeysOf(*window, OTHER), QStringList{"Ctrl+Alt+O"});
+    }
+
     // The keys of the list commands that the built manifests of `sessions` and
     // `claude` declare are on the Keys page: a row for the command and the
     // panel the key is for, the key of the window in another row.

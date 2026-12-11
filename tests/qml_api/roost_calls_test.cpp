@@ -703,6 +703,7 @@ private slots:
             {"keymap.setCommand",
              {{"command", "fixture.echo"}, {"entries", QJsonArray{}}}},
             {"plugins.list", {}},
+            {"plugins.reload", {}},
             {"sessions.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",
