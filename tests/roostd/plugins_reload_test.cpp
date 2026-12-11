@@ -6,10 +6,13 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -183,6 +186,9 @@ private slots:
     void init() {
         Dir_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Dir_->isValid());
+        // The watcher warns of the paths it cannot watch; a path it has
+        // already is no such path.
+        QTest::failOnWarning(QRegularExpression("cannot watch"));
     }
 
     void cleanup() {
@@ -487,6 +493,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Host_->Registry().Find("one")->Version, "21",
                                   TIMEOUT_MS);
         QCOMPARE(reloaded.count(), 1);
+        // The barrier: one more change, one more reload; a reload that
+        // causes a reload would show as a third.
+        QVERIFY(Add("one", {"fixture.pid"}, "22"));
+        QTRY_COMPARE_WITH_TIMEOUT(Host_->Registry().Find("one")->Version, "22",
+                                  TIMEOUT_MS);
+        QCOMPARE(reloaded.count(), 2);
     }
 
     void TheUserDirectoryCreatedLaterIsWatched() {
@@ -495,13 +507,52 @@ private slots:
         QVERIFY(QDir(Root()).mkpath("."));
         QVERIFY(Start({Root(), user}));
         PluginDirectoryWatcher watcher(*Host_, {Root(), user});
+        QSignalSpy reloaded(&watcher, &PluginDirectoryWatcher::Reloaded);
         QVERIFY(QDir().mkpath(user));
-        // Each step is a reload of its own, and the plugin written after the
-        // directory is an event the new watch sees.
+        // The directory is a reload of its own; the plugin written after it
+        // is an event only the new watch sees.
+        QVERIFY(reloaded.count() > 0 || reloaded.wait(TIMEOUT_MS));
         QVERIFY(WritePlugin(user, "late", "late", {"fixture.pid"}));
         QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("late") != nullptr &&
                                      Host_->BackendOf("late")->IsRunning(),
                                  TIMEOUT_MS);
+    }
+
+    void ASiblingWriteWhileTheRootIsMissingIsNoReload() {
+        // Only the directory above the missing one is watched; roostd's own
+        // files are written there.
+        const QString config = Dir_->filePath("config");
+        const QString user = config + "/plugins";
+        QVERIFY(QDir().mkpath(config));
+        QVERIFY(Start({user}));
+        PluginDirectoryWatcher watcher(*Host_, {user}, 1ms);
+        QSignalSpy reloaded(&watcher, &PluginDirectoryWatcher::Reloaded);
+        // The barrier for a write: a second watcher of the same directory has
+        // been told of it.
+        QFileSystemWatcher witness;
+        QVERIFY(witness.addPath(config));
+        QSignalSpy told(&witness, &QFileSystemWatcher::directoryChanged);
+        for (int i = 0; i < 3; ++i) {
+            QSaveFile file(config + "/sessions.json");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QByteArray::number(i));
+            QVERIFY(file.commit());
+            // Each write is told to the witness before the next; the loop of
+            // the wait runs the watcher meanwhile.
+            QVERIFY(told.count() > i || told.wait(TIMEOUT_MS));
+        }
+        // The root appears with a plugin in it, in one step.
+        const QString staging = Dir_->filePath("staging");
+        QVERIFY(WritePlugin(staging, "late", "late", {"fixture.pid"}));
+        std::error_code error;
+        std::filesystem::rename(staging.toStdString(), user.toStdString(),
+                                error);
+        QVERIFY(!error);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("late") != nullptr &&
+                                     Host_->BackendOf("late")->IsRunning(),
+                                 TIMEOUT_MS);
+        // The one reload is the root's, none is for the writes.
+        QCOMPARE(reloaded.count(), 1);
     }
 
     void ABackendBinaryReplacedRestartsIt() {

@@ -187,6 +187,10 @@ public:
     AdapterBridge* BridgeOf(const QString& agentId) const;
 
 signals:
+    // After each Reload, changed or not: what watches the plugin paths sets
+    // them again.
+    void Reloaded();
+
     // The plugins.list answer changed in a Reload, after plugins.changed is
     // published.
     void Changed();

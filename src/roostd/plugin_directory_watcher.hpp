@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
@@ -50,11 +51,16 @@ private:
     // `reset`: drops the paths first, as a replaced file is not the one that
     // was watched; else only adds.
     void Watch(bool reset);
+    // An event of a directory that stands in for a missing search directory
+    // counts only once the next directory toward it exists.
+    bool Counts(const QString& changed) const;
 
     PluginHost& Host_;
     QStringList SearchPath_;
     QFileSystemWatcher Watcher_;
     QTimer Timer_;
+    // Stand-in directory -> the directory below it that the search path wants.
+    QHash<QString, QStringList> Next_;
     bool Warned_ = false;
 };
 
