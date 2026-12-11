@@ -201,22 +201,16 @@ FocusScope {
     // same keys by itself (IsCopyShortcut, IsPasteShortcut) whenever the table
     // does not take the key. With two terminal panels the one that has the focus runs, else the
     // later registration.
-    // The keyboard is in the shell area of the window (panel type
-    // `terminal.shell`): copy and paste are its terminal's, which the window
-    // runs, so this panel declines them.
-    function shellHasKeyboard() {
-        for (let item = root.Window.activeFocusItem; item !== null; item = item.parent) {
-            if (item.objectName === "panelSlot" || item.objectName === "shellPanel") {
-                return item.panelType === "terminal.shell";
-            }
-        }
-        return false;
+    // The keyboard is in another terminal (the shell area's, which the window
+    // runs copy and paste for): this panel declines them.
+    function otherTerminalHasKeyboard() {
+        return root.Window.activeFocusItem instanceof TerminalItem && !terminal.activeFocus;
     }
 
     // `Roost.commands` is null in a window that has no API (some tests).
     Component.onCompleted: {
         if (Roost.commands !== null) {
-            Roost.commands.registerCommand("terminal.copy", () => shellHasKeyboard() ? Roost.commands.decline : terminal.copy());
+            Roost.commands.registerCommand("terminal.copy", () => otherTerminalHasKeyboard() ? Roost.commands.decline : terminal.copy());
             // The text-editing keys of macOS, as Ghostty binds them by
             // default (they apply in every keyboard mode of the program):
             // Ctrl+A, Ctrl+E, Ctrl+U, ESC b, ESC f.
@@ -225,7 +219,7 @@ FocusScope {
             Roost.commands.registerCommand("terminal.deleteToLineStart", () => terminal.sendText("\x15"));
             Roost.commands.registerCommand("terminal.wordLeft", () => terminal.sendText("\x1bb"));
             Roost.commands.registerCommand("terminal.wordRight", () => terminal.sendText("\x1bf"));
-            Roost.commands.registerCommand("terminal.paste", () => shellHasKeyboard() ? Roost.commands.decline : terminal.pasteClipboard());
+            Roost.commands.registerCommand("terminal.paste", () => otherTerminalHasKeyboard() ? Roost.commands.decline : terminal.pasteClipboard());
             Roost.commands.registerCommand("pulls.show", () => showPulls());
         }
         makePullsPopup();

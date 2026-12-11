@@ -143,8 +143,15 @@ Item {
     // The bottom area (BottomPanelArea) the layout sits above, or null: its
     // panel is one of those the focus commands go to.
     property Item bottomArea: null
-    // The keyboard is in the bottom area: it has the ring, no card has it.
-    readonly property bool bottomFocused: bottomArea !== null && bottomArea.focused
+    // The shell area (ShellArea.qml) under the work area, or null: no panel of
+    // the layout, but the focus commands go to it as to the bottom area.
+    property Item shellArea: null
+    // The keyboard is in the shell area (it holds the ring, as `focused` of
+    // the area says): the layout commands have no panel to act on.
+    readonly property bool shellFocused: shellArea !== null && shellArea.focused
+    // The keyboard is in the bottom area or the shell area: it has the ring,
+    // no card has it.
+    readonly property bool bottomFocused: (bottomArea !== null && bottomArea.focused) || shellFocused
     // Instance id -> when the panel had the keyboard last (a counter); the
     // tie of the focus by direction goes to the panel with the highest.
     property var focusedAt: ({})
@@ -222,6 +229,10 @@ Item {
     // The panel the layout commands act on: the one that has the keyboard,
     // else the one that had it last, else the first one. "" without a layout.
     function targetInstance() {
+        // The shell area is no panel of the layout: no target.
+        if (view.shellFocused) {
+            return "";
+        }
         // The button of the strip is in no slot: with the keyboard on it, the
         // command (toggleLists) is aimed at the first list, so that the list
         // that comes back takes the keyboard. Its slot may not be shown yet.
@@ -332,7 +343,16 @@ Item {
     // Asks the shell for the edit on `instance`, the target of the commands
     // if empty.
     function edit(action, args, instance) {
-        const target = instance ?? "";
+        let target = instance ?? "";
+        if (target === "" && view.shellFocused) {
+            // Only the edits of the whole layout act with the keyboard in the
+            // shell area; the lists go by the first one, as from the strip.
+            if (action === "toggleLists") {
+                target = view.firstLeaf(view.tree, view.listTypes, false)?.instance ?? "";
+            } else if (!["undo", "redo", "reset"].includes(action)) {
+                return;
+            }
+        }
         view.layoutEdit(action, Object.assign({}, args, {
             instance: target !== "" ? target : view.targetInstance()
         }));
@@ -600,6 +620,7 @@ Item {
             panels.push({
                 instance: id,
                 bottom: false,
+                shell: false,
                 x: at.x,
                 y: at.y,
                 width: slot.width,
@@ -612,10 +633,24 @@ Item {
             panels.push({
                 instance: "",
                 bottom: true,
+                shell: false,
                 x: at.x,
                 y: at.y,
                 width: area.width,
                 height: area.height
+            });
+        }
+        const shell = view.shellArea;
+        if (shell !== null && shell.open && shell.visible && shell.height > 0) {
+            const at = shell.mapToItem(view, 0, 0);
+            panels.push({
+                instance: "@shell",
+                bottom: false,
+                shell: true,
+                x: at.x,
+                y: at.y,
+                width: shell.width,
+                height: shell.height
             });
         }
         return panels;
@@ -624,6 +659,9 @@ Item {
     // The panel of `panels` the keyboard is in, else the one the layout
     // commands act on (targetInstance); undefined if that one is not on screen.
     function currentPanel(panels) {
+        if (view.shellFocused) {
+            return panels.find(panel => panel.shell === true);
+        }
         const area = view.bottomArea;
         for (let item = view.Window.activeFocusItem; area !== null && item !== null; item = item.parent) {
             if (item === area) {
@@ -631,11 +669,13 @@ Item {
             }
         }
         const target = view.targetInstance();
-        return panels.find(panel => !panel.bottom && panel.instance === target);
+        return panels.find(panel => !panel.bottom && !panel.shell && panel.instance === target);
     }
 
     function takeKeyboard(panel) {
-        if (panel.bottom) {
+        if (panel.shell === true) {
+            view.shellArea.terminal.forceActiveFocus();
+        } else if (panel.bottom) {
             view.bottomArea.panel.item.forceActiveFocus();
         } else {
             view.slotOf(panel.instance).forceActiveFocus();

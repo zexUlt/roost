@@ -48,11 +48,20 @@ Item {
     property bool busy: false
     property bool killing: false
 
+    // The keyboard is in the area: its ring is drawn, and the ring of the
+    // card of the layout is not (LayoutView.bottomFocused). Held as in
+    // BottomPanelArea: a popup or an inactive window takes the keyboard away
+    // without moving it, so only a panel of the layout or the bottom area
+    // clears it.
+    property bool focused: false
+
     readonly property bool running: shellId !== "" && deadText === ""
     readonly property bool dead: deadText !== ""
     readonly property alias terminal: terminal
     readonly property string directory: terminal.workingDirectory !== "" ? terminal.workingDirectory : startedIn
-    readonly property string headText: (terminal.title !== "" ? terminal.title : "Shell") + (directory !== "" ? " — " + directory : "")
+    // Without OSC 7 the directory is the one the shell started in ("" is
+    // $HOME, shown as "~"); shell integration (#385) will tell the real one.
+    readonly property string headText: (terminal.title !== "" ? terminal.title : "Shell") + " — " + (directory !== "" ? directory : "~")
 
     readonly property int verticalPadding: 4
     readonly property int horizontalPadding: 8
@@ -101,7 +110,8 @@ Item {
     }
 
     function start() {
-        const directory = startedIn !== "" && dead ? startedIn : startDirectory();
+        // A shell that ended is started again where it was, $HOME included.
+        const directory = dead ? startedIn : startDirectory();
         const params = {};
         if (directory !== "") {
             params.cwd = directory;
@@ -114,6 +124,14 @@ Item {
         startedIn = directory;
         Roost.call("shell.spawn", params, (error, result) => {
             busy = false;
+            // The area was closed or killed while the spawn was on its way:
+            // nobody is going to see this shell.
+            if (!error && !open) {
+                Roost.call("shell.kill", {
+                    "id": result.id
+                }, () => {});
+                return;
+            }
             if (error) {
                 deadText = "Could not start the shell: " + (error.message ?? error) + ". Press Enter to try again.";
                 return;
@@ -129,7 +147,8 @@ Item {
         if (killing || (found !== null && Number(found[1]) === 0)) {
             reset();
         } else if (shellId !== "") {
-            deadText = (found !== null ? "The shell exited with code " + found[1] : "The shell ended: " + terminal.statusMessage) + ". Press Enter to start a new shell.";
+            const what = found !== null ? "exited with code " + found[1] : terminal.statusMessage.startsWith("was ") ? terminal.statusMessage : "ended: " + terminal.statusMessage;
+            deadText = "The shell " + what + ". Press Enter to start a new shell.";
         }
     }
 
@@ -150,12 +169,15 @@ Item {
     }
 
     function askKill() {
+        keyboardBeforeKill = terminal.activeFocus;
         if (running) {
             killDialog.open();
         } else {
             kill();
         }
     }
+
+    property bool keyboardBeforeKill: false
 
     // Enter on a shell that has ended starts a new one.
     function restart() {
@@ -169,6 +191,35 @@ Item {
     anchors.right: parent ? parent.right : undefined
     anchors.bottom: parent ? parent.bottom : undefined
     height: reserve
+
+    onOpenChanged: {
+        if (!open) {
+            focused = false;
+        }
+    }
+
+    // The header is no divider: a drag on it does not reach the split of the
+    // list and the terminals under the area.
+    MouseArea {
+        anchors.fill: parent
+    }
+
+    Connections {
+        target: area.Window.window
+
+        function onActiveFocusItemChanged() {
+            for (let item = area.Window.activeFocusItem; item !== null; item = item.parent) {
+                if (item === area) {
+                    area.focused = area.open;
+                    return;
+                }
+                if (item.objectName === "panelSlot" || item.objectName === "bottomPanelArea") {
+                    area.focused = false;
+                    return;
+                }
+            }
+        }
+    }
 
     Label {
         id: probe
@@ -265,6 +316,9 @@ Item {
             onStatusChanged: {
                 if (status === "ended" || status === "failed") {
                     area.ended();
+                } else if (status === "disconnected") {
+                    // roostd is gone, and its shells with it.
+                    area.reset();
                 }
             }
             onOutput: {
@@ -310,6 +364,14 @@ Item {
         }
     }
 
+    // Inside the strip, over its edge, as the ring of the bottom area.
+    PanelRing {
+        objectName: "shellPanelRing"
+        frameRadius: 0
+        inside: true
+        visible: area.focused
+    }
+
     // A quiet icon button of the head: no focus (a click leaves the keyboard
     // where it is), `hoverBackground` under the mouse, a picture of strokes
     // (Tabler Icons, THIRD_PARTY_LICENSES) as StatusBar.qml makes it.
@@ -347,13 +409,14 @@ Item {
         id: killDialog
 
         objectName: "shellKillDialog"
-        title: "Close the shell?"
+        title: "Kill the shell?"
         text: "The running program ends."
-        confirmText: "Close"
+        confirmText: "Kill"
         destructive: true
         onConfirmed: area.kill()
-        // The keyboard goes back to the shell, not to the window.
-        onClosed: if (area.open) {
+        // The keyboard goes back to the shell if it was there, else it stays
+        // where it was.
+        onClosed: if (area.open && area.keyboardBeforeKill) {
             terminal.forceActiveFocus();
         }
     }

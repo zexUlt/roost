@@ -316,26 +316,16 @@ ApplicationWindow {
         onTriggered: edit === "" ? root.runMenuCommand(commandId) : root.editText(edit, commandId)
     }
 
-    // The command terminal.toggleShell: the area opens and the shell has the
-    // keyboard, or it closes and the layout has it back (a click on the button
-    // of the status bar does not move the keyboard).
-    // Copy and paste are the terminal's: the shell area's one when it has the
-    // keyboard (TerminalPanel declines then), else not ours. Registered at the
-    // first opening of the area, so that a window that never shows the shell
-    // has no handler of its own (the terminal then copies by itself).
-    property bool shellClipboardRegistered: false
-
-    function registerShellClipboard() {
-        if (shellClipboardRegistered || Roost.commands === null) {
-            return;
-        }
-        shellClipboardRegistered = true;
-        Roost.commands.registerCommand("terminal.copy", () => shellArea.terminal.activeFocus ? shellArea.terminal.copy() : Roost.commands.decline);
-        Roost.commands.registerCommand("terminal.paste", () => shellArea.terminal.activeFocus ? shellArea.terminal.pasteClipboard() : Roost.commands.decline);
-    }
-
+    // The command terminal.toggleShell: a closed area opens and the shell has
+    // the keyboard (as a click on the button of the status bar does); an open
+    // one with the keyboard elsewhere gives it the keyboard; with the keyboard
+    // in the shell it closes and the layout has it back.
     function toggleShell() {
-        shellArea.toggle();
+        if (shellArea.open && !shellArea.terminal.activeFocus) {
+            shellArea.terminal.forceActiveFocus();
+        } else {
+            shellArea.toggle();
+        }
     }
 
     // The keyboard was in the area as it closed or the shell went: the panel of
@@ -1204,6 +1194,7 @@ ApplicationWindow {
             tree: root.layoutTree
             listTypes: root.listPanelTypes
             bottomArea: bottomPanelArea
+            shellArea: shellArea
             bottomReserve: shellArea.reserve
             onSlotCreated: slot => root.slotCreated(slot)
             onSessionSearchRequested: root.openSessionSearch()
@@ -1227,9 +1218,6 @@ ApplicationWindow {
                 startDirectory: () => root.shellDirectory()
                 // The keyboard was in the area: the layout takes it back.
                 onHidden: Qt.callLater(root.leaveShell)
-                onOpenChanged: if (open) {
-                    root.registerShellClipboard();
-                }
             }
         }
 
@@ -1344,6 +1332,10 @@ ApplicationWindow {
             Roost.commands.registerCommand("shell.reloadPlugins", () => Roost.call("plugins.reload"));
             Roost.commands.registerCommand("shell.restartDaemon", () => paletteRestartDialog.ask(null));
             Roost.commands.registerCommand("terminal.toggleShell", () => root.toggleShell());
+            // Copy and paste of the shell area's terminal while it has the
+            // keyboard; TerminalPanel declines then, and these decline else.
+            Roost.commands.registerCommand("terminal.copy", () => shellArea.terminal.activeFocus ? shellArea.terminal.copy() : Roost.commands.decline);
+            Roost.commands.registerCommand("terminal.paste", () => shellArea.terminal.activeFocus ? shellArea.terminal.pasteClipboard() : Roost.commands.decline);
             Roost.commands.registerCommand("terminal.fontBigger", () => root.changeFontSize(1));
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());

@@ -6,6 +6,7 @@
 
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -35,9 +36,16 @@ namespace {
 // elsewhere.
 #ifdef Q_OS_MACOS
 constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS = Qt::ControlModifier;
+constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = Qt::ControlModifier;
+constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
+    Qt::ControlModifier | Qt::AltModifier;
+constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = Qt::ControlModifier;
 #else
 constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
+constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = TOGGLE_MODIFIERS;
+constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS = TOGGLE_MODIFIERS;
+constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = TOGGLE_MODIFIERS;
 #endif
 
 }  // namespace
@@ -105,6 +113,49 @@ private:
     }
 
     void ToggleByKey() { Press(Qt::Key_T, TOGGLE_MODIFIERS); }
+
+    QQuickItem* LayoutViewItem() {
+        return Root()->findChild<QQuickItem*>("layoutView");
+    }
+
+    // How many items of that name are visible: the rings.
+    int Shown(const char* name) {
+        int count = 0;
+        for (const QQuickItem* item : Root()->findChildren<QQuickItem*>(name)) {
+            count += item->isVisible() ? 1 : 0;
+        }
+        return count;
+    }
+
+    // The slot of the panel that had the keyboard last has it now.
+    bool LastFocusedHasTheKeyboard() {
+        const QQuickItem* slot = SlotByInstance(
+            LayoutViewItem()->property("lastFocused").toString());
+        return slot != nullptr && slot->hasActiveFocus();
+    }
+
+    // The shells that roostd runs.
+    int ShellsRunning() {
+        const QFuture<rpc::Result> listed =
+            Api_->Dispatch().Call("shells.list", QJsonValue(), this);
+        if (!QTest::qWaitFor([&] { return listed.isFinished(); }, TIMEOUT_MS) ||
+            !listed.result().has_value()) {
+            return -1;
+        }
+        return static_cast<int>(
+            listed.result()->toObject().value("shells").toArray().size());
+    }
+
+    // The shell terminal has the keyboard with a prompt on screen, the
+    // layout terminal shows ALPHA and has no keyboard.
+    void OpenShellFromTheSession() {
+        OpenRow(0);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalOf("terminal") != nullptr &&
+                                     TerminalOf("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        ToggleByKey();
+        WaitForShell();
+    }
 
     // Waits until the area is open with a shell that shows a prompt, and the
     // terminal has the keyboard.
@@ -234,8 +285,10 @@ private slots:
             return;
         }
         const QString id = ShellId();
-        // The shell prints a second after the area is hidden.
-        TypeLine("(sleep 1; echo late-output) &");
+        // The shell prints when the test lets it, after the area is hidden.
+        TypeLine(
+            "(until [ -e \"$HOME/go\" ]; do sleep 0.1; done; "
+            "echo late-output) &");
         QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("[1]"), TIMEOUT_MS);
 
         ClickItem(button);
@@ -245,8 +298,12 @@ private slots:
         QCOMPARE(ShellId(), id);
         QVERIFY(AreaIs("running"));
         QVERIFY(StatusBar()->property("shellRunning").toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(!ShellTerminal()->hasActiveFocus(),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !ShellTerminal()->hasActiveFocus() && LastFocusedHasTheKeyboard(),
+            TIMEOUT_MS);
+        QFile go(HomeDirectory() + "/go");
+        QVERIFY(go.open(QIODevice::WriteOnly));
+        go.close();
         QTRY_VERIFY_WITH_TIMEOUT(StatusBar()->property("shellUnseen").toBool(),
                                  TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "hidden-with-output"));
@@ -260,25 +317,62 @@ private slots:
                                  TIMEOUT_MS);
     }
 
-    // Paste is terminal.paste with `when` terminal.shell: the key goes to the
-    // terminal that has the keyboard, the area's.
+    // Paste is terminal.paste with `when` terminal.shell: with the keyboard in
+    // the shell the layout's terminal (which has the session on screen and
+    // would paste into itself) declines, and the text goes to the shell.
     void PasteGoesToTheShellThatHasTheKeyboard() {
         BootWindow();
         if (QTest::currentTestFailed()) {
             return;
         }
-        ToggleByKey();
-        WaitForShell();
+        OpenShellFromTheSession();
         if (QTest::currentTestFailed()) {
             return;
         }
         QGuiApplication::clipboard()->setText("pasted-words");
-#ifdef Q_OS_MACOS
-        Press(Qt::Key_V, Qt::ControlModifier);
-#else
-        Press(Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
-#endif
+        Press(Qt::Key_V, PASTE_MODIFIERS);
         QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("pasted-words"),
+                                 TIMEOUT_MS);
+        QVERIFY(!ScreenOf("terminal").contains("pasted-words"));
+    }
+
+    // Edit > Paste and Edit > Copy are the shell's while it has the keyboard.
+    void TheEditMenuCopiesAndPastesInTheShell() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* const paste = Root()->findChild<QObject*>("pasteMenuItem");
+        QObject* const copy = Root()->findChild<QObject*>("copyMenuItem");
+        QVERIFY(paste != nullptr && copy != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(paste->property("enabled").toBool() &&
+                                     copy->property("enabled").toBool(),
+                                 TIMEOUT_MS);
+        QGuiApplication::clipboard()->setText("menu-words");
+        QVERIFY(QMetaObject::invokeMethod(paste, "triggered"));
+        QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("menu-words"),
+                                 TIMEOUT_MS);
+        QVERIFY(!ScreenOf("terminal").contains("menu-words"));
+
+        // Select the line of the prompt with the mouse and copy it.
+        TerminalItem* const shell = ShellTerminal();
+        const qreal y = shell->cellHeight() / 2;
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier,
+                          shell->mapToScene(QPointF(2, y)).toPoint());
+        QTest::mouseMove(
+            Window(),
+            shell->mapToScene(QPointF(shell->cellWidth() * 30, y)).toPoint());
+        QTest::mouseRelease(
+            Window(), Qt::LeftButton, Qt::NoModifier,
+            shell->mapToScene(QPointF(shell->cellWidth() * 30, y)).toPoint());
+        QVERIFY(shell->hasSelection());
+        QGuiApplication::clipboard()->setText("kept");
+        QVERIFY(QMetaObject::invokeMethod(copy, "triggered"));
+        QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::clipboard()->text() != "kept",
                                  TIMEOUT_MS);
     }
 
@@ -308,8 +402,10 @@ private slots:
         QCOMPARE(ShellId(), id);
         QVERIFY(AreaIs("running"));
         QVERIFY(AreaIs("open"));
+        // The keyboard was in the shell and is there again.
+        QTRY_VERIFY_WITH_TIMEOUT(ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
 
-        // Close: the shell is killed and the area closes.
+        // Kill: the shell is killed and the area closes.
         ClickItem(Area()->findChild<QQuickItem*>("shellKill"));
         QTRY_VERIFY_WITH_TIMEOUT(popup->property("visible").toBool(),
                                  TIMEOUT_MS);
@@ -376,6 +472,242 @@ private slots:
         QVERIFY(ShellTerminal()->opacity() == 1.0);
         TypeLine("echo again");
         QTRY_VERIFY_WITH_TIMEOUT(ShellScreen().contains("\nagain"), TIMEOUT_MS);
+    }
+    // Cancel in the dialog of Kill leaves the keyboard where it was: in the
+    // layout, if the click on Kill came from there.
+    void CancelOfKillDoesNotTakeTheKeyboardFromTheLayout() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const terminal = SlotByInstance("terminal");
+        terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            terminal->hasActiveFocus() && !ShellTerminal()->hasActiveFocus(),
+            TIMEOUT_MS);
+        QObject* const popup = Area()->findChild<QObject*>("shellKillDialog");
+        QVERIFY(popup != nullptr);
+        ClickItem(Area()->findChild<QQuickItem*>("shellKill"));
+        QTRY_VERIFY_WITH_TIMEOUT(popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        ClickItem(popup->findChild<QQuickItem*>("cancelButton"));
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        // The restore of the focus of the dialog and its close handler have
+        // run.
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!ShellTerminal()->hasActiveFocus());
+    }
+
+    // A Kill that comes while shell.spawn is on its way: the shell that
+    // arrives is killed, not left running under a closed area.
+    void AKillDuringTheSpawnLeavesNoShell() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(QMetaObject::invokeMethod(Area(), "show"));
+        QVERIFY(QMetaObject::invokeMethod(Area(), "askKill"));
+        QVERIFY(!AreaIs("open"));
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("busy"), TIMEOUT_MS);
+        QVERIFY(ShellId().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
+        QVERIFY(!StatusBar()->property("shellRunning").toBool());
+    }
+
+    // The ring of the focus is the shell's while it has the keyboard, and the
+    // layout panel's is not drawn then.
+    void TheRingIsOnTheShellWhileItHasTheKeyboard() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("shellPanelRing"), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("panelCardRing"), 0, TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "ring-in-shell"));
+
+        // Up leaves it, Down comes back.
+        Press(Qt::Key_Up, FOCUS_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellTerminal()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("shellPanelRing"), 0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("panelCardRing"), 1, TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "ring-in-layout"));
+        Press(Qt::Key_Down, FOCUS_MODIFIERS);
+        QTRY_VERIFY_WITH_TIMEOUT(ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("shellPanelRing"), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("panelCardRing"), 0, TIMEOUT_MS);
+
+        // The key that hides the area gives the ring back to the layout.
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("shellPanelRing"), 0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shown("panelCardRing"), 1, TIMEOUT_MS);
+    }
+
+    // The layout has no panel under the shell: Close Panel does nothing there.
+    void TheLayoutCommandsDoNothingWithTheKeyboardInTheShell() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const Layout before = Shell_->CurrentLayout();
+        const int slotCount = SlotCount();
+        Press(Qt::Key_W, CLOSE_MODIFIERS);
+        // The barrier: the next key reaches the window after the first one.
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+        QCOMPARE(SlotCount(), slotCount);
+    }
+
+    // The key of the area: it opens, it takes the keyboard when it is open
+    // and the keyboard is elsewhere, it hides when the keyboard is in it.
+    void TheKeyMovesTheKeyboardIntoAnOpenShellAndHidesItFromThere() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const terminal = SlotByInstance("terminal");
+        terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellTerminal()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(AreaIs("open"));
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminal->hasActiveFocus(), TIMEOUT_MS);
+        // Closed, it opens with the keyboard.
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AreaIs("open") && ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // roostd goes: the shells go with it, the area closes and tells nothing of
+    // a shell that is not there when the window connects again.
+    void ARestartOfRoostdClosesTheArea() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ToggleByKey();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        StopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("disconnected"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open") && ShellId().isEmpty(),
+                                 TIMEOUT_MS);
+        QVERIFY(!StatusBar()->property("shellRunning").toBool());
+        QVERIFY(StartDaemon());
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("connected"), 30000);
+        QVERIFY(!AreaIs("open"));
+        QVERIFY(ShellId().isEmpty());
+        QVERIFY(!AreaIs("dead"));
+        QVERIFY(!Area()->findChild<QQuickItem*>("shellDeadBar")->isVisible());
+        QVERIFY(!StatusBar()->property("shellRunning").toBool());
+    }
+
+    // The header is no divider of the split under it.
+    void ADragOnTheHeaderDoesNotMoveTheDividerOfTheList() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ToggleByKey();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const list = SlotByInstance("list");
+        QQuickItem* const head = Area()->findChild<QQuickItem*>("shellHead");
+        QTRY_VERIFY_WITH_TIMEOUT(head->isVisible() && head->height() > 1,
+                                 TIMEOUT_MS);
+        const qreal width = list->width();
+        // At the left edge of the area, where the divider of the split is.
+        const QPoint from =
+            Area()
+                ->mapToScene(QPointF(1, head->y() + head->height() / 2))
+                .toPoint();
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(Window(), from + QPoint(60, 0));
+        QTest::mouseMove(Window(), from + QPoint(90, 0));
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier,
+                            from + QPoint(90, 0));
+        // The barrier: a key that reaches the window after the drag.
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
+        QCOMPARE(list->width(), width);
+    }
+
+    // Enter after a code other than 0 starts in the directory of the dead
+    // shell, $HOME too (not in that of the session that is chosen now).
+    void EnterRestartsInHomeWhenTheShellStartedThere() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ToggleByKey();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Area()->property("headText").toString().endsWith("— ~"));
+        TypeLine("exit 3");
+        QTRY_VERIFY_WITH_TIMEOUT(AreaIs("dead"), TIMEOUT_MS);
+        // A session with another directory is chosen, then the key brings the
+        // keyboard back to the shell.
+        QQuickItem* const list = SlotByInstance("list");
+        list->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            list->hasActiveFocus() && !ShellTerminal()->hasActiveFocus(),
+            TIMEOUT_MS);
+        OpenRow(0);
+        ToggleByKey();
+        QTRY_VERIFY_WITH_TIMEOUT(ShellTerminal()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(AreaIs("running"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ShellTerminal()->status(), QString("open"),
+                                  TIMEOUT_MS);
+        ExpectDirectory(HomeDirectory());
+    }
+
+    // A shell that a signal ended reads as a sentence.
+    void AShellKilledBySignalSaysSo() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ToggleByKey();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TypeLine("kill -9 $$");
+        QTRY_VERIFY_WITH_TIMEOUT(AreaIs("dead"), TIMEOUT_MS);
+        QCOMPARE(Area()->property("deadText").toString(),
+                 QString("The shell was killed by a signal. Press Enter to "
+                         "start a new shell."));
     }
 };
 
