@@ -215,10 +215,25 @@ QByteArray FingerprintOf(const PluginManifest& plugin) {
     return print;
 }
 
+// The plugin that serves each agent.
+QHash<QString, QString> OwnersOf(const PluginRegistry& registry) {
+    QHash<QString, QString> owners;
+    for (const PluginManifest& plugin : registry.Plugins()) {
+        for (const PluginAgent& agent : plugin.Agents) {
+            if (registry.AgentOwner(agent.Id) == &plugin) {
+                owners.insert(agent.Id, plugin.Id);
+            }
+        }
+    }
+    return owners;
+}
+
 }  // namespace
 
 void PluginHost::Rescan(bool reload) {
     const QJsonObject before = ListJson();
+    const QHash<QString, QString> ownersBefore = OwnersOf(Registry_);
+    QSet<QString> started;
     const DisabledPlugins disabled =
         Disabled_ ? Disabled_() : DisabledPlugins{};
     PluginRegistry next;
@@ -261,8 +276,12 @@ void PluginHost::Rescan(bool reload) {
     if (!stopped.isEmpty()) {
         Bridges_.clear();
     }
+    // All are asked to stop before any is waited for.
     for (const QString& id : stopped) {
         Subscribed_.at(id)->Clear();
+        Backends_.at(id)->RequestStop();
+    }
+    for (const QString& id : stopped) {
         Backends_.erase(id);
         Subscribed_.erase(id);
         GaveUp_.remove(id);
@@ -273,6 +292,7 @@ void PluginHost::Rescan(bool reload) {
     for (const PluginManifest& plugin : Registry_.Plugins()) {
         if (!plugin.Backend.isEmpty() && BackendOf(plugin.Id) == nullptr) {
             StartBackend(plugin, reload);
+            started.insert(plugin.Id);
         }
     }
     // The agent owner may change for a plugin that did not.
@@ -286,6 +306,26 @@ void PluginHost::Rescan(bool reload) {
                 Bridges_.push_back(std::make_unique<AdapterBridge>(
                     agent.Id, agent.Capabilities, *BackendOf(plugin.Id)));
             }
+        }
+    }
+    // An agent that went to a plugin that runs on, or to none, is told as a
+    // restart is: the window lists again, which drops the rows of an adapter
+    // that is gone. A new owner that was started tells for itself.
+    if (reload) {
+        QHash<QString, QJsonArray> moved;
+        const QHash<QString, QString> ownersNow = OwnersOf(Registry_);
+        for (const auto& [agent, owner] : ownersBefore.asKeyValueRange()) {
+            const QString now = ownersNow.value(agent);
+            if (now != owner && !started.contains(now)) {
+                moved[now].append(agent);
+            }
+        }
+        for (const auto& [plugin, agents] : moved.asKeyValueRange()) {
+            Server_.Bus().Publish(QStringLiteral("session.adapterStarted"),
+                                  QJsonObject{
+                                      {QStringLiteral("plugin"), plugin},
+                                      {QStringLiteral("agents"), agents},
+                                  });
         }
     }
     if (reload && ListJson() != before) {

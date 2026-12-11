@@ -90,6 +90,10 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                         again. Under session.* to come after the last
 //                         events of the process that is gone: the bus keeps
 //                         the order within one pattern only.
+//                         A reload also publishes it for agents that went to
+//                         a plugin that was running (plugin: its id), or to no
+//                         plugin (plugin: ""): the rows of a removed adapter
+//                         go with the list.
 //
 // and gives the backend of a plugin its side of the bus (design.md §5):
 //

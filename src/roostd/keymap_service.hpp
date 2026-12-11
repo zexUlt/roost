@@ -122,7 +122,8 @@ public:
     KeymapService& operator=(const KeymapService&) = delete;
 
     // Publishes the table for each platform a connection asked for, as it is
-    // now: the plugins that supply keys changed.
+    // now: the plugins that supply keys changed. A table equal to the one last
+    // answered or published for the platform is not published again.
     void PublishAll();
 
 private:
@@ -170,6 +171,8 @@ private:
 
     // The platforms that each open connection asked for.
     std::map<Server::ConnectionId, std::set<EPlatform>> Asked_;
+    // The {bindings, problems} last answered or published, by platform.
+    std::map<EPlatform, QJsonObject> Sent_;
 
     QFileSystemWatcher Watcher_;
     QTimer Quiet_;

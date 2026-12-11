@@ -59,17 +59,27 @@ bool IsAlive(qint64 pid) {
 // Written again, it changes the manifest and leaves the backend link.
 bool WritePlugin(const QString& root, const QString& directoryName,
                  const QString& id, const QStringList& commands,
-                 const QString& version = "1", bool backend = true) {
+                 const QString& version = "1", bool backend = true,
+                 const QStringList& agents = {}) {
     const QDir directory(root + u'/' + directoryName);
     QJsonArray declared;
     for (const QString& command : commands) {
         declared.append(QJsonObject{{"id", command}, {"title", command}});
     }
+    QJsonArray declaredAgents;
+    for (const QString& agent : agents) {
+        declaredAgents.append(QJsonObject{
+            {"id", agent}, {"capabilities", QJsonArray{"nativeTuiAttach"}}});
+    }
+    QJsonObject contributes{{"commands", declared}};
+    if (!agents.isEmpty()) {
+        contributes.insert("agents", declaredAgents);
+    }
     QJsonObject manifest{
         {"id", id},
         {"version", version},
         {"api", PLUGIN_API},
-        {"contributes", QJsonObject{{"commands", declared}}},
+        {"contributes", contributes},
     };
     if (backend) {
         if (!directory.mkpath(".") ||
@@ -104,8 +114,11 @@ private:
         if (!Server_->Listen(Dir_->filePath("roostd.sock"))) {
             return false;
         }
-        Host_ = std::make_unique<PluginHost>(*Server_, Fast());
-        Host_->Load(path.isEmpty() ? QStringList{Root()} : path);
+        Host_ = std::make_unique<PluginHost>(*Server_, Options_);
+        // Read again at each reload, as roostd's main does.
+        Host_->LoadReading(path.isEmpty() ? QStringList{Root()} : path, [this] {
+            return DisabledPlugins{.Ids = DisabledIds_, .Problem = {}};
+        });
         Client_ = std::make_unique<RpcClient>();
         const QFuture<rpc::Result> hello =
             Client_->Connect(Dir_->filePath("roostd.sock"));
@@ -136,6 +149,28 @@ private:
         return Host_->BackendOf(id)->ProcessId();
     }
 
+    // The name and payload of the first event the client got.
+    static QJsonObject FirstEvent(const QSignalSpy& events) {
+        QJsonObject event = events.at(0).at(1).value<QJsonValue>().toObject();
+        event.remove("subscription");
+        return event;
+    }
+
+    // The names of the session.* events the client got, in order.
+    static QStringList NamesOf(const QSignalSpy& events) {
+        QStringList names;
+        for (const QList<QVariant>& notification : events) {
+            names.append(notification[1]
+                             .value<QJsonValue>()
+                             .toObject()
+                             .value("name")
+                             .toString());
+        }
+        return names;
+    }
+
+    BackendOptions Options_ = Fast();
+    QStringList DisabledIds_;
     std::unique_ptr<QTemporaryDir> Dir_;
     std::unique_ptr<Server> Server_;
     std::unique_ptr<PluginHost> Host_;
@@ -277,6 +312,116 @@ private slots:
         QCOMPARE(IdsOf(Call("plugins.list")), (QStringList{"one"}));
     }
 
+    void TheDisabledSettingIsReadAgainOnReload() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Add("two", {"fixture.echo"}));
+        QVERIFY(Start());
+        const qint64 pid = PidOf("two");
+        DisabledIds_ = {"two"};
+        const rpc::Result off = Call("plugins.reload");
+        QCOMPARE(IdsOf(off), (QStringList{"one"}));
+        QCOMPARE(off->toObject().value("disabled").toArray(),
+                 QJsonArray{"two"});
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(pid), TIMEOUT_MS);
+        QVERIFY(Host_->BackendOf("two") == nullptr);
+        DisabledIds_ = {};
+        QCOMPARE(IdsOf(Call("plugins.reload")), (QStringList{"one", "two"}));
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("two")->IsRunning(),
+                                 TIMEOUT_MS);
+    }
+
+    void ABackendThatGaveUpGetsANewTryOnReload() {
+        // The script keeps its size and time: the plugin is not changed, but
+        // for the file `nogo` that makes the backend fail.
+        const QString directory = Root() + "/gu";
+        QVERIFY(QDir().mkpath(directory));
+        QFile script(directory + "/backend");
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(QStringLiteral("#!/bin/sh\n[ -e nogo ] && exit 3\n"
+                                    "exec %1\n")
+                         .arg(FIXTURE_BACKEND_PATH)
+                         .toUtf8());
+        script.close();
+        QVERIFY(script.setPermissions(QFileDevice::ReadOwner |
+                                      QFileDevice::WriteOwner |
+                                      QFileDevice::ExeOwner));
+        QFile nogo(directory + "/nogo");
+        QVERIFY(nogo.open(QIODevice::WriteOnly));
+        nogo.close();
+        QVERIFY(WritePlugin(Root(), "gu", "gu", {"fixture.echo"}));
+        Options_.MaxRestarts = 0;
+        QTest::ignoreMessage(QtWarningMsg,
+                             "roostd: gave up on the backend of gu: exited "
+                             "with code 3; it is not restarted");
+        QVERIFY(Start());
+        // It gave up: it does not run and is not started again by itself.
+        QTRY_VERIFY_WITH_TIMEOUT(!Host_->BackendOf("gu")->IsRunning(),
+                                 TIMEOUT_MS);
+        QVERIFY(QFile::remove(directory + "/nogo"));
+        QVERIFY(Call("plugins.reload"));
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("gu")->IsRunning(),
+                                 TIMEOUT_MS);
+    }
+
+    void AReloadedAdapterIsAnnounced() {
+        QVERIFY(Start());
+        QSignalSpy events(Client_.get(), &RpcClient::NotificationReceived);
+        QVERIFY(Call("bus.subscribe", QJsonObject{{"pattern", "session.*"}}));
+        QVERIFY(WritePlugin(Root(), "one", "one", {"fixture.echo"}, "1", true,
+                            {"claude"}));
+        QVERIFY(Call("plugins.reload"));
+        QTRY_COMPARE_WITH_TIMEOUT(events.count(), 1, TIMEOUT_MS);
+        QCOMPARE(
+            FirstEvent(events),
+            (QJsonObject{
+                {"name", "session.adapterStarted"},
+                {"payload", QJsonObject{{"plugin", "one"},
+                                        {"agents", QJsonArray{"claude"}}}}}));
+    }
+
+    void AnAgentThatMovesToARunningPluginIsAnnounced() {
+        // "a" owns claude and "b" lost it; when "a" goes, "b" runs on.
+        QVERIFY(WritePlugin(Root(), "a", "a", {"fixture.echo"}, "1", true,
+                            {"claude"}));
+        QVERIFY(WritePlugin(Root(), "b", "b", {"fixture.pid"}, "1", true,
+                            {"claude"}));
+        QVERIFY(Start());
+        const qint64 pid = PidOf("b");
+        QSignalSpy events(Client_.get(), &RpcClient::NotificationReceived);
+        QVERIFY(Call("bus.subscribe", QJsonObject{{"pattern", "session.*"}}));
+        QVERIFY(QDir(Root() + "/a").removeRecursively());
+        QVERIFY(Call("plugins.reload"));
+        // The barrier: what the reload published came before its answer.
+        QVERIFY(Call("plugins.list"));
+        QCOMPARE(PidOf("b"), pid);
+        QTRY_COMPARE_WITH_TIMEOUT(events.count(), 1, TIMEOUT_MS);
+        QCOMPARE(
+            FirstEvent(events),
+            (QJsonObject{
+                {"name", "session.adapterStarted"},
+                {"payload", QJsonObject{{"plugin", "b"},
+                                        {"agents", QJsonArray{"claude"}}}}}));
+    }
+
+    void AnAgentWithoutAPluginAnymoreIsAnnounced() {
+        QVERIFY(WritePlugin(Root(), "a", "a", {"fixture.echo"}, "1", true,
+                            {"claude"}));
+        QVERIFY(Start());
+        QSignalSpy events(Client_.get(), &RpcClient::NotificationReceived);
+        QVERIFY(Call("bus.subscribe", QJsonObject{{"pattern", "session.*"}}));
+        QVERIFY(QDir(Root() + "/a").removeRecursively());
+        QVERIFY(Call("plugins.reload"));
+        QVERIFY(Call("plugins.list"));
+        QTRY_COMPARE_WITH_TIMEOUT(events.count(), 1, TIMEOUT_MS);
+        QCOMPARE(
+            FirstEvent(events),
+            (QJsonObject{
+                {"name", "session.adapterStarted"},
+                {"payload", QJsonObject{{"plugin", ""},
+                                        {"agents", QJsonArray{"claude"}}}}}));
+        QCOMPARE(NamesOf(events), (QStringList{"session.adapterStarted"}));
+    }
+
     void AnUnchangedRescanPublishesNothing() {
         QVERIFY(Add("one", {"fixture.pid"}));
         QVERIFY(Start());
@@ -356,6 +501,52 @@ private slots:
             return false;
         };
         QTRY_VERIFY_WITH_TIMEOUT(hasBeta(), TIMEOUT_MS);
+
+        // A plugin without keys changes the plugins but not the table: no
+        // keymap.changed. Removing beta takes its keys away.
+        const auto changes = [&] {
+            qsizetype count = 0;
+            for (const QList<QVariant>& notification : events) {
+                count += notification[1].value<QJsonValue>().toObject().value(
+                             "name") == "keymap.changed";
+            }
+            return count;
+        };
+        const qsizetype before = changes();
+        const QDir plain(daemon.PluginsPath() + "/plain");
+        QVERIFY(plain.mkpath("."));
+        QFile plainFile(plain.filePath("plugin.json"));
+        QVERIFY(plainFile.open(QIODevice::WriteOnly));
+        plainFile.write(QJsonDocument(QJsonObject{{"id", "plain"},
+                                                  {"version", "1"},
+                                                  {"api", PLUGIN_API}})
+                            .toJson());
+        plainFile.close();
+        QVERIFY(call("plugins.reload", {}));
+        QVERIFY(QDir(daemon.PluginsPath() + "/beta").removeRecursively());
+        QVERIFY(call("plugins.reload", {}));
+        const auto lastHasBeta = [&] {
+            for (qsizetype i = events.count() - 1; i >= 0; --i) {
+                const QJsonObject event =
+                    events.at(i).at(1).value<QJsonValue>().toObject();
+                if (event.value("name") != "keymap.changed") {
+                    continue;
+                }
+                for (const QJsonValue& binding : event.value("payload")
+                                                     .toObject()
+                                                     .value("bindings")
+                                                     .toArray()) {
+                    if (binding.toObject().value("command") == "beta.go") {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return true;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(!lastHasBeta(), TIMEOUT_MS);
+        // Only the removal published: the plain plugin did not.
+        QCOMPARE(changes(), before + 1);
     }
 };
 

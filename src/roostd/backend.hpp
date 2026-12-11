@@ -69,6 +69,12 @@ public:
 
     void Start();
 
+    // Starts what the destructor does and does not wait: fails the requests
+    // that wait for an answer, stops the restarts and closes stdin. For many
+    // backends to be deleted, call it for each first, so their waits overlap;
+    // the backend is not used after it.
+    void RequestStop();
+
     // Fails at once with BackendUnavailable while the backend is down.
     // There is no timeout.
     QFuture<rpc::Result> Request(
