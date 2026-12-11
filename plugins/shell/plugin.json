@@ -10,6 +10,8 @@
       { "id": "shell.palette", "title": "Command palette" },
       { "id": "shell.settings", "title": "Open the settings" },
       { "id": "shell.about", "title": "About roost" },
+      { "id": "shell.reloadPlugins", "title": "Reload plugins", "menu": "none" },
+      { "id": "shell.restartDaemon", "title": "Restart roostd", "menu": "none" },
       { "id": "terminal.copy", "title": "Copy the selection of the terminal" },
       { "id": "terminal.paste", "title": "Paste into the terminal" },
       { "id": "layout.splitRight", "title": "Split the panel to the right", "menu": "Window", "menuGroup": "panel", "menuTitle": "Split Right" },

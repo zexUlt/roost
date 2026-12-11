@@ -234,7 +234,11 @@ private:
                                             .value("commands")
                                             .toArray();
             for (const QJsonValue& command : commands) {
-                ids.append(command.toObject().value("id").toString());
+                const QString id = command.toObject().value("id").toString();
+                // Not offered: the window has no launcher to restart roostd.
+                if (id != "shell.restartDaemon") {
+                    ids.append(id);
+                }
             }
         }
         return ids;
@@ -642,6 +646,39 @@ private slots:
         Type("sessions.newS");
         QCOMPARE(Shown(), QStringList{"sessions.newSession"});
         QTRY_COMPARE_WITH_TIMEOUT(ShownKeyLabel("sessions.newSession"), NEW_KEY,
+                                  TIMEOUT_MS);
+    }
+
+    // This window cannot restart roostd (no launcher, as with --no-spawn): its
+    // row is not offered, and the one that reloads the plugins is.
+    void RestartIsNotOfferedWithoutALauncher() {
+        FailOnWarnings();
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The manifest declares the command: it is the window that hides it.
+        bool declared = false;
+        for (const QJsonValue& plugin :
+             Api_->Plugins().Plugins().value("plugins").toArray()) {
+            for (const QJsonValue& command : plugin.toObject()
+                                                 .value("contributes")
+                                                 .toObject()
+                                                 .value("commands")
+                                                 .toArray()) {
+                declared |= command.toObject().value("id").toString() ==
+                            "shell.restartDaemon";
+            }
+        }
+        QVERIFY(declared);
+        OpenByKey();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("restart");
+        QVERIFY(!Shown().contains("shell.restartDaemon"));
+        Field()->setProperty("text", QStringLiteral(">reload plug"));
+        QTRY_COMPARE_WITH_TIMEOUT(Shown(), QStringList{"shell.reloadPlugins"},
                                   TIMEOUT_MS);
     }
 

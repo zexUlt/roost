@@ -17,7 +17,7 @@ Api::Api(ApiOptions options, QObject* parent)
       Bus_(Io_),
       Commands_(Io_),
       Keymap_(Io_, Bus_),
-      Plugins_(Io_),
+      Plugins_(Io_, Bus_),
       Sessions_(Io_, Bus_, options.FirstRelistDelay, options.MaxRelistDelay),
       Store_(Io_, Bus_),
       Dispatch_(Bus_, Commands_, Keymap_, Plugins_, Sessions_, Store_),

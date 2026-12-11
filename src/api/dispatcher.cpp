@@ -167,6 +167,9 @@ void Dispatcher::RegisterBuiltins(CommandService& commands,
     const bool listing = Register(
         QStringLiteral("plugins.list"),
         [&plugins](const rpc::Call& /*call*/) { return plugins.List(); });
+    const bool reloading = Register(
+        QStringLiteral("plugins.reload"),
+        [&plugins](const rpc::Call& /*call*/) { return plugins.Reload(); });
     const bool running = Register(
         QStringLiteral("commands.run"), [&commands](const rpc::Call& call) {
             const QJsonObject params = call.Params.toObject();
@@ -255,13 +258,14 @@ void Dispatcher::RegisterBuiltins(CommandService& commands,
                                 params.value(QStringLiteral("payload")));
         });
     Q_ASSERT(listingSessions && getting && setting && patching && listing &&
-             running && keymapGetting && keymapSetting && keymapResetting &&
-             publishing);
+             reloading && running && keymapGetting && keymapSetting &&
+             keymapResetting && publishing);
     Q_UNUSED(listingSessions)
     Q_UNUSED(getting)
     Q_UNUSED(setting)
     Q_UNUSED(patching)
     Q_UNUSED(listing)
+    Q_UNUSED(reloading)
     Q_UNUSED(running)
     Q_UNUSED(keymapGetting)
     Q_UNUSED(keymapSetting)

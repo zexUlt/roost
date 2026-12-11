@@ -85,6 +85,10 @@ class PaletteModel : public QAbstractListModel, public QQmlParserStatus {
     Q_PROPERTY(bool trailingSeparator READ trailingSeparator WRITE
                    setTrailingSeparator NOTIFY separatorsChanged)
 
+    // Command ids that are left out of every row (and of the menus).
+    Q_PROPERTY(QStringList hiddenCommands READ hiddenCommands WRITE
+                   setHiddenCommands NOTIFY hiddenCommandsChanged)
+
 public:
     enum ERole {
         CommandIdRole = Qt::UserRole + 1,
@@ -152,8 +156,10 @@ public:
 
     QString filter() const { return Filter_; }
     void setFilter(const QString& filter);
-    int total() const { return static_cast<int>(Entries_.size()); }
+    int total() const;
     int revision() const { return Revision_; }
+    QStringList hiddenCommands() const { return Hidden_; }
+    void setHiddenCommands(const QStringList& hidden);
     QString menu() const { return Menu_; }
     void setMenu(const QString& menu);
     bool leadingSeparator() const { return LeadingSeparator_; }
@@ -185,6 +191,7 @@ signals:
     void filterChanged();
     void totalChanged();
     void menuChanged();
+    void hiddenCommandsChanged();
     void separatorsChanged();
 
 private:
@@ -198,6 +205,7 @@ private:
     api::Api* Api_ = nullptr;
     QString Filter_;
     QString Menu_;
+    QStringList Hidden_;
     bool LeadingSeparator_ = false;
     bool TrailingSeparator_ = false;
     int Revision_ = 0;

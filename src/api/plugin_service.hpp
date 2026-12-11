@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "api/bus_service.hpp"
 #include "core/rpc.hpp"
 #include "terminal/io_thread.hpp"
 
@@ -18,12 +19,17 @@ class PluginService : public QObject {
     Q_OBJECT
 
 public:
-    explicit PluginService(IoThread& io, QObject* parent = nullptr);
+    PluginService(IoThread& io, BusService& bus, QObject* parent = nullptr);
 
     // Asks roostd for the list and replaces the cache with it; Changed
-    // follows. Api calls it once the connection is up. Does nothing while a
-    // fetch is in flight.
+    // follows. Api calls it once the connection is up. A call while a fetch
+    // is in flight is not lost: one more fetch follows it, so the cache ends
+    // with the answer to the last call.
     void Fetch();
+
+    // Asks roostd to scan the plugin directories again (plugins.reload) and
+    // takes its answer as the list; Changed follows. The future has the answer.
+    QFuture<rpc::Result> Reload();
 
     bool IsLoaded() const;
 
@@ -40,7 +46,12 @@ signals:
     void Changed();
 
 private:
+    void Subscribe();
+    void Take(const rpc::Result& answer);
+
     IoThread& Io_;
+    BusService& Bus_;
+    bool FetchAgain_ = false;
     QJsonObject Cache_;
     bool Loaded_ = false;
     bool Fetching_ = false;

@@ -8,22 +8,48 @@
 
 namespace roost::api {
 
-PluginService::PluginService(IoThread& io, QObject* parent)
-    : QObject(parent), Io_(io) {}
+PluginService::PluginService(IoThread& io, BusService& bus, QObject* parent)
+    : QObject(parent), Io_(io), Bus_(bus) {
+    // The listener outlives a lost connection: Api resubscribes after hello,
+    // and Fetch there reads the list anyway.
+    static_cast<void>(
+        Bus_.Subscribe(QStringLiteral("plugins.changed"), this,
+                       [this](const QString& /*name*/,
+                              const rpc::Value& /*payload*/) { Fetch(); }));
+}
+
+void PluginService::Take(const rpc::Result& answer) {
+    if (answer) {
+        Cache_ = answer->toObject();
+        Loaded_ = true;
+        emit Changed();
+    }
+}
+
+QFuture<rpc::Result> PluginService::Reload() {
+    if (!CheckThread(*this, "PluginService::Reload")) {
+        return rpc::Ready(std::unexpected(WrongThread()));
+    }
+    return Io_.Request(QStringLiteral("plugins.reload"))
+        .then(this, [this](rpc::Result answer) {
+            Take(answer);
+            return answer;
+        });
+}
 
 void PluginService::Fetch() {
-    if (!CheckThread(*this, "PluginService::Fetch") || Fetching_) {
+    if (!CheckThread(*this, "PluginService::Fetch")) {
+        return;
+    }
+    if (Fetching_) {
+        FetchAgain_ = true;
         return;
     }
     Fetching_ = true;
     Io_.Request(QStringLiteral("plugins.list"))
         .then(this, [this](rpc::Result answer) {
             Fetching_ = false;
-            if (answer) {
-                Cache_ = answer->toObject();
-                Loaded_ = true;
-                emit Changed();
-            }
+            Take(answer);
             // Each waiting List() has its own future: a future takes one
             // continuation, and the second `.then` on a shared one drops the
             // first.
@@ -32,6 +58,9 @@ void PluginService::Fetch() {
             for (QPromise<rpc::Result>& promise : waiting) {
                 promise.addResult(answer);
                 promise.finish();
+            }
+            if (std::exchange(FetchAgain_, false)) {
+                Fetch();
             }
         });
 }
@@ -56,7 +85,10 @@ QFuture<rpc::Result> PluginService::List() {
     promise.start();
     QFuture<rpc::Result> future = promise.future();
     Waiting_.push_back(std::move(promise));
-    Fetch();
+    // The fetch in flight answers this call too: no second one.
+    if (!Fetching_) {
+        Fetch();
+    }
     return future;
 }
 

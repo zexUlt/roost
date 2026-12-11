@@ -1250,6 +1250,8 @@ ApplicationWindow {
             Roost.commands.registerCommand("shell.palette", () => root.openPalette());
             Roost.commands.registerCommand("shell.settings", args => root.openSettings(args));
             Roost.commands.registerCommand("shell.about", () => root.openAbout());
+            Roost.commands.registerCommand("shell.reloadPlugins", () => Roost.call("plugins.reload"));
+            Roost.commands.registerCommand("shell.restartDaemon", () => restartDialog.ask(null));
             Roost.commands.registerCommand("terminal.fontBigger", () => root.changeFontSize(1));
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());
@@ -1290,12 +1292,15 @@ ApplicationWindow {
 
         lists: layoutView
         anchorField: field
+        hiddenCommands: root.daemonRestartable ? [] : ["shell.restartDaemon"]
     }
 
     RestartDialog {
         id: restartDialog
 
-        needed: root.connection === "refused" && root.restartOffered
+        // The banner of a refused connection, and the palette command while
+        // the window can restart roostd.
+        needed: (root.connection === "refused" && root.restartOffered) || (root.daemonRestartable && !root.daemonRestarting)
         onRestartConfirmed: root.restartRequested()
         onKeyboardLost: Qt.callLater(layoutView.returnKeyboard)
     }
