@@ -21,7 +21,7 @@ set_target_properties(pulls-backend PROPERTIES
 
 configure_file(plugin.json ${ROOST_PULLS_PLUGIN_DIR}/plugin.json COPYONLY)
 # A module of plain QML: its files are copied, no library.
-foreach(file qmldir PullsPopup.qml)
+foreach(file qmldir PullsPopup.qml PullsFeed.qml)
     configure_file(qml/RoostPulls/${file}
         ${ROOST_PULLS_PLUGIN_DIR}/qml/RoostPulls/${file} COPYONLY)
 endforeach()
@@ -29,6 +29,7 @@ endforeach()
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/pulls
     COMPONENT roost)
 install(FILES qml/RoostPulls/qmldir qml/RoostPulls/PullsPopup.qml
+    qml/RoostPulls/PullsFeed.qml
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/pulls/qml/RoostPulls
     COMPONENT roost)
 roost_install_plugin_binary(pulls pulls-backend backend)

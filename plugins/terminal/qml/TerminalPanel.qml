@@ -137,10 +137,11 @@ FocusScope {
         return oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "));
     }
 
-    // The pull requests of the shown session, from the document of the plugin
-    // `pulls` ({"<agent>/<id>": [{number, repo, title, state, draft, url, checks,
-    // review, status}]}); empty without a session, without that plugin or while the
-    // session has none.
+    // The pull requests of the shown session, from the documents of the
+    // plugins with `contributes.pullsSource` (PullsFeed; {"<agent>/<id>":
+    // [{number, repo, title, state, draft, url, checks, review, status}]});
+    // empty without a session, without the plugin `pulls` (the module) or while
+    // the session has none.
     property var pulls: ({})
     // The line `problem` of that document: gh is missing or not logged in.
     property string pullsProblem: ""
@@ -151,15 +152,12 @@ FocusScope {
     // not there. It hangs under the button of the head.
     property var pullsPopup: null
 
-    function readPulls() {
-        Roost.store.get("pulls", (error, result) => {
-            root.pulls = error ? {} : (result.document.pulls ?? {});
-            root.pullsProblem = error ? "" : (result.document.problem ?? "");
-        });
-    }
-
     function makePullsPopup() {
         try {
+            // The merged documents of all the pull request sources.
+            const feed = Qt.createQmlObject("import RoostPulls\nPullsFeed {}", root, "PullsFeed");
+            root.pulls = Qt.binding(() => feed.map);
+            root.pullsProblem = Qt.binding(() => feed.problem);
             const popup = Qt.createQmlObject("import RoostPulls\nPullsPopup {}", pullsButton, "PullsPopup");
             popup.pulls = Qt.binding(() => root.sessionPulls);
             popup.problem = Qt.binding(() => root.pullsProblem);
@@ -176,27 +174,6 @@ FocusScope {
     function showPulls() {
         if (pullsPopup !== null && pullsPopup.count > 0 && !pullsPopup.visible) {
             pullsPopup.open();
-        }
-    }
-
-    Connections {
-        target: Roost
-
-        function onConnectedChanged() {
-            if (Roost.connected) {
-                root.readPulls();
-            }
-        }
-    }
-
-    Connections {
-        target: Roost.store
-
-        function onChanged(plugin, document) {
-            if (plugin === "pulls") {
-                root.pulls = document.pulls ?? {};
-                root.pullsProblem = document.problem ?? "";
-            }
         }
     }
 
@@ -240,9 +217,6 @@ FocusScope {
             Roost.commands.registerCommand("pulls.show", () => showPulls());
         }
         makePullsPopup();
-        if (Roost.connected) {
-            readPulls();
-        }
         registerSessionCommands();
         refreshAll();
     }
