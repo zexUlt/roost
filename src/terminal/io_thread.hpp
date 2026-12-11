@@ -84,6 +84,12 @@ public:
     // terminals keep the library's defaults. Dropped after Stop.
     void SetColors(const TerminalColors& colors);
 
+    // The history lines (VtTerminal::SetScrollbackLines) of every shell
+    // terminal open now; the terminals of agent sessions keep the library's
+    // limit. One opened later has the limit of roostd's terminal, which the
+    // snapshot carries.
+    void SetShellScrollback(std::size_t lines);
+
     // Input for a channel; dropped if the channel is not connected.
     void SendInput(std::uint32_t channel, const QByteArray& bytes);
 

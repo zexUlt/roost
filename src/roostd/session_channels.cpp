@@ -307,7 +307,13 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
     }
 
     // From the snapshot on, nothing runs that could add output.
-    const auto snapshot = session->Snapshot();
+    // A shell's long history is cut to fit; an agent's terminal keeps the
+    // library's small limit and never needs it.
+    // A shell's long history is cut to fit; an agent's terminal keeps the
+    // library's small limit and never needs it.
+    const auto snapshot = open->Key.Agent == SHELL_AGENT
+                              ? session->SnapshotWithin(MAX_CHANNEL_BYTES)
+                              : session->Snapshot();
     if (!snapshot) {
         finish(std::unexpected(InternalError(snapshot.error())));
         return;

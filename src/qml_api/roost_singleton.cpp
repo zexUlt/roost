@@ -9,6 +9,7 @@
 
 #include "api/dispatcher.hpp"
 #include "core/protocol.hpp"
+#include "core/shell_scrollback.hpp"
 #include "qml_api/agent_commands.hpp"
 #include "qml_api/js_callback.hpp"
 #include "terminal/physical_keys.hpp"
@@ -98,24 +99,38 @@ void RoostSingleton::setApi(api::Api& api) {
     connect(Theme_, &Theme::terminalColorsChanged, this,
             [this] { Api_->Io().SetColors(Theme_->terminalColors()); });
     Api_->Io().SetColors(Theme_->terminalColors());
+    // The history of shells follows settings.shellScrollbackLines, as
+    // roostd's does (core/shell_scrollback.hpp); a document that cannot be
+    // read gives the default, which roostd uses then too.
+    const auto followScrollback = [this](const QJsonObject& document) {
+        const ShellScrollback scrollback = ReadShellScrollback(document);
+        if (!scrollback.Problem.isEmpty()) {
+            qWarning("roost: %s", qUtf8Printable(scrollback.Problem));
+        }
+        Api_->Io().SetShellScrollback(scrollback.Lines);
+    };
+    followScrollback(QJsonObject());
     connect(&api.Store(), &api::StoreService::Changed, this,
-            [this](const QString& plugin, const QJsonObject& document) {
+            [this, followScrollback](const QString& plugin,
+                                     const QJsonObject& document) {
                 if (plugin == QLatin1String("settings")) {
+                    followScrollback(document);
                     Theme_->follow(document);
                     Updates_->follow(document);
                 } else if (plugin == QLatin1String("updates")) {
                     Updates_->followState(document);
                 }
             });
-    connect(&api, &api::Api::Connected, this, [this] {
+    connect(&api, &api::Api::Connected, this, [this, followScrollback] {
         // A settings that cannot be read leaves the theme as it is, and the
         // check for updates on, as by default.
         Api_->Store()
             .Get(QStringLiteral("settings"))
-            .then(this, [this](const rpc::Result& result) {
+            .then(this, [this, followScrollback](const rpc::Result& result) {
                 if (result) {
                     const QJsonObject document =
                         result->toObject().value("document").toObject();
+                    followScrollback(document);
                     Theme_->follow(document);
                     Updates_->follow(document);
                 } else {

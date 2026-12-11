@@ -9,6 +9,7 @@
 
 #include <limits>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 
 #include "core/protocol.hpp"
@@ -18,6 +19,9 @@
 namespace roost {
 
 namespace {
+
+// The agent of the shells of shell.spawn (session_channels.hpp).
+const QString SHELL_AGENT = QStringLiteral("shell");
 
 template <typename TResult>
 using SharedPromise = std::shared_ptr<QPromise<TResult>>;
@@ -89,9 +93,18 @@ public:
             params.insert(QStringLiteral("rows"), size->second);
         }
         Rpc_->Request(QStringLiteral("session.open"), params)
-            .then([this, promise](rpc::Result answer) {
-                OnOpenAnswer(promise, answer);
+            .then([this, promise,
+                   shell = agent == SHELL_AGENT](rpc::Result answer) {
+                OnOpenAnswer(promise, answer, shell);
             });
+    }
+
+    void SetShellScrollback(std::size_t lines) {
+        for (const auto& [channel, entry] : Sessions_) {
+            if (ShellChannels_.contains(channel)) {
+                ApplyScrollback(channel, *entry.Session, lines);
+            }
+        }
     }
 
     void SendInput(std::uint32_t channel, const QByteArray& bytes) {
@@ -226,8 +239,19 @@ private:
         return entry.Session->Resize(lock, columns, rows);
     }
 
+    static void ApplyScrollback(std::uint32_t channel, TerminalSession& session,
+                                std::size_t lines) {
+        const auto lock = session.Lock();
+        if (const auto set = session.SetScrollbackLines(lock, lines); !set) {
+            qWarning(
+                "channel %u: cannot set the scrollback: %s; the terminal "
+                "keeps its limit",
+                channel, qPrintable(set.error()));
+        }
+    }
+
     void OnOpenAnswer(const SharedPromise<OpenResult>& promise,
-                      const rpc::Result& answer) {
+                      const rpc::Result& answer, bool shell) {
         if (!answer) {
             Deliver(promise, OpenResult(std::unexpected(answer.error())));
             return;
@@ -242,6 +266,9 @@ private:
         }
         Opening_.insert_or_assign(static_cast<std::uint32_t>(*channel),
                                   promise);
+        if (shell) {
+            ShellChannels_.insert(static_cast<std::uint32_t>(*channel));
+        }
     }
 
     void OnSnapshot(std::uint32_t channel, const QByteArray& bytes) {
@@ -372,6 +399,7 @@ private:
             Deliver(promise, OpenResult(std::unexpected(Lost(reason))));
         }
         Sessions_.clear();
+        ShellChannels_.clear();
         const std::scoped_lock lock(Owner_.AckMutex_);
         Owner_.Acks_.clear();
     }
@@ -383,6 +411,8 @@ private:
     std::unordered_map<std::uint32_t, Entry> Sessions_;
     // What SetColors was last given; kept over a reconnect.
     std::optional<TerminalColors> Colors_;
+    // The channels of shells.
+    std::unordered_set<std::uint32_t> ShellChannels_;
 };
 
 IoThread::IoThread(QObject* parent)
@@ -449,6 +479,10 @@ void IoThread::SendInput(std::uint32_t channel, const QByteArray& bytes) {
 
 void IoThread::SetColors(const TerminalColors& colors) {
     Post([colors](Worker& worker) { worker.SetColors(colors); });
+}
+
+void IoThread::SetShellScrollback(std::size_t lines) {
+    Post([lines](Worker& worker) { worker.SetShellScrollback(lines); });
 }
 
 QFuture<rpc::Result> IoThread::Resize(std::uint32_t channel, quint16 columns,

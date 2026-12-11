@@ -181,6 +181,7 @@ private slots:
     void JunkIsNotASnapshot();
     void ATruncatedSnapshotIsRefused();
     void BytesAfterASnapshotAreRefused();
+    void TheScrollbackLimitSetsTheHistoryAndASnapshotCarriesIt();
 };
 
 void VtTerminalTest::ACutStreamEndsWhereTheWholeOneDoes() {
@@ -442,6 +443,37 @@ void VtTerminalTest::BytesAfterASnapshotAreRefused() {
     const auto followed = VtTerminal::FromSnapshot(snapshot + "x");
     QVERIFY(!followed);
     QCOMPARE(followed.error(), QString("1 bytes follow the snapshot"));
+}
+
+void VtTerminalTest::TheScrollbackLimitSetsTheHistoryAndASnapshotCarriesIt() {
+    QByteArray lines;
+    for (int i = 0; i < 30000; ++i) {
+        lines += "line " + QByteArray::number(i) + "\r\n";
+    }
+    VtTerminal library = Make();
+    library.Write(lines);
+    QCOMPARE_LT(library.ScrollbackRows(), 2000U);
+
+    VtTerminal terminal = Make();
+    QVERIFY(terminal.SetScrollbackLines(20000));
+    terminal.Write(lines);
+    // Whole pages are cut: the limit holds to within a page or so.
+    QCOMPARE_GE(terminal.ScrollbackRows(), 19000U);
+    QCOMPARE_LT(terminal.ScrollbackRows(), 21000U);
+
+    auto restored = VtTerminal::FromSnapshot(SnapshotOf(terminal));
+    QVERIFY(restored);
+    QCOMPARE(restored->ScrollbackRows(), terminal.ScrollbackRows());
+    // The limit came with the snapshot: more output does not grow it.
+    restored->Write(lines);
+    QCOMPARE_GE(restored->ScrollbackRows(), 19000U);
+    QCOMPARE_LT(restored->ScrollbackRows(), 21000U);
+
+    // Lowering the limit drops the oldest rows at once; zero keeps none.
+    QVERIFY(terminal.SetScrollbackLines(5000));
+    QCOMPARE_LT(terminal.ScrollbackRows(), 6000U);
+    QVERIFY(terminal.SetScrollbackLines(0));
+    QCOMPARE(terminal.ScrollbackRows(), 0U);
 }
 
 QTEST_GUILESS_MAIN(VtTerminalTest)

@@ -3,6 +3,7 @@
 #include <QJsonValue>
 #include <QtLogging>
 
+#include "core/shell_scrollback.hpp"
 #include "core/theme_source.hpp"
 #include "roostd/warm_pool.hpp"
 
@@ -45,6 +46,16 @@ TerminalColorsService::~TerminalColorsService() {
 }
 
 void TerminalColorsService::Apply(const QJsonObject& settings) {
+    // The terminals' other setting, taken from the same document and events.
+    const ShellScrollback scrollback = ReadShellScrollback(settings);
+    if (scrollback.Problem != LoggedScrollback_) {
+        LoggedScrollback_ = scrollback.Problem;
+        if (!LoggedScrollback_.isEmpty()) {
+            qWarning("roostd: %s", qUtf8Printable(LoggedScrollback_));
+        }
+    }
+    Pool_.SetShellScrollback(scrollback.Lines);
+
     ResolvedTheme theme = ResolveTheme(settings);
     const ResolvedTerminalColors resolved = ResolveTerminalColors(theme.Tokens);
     if (resolved.Fallback) {

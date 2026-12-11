@@ -22,9 +22,10 @@ class WarmPool;
 // It reads settings.theme at start and again after every store.set and
 // store.patch of the document, by the store.changed event those publish; the
 // colours go to all warm terminals and to those opened later (WarmPool). A
-// file edited by hand is not noticed. A theme the daemon does not know, or a
-// document that cannot be read, gives the default theme, and a line in the
-// log says so once.
+// file edited by hand is not noticed. Also from the same document:
+// settings.shellScrollbackLines, the history of shell terminals (WarmPool). A
+// theme the daemon does not know, or a document that cannot be read, gives the
+// default theme, and a line in the log says so once.
 //
 // The server and the pool must outlive it.
 class TerminalColorsService : public QObject {
@@ -47,6 +48,7 @@ private:
     // What the pool has, and the problem last logged.
     std::optional<TerminalColors> Applied_;
     QString Logged_;
+    QString LoggedScrollback_;
 };
 
 }  // namespace roost

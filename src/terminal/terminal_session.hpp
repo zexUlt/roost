@@ -96,6 +96,10 @@ public:
     // another session, as every call that takes one.
     std::expected<void, QString> Resize(const Locked& lock, quint16 columns,
                                         quint16 rows);
+    // See VtTerminal::SetScrollbackLines and ScrollbackRows.
+    std::expected<void, QString> SetScrollbackLines(const Locked& lock,
+                                                    std::size_t lines);
+    std::size_t ScrollbackRows(const Locked& lock) const;
     // For tests: see VtTerminal::Dump.
     std::expected<QByteArray, QString> Dump(const Locked& lock) const;
     // The default colours of the terminal and the colour of the selection;

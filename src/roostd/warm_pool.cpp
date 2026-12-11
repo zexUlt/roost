@@ -38,6 +38,28 @@ std::expected<QByteArray, QString> WarmSession::Snapshot() const {
     return Terminal_.Snapshot();
 }
 
+std::expected<QByteArray, QString> WarmSession::SnapshotWithin(
+    qsizetype maxBytes) {
+    auto snapshot = Terminal_.Snapshot();
+    // Each round halves the history until the snapshot fits; the rows cut
+    // are gone from the daemon's terminal too, so that the next window gets
+    // the same ones.
+    std::size_t limit = Terminal_.ScrollbackRows();
+    while (snapshot && snapshot->size() > maxBytes && limit > 0) {
+        limit /= 2;
+        if (auto set = Terminal_.SetScrollbackLines(limit); !set) {
+            return std::unexpected(set.error());
+        }
+        snapshot = Terminal_.Snapshot();
+    }
+    return snapshot;
+}
+
+std::expected<void, QString> WarmSession::SetScrollbackLines(
+    std::size_t lines) {
+    return Terminal_.SetScrollbackLines(lines);
+}
+
 void WarmSession::Write(QByteArrayView bytes) {
     if (!Closed_) {
         Pty_->Write(bytes);
@@ -119,6 +141,9 @@ std::expected<WarmSession*, QString> WarmPool::Spawn(const WarmSessionKey& key,
         return started;
     }
     WarmSession* session = *started;
+    if (ShellScrollback_) {
+        ApplyScrollback(session, *ShellScrollback_);
+    }
     Spawned_.insert(session);
     connect(session, &WarmSession::Closed, this,
             [this, session] { Spawned_.remove(session); });
@@ -153,6 +178,20 @@ std::expected<WarmSession*, QString> WarmPool::Start(const WarmSessionKey& key,
         return std::unexpected(started.error());
     }
     return session;
+}
+
+void WarmPool::ApplyScrollback(WarmSession* session, std::size_t lines) {
+    if (const auto set = session->SetScrollbackLines(lines); !set) {
+        qWarning("roostd: cannot set the scrollback of %s: %s; it keeps its",
+                 qPrintable(session->Key().Session), qPrintable(set.error()));
+    }
+}
+
+void WarmPool::SetShellScrollback(std::size_t lines) {
+    ShellScrollback_ = lines;
+    for (WarmSession* shell : std::as_const(Spawned_)) {
+        ApplyScrollback(shell, lines);
+    }
 }
 
 void WarmPool::SetColors(const TerminalColors& colors) {
