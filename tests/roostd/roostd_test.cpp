@@ -701,8 +701,7 @@ private slots:
                                     TIMEOUT_MS));
             QVERIFY(hello.result());
         }
-        // The flood is killed at the end, or with the connection at the
-        // latest.
+        // The flood ends with its connection.
         const auto [flood, floodChannel] =
             OpenShell(slow, {"/bin/sh", "-c", "exec yes"});
         const auto [echo, echoChannel] = OpenShell(other, {"/bin/cat"});
@@ -754,8 +753,10 @@ private slots:
         socket->blockSignals(false);
         QMetaObject::invokeMethod(socket, "readyRead");
         QTRY_VERIFY_WITH_TIMEOUT(received > 8U * 1024 * 1024, TIMEOUT_MS);
-        QVERIFY(Call(slow, "shell.kill", QJsonObject{{"id", flood}}));
-        QVERIFY(Call(slow, "shells.list", QJsonObject()));
+        // No call over this connection: a reply waits behind the backlog of
+        // the flood in the same stream, for longer than any timeout on a
+        // loaded machine. The flood ends with the connection.
+        QCOMPARE(socket->state(), QLocalSocket::ConnectedState);
     }
 
     void KilledDaemonIsReplaced() {
