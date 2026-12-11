@@ -165,6 +165,10 @@ public:
     // The terminal drops it by itself when its text is erased, which the GUI
     // thread learns of from this. Readable from any thread.
     bool SelectionAtLastRender() const { return SelectionAtLastRender_; }
+    // See VtTerminal::Title, WorkingDirectory and BellCount.
+    QString Title(const Locked& lock) const;
+    QString WorkingDirectory(const Locked& lock) const;
+    quint64 BellCount(const Locked& lock) const;
     // Whether bracketed paste is on, for VtTerminal::EncodePaste, which then
     // runs without the lock. False for a wrong token.
     bool BracketedPaste(const Locked& lock) const;

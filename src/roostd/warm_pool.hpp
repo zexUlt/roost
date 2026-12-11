@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QHashFunctions>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <expected>
@@ -111,6 +112,15 @@ public:
     std::expected<WarmSession*, QString> Open(const WarmSessionKey& key,
                                               const PtySpec& spec,
                                               PtySize size);
+    // A session outside the pool: like Open's new one, but not warm, not
+    // counted in Capacity and never evicted; it ends when its program exits
+    // or at Hangup. Find does not see it; it gets the colours of SetColors.
+    std::expected<WarmSession*, QString> Spawn(const WarmSessionKey& key,
+                                               const PtySpec& spec,
+                                               PtySize size);
+    // Closes the session with the reason and hangs its program up, as an
+    // eviction does. Does nothing to a session that is closed already.
+    void Hangup(WarmSession* session, const QString& reason);
     // Null if the session is not warm.
     WarmSession* Find(const WarmSessionKey& key) const;
     // The session counts as viewed now.
@@ -131,11 +141,15 @@ public:
     std::vector<WarmSessionKey> KeysMostRecentFirst() const;
 
 private:
+    std::expected<WarmSession*, QString> Start(const WarmSessionKey& key,
+                                               const PtySpec& spec,
+                                               PtySize size);
     void Forget(WarmSession* session);
     void EvictExtra();
 
     WarmPoolOptions Options_;
     QHash<WarmSessionKey, WarmSession*> Sessions_;
+    QSet<WarmSession*> Spawned_;
     quint64 Clock_ = 0;
     std::optional<TerminalColors> Colors_;
 };

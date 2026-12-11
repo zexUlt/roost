@@ -202,7 +202,11 @@ std::optional<std::pair<qsizetype, qsizetype>> UrlAround(const QString& text,
 }  // namespace
 
 struct VtTerminal::State {
-    explicit State(GhosttyTerminal terminal) : Terminal(terminal) {}
+    explicit State(GhosttyTerminal terminal) : Terminal(terminal) {
+        ghostty_terminal_set(Terminal, GHOSTTY_TERMINAL_OPT_USERDATA, this);
+        ghostty_terminal_set(Terminal, GHOSTTY_TERMINAL_OPT_BELL,
+                             reinterpret_cast<const void*>(&State::Bell));
+    }
     State(const State&) = delete;
     State& operator=(const State&) = delete;
     ~State() {
@@ -343,6 +347,10 @@ struct VtTerminal::State {
         [&]() noexcept { respond(response); }();
     }
 
+    static void Bell(GhosttyTerminal /*terminal*/, void* userdata) {
+        ++static_cast<State*>(userdata)->Bells;
+    }
+
     // The colour scheme report (CSI ? 996 n): the library asks, this answers
     // from the background that SetColors was given.
     static bool ColorScheme(GhosttyTerminal /*terminal*/, void* userdata,
@@ -357,6 +365,7 @@ struct VtTerminal::State {
     GhosttySelectionGesture Gesture = nullptr;
     ResponseHandler Respond;
     bool Dark = true;
+    quint64 Bells = 0;
 };
 
 VtTerminal::VtTerminal(std::unique_ptr<State> state)
@@ -990,6 +999,28 @@ std::expected<std::optional<VtTerminal::Link>, QString> VtTerminal::LinkAt(
     }
     return link;
 }
+
+namespace {
+QString ReadString(GhosttyTerminal terminal, GhosttyTerminalData what) {
+    GhosttyString text{};
+    if (ghostty_terminal_get(terminal, what, &text) != GHOSTTY_SUCCESS) {
+        return {};
+    }
+    // Borrowed until the next call that changes the terminal: copied here.
+    return QString::fromUtf8(reinterpret_cast<const char*>(text.ptr),
+                             static_cast<qsizetype>(text.len));
+}
+}  // namespace
+
+QString VtTerminal::Title() const {
+    return ReadString(State_->Terminal, GHOSTTY_TERMINAL_DATA_TITLE);
+}
+
+QString VtTerminal::WorkingDirectory() const {
+    return ReadString(State_->Terminal, GHOSTTY_TERMINAL_DATA_PWD);
+}
+
+quint64 VtTerminal::BellCount() const { return State_->Bells; }
 
 bool VtTerminal::BracketedPaste() const {
     GhosttyTerminalModeConfig mode{.mode = GHOSTTY_MODE_BRACKETED_PASTE,

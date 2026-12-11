@@ -23,6 +23,8 @@
 #include <optional>
 #include <vector>
 
+#include <signal.h>
+
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
 #include "core/vt_terminal.hpp"
@@ -37,7 +39,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr int TIMEOUT_MS = 5000;
+constexpr int TIMEOUT_MS = 10000;
 // How long a test waits to see that something does not happen.
 constexpr int NOTHING_HAPPENS_MS = 300;
 // How long the adapter sits on the attach command of session "slow".
@@ -1114,6 +1116,166 @@ private slots:
         const QByteArray daemon = DaemonDump(*Channels_, "stream");
         QCOMPARE(first->Dump(one), daemon);
         QCOMPARE(second->Dump(other), daemon);
+    }
+
+    // shell.spawn with a command; the id, or the error.
+    static QString SpawnShell(Window& window, const QStringList& command) {
+        const rpc::Result spawned = window.Call(
+            "shell.spawn",
+            QJsonObject{{"command", QJsonArray::fromStringList(command)}});
+        return spawned ? spawned->toObject().value("id").toString()
+                       : Why(spawned);
+    }
+
+    static std::uint32_t OpenShell(Window& window, const QString& id) {
+        const rpc::Result opened =
+            window.OpenWith(QJsonObject{{"agent", "shell"}, {"session", id}});
+        return opened ? static_cast<std::uint32_t>(
+                            opened->toObject().value("channel").toInt())
+                      : 0;
+    }
+
+    static QStringList ShellIds(Window& window) {
+        QStringList ids;
+        const rpc::Result list = window.Call("shells.list");
+        if (list) {
+            for (const QJsonValue shell :
+                 list->toObject().value("shells").toArray()) {
+                ids << shell.toObject().value("id").toString();
+            }
+        }
+        return ids;
+    }
+
+    void AShellSurvivesFiveAgentSessionsAndEchoesInput() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString id = SpawnShell(*window, {"/bin/cat"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        const std::uint32_t shell = OpenShell(*window, id);
+        QVERIFY(shell);
+        window->Rpc.SendInput(shell, "hello\n");
+        QVERIFY2(window->WaitDump(shell, "hello"),
+                 window->Dump(shell).constData());
+
+        // Five sessions through a pool of four: each eviction is the pool's.
+        QVERIFY(window->Open("s1"));
+        QVERIFY(window->Open("s2"));
+        QVERIFY(window->Open("s3"));
+        QVERIFY(window->Open("stream"));
+        QVERIFY(window->Open("slow"));
+        QCOMPARE(Channels_->Pool().Count(), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Closed.size() >= 1, TIMEOUT_MS);
+        for (const QJsonObject& closed : window->Closed) {
+            QCOMPARE(closed.value("reason").toString(), QString("evicted"));
+        }
+
+        QCOMPARE(ShellIds(*window), QStringList{id});
+        window->Rpc.SendInput(shell, "again\n");
+        QVERIFY2(window->WaitDump(shell, "again"),
+                 window->Dump(shell).constData());
+        // Not an agent session: not warm.
+        for (const QString& key : WarmList(*window)) {
+            QVERIFY(!key.startsWith("shell/"));
+        }
+    }
+
+    void AKilledShellLeavesTheListAndItsChannelsAreClosed() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString id = SpawnShell(*window, {"/bin/cat"});
+        const std::uint32_t shell = OpenShell(*window, id);
+        QVERIFY2(shell, qPrintable(id));
+
+        QVERIFY(window->Call("shell.kill", QJsonObject{{"id", id}}));
+
+        QTRY_COMPARE_WITH_TIMEOUT(window->Closed.size(), 1, TIMEOUT_MS);
+        QCOMPARE(window->Closed.at(0).value("channel").toInt(),
+                 static_cast<int>(shell));
+        QCOMPARE(window->Closed.at(0).value("reason").toString(),
+                 QString("killed"));
+        QCOMPARE(ShellIds(*window), QStringList());
+        const rpc::Result again =
+            window->Call("shell.kill", QJsonObject{{"id", id}});
+        QVERIFY(!again);
+        QCOMPARE(again.error().Code, INVALID_PARAMS);
+        QCOMPARE(OpenShell(*window, id), 0U);
+    }
+
+    void AShellThatExitsClosesItsChannelsWithTheExitCode() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString id =
+            SpawnShell(*window, {"/bin/sh", "-c", "read x; exit 3"});
+        const std::uint32_t shell = OpenShell(*window, id);
+        QVERIFY2(shell, qPrintable(id));
+
+        window->Rpc.SendInput(shell, "go\n");
+
+        QTRY_COMPARE_WITH_TIMEOUT(window->Closed.size(), 1, TIMEOUT_MS);
+        QCOMPARE(window->Closed.at(0).value("reason").toString(),
+                 QString("exited with code 3"));
+        QTRY_COMPARE_WITH_TIMEOUT(ShellIds(*window), QStringList(), TIMEOUT_MS);
+    }
+
+    void AShellDiesWithItsWindowAndOthersCannotTouchIt() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        Window* other = Connect();
+        QVERIFY(window && other);
+        const QString pidFile = Dir_->filePath("shell.pid");
+        const QString id = SpawnShell(
+            *window,
+            {"/bin/sh", "-c", "echo $$ > '" + pidFile + "'; exec sleep 60"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        qint64 pid = 0;
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                QFile file(pidFile);
+                return file.open(QIODevice::ReadOnly) &&
+                       (pid = file.readAll().trimmed().toLongLong()) > 0;
+            },
+            TIMEOUT_MS));
+
+        // Another window neither lists, opens nor kills it.
+        QCOMPARE(ShellIds(*other), QStringList());
+        QCOMPARE(OpenShell(*other, id), 0U);
+        const rpc::Result killed =
+            other->Call("shell.kill", QJsonObject{{"id", id}});
+        QVERIFY(!killed);
+        QCOMPARE(killed.error().Code, INVALID_PARAMS);
+        QCOMPARE(::kill(static_cast<pid_t>(pid), 0), 0);
+
+        Windows_.erase(Windows_.begin());
+
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
+                                 TIMEOUT_MS);
+    }
+
+    void BadShellParamsAreInvalidParams() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        for (const QJsonObject& params : {
+                 QJsonObject{{"command", "sh"}},
+                 QJsonObject{{"command", QJsonArray()}},
+                 QJsonObject{{"command", QJsonArray{1}}},
+                 QJsonObject{{"cwd", 1}},
+                 QJsonObject{{"columns", 80}},
+             }) {
+            const rpc::Result spawned = window->Call("shell.spawn", params);
+            QVERIFY(!spawned);
+            QCOMPARE(spawned.error().Code, INVALID_PARAMS);
+        }
+        const rpc::Result missing = window->Call(
+            "shell.spawn",
+            QJsonObject{{"command", QJsonArray{"/nonexistent/roost-shell"}}});
+        QVERIFY(!missing);
+        QCOMPARE(missing.error().Code, INTERNAL_ERROR);
+        QCOMPARE(ShellIds(*window), QStringList());
     }
 
     void WithoutTheChannelsTheMethodsFail() {

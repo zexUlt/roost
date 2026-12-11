@@ -940,6 +940,9 @@ private slots:
         QTest::newRow("agent id in capitals")
             << agents(QJsonArray{QJsonObject{{"id", "Claude"}}})
             << "an agent needs an id";
+        QTest::newRow("agent shell is reserved")
+            << agents(QJsonArray{QJsonObject{{"id", "shell"}}})
+            << "the agent \"shell\" is reserved";
         QTest::newRow("capabilities as string")
             << agents(QJsonArray{
                    QJsonObject{{"id", "claude"}, {"capabilities", "all"}}})
