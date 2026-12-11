@@ -9,6 +9,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -16,6 +17,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -43,6 +45,8 @@ using roost::testing::RelayStandardError;
 namespace {
 
 constexpr int TIMEOUT_MS = 10000;
+// The history of shells that the tests ask for: not the default.
+constexpr int SHELL_LINES = 100000;
 constexpr const char* SESSION_ID = "bg-1b2c3d4e";
 constexpr quint16 COLUMNS = 80;
 constexpr quint16 ROWS = 24;
@@ -276,6 +280,16 @@ private:
         if (!WriteFakeClaude()) {
             return false;
         }
+        // The setting of the shells' history, as roostd reads it at start.
+        QFile settings(Dir_->filePath("config/settings.json"));
+        if (!QDir(Dir_->path()).mkpath("config") ||
+            !settings.open(QIODevice::WriteOnly) ||
+            settings.write(QJsonDocument(QJsonObject{{"shellScrollbackLines",
+                                                      SHELL_LINES}})
+                               .toJson()) < 0) {
+            return false;
+        }
+        settings.close();
         QProcessEnvironment environment =
             QProcessEnvironment::systemEnvironment();
         environment.insert("ROOST_SOCKET", SocketPath());
@@ -321,6 +335,49 @@ private:
         return QTest::qWaitFor(
             [&] { return Screen(Opened_).contains(ANSWERED_ONCE); },
             TIMEOUT_MS);
+    }
+
+    // shell.spawn with an explicit command; the id, or the error.
+    static QString SpawnShell(IoThread& io, const QStringList& command) {
+        const QFuture<rpc::Result> spawning = io.Request(
+            "shell.spawn",
+            QJsonObject{{"command", QJsonArray::fromStringList(command)}});
+        if (!WaitFor(spawning)) {
+            return "timed out";
+        }
+        const rpc::Result& spawned = spawning.result();
+        return spawned ? spawned->toObject().value("id").toString()
+                       : Why(spawned);
+    }
+
+    // The shell opened at the size of the window's terminal; an empty session
+    // on failure.
+    static OpenedSession OpenShell(IoThread& io, const QString& id) {
+        const QFuture<OpenResult> opening = io.Open("shell", id, COLUMNS, ROWS);
+        if (!WaitFor(opening, 4 * TIMEOUT_MS)) {
+            qWarning("open timed out");
+            return {};
+        }
+        const OpenResult& result = opening.result();
+        if (!result) {
+            qWarning("open failed: %s", qPrintable(Why(result)));
+            return {};
+        }
+        return *result;
+    }
+
+    static std::size_t HistoryRows(const OpenedSession& opened) {
+        const auto lock = opened.Session->Lock();
+        return opened.Session->ScrollbackRows(lock);
+    }
+
+    // Lines that scroll off an 80x24 screen.
+    static QByteArray FillLines(int count) {
+        QByteArray bytes;
+        for (int i = 0; i < count; ++i) {
+            bytes += "line " + QByteArray::number(i) + "\r\n";
+        }
+        return bytes;
     }
 
     std::unique_ptr<QTemporaryDir> Dir_;
@@ -698,6 +755,156 @@ private slots:
                 .then(&owner, [&ran](const rpc::Result&) { ran = true; });
         }
         QVERIFY(!ran);
+    }
+
+    // The history of a shell (settings.shellScrollbackLines), end to end: a
+    // real roostd, an explicit command that prints the lines (never $SHELL),
+    // and the window's copy of the terminal.
+    void AShellKeepsAHundredThousandLinesOfHistory() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        io->SetShellScrollback(SHELL_LINES);
+        const QString done = Dir_->filePath("printed");
+        const QString id = SpawnShell(
+            *io,
+            {"/bin/sh", "-c", "seq 1 100000; echo > '" + done + "'; exec cat"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(done), TIMEOUT_MS);
+
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        // The screen holds the last lines: the rest is history, the first
+        // line of the output at its top.
+        QCOMPARE_GE(HistoryRows(shell), 99000U);
+        // The numbers only rise, so this can be nowhere but at the top.
+        QVERIFY(Screen(shell).contains("1\r\n2\r\n3\r\n4\r\n"));
+        // New output prunes the window's copy to its own limit: the history
+        // stays only if the copy has the shell's.
+        io->SendInput(shell.Channel, FillLines(3000) + "endmark\n");
+        QTRY_VERIFY_WITH_TIMEOUT(Screen(shell).contains("endmark"), TIMEOUT_MS);
+        QCOMPARE_GE(HistoryRows(shell), 99000U);
+    }
+
+    void AnAgentSessionKeepsTheLibraryLimit() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        QVERIFY(OpenAndSettle(*io));
+        io->SetShellScrollback(SHELL_LINES);
+        // Behind the setting in the queue of the IO thread.
+        const QFuture<rpc::Result> barrier = io->Request("barrier", {});
+        QVERIFY(WaitFor(barrier));
+        const auto lock = Opened_.Session->Lock();
+        Opened_.Session->Write(lock, FillLines(5000));
+        QCOMPARE_LT(Opened_.Session->ScrollbackRows(lock), 2000U);
+    }
+
+    // A shell that has printed its 100,000 lines and sits idle: nothing more
+    // arrives after the open. An id that does not start with "shell-" is the
+    // error.
+    QString SpawnPrintedShell(IoThread& io) {
+        const QString done = Dir_->filePath("printed");
+        const QString id = SpawnShell(
+            io,
+            {"/bin/sh", "-c", "seq 1 100000; echo > '" + done + "'; exec cat"});
+        if (id.startsWith("shell-") &&
+            !QTest::qWaitFor([&] { return QFile::exists(done); }, TIMEOUT_MS)) {
+            return "the shell printed nothing";
+        }
+        return id;
+    }
+
+    // Changes settings.shellScrollbackLines of the running daemon, as the
+    // settings window does; the answer comes after roostd has applied it.
+    static bool PatchScrollback(IoThread& io, int lines) {
+        const QFuture<rpc::Result> patching = io.Request(
+            "store.patch",
+            QJsonObject{
+                {"plugin", "settings"},
+                {"patch", QJsonObject{{"shellScrollbackLines", lines}}}});
+        return WaitFor(patching) && patching.result();
+    }
+
+    void ALowerLimitCutsTheHistoryOfAnOpenShell() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_GE(HistoryRows(shell), 99000U);
+        // The frame and the scroll bar follow the new limit.
+        io->AcknowledgeUpdate(shell.Channel);
+        QSignalSpy updated(io.get(), &IoThread::Updated);
+        io->SetShellScrollback(50000);
+        QTRY_VERIFY_WITH_TIMEOUT(HistoryRows(shell) < 51000U, TIMEOUT_MS);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+        QTRY_VERIFY_WITH_TIMEOUT(!updated.isEmpty(), TIMEOUT_MS);
+    }
+
+    void AShellOpenedAfterTheLimitChangedGetsTheNewLimit() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        // roostd's terminal has 100,000; the window's copy is made from its
+        // snapshot, and the window's setting has changed by then.
+        io->SetShellScrollback(50000);
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+    }
+
+    void ASettingsChangeReachesAShellThatIsOpenInTheDaemon() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QVERIFY(PatchScrollback(*io, 50000));
+        // The window never set its own limit: what it gets is the daemon's.
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+    }
+
+    void ASettingsChangeReachesAShellSpawnedAfterIt() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        QVERIFY(PatchScrollback(*io, 50000));
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+    }
+
+    void ASnapshotLargerThanAFrameIsCutToFit() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        io->SetShellScrollback(SHELL_LINES);
+        // Lines of forty cells that each have a colour of their own, and no
+        // two lines alike: the snapshot of this history is over a frame
+        // (16 MiB).
+        const QString done = Dir_->filePath("printed");
+        const QString id = SpawnShell(
+            *io,
+            {"/usr/bin/awk",
+             "BEGIN { for (i = 0; i < 100000; ++i) { s = \"\"; "
+             "for (j = 0; j < 40; ++j) s = s sprintf("
+             "\"\\033[38;2;%d;%d;%dmab\", i % 256, j * 6, int(i / 256)); "
+             "print s } print \"x\" > \"" +
+                 done + "\"; close(\"" + done + "\"); system(\"exec cat\") }"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(done), 4 * TIMEOUT_MS);
+
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        const std::size_t rows = HistoryRows(shell);
+        // Some history stays, and less than was printed.
+        QCOMPARE_GT(rows, 1000U);
+        QCOMPARE_LT(rows, 99000U);
     }
 };
 

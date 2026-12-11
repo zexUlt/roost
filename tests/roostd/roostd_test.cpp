@@ -1,12 +1,15 @@
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -660,6 +663,103 @@ private slots:
         QCOMPARE(ReadFile(log), QByteArray("current\n"));
         QCOMPARE(ReadFile(log + ".1"), QByteArray("older\n"));
         QVERIFY(!QFile::exists(SocketPath()));
+    }
+
+    // A shell of the window on the client's connection, running the command:
+    // its id and channel, or 0 as the channel.
+    static std::pair<QString, std::uint32_t> OpenShell(
+        RpcClient& client, const QStringList& command) {
+        const rpc::Result spawned =
+            Call(client, "shell.spawn",
+                 QJsonObject{{"command", QJsonArray::fromStringList(command)}});
+        if (!spawned) {
+            return {};
+        }
+        const QString id = spawned->toObject().value("id").toString();
+        const rpc::Result opened =
+            Call(client, "session.open",
+                 QJsonObject{{"agent", "shell"}, {"session", id}});
+        return {id, opened ? static_cast<std::uint32_t>(
+                                 opened->toObject().value("channel").toInt())
+                           : 0U};
+    }
+
+    void AFloodToAWindowThatDoesNotReadKeepsItsConnection() {
+        const auto daemon = Launch();
+        QVERIFY(daemon->waitForStarted(TIMEOUT_MS));
+        const auto stop = qScopeGuard([&] {
+            daemon->terminate();
+            daemon->waitForFinished(TIMEOUT_MS);
+        });
+        QVERIFY(Greets(SocketPath()));
+
+        RpcClient slow;
+        RpcClient other;
+        for (RpcClient* client : {&slow, &other}) {
+            QFuture<rpc::Result> hello = client->Connect(SocketPath());
+            QVERIFY(QTest::qWaitFor([&] { return hello.isFinished(); },
+                                    TIMEOUT_MS));
+            QVERIFY(hello.result());
+        }
+        // The flood ends with its connection.
+        const auto [flood, floodChannel] =
+            OpenShell(slow, {"/bin/sh", "-c", "exec yes"});
+        const auto [echo, echoChannel] = OpenShell(other, {"/bin/cat"});
+        QVERIFY2(floodChannel && echoChannel, qPrintable(flood + echo));
+
+        QByteArray echoed;
+        connect(&other, &RpcClient::OutputReceived, this,
+                [&](std::uint32_t channel, const QByteArray& bytes) {
+                    if (channel == echoChannel) {
+                        echoed += bytes;
+                    }
+                });
+        // The window stops reading: its socket takes no bytes from the kernel
+        // (a read buffer of one byte) and reports none.
+        auto* socket = slow.findChild<QLocalSocket*>();
+        QVERIFY(socket);
+        socket->setReadBufferSize(1);
+        socket->blockSignals(true);
+
+        // Barrier: roostd tells that it stopped reading the flood, which it
+        // does at 4 MiB unsent, long before the 64 MiB it used to drop the
+        // window at. Without the pause this never comes and the test fails.
+        QByteArray stderrText;
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         stderrText += daemon->readAllStandardError();
+                         return stderrText.contains("pausing the output");
+                     },
+                     TIMEOUT_MS),
+                 stderrText.constData());
+        // The other window is served meanwhile, and the slow one is kept.
+        const QByteArray line = "echo";
+        other.SendInput(echoChannel, line + "\n");
+        QVERIFY2(
+            QTest::qWaitFor([&] { return echoed.contains(line); }, TIMEOUT_MS),
+            "the other channel does not answer");
+        stderrText += daemon->readAllStandardError();
+        QVERIFY2(!stderrText.contains("closing a connection"),
+                 stderrText.constData());
+        QCOMPARE(socket->state(), QLocalSocket::ConnectedState);
+
+        // The window reads again: the flood goes on over the same connection.
+        // Raw bytes off the socket, not RpcClient: decoding ~9000 frames of a
+        // kilobyte each took seven times longer than the transfer and made
+        // the test depend on the speed of the machine.
+        std::uint64_t received = 0;
+        QDeadlineTimer deadline(TIMEOUT_MS);
+        socket->setReadBufferSize(0);
+        while (received <= 8U * 1024 * 1024 && !deadline.hasExpired()) {
+            socket->waitForReadyRead(100);
+            received += static_cast<std::uint64_t>(socket->readAll().size());
+        }
+        QVERIFY2(received > 8U * 1024 * 1024,
+                 qPrintable(QString::number(received)));
+        // No call over this connection: a reply waits behind the backlog of
+        // the flood in the same stream, for longer than any timeout on a
+        // loaded machine. The flood ends with the connection.
+        QCOMPARE(socket->state(), QLocalSocket::ConnectedState);
     }
 
     void KilledDaemonIsReplaced() {

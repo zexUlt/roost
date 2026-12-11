@@ -202,6 +202,17 @@ void Pty::HangUp() {
     }
 }
 
+bool Pty::IsReadPaused() const {
+    return ReadNotifier_ != nullptr && !ReadEnded_ &&
+           !ReadNotifier_->isEnabled();
+}
+
+void Pty::SetReadPaused(bool paused) {
+    if (ReadNotifier_ != nullptr && !ReadEnded_) {
+        ReadNotifier_->setEnabled(!paused);
+    }
+}
+
 bool Pty::IsRunning() const { return Process_->state() == QProcess::Running; }
 
 qint64 Pty::ProcessId() const { return Process_->processId(); }
@@ -228,6 +239,7 @@ void Pty::Read() {
         // comes through the process.
         if (n == 0 || errno != EAGAIN) {
             ReadNotifier_->setEnabled(false);
+            ReadEnded_ = true;
         }
         break;
     }

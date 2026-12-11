@@ -142,9 +142,14 @@ struct KeyMods {
     bool Super = false;
     bool CapsLock = false;
     bool NumLock = false;
+    // With Alt: the key is the right one. Left is the default.
+    bool AltRight = false;
 
     friend bool operator==(const KeyMods&, const KeyMods&) = default;
 };
+
+// Which Option keys act as Alt on macOS (Ghostty's `macos-option-as-alt`).
+enum class EOptionAsAlt { Off, Left, Right, Both };
 
 // One key event, as plain data: no Qt event and no library type in it.
 struct KeyEvent {
@@ -183,11 +188,12 @@ public:
     VtKeyEncoder& operator=(VtKeyEncoder&&) noexcept;
     ~VtKeyEncoder();
 
-    // Whether Option is Alt, as libghostty-vt's encoder has it when built for
-    // macOS (elsewhere it has no effect). Not a terminal mode: the encoder
-    // keeps the value across SyncFrom. Off by default, as in the library: an
-    // Alt-modified key then encodes as the text the layout composed.
-    void SetMacosOptionAsAlt(bool enabled);
+    // Which Option key is Alt, as libghostty-vt's encoder has it when built
+    // for macOS (elsewhere it has no effect); the side of an event is
+    // KeyMods::AltRight. Not a terminal mode: the encoder keeps the value
+    // across SyncFrom. Off by default, as in the library: an Alt-modified key
+    // then encodes as the text the layout composed.
+    void SetMacosOptionAsAlt(EOptionAsAlt mode);
     // Copies the terminal's current modes. The caller keeps the terminal
     // still until it returns.
     std::expected<void, QString> SyncFrom(const VtTerminal& terminal);

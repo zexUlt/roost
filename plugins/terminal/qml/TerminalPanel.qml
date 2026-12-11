@@ -485,9 +485,10 @@ FocusScope {
         anchors.top: head.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: Roost.theme.cornerInset
+        anchors.leftMargin: head.headingX
         anchors.rightMargin: Roost.theme.cornerInset
-        // The cells keep `cornerInset` off the edges of the card, so that the
+        // The cells start where the title of the head starts, and keep
+        // `cornerInset` off the right and bottom edges of the card, so that the
         // focus ring over the edge does not cover them. The head sits at the
         // top, so there is no inset under it. Not
         // anchored to the bottom: a card shorter than the head would give a
@@ -497,6 +498,7 @@ FocusScope {
         session: root.session
         // The family and size of settings.terminalFont, in every window.
         font: Roost.theme.terminalFont
+        optionAsAlt: Roost.theme.terminalOptionAsAlt
 
         // Another panel that shows the same session took it over: this one
         // takes it back when it gets the focus or Enter.

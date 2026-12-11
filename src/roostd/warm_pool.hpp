@@ -48,8 +48,19 @@ public:
 
     // The terminal as the output emitted so far has left it.
     std::expected<QByteArray, QString> Snapshot() const;
+    // Snapshot, but when it is larger than maxBytes the history is cut, in
+    // proportion to the excess, until it fits; fails only if the screen alone
+    // does not. The rows cut are gone from the terminal; its limit is put
+    // back to the last SetScrollbackLines, so new output may grow it again.
+    std::expected<QByteArray, QString> SnapshotWithin(qsizetype maxBytes);
+    // See VtTerminal::SetScrollbackLines.
+    std::expected<void, QString> SetScrollbackLines(std::size_t lines);
     // Dropped once the session is closed.
     void Write(QByteArrayView bytes);
+    // Stops reading the program's output while paused; it blocks once the
+    // PTY's buffer is full. Nothing is lost.
+    void SetOutputPaused(bool paused);
+    bool IsOutputPaused() const;
     // The default colours of the terminal; see VtTerminal::SetColors.
     std::expected<void, QString> SetColors(const TerminalColors& colors);
     // The PTY and the terminal both; sizes as for VtTerminal::Create.
@@ -76,6 +87,8 @@ private:
 
     WarmSessionKey Key_;
     VtTerminal Terminal_;
+    // What SetScrollbackLines was last given; SnapshotWithin puts it back.
+    std::optional<std::size_t> ScrollbackLimit_;
     Pty* Pty_;
     bool Closed_ = false;
     quint64 LastViewed_ = 0;
@@ -136,6 +149,10 @@ public:
     // defaults, which answer none of those queries. A session that cannot take
     // them is logged and keeps what it has.
     void SetColors(const TerminalColors& colors);
+    // The history lines (VtTerminal::SetScrollbackLines) of the sessions of
+    // Spawn, those now and those later; warm sessions keep the library's
+    // limit. A session that cannot take it is logged and keeps what it has.
+    void SetShellScrollback(std::size_t lines);
     // The keys of the warm sessions, the one viewed most recently first. The
     // order is total: every Touch takes a new tick of the clock.
     std::vector<WarmSessionKey> KeysMostRecentFirst() const;
@@ -144,6 +161,7 @@ private:
     std::expected<WarmSession*, QString> Start(const WarmSessionKey& key,
                                                const PtySpec& spec,
                                                PtySize size);
+    static void ApplyScrollback(WarmSession* session, std::size_t lines);
     void Forget(WarmSession* session);
     void EvictExtra();
 
@@ -152,6 +170,7 @@ private:
     QSet<WarmSession*> Spawned_;
     quint64 Clock_ = 0;
     std::optional<TerminalColors> Colors_;
+    std::optional<std::size_t> ShellScrollback_;
 };
 
 }  // namespace roost

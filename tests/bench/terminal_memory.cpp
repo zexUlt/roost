@@ -4,7 +4,11 @@
 // MiB. Not a test: run it by hand, once per process, since the allocator keeps
 // freed memory between runs inside one (docs/prior-art.md §2.5).
 //
-//   terminal_memory [sessions]
+//   terminal_memory [sessions [scrollback lines]]
+//
+// Without the lines the terminals have the library's limit, as an agent
+// session does; with them, the limit of a shell
+// (VtTerminal::SetScrollbackLines).
 
 #include "terminal/terminal_session.hpp"
 
@@ -188,8 +192,10 @@ void Render(TerminalSession& session) {
 
 int main(int argc, char** argv) {
     const int count = argc > 1 ? std::atoi(argv[1]) : DEFAULT_SESSIONS;
-    if (count < 1) {
-        std::fprintf(stderr, "usage: terminal_memory [sessions]\n");
+    // 0: the library's limit, as an agent session has it.
+    const long scrollbackLines = argc > 2 ? std::atol(argv[2]) : 0;
+    if (count < 1 || scrollbackLines < 0) {
+        std::fprintf(stderr, "usage: terminal_memory [sessions [lines]]\n");
         return 2;
     }
 
@@ -200,6 +206,16 @@ int main(int argc, char** argv) {
         if (!session) {
             std::fprintf(stderr, "create: %s\n", qPrintable(session.error()));
             return 1;
+        }
+        if (scrollbackLines > 0) {
+            const auto lock = (*session)->Lock();
+            if (const auto set = (*session)->SetScrollbackLines(
+                    lock, static_cast<std::size_t>(scrollbackLines));
+                !set) {
+                std::fprintf(stderr, "scrollback: %s\n",
+                             qPrintable(set.error()));
+                return 1;
+            }
         }
         sessions.push_back(std::move(*session));
     }

@@ -512,6 +512,34 @@ std::expected<void, QString> VtTerminal::Resize(quint16 columns, quint16 rows) {
     return {};
 }
 
+std::expected<void, QString> VtTerminal::SetScrollbackLines(std::size_t lines) {
+    // The library's byte limit (10,000 bytes, about a page) would cut the
+    // history first, so it is lifted: the line limit is the one that counts.
+    // Zero bytes is the library's way to have no history at all; a zero line
+    // limit still keeps a page.
+    std::size_t maxBytes = lines == 0 ? 0 : SIZE_MAX;
+    if (const auto result = ghostty_terminal_set(
+            State_->Terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+            &maxBytes);
+        result != GHOSTTY_SUCCESS) {
+        return std::unexpected(Failed("cannot set the scrollback", result));
+    }
+    if (const auto result = ghostty_terminal_set(
+            State_->Terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
+            &lines);
+        result != GHOSTTY_SUCCESS) {
+        return std::unexpected(Failed("cannot set the scrollback", result));
+    }
+    return {};
+}
+
+std::size_t VtTerminal::ScrollbackRows() const {
+    std::size_t rows = 0;
+    ghostty_terminal_get(State_->Terminal,
+                         GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &rows);
+    return rows;
+}
+
 std::expected<QByteArray, QString> VtTerminal::Snapshot() const {
     uint8_t* data = nullptr;
     std::size_t size = 0;

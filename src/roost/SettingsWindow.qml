@@ -171,6 +171,9 @@ ApplicationWindow {
     // the box.
     readonly property var focusColor: settingsDocument.focusColor ?? ({})
     readonly property var focusPresets: ["base", "contrast", "custom"]
+    // The values of settings.macosOptionAsAlt, in the order of the box; a
+    // missing or unknown one shows Left Option, as the theme takes it.
+    readonly property var optionAsAltModes: ["off", "left", "right", "both"]
     // settings.updates.check as stored; on when the key is not a bool.
     readonly property bool updatesCheck: settingsDocument.updates?.check !== false
     // settings.updates.beta as stored; off unless it is true. The switch is
@@ -674,7 +677,7 @@ ApplicationWindow {
     // The fields show the document. What the user is typing in is not
     // replaced, unless `force`.
     function showDocument(force) {
-        for (const field of [terminalSizeField, uiSizeField, focusCustomField]) {
+        for (const field of [terminalSizeField, uiSizeField, shellScrollbackField, focusCustomField]) {
             if (force || !field.activeFocus) {
                 field.text = field.shown();
             }
@@ -697,6 +700,8 @@ ApplicationWindow {
         // A preset that the box does not know shows Base, as the theme takes
         // it (and says so in its problems), not an empty box.
         focusPresetBox.currentIndex = Math.max(0, focusPresets.indexOf(focusColor.preset ?? "base"));
+        const optionAsAlt = optionAsAltModes.indexOf(settingsDocument.macosOptionAsAlt);
+        optionAsAltBox.currentIndex = optionAsAlt >= 0 ? optionAsAlt : optionAsAltModes.indexOf("left");
         updatesCheckSwitch.checked = updatesCheck;
         updatesBetaSwitch.checked = updatesBeta;
         for (let at = 0; at < pluginRows.count; ++at) {
@@ -2282,6 +2287,91 @@ ApplicationWindow {
                         objectName: "uiFontInUse"
                         setting: "uiFontSize"
                         inUse: Roost.theme.uiFont
+                    }
+
+                    FieldRow {
+                        objectName: "optionAsAltRow"
+                        visible: Qt.platform.os === "osx"
+                        label: "Option as Alt"
+
+                        FormComboBox {
+                            id: optionAsAltBox
+
+                            objectName: "optionAsAltBox"
+                            Accessible.name: parent.label
+                            Layout.fillWidth: true
+                            model: ["Off", "Left Option", "Right Option", "Both"]
+                            onActivated: index => root.patchSettings({
+                                    "macosOptionAsAlt": root.optionAsAltModes[index]
+                                })
+                        }
+
+                        ResetButton {
+                            objectName: "optionAsAltReset"
+                            returnTo: optionAsAltBox
+                            visible: root.settingsDocument.macosOptionAsAlt !== undefined
+                            onClicked: root.patchSettings({
+                                "macosOptionAsAlt": null
+                            })
+                        }
+                    }
+
+                    SettingHelp {
+                        visible: Qt.platform.os === "osx"
+                        text: "Which Option keys act as Alt in the terminal. Off types the layout's characters (Option+key); otherwise Option+B sends Alt+B."
+                    }
+
+                    SettingProblems {
+                        objectName: "optionAsAltProblems"
+                        visible: Qt.platform.os === "osx" && text !== ""
+                        setting: "macosOptionAsAlt"
+                    }
+
+                    FieldRow {
+                        label: "Shell scrollback lines"
+
+                        FormField {
+                            id: shellScrollbackField
+
+                            function shown() {
+                                return String(root.settingsDocument.shellScrollbackLines ?? "");
+                            }
+
+                            objectName: "shellScrollbackLinesField"
+                            Accessible.name: parent.label
+                            Layout.fillWidth: true
+                            placeholderText: "default: 10000"
+                            onEditingFinished: {
+                                const trimmed = text.trim();
+                                if (trimmed !== "" && !/^\d+$/.test(trimmed)) {
+                                    text = shown();
+                                } else if (trimmed !== shown()) {
+                                    root.patchSettings({
+                                        "shellScrollbackLines": trimmed === "" ? null : Number(trimmed)
+                                    });
+                                }
+                            }
+                        }
+
+                        ResetButton {
+                            objectName: "shellScrollbackLinesReset"
+                            returnTo: shellScrollbackField
+                            visible: root.settingsDocument.shellScrollbackLines !== undefined
+                            onClicked: root.patchSettings({
+                                "shellScrollbackLines": null
+                            })
+                        }
+                    }
+
+                    SettingHelp {
+                        text: "Lines of history kept by each shell terminal, 0-100000. A lower value drops the oldest lines of open shells."
+                    }
+
+                    SettingHelp {
+                        objectName: "shellScrollbackLinesProblems"
+                        visible: text !== ""
+                        color: Roost.theme.warning
+                        text: Roost.shellScrollbackProblem
                     }
 
                     FieldRow {

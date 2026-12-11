@@ -32,10 +32,51 @@ WarmSession::WarmSession(WarmSessionKey key, VtTerminal terminal,
 
 PtySize WarmSession::Size() const { return Pty_->Size(); }
 
+void WarmSession::SetOutputPaused(bool paused) { Pty_->SetReadPaused(paused); }
+
+bool WarmSession::IsOutputPaused() const { return Pty_->IsReadPaused(); }
+
 qint64 WarmSession::ProcessId() const { return Pty_->ProcessId(); }
 
 std::expected<QByteArray, QString> WarmSession::Snapshot() const {
     return Terminal_.Snapshot();
+}
+
+std::expected<QByteArray, QString> WarmSession::SnapshotWithin(
+    qsizetype maxBytes) {
+    auto snapshot = Terminal_.Snapshot();
+    // The rows cut are gone from the daemon's terminal too, so that the next
+    // window gets the same ones. One proportional round keeps nearly all
+    // that fits; a miss (rows differ in size) goes for another round.
+    bool cut = false;
+    while (snapshot && snapshot->size() > maxBytes) {
+        const std::size_t rows = Terminal_.ScrollbackRows();
+        if (rows == 0) {
+            break;
+        }
+        const auto limit = static_cast<std::size_t>(
+            static_cast<double>(rows) * static_cast<double>(maxBytes) /
+            static_cast<double>(snapshot->size()) * 0.9);
+        if (auto set = Terminal_.SetScrollbackLines(std::min(limit, rows - 1));
+            !set) {
+            return std::unexpected(set.error());
+        }
+        cut = true;
+        snapshot = Terminal_.Snapshot();
+    }
+    // New output may grow the history back to the user's limit.
+    if (cut && ScrollbackLimit_) {
+        if (auto set = Terminal_.SetScrollbackLines(*ScrollbackLimit_); !set) {
+            return std::unexpected(set.error());
+        }
+    }
+    return snapshot;
+}
+
+std::expected<void, QString> WarmSession::SetScrollbackLines(
+    std::size_t lines) {
+    ScrollbackLimit_ = lines;
+    return Terminal_.SetScrollbackLines(lines);
 }
 
 void WarmSession::Write(QByteArrayView bytes) {
@@ -119,6 +160,9 @@ std::expected<WarmSession*, QString> WarmPool::Spawn(const WarmSessionKey& key,
         return started;
     }
     WarmSession* session = *started;
+    if (ShellScrollback_) {
+        ApplyScrollback(session, *ShellScrollback_);
+    }
     Spawned_.insert(session);
     connect(session, &WarmSession::Closed, this,
             [this, session] { Spawned_.remove(session); });
@@ -153,6 +197,20 @@ std::expected<WarmSession*, QString> WarmPool::Start(const WarmSessionKey& key,
         return std::unexpected(started.error());
     }
     return session;
+}
+
+void WarmPool::ApplyScrollback(WarmSession* session, std::size_t lines) {
+    if (const auto set = session->SetScrollbackLines(lines); !set) {
+        qWarning("roostd: cannot set the scrollback of %s: %s; it keeps its",
+                 qPrintable(session->Key().Session), qPrintable(set.error()));
+    }
+}
+
+void WarmPool::SetShellScrollback(std::size_t lines) {
+    ShellScrollback_ = lines;
+    for (WarmSession* shell : std::as_const(Spawned_)) {
+        ApplyScrollback(shell, lines);
+    }
 }
 
 void WarmPool::SetColors(const TerminalColors& colors) {

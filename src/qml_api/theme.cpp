@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "core/theme_source.hpp"
+#include "terminal/qt_key_mapping.hpp"
 #include "terminal/renderer.hpp"
 
 namespace roost {
@@ -265,10 +266,28 @@ void Theme::followFonts(const QJsonObject& settings) {
         }
     }
 
-    const bool terminalDiffers = terminal != TerminalFont_;
+    QString optionAsAlt = QStringLiteral("left");
+    if (const QJsonValue stored = settings.value("macosOptionAsAlt");
+        !stored.isUndefined()) {
+        if (ParseOptionAsAlt(stored.toString())) {
+            optionAsAlt = stored.toString();
+        } else if (QtKeyOptions::ForThisPlatform().SwapControlAndMeta) {
+            // Only macOS has the setting; elsewhere the value means nothing.
+            problems.append({.Setting = QStringLiteral("macosOptionAsAlt"),
+                             .Text = QStringLiteral(
+                                 "settings.macosOptionAsAlt is ignored: "
+                                 "it is not \"off\", \"left\", "
+                                 "\"right\" or \"both\"; the left Option "
+                                 "key acts as Alt")});
+        }
+    }
+
+    const bool terminalDiffers =
+        terminal != TerminalFont_ || optionAsAlt != TerminalOptionAsAlt_;
     const bool uiDiffers = ui != UiFont_;
     const bool problemsDiffer = setProblems(problems, false);
     TerminalFont_ = terminal;
+    TerminalOptionAsAlt_ = optionAsAlt;
     UiFont_ = ui;
     if (terminalDiffers || uiDiffers || problemsDiffer) {
         emit changed();

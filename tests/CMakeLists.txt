@@ -120,6 +120,7 @@ roost_add_qt_test(log_sink_test core/log_sink_test.cpp roost_test_helpers)
 roost_add_qt_test(log_handler_test core/log_handler_test.cpp)
 set_tests_properties(log_handler_test PROPERTIES LABELS "threads;threads_std")
 roost_add_qt_test(vt_terminal_test core/vt_terminal_test.cpp)
+roost_add_qt_test(shell_scrollback_test core/shell_scrollback_test.cpp)
 roost_add_qt_test(vt_render_state_test core/vt_render_state_test.cpp)
 roost_add_qt_test(vt_colors_test core/vt_colors_test.cpp)
 roost_add_qt_test(vt_key_encoder_test core/vt_key_encoder_test.cpp)
@@ -1912,6 +1913,16 @@ roost_add_qt_test(focus_color_settings_test roost/focus_color_settings_test.cpp
 target_compile_definitions(focus_color_settings_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(focus_color_settings_test roostd)
+
+# settings.macosOptionAsAlt: the box of the settings window writes the key, the
+# theme of every window follows it, a value that is not a mode is a problem.
+roost_add_qt_test(option_as_alt_settings_test
+    roost/option_as_alt_settings_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(option_as_alt_settings_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(option_as_alt_settings_test roostd)
 
 # The keymap table against key presses in a real window: the matcher, with the
 # real roostd and the fixture backend behind the commands.

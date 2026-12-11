@@ -65,6 +65,18 @@ std::expected<void, QString> TerminalSession::SetColors(
     return {};
 }
 
+std::expected<void, QString> TerminalSession::SetScrollbackLines(
+    const Locked& lock, std::size_t lines) {
+    if (!Check(lock, "SetScrollbackLines")) {
+        return std::unexpected(QStringLiteral("wrong lock token"));
+    }
+    return Terminal_.SetScrollbackLines(lines);
+}
+
+std::size_t TerminalSession::ScrollbackRows(const Locked& lock) const {
+    return Check(lock, "ScrollbackRows") ? Terminal_.ScrollbackRows() : 0;
+}
+
 VtRenderState::Rgb TerminalSession::SelectionColor() const {
     const quint32 color = SelectionColor_;
     return {.R = static_cast<quint8>(color >> 16),
