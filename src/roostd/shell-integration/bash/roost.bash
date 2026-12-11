@@ -6,6 +6,9 @@
 # mode, and loads the hooks after them.
 if [[ -n ${ROOST_BASH_INJECT-} ]]; then
     set +o posix
+    shopt -u inherit_errexit
+    [[ ${HISTFILE-} == ~/.sh_history ]] && HISTFILE=~/.bash_history
+    [[ ${MAILCHECK-} == 600 ]] && MAILCHECK=60
     unset ROOST_BASH_INJECT POSIXLY_CORRECT
     if [[ -n ${ROOST_BASH_ENV+x} ]]; then
         ENV=$ROOST_BASH_ENV

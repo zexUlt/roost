@@ -657,6 +657,41 @@ private slots:
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
     }
 
+    // A conf.d snippet of the user that runs before ours and changes
+    // XDG_DATA_DIRS keeps its change.
+    void FishKeepsWhatTheUserConfSnippetDidToTheDataDirectories_data() {
+        QTest::addColumn<QByteArray>("dirs");
+        QTest::addColumn<QByteArray>("expected");
+        QTest::newRow("unset") << QByteArray() << QByteArray("got=/extra;");
+        QTest::newRow("set")
+            << QByteArray("/a:/b") << QByteArray("got=/extra:/a:/b;");
+    }
+
+    void FishKeepsWhatTheUserConfSnippetDidToTheDataDirectories() {
+        QFETCH(QByteArray, dirs);
+        QFETCH(QByteArray, expected);
+        const QString path = Find("fish");
+        if (path.isEmpty()) {
+            QSKIP("fish is not installed");
+        }
+        EnvironmentGuard guard;
+        SetUpEnvironment(guard);
+        if (!dirs.isEmpty()) {
+            guard.Set("XDG_DATA_DIRS", dirs);
+        }
+        QVERIFY(WriteHome("fish"));
+        QVERIFY(
+            WriteFile(Dir_->filePath("home/.config/fish/conf.d/00-env.fish"),
+                      "set -gx XDG_DATA_DIRS /extra $XDG_DATA_DIRS\n"));
+        QVERIFY(Start());
+        Channels_->Pool().SetShellIntegration(true);
+        Shell sh = Spawn(path, {"-l"});
+        QVERIFY(sh.Channel);
+        Send(sh, "printf 'got=%s;\\n' (string join : -- $XDG_DATA_DIRS)");
+        QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains(expected),
+                                  sh.Client->Tail().constData(), TIMEOUT_MS);
+    }
+
     // fish 4 sends OSC 7 and OSC 133 itself: our script adds no hooks to it.
     void FishGetsHooksOnlyBefore4() {
         const QString path = Find("fish");
@@ -697,6 +732,8 @@ private slots:
         SetUpEnvironment(guard);
         guard.Set("SHELL", path.toUtf8());
         QVERIFY(WriteHome("bash"));
+        QVERIFY(WriteFile(Dir_->filePath("home/.bash_history"),
+                          "echo older-command\n"));
         QVERIFY(Start());
         Channels_->Pool().SetShellIntegration(true);
         Shell sh = Spawn({}, {});
@@ -706,6 +743,16 @@ private slots:
              "rc=$USERRC_RAN");
         QTRY_VERIFY2_WITH_TIMEOUT(
             sh.Client->Screen().contains("login=y rc=yes"),
+            sh.Client->Tail().constData(), TIMEOUT_MS);
+        // POSIX mode sets HISTFILE to ~/.sh_history and turns inherit_errexit
+        // on; a normal bash has neither.
+        Send(sh, "echo hf=${HISTFILE##*/}");
+        Send(sh, "shopt -q inherit_errexit && echo ie=on || echo ie=off");
+        Send(sh, "echo old=$(history | grep -c older-comman[d])");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            sh.Client->Screen().contains("hf=.bash_history") &&
+                sh.Client->Screen().contains("ie=off") &&
+                sh.Client->Screen().contains("old=1"),
             sh.Client->Tail().constData(), TIMEOUT_MS);
         // `logout` is only for a login shell; it runs ~/.bash_logout.
         Send(sh, "logout");

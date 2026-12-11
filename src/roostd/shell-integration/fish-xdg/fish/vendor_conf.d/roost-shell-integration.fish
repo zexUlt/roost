@@ -4,16 +4,27 @@
 if set -q ROOST_FISH_XDG_DIR
     set -l ours $ROOST_FISH_XDG_DIR
     set -e ROOST_FISH_XDG_DIR
+    # Take out only what roostd added: a conf.d snippet of the user that ran
+    # before this one may have changed the variable. With no variable of the
+    # user's, roostd added the two defaults as well.
+    set -l drop $ours
     if set -q ROOST_FISH_XDG_UNSET
-        # The user had no XDG_DATA_DIRS; roostd added the two defaults.
         set -e ROOST_FISH_XDG_UNSET
-        set -e XDG_DATA_DIRS
-    else
-        set -l rest
-        for dir in (string split : -- $XDG_DATA_DIRS)
-            test "$dir" != "$ours"; and set -a rest $dir
+        set drop $ours /usr/local/share /usr/share
+    end
+    set -l rest
+    for dir in (string split : -- $XDG_DATA_DIRS)
+        set -l i (contains -i -- $dir $drop)
+        if test -n "$i"
+            set -e drop[$i]
+        else
+            set -a rest $dir
         end
+    end
+    if test (count $rest) -gt 0
         set -gx XDG_DATA_DIRS (string join : -- $rest)
+    else
+        set -e XDG_DATA_DIRS
     end
 end
 
