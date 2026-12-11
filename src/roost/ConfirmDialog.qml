@@ -16,6 +16,8 @@ Dialog {
     property string text: ""
     // The label of the main button: the action, not "OK".
     property string confirmText: "OK"
+    // The action cannot be taken back: the main button is the red one.
+    property bool destructive: false
 
     // The user pressed the main button; the dialog closes after it.
     signal confirmed
@@ -71,7 +73,8 @@ Dialog {
 
             objectName: "confirmButton"
             text: root.confirmText
-            primary: true
+            primary: !root.destructive
+            destructive: root.destructive
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             onClicked: {
                 root.confirmed();

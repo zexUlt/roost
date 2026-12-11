@@ -368,6 +368,7 @@ bool TerminalItem::ensurePane() {
             polish();
         }
         syncEffects(false);
+        emit output();
         update();
     });
     connect(pane, &SessionPane::StatusChanged, this, [this, pane] {

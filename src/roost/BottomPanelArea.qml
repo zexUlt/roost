@@ -60,7 +60,7 @@ Item {
                     area.focused = area.open;
                     return;
                 }
-                if (item.objectName === "panelSlot") {
+                if (item.objectName === "panelSlot" || item.objectName === "shellPanel") {
                     area.focused = false;
                     return;
                 }

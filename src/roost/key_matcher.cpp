@@ -17,6 +17,9 @@ namespace roost {
 namespace {
 
 const QString PANEL_SLOT = QStringLiteral("panelSlot");
+// The shell area of the window (ShellArea.qml) is a place of the keymap that is
+// no slot of the layout: tests and the layout count the slots by their name.
+const QString SHELL_PANEL = QStringLiteral("shellPanel");
 // The class of the item that Popup and Dialog live in (Qt Quick Templates);
 // the class is private, so it is found by name.
 const char* const OVERLAY_CLASS = "QQuickOverlay";
@@ -144,7 +147,8 @@ std::optional<KeyChord> KeyMatcher::ChordOf(const QKeyEvent& event) {
 QString KeyMatcher::PanelTypeOf(const QQuickItem* focus) {
     for (const QQuickItem* item = focus; item != nullptr;
          item = item->parentItem()) {
-        if (item->objectName() == PANEL_SLOT) {
+        if (item->objectName() == PANEL_SLOT ||
+            item->objectName() == SHELL_PANEL) {
             return item->property("panelType").toString();
         }
     }

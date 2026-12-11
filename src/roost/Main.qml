@@ -76,8 +76,11 @@ ApplicationWindow {
     // The items that plugins put in the status bar at the bottom of the window
     // (`contributes.statusItems`), in the order of the bar: a list of
     // {pluginId, id, align, order, item}; written by C++ (roost::StatusItems).
-    // The bar is hidden while it is empty.
     property var statusItems: []
+
+    // The command of the shell of the shell area, a list, or null for the
+    // login shell of roostd (ShellArea.qml). Tests set it.
+    property var shellCommand: null
 
     // The panel that the bottom area shows (`contributes.bottomPanels`):
     // {pluginId, id, fullId, title, item}, or null while the area is closed;
@@ -313,11 +316,76 @@ ApplicationWindow {
         onTriggered: edit === "" ? root.runMenuCommand(commandId) : root.editText(edit, commandId)
     }
 
+    // Copy and paste are the terminal's: the shell area's one when it has the
+    // keyboard (TerminalPanel declines then), else not ours. Registered at the
+    // first opening of the area, not with the other commands: a window that
+    // never shows the shell has no local handler, and then the key is not sent
+    // to roostd and the terminal copies by itself (shell_commands_test).
+    property bool shellClipboardRegistered: false
+
+    function registerShellClipboard() {
+        if (shellClipboardRegistered || Roost.commands === null) {
+            return;
+        }
+        shellClipboardRegistered = true;
+        Roost.commands.registerCommand("terminal.copy", () => shellArea.terminal.activeFocus ? shellArea.terminal.copy() : Roost.commands.decline);
+        Roost.commands.registerCommand("terminal.paste", () => shellArea.terminal.activeFocus ? shellArea.terminal.pasteClipboard() : Roost.commands.decline);
+    }
+
+    // The command terminal.toggleShell: a closed area opens and the shell has
+    // the keyboard (as a click on the button of the status bar does); an open
+    // one with the keyboard elsewhere gives it the keyboard; with the keyboard
+    // in the shell it closes and the layout has it back.
+    function toggleShell() {
+        if (shellArea.open && !shellArea.terminal.activeFocus) {
+            shellArea.terminal.forceActiveFocus();
+        } else {
+            shellArea.toggle();
+        }
+    }
+
+    // The keyboard was in the area as it closed or the shell went: the panel of
+    // the layout that had it last takes it.
+    function leaveShell() {
+        if (shellArea.terminal.activeFocus && !shellArea.open) {
+            if (layoutView.lastFocused !== "") {
+                layoutView.focusInstance(layoutView.lastFocused);
+            } else {
+                layoutView.returnKeyboard();
+            }
+        }
+    }
+
+    // The directory a new shell starts in: the one of the session that the
+    // keyboard is on (a terminal's session, a list's chosen one), else of the
+    // chosen one of the first list; "" (the home directory) without any.
+    function shellDirectory() {
+        let holder = layoutView.slotWithKeyboard();
+        if (holder === null && layoutView.lastFocused !== "") {
+            holder = layoutView.slotOf(layoutView.lastFocused);
+        }
+        let ref = holder !== null && holder.panel !== null ? (holder.panel.session ?? holder.panel.selected ?? null) : null;
+        if (!ref) {
+            const list = layoutView.listOfKeyboard();
+            ref = list !== null && list.panel !== null ? (list.panel.selected ?? null) : null;
+        }
+        if (!ref || Roost.sessions === null) {
+            return "";
+        }
+        for (let row = 0; row < Roost.sessions.rowCount(); ++row) {
+            const at = Roost.sessions.index(row, 0);
+            if (Roost.sessions.data(at, Qt.UserRole) === ref.agent && Roost.sessions.data(at, Qt.UserRole + 1) === ref.id) {
+                return Roost.sessions.data(at, Qt.UserRole + 3) ?? "";
+            }
+        }
+        return "";
+    }
+
     // The panel type of the panel that has the keyboard, as KeyMatcher finds
     // it: the nearest PanelSlot above the item with the focus; "" outside one.
     function focusedPanelType() {
         for (let item = root.activeFocusItem; item !== null; item = item.parent) {
-            if (item.objectName === "panelSlot") {
+            if (item.objectName === "panelSlot" || item.objectName === "shellPanel") {
                 return item.panelType;
             }
         }
@@ -356,6 +424,9 @@ ApplicationWindow {
         switch (command) {
         case "logs.togglePanel":
             return Roost.bottomPanel !== null && Roost.bottomPanel.current === "logs.log" ? "Hide Log" : "Show Log";
+        case "terminal.toggleShell":
+            // The key hides the area only from the shell; elsewhere it moves the keyboard in (toggleShell).
+            return shellArea.open && shellArea.terminal.activeFocus ? "Hide Shell" : "Show Shell";
         case "layout.toggleLists":
             return root.listsHidden ? "Show Lists" : "Hide Lists";
         case "sessions.toggleCompact":
@@ -1136,10 +1207,12 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.verticalStretchFactor: 1
             Layout.minimumWidth: layoutView.minimumWidth
-            Layout.minimumHeight: layoutView.minimumHeight
+            Layout.minimumHeight: layoutView.minimumHeight + shellArea.reserve
             tree: root.layoutTree
             listTypes: root.listPanelTypes
             bottomArea: bottomPanelArea
+            shellArea: shellArea
+            bottomReserve: shellArea.reserve
             onSlotCreated: slot => root.slotCreated(slot)
             onSessionSearchRequested: root.openSessionSearch()
             onSplitResized: (path, sizes) => root.splitResized(path, sizes)
@@ -1149,6 +1222,23 @@ ApplicationWindow {
             experimentalPanelTypes: root.experimentalPanelTypes
             canUndo: root.canUndo
             onLayoutEdit: (action, args) => root.layoutEdit(action, args)
+
+            // Under the work area: the lists at the left edge keep their
+            // height, the rest of the layout ends above it.
+            ShellArea {
+                id: shellArea
+
+                objectName: "shellArea"
+                anchors.leftMargin: layoutView.workLeft
+                anchors.rightMargin: layoutView.workRight
+                command: root.shellCommand
+                startDirectory: () => root.shellDirectory()
+                // The keyboard was in the area: the layout takes it back.
+                onHidden: Qt.callLater(root.leaveShell)
+                onOpenChanged: if (open) {
+                    root.registerShellClipboard();
+                }
+            }
         }
 
         // Under the layout, hidden by default: the panel that a plugin
@@ -1231,6 +1321,10 @@ ApplicationWindow {
         StatusBar {
             objectName: "statusBar"
             items: root.statusItems
+            shellOpen: shellArea.open
+            shellRunning: shellArea.running
+            shellUnseen: shellArea.unseen
+            onShellToggled: shellArea.toggle()
         }
     }
 
@@ -1257,6 +1351,7 @@ ApplicationWindow {
             Roost.commands.registerCommand("shell.about", () => root.openAbout());
             Roost.commands.registerCommand("shell.reloadPlugins", () => Roost.call("plugins.reload"));
             Roost.commands.registerCommand("shell.restartDaemon", () => paletteRestartDialog.ask(null));
+            Roost.commands.registerCommand("terminal.toggleShell", () => root.toggleShell());
             Roost.commands.registerCommand("terminal.fontBigger", () => root.changeFontSize(1));
             Roost.commands.registerCommand("terminal.fontSmaller", () => root.changeFontSize(-1));
             Roost.commands.registerCommand("terminal.fontDefault", () => root.resetFontSize());

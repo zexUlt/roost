@@ -5,6 +5,7 @@
   "api": "0",
   "contributes": {
     "commands": [
+      { "id": "terminal.toggleShell", "title": "Show or hide the shell", "menu": "View", "menuGroup": "panels", "menuTitle": "Show or Hide Shell" },
       { "id": "terminal.fontBigger", "title": "Make the terminal font bigger", "menu": "View", "menuGroup": "font", "menuTitle": "Bigger Font" },
       { "id": "terminal.fontSmaller", "title": "Make the terminal font smaller", "menu": "View", "menuGroup": "font", "menuTitle": "Smaller Font" },
       { "id": "terminal.fontDefault", "title": "Reset the terminal font size", "menu": "View", "menuGroup": "font", "menuTitle": "Default Font Size" },
@@ -15,6 +16,7 @@
       { "id": "terminal.wordRight", "title": "Move the cursor one word right", "menu": "none" }
     ],
     "keybindings": [
+      { "command": "terminal.toggleShell", "key": "Ctrl+Shift+T", "mac": "Cmd+T" },
       { "command": "terminal.fontBigger", "key": "Ctrl+Shift+=", "mac": "Cmd+=" },
       { "command": "terminal.fontBigger", "mac": "Cmd+Shift+=" },
       { "command": "terminal.fontSmaller", "key": "Ctrl+Shift+-", "mac": "Cmd+-" },
