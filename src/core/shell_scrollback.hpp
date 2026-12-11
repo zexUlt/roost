@@ -12,7 +12,7 @@ namespace roost {
 // Both ends read it with this function, so that roostd's terminal and the
 // window's copy keep the same rows.
 inline constexpr std::size_t DEFAULT_SHELL_SCROLLBACK_LINES = 10000;
-inline constexpr std::size_t MAX_SHELL_SCROLLBACK_LINES = 1000000;
+inline constexpr std::size_t MAX_SHELL_SCROLLBACK_LINES = 100000;
 
 struct ShellScrollback {
     std::size_t Lines = DEFAULT_SHELL_SCROLLBACK_LINES;

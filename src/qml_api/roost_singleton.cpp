@@ -104,8 +104,13 @@ void RoostSingleton::setApi(api::Api& api) {
     // read gives the default, which roostd uses then too.
     const auto followScrollback = [this](const QJsonObject& document) {
         const ShellScrollback scrollback = ReadShellScrollback(document);
-        if (!scrollback.Problem.isEmpty()) {
-            qWarning("roost: %s", qUtf8Printable(scrollback.Problem));
+        // Once for each distinct problem, not on every write of the settings.
+        if (scrollback.Problem != ShellScrollbackProblem_) {
+            ShellScrollbackProblem_ = scrollback.Problem;
+            if (!ShellScrollbackProblem_.isEmpty()) {
+                qWarning("roost: %s", qUtf8Printable(ShellScrollbackProblem_));
+            }
+            emit shellScrollbackProblemChanged();
         }
         Api_->Io().SetShellScrollback(scrollback.Lines);
     };

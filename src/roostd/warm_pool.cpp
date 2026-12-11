@@ -41,22 +41,37 @@ std::expected<QByteArray, QString> WarmSession::Snapshot() const {
 std::expected<QByteArray, QString> WarmSession::SnapshotWithin(
     qsizetype maxBytes) {
     auto snapshot = Terminal_.Snapshot();
-    // Each round halves the history until the snapshot fits; the rows cut
-    // are gone from the daemon's terminal too, so that the next window gets
-    // the same ones.
-    std::size_t limit = Terminal_.ScrollbackRows();
-    while (snapshot && snapshot->size() > maxBytes && limit > 0) {
-        limit /= 2;
-        if (auto set = Terminal_.SetScrollbackLines(limit); !set) {
+    // The rows cut are gone from the daemon's terminal too, so that the next
+    // window gets the same ones. One proportional round keeps nearly all
+    // that fits; a miss (rows differ in size) goes for another round.
+    bool cut = false;
+    while (snapshot && snapshot->size() > maxBytes) {
+        const std::size_t rows = Terminal_.ScrollbackRows();
+        if (rows == 0) {
+            break;
+        }
+        const auto limit = static_cast<std::size_t>(
+            static_cast<double>(rows) * static_cast<double>(maxBytes) /
+            static_cast<double>(snapshot->size()) * 0.9);
+        if (auto set = Terminal_.SetScrollbackLines(std::min(limit, rows - 1));
+            !set) {
             return std::unexpected(set.error());
         }
+        cut = true;
         snapshot = Terminal_.Snapshot();
+    }
+    // New output may grow the history back to the user's limit.
+    if (cut && ScrollbackLimit_) {
+        if (auto set = Terminal_.SetScrollbackLines(*ScrollbackLimit_); !set) {
+            return std::unexpected(set.error());
+        }
     }
     return snapshot;
 }
 
 std::expected<void, QString> WarmSession::SetScrollbackLines(
     std::size_t lines) {
+    ScrollbackLimit_ = lines;
     return Terminal_.SetScrollbackLines(lines);
 }
 

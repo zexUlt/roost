@@ -65,6 +65,10 @@ class RoostSingleton : public QObject {
     // table is not loaded.
     Q_PROPERTY(QStringList keymapProblems READ keymapProblems NOTIFY
                    keymapProblemsChanged)
+    // What is wrong with settings.shellScrollbackLines, as the log says it
+    // (core/shell_scrollback.hpp); empty when the value is fine or absent.
+    Q_PROPERTY(QString shellScrollbackProblem READ shellScrollbackProblem NOTIFY
+                   shellScrollbackProblemChanged)
 
 public:
     static RoostSingleton* create(QQmlEngine* qmlEngine, QJSEngine* jsEngine);
@@ -84,6 +88,9 @@ public:
     bool connected() const { return Connected_; }
     bool keymapLoaded() const { return KeymapLoaded_; }
     const QStringList& keymapProblems() const { return KeymapProblems_; }
+    const QString& shellScrollbackProblem() const {
+        return ShellScrollbackProblem_;
+    }
 
     // From C++ only. The window's API, or null until setApi (and in a window
     // that has none, such as the one of `roost --session`). The terminal item
@@ -161,6 +168,7 @@ signals:
     void pluginsChanged();
     void keymapLoadedChanged();
     void keymapProblemsChanged();
+    void shellScrollbackProblemChanged();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -198,6 +206,7 @@ private:
     bool Connected_ = false;
     bool KeymapLoaded_ = false;
     QStringList KeymapProblems_;
+    QString ShellScrollbackProblem_;
 };
 
 }  // namespace roost

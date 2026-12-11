@@ -52,6 +52,7 @@
 #include "roost/key_matcher.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/settings_pages.hpp"
+#include "terminal/io_thread.hpp"
 #include "terminal/renderer.hpp"
 
 using namespace roost;
@@ -1039,6 +1040,7 @@ private slots:
             {"terminalSizeField", "Terminal font size"},
             {"uiFamilyBox", "Window font"},
             {"uiSizeField", "Interface font size"},
+            {"shellScrollbackLinesField", "Shell scrollback lines"},
             {"focusPresetBox", "Focus ring color"},
             {"focusCustomField", "Focus ring color (custom)"},
             {"updatesCheckSwitch", "Check for updates"},
@@ -7422,6 +7424,78 @@ Item {
             QVariant(0), TIMEOUT_MS);
     }
 
+    // The history of shells: the field writes a whole number, an empty one
+    // takes the key out, text that is no number is not written, and a number
+    // out of bounds is written with the problem under the row.
+    void TheShellScrollbackRowWritesItsKey() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* reset = window->Find("shellScrollbackLinesReset");
+        QQuickItem* problems = window->Find("shellScrollbackLinesProblems");
+        QVERIFY(reset != nullptr && problems != nullptr);
+        QVERIFY(!reset->isVisible());
+        QVERIFY(!problems->isVisible());
+
+        QVERIFY(window->Edit("shellScrollbackLinesField", "5000"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("shellScrollbackLines"),
+            QJsonValue(5000), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(reset->isVisible(), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "row"));
+
+        // Not a number: the field goes back to the document's.
+        QVERIFY(window->Edit("shellScrollbackLinesField", "lots"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Find("shellScrollbackLinesField")->property("text"),
+            QVariant("5000"), TIMEOUT_MS);
+
+        QVERIFY(window->Edit("shellScrollbackLinesField", "100001"));
+        QTRY_VERIFY_WITH_TIMEOUT(problems->isVisible(), TIMEOUT_MS);
+        QVERIFY(problems->property("text").toString().contains(
+            "shellScrollbackLines"));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "row-problem"));
+
+        QVERIFY(window->Edit("shellScrollbackLinesField", ""));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Document("settings").contains("shellScrollbackLines"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!problems->isVisible(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!reset->isVisible(), TIMEOUT_MS);
+    }
+
+    // The window's own copy of an open shell follows the setting: roostd does
+    // not send the new limit, so only the window's wiring cuts the copy.
+    void TheShellScrollbackRowCutsTheHistoryOfAnOpenShell() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        IoThread& io = window->Api->Io();
+        const QString done = Daemon_->ConfigPath() + "/printed";
+        // An explicit command, never $SHELL.
+        const QFuture<rpc::Result> spawning = io.Request(
+            "shell.spawn",
+            QJsonObject{{"command", QJsonArray{"/bin/sh", "-c",
+                                               "seq 1 50000; echo > '" + done +
+                                                   "'; exec cat"}}});
+        QVERIFY(
+            QTest::qWaitFor([&] { return spawning.isFinished(); }, TIMEOUT_MS));
+        QVERIFY(spawning.result());
+        const QString id = spawning.result()->toObject().value("id").toString();
+        QVERIFY(
+            QTest::qWaitFor([&] { return QFile::exists(done); }, TIMEOUT_MS));
+        const QFuture<OpenResult> opening = io.Open("shell", id, 80, 24);
+        QVERIFY(
+            QTest::qWaitFor([&] { return opening.isFinished(); }, TIMEOUT_MS));
+        QVERIFY(opening.result());
+        const auto session = opening.result()->Session;
+        const auto rows = [&] {
+            const auto lock = session->Lock();
+            return session->ScrollbackRows(lock);
+        };
+        // The default of 10,000 lines, from roostd's snapshot.
+        QCOMPARE_GT(rows(), 9000U);
+        QVERIFY(window->Edit("shellScrollbackLinesField", "2000"));
+        QTRY_VERIFY_WITH_TIMEOUT(rows() < 3000U, TIMEOUT_MS);
+    }
+
     // A terminalFont that is no object is stored: both rows of the font
     // have Reset, and it removes the whole key.
     void AFontThatIsNoObjectCanBeReset_data() {
@@ -7492,6 +7566,9 @@ Item {
                                         << QJsonObject{{"uiFontSize", 14}};
         QTest::newRow("focus color") << "focusColorReset" << "focusPresetBox"
                                      << QJsonObject{{"focusColor", "red"}};
+        QTest::newRow("shell scrollback")
+            << "shellScrollbackLinesReset" << "shellScrollbackLinesField"
+            << QJsonObject{{"shellScrollbackLines", 5000}};
     }
 
     void ResetByTheKeyboardLeavesTheKeyboardInItsRow() {

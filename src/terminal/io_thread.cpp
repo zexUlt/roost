@@ -100,9 +100,11 @@ public:
     }
 
     void SetShellScrollback(std::size_t lines) {
+        ShellScrollback_ = lines;
         for (const auto& [channel, entry] : Sessions_) {
             if (ShellChannels_.contains(channel)) {
                 ApplyScrollback(channel, *entry.Session, lines);
+                MarkUpdated(channel, entry);
             }
         }
     }
@@ -304,6 +306,9 @@ private:
                     channel, qPrintable(set.error()));
             }
         }
+        if (ShellScrollback_ && ShellChannels_.contains(channel)) {
+            ApplyScrollback(channel, **session, *ShellScrollback_);
+        }
         Entry entry{
             .Session = std::shared_ptr<TerminalSession>(std::move(*session)),
             // Pending from the start: no Updated until the opener's first
@@ -389,6 +394,7 @@ private:
 
     void Forget(std::uint32_t channel) {
         Sessions_.erase(channel);
+        ShellChannels_.erase(channel);
         const std::scoped_lock lock(Owner_.AckMutex_);
         Owner_.Acks_.erase(channel);
     }
@@ -411,6 +417,8 @@ private:
     std::unordered_map<std::uint32_t, Entry> Sessions_;
     // What SetColors was last given; kept over a reconnect.
     std::optional<TerminalColors> Colors_;
+    // What SetShellScrollback was last given; kept over a reconnect.
+    std::optional<std::size_t> ShellScrollback_;
     // The channels of shells.
     std::unordered_set<std::uint32_t> ShellChannels_;
 };

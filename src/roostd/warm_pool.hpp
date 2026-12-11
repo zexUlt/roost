@@ -48,9 +48,10 @@ public:
 
     // The terminal as the output emitted so far has left it.
     std::expected<QByteArray, QString> Snapshot() const;
-    // Snapshot, but when it is larger than maxBytes the history is cut, half
-    // at a time, until it fits; fails only if the screen alone does not.
-    // The rows cut are gone from the terminal.
+    // Snapshot, but when it is larger than maxBytes the history is cut, in
+    // proportion to the excess, until it fits; fails only if the screen alone
+    // does not. The rows cut are gone from the terminal; its limit is put
+    // back to the last SetScrollbackLines, so new output may grow it again.
     std::expected<QByteArray, QString> SnapshotWithin(qsizetype maxBytes);
     // See VtTerminal::SetScrollbackLines.
     std::expected<void, QString> SetScrollbackLines(std::size_t lines);
@@ -82,6 +83,8 @@ private:
 
     WarmSessionKey Key_;
     VtTerminal Terminal_;
+    // What SetScrollbackLines was last given; SnapshotWithin puts it back.
+    std::optional<std::size_t> ScrollbackLimit_;
     Pty* Pty_;
     bool Closed_ = false;
     quint64 LastViewed_ = 0;

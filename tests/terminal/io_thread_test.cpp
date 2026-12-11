@@ -17,6 +17,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -797,17 +798,85 @@ private slots:
         QCOMPARE_LT(Opened_.Session->ScrollbackRows(lock), 2000U);
     }
 
+    // A shell that has printed its 100,000 lines and sits idle: nothing more
+    // arrives after the open. An id that does not start with "shell-" is the
+    // error.
+    QString SpawnPrintedShell(IoThread& io) {
+        const QString done = Dir_->filePath("printed");
+        const QString id = SpawnShell(
+            io,
+            {"/bin/sh", "-c", "seq 1 100000; echo > '" + done + "'; exec cat"});
+        if (id.startsWith("shell-") &&
+            !QTest::qWaitFor([&] { return QFile::exists(done); }, TIMEOUT_MS)) {
+            return "the shell printed nothing";
+        }
+        return id;
+    }
+
+    // Changes settings.shellScrollbackLines of the running daemon, as the
+    // settings window does; the answer comes after roostd has applied it.
+    static bool PatchScrollback(IoThread& io, int lines) {
+        const QFuture<rpc::Result> patching = io.Request(
+            "store.patch",
+            QJsonObject{
+                {"plugin", "settings"},
+                {"patch", QJsonObject{{"shellScrollbackLines", lines}}}});
+        return WaitFor(patching) && patching.result();
+    }
+
     void ALowerLimitCutsTheHistoryOfAnOpenShell() {
         const auto io = ConnectedIo();
         QVERIFY(io);
-        const QString id =
-            SpawnShell(*io, {"/bin/sh", "-c", "seq 1 100000; exec cat"});
+        const QString id = SpawnPrintedShell(*io);
         QVERIFY2(id.startsWith("shell-"), qPrintable(id));
         const OpenedSession shell = OpenShell(*io, id);
         QVERIFY(shell.Session);
-        QTRY_VERIFY_WITH_TIMEOUT(HistoryRows(shell) >= 99000U, TIMEOUT_MS);
+        QCOMPARE_GE(HistoryRows(shell), 99000U);
+        // The frame and the scroll bar follow the new limit.
+        io->AcknowledgeUpdate(shell.Channel);
+        QSignalSpy updated(io.get(), &IoThread::Updated);
         io->SetShellScrollback(50000);
         QTRY_VERIFY_WITH_TIMEOUT(HistoryRows(shell) < 51000U, TIMEOUT_MS);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+        QTRY_VERIFY_WITH_TIMEOUT(!updated.isEmpty(), TIMEOUT_MS);
+    }
+
+    void AShellOpenedAfterTheLimitChangedGetsTheNewLimit() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        // roostd's terminal has 100,000; the window's copy is made from its
+        // snapshot, and the window's setting has changed by then.
+        io->SetShellScrollback(50000);
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+    }
+
+    void ASettingsChangeReachesAShellThatIsOpenInTheDaemon() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QVERIFY(PatchScrollback(*io, 50000));
+        // The window never set its own limit: what it gets is the daemon's.
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
+        QCOMPARE_GE(HistoryRows(shell), 49000U);
+    }
+
+    void ASettingsChangeReachesAShellSpawnedAfterIt() {
+        const auto io = ConnectedIo();
+        QVERIFY(io);
+        QVERIFY(PatchScrollback(*io, 50000));
+        const QString id = SpawnPrintedShell(*io);
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        const OpenedSession shell = OpenShell(*io, id);
+        QVERIFY(shell.Session);
+        QCOMPARE_LT(HistoryRows(shell), 51000U);
         QCOMPARE_GE(HistoryRows(shell), 49000U);
     }
 
