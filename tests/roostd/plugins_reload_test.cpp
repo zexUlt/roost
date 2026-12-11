@@ -2,13 +2,17 @@
 // with the real PluginHost, Server and fixture backends of this process; the
 // keymap that follows the plugins runs in the real roostd.
 
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -18,11 +22,13 @@
 
 #include <cerrno>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
 #include "helpers/roostd_process.hpp"
+#include "roostd/plugin_directory_watcher.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
 
@@ -180,6 +186,9 @@ private slots:
     void init() {
         Dir_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Dir_->isValid());
+        // The watcher warns of the paths it cannot watch; a path it has
+        // already is no such path.
+        QTest::failOnWarning(QRegularExpression("cannot watch"));
     }
 
     void cleanup() {
@@ -437,6 +446,141 @@ private slots:
         const QJsonObject event =
             events.at(0).at(1).value<QJsonValue>().toObject();
         QCOMPARE(event.value("name").toString(), "plugins.changed");
+    }
+
+    // PluginDirectoryWatcher: the same host, reloaded by the disk. The barrier
+    // is the Reloaded signal of the watcher.
+    void ASaveByRenameReloads() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        PluginDirectoryWatcher watcher(*Host_, {Root()});
+        const QString directory = Root() + "/one";
+        // As an editor saves: a new file renamed over plugin.json.
+        const QString staging = Dir_->filePath("staging");
+        QVERIFY(WritePlugin(staging, "one", "one", {"fixture.pid"}, "2"));
+        std::error_code error;
+        std::filesystem::rename((staging + "/one/plugin.json").toStdString(),
+                                (directory + "/plugin.json").toStdString(),
+                                error);
+        QVERIFY(!error);
+        QTRY_COMPARE_WITH_TIMEOUT(Host_->Registry().Find("one")->Version, "2",
+                                  TIMEOUT_MS);
+    }
+
+    void ADirectoryMadeAgainIsLoaded() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        PluginDirectoryWatcher watcher(*Host_, {Root()});
+        QVERIFY(QDir(Root() + "/one").removeRecursively());
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->Registry().Find("one") == nullptr,
+                                 TIMEOUT_MS);
+        // Made again after the reload: the root is watched still.
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->Registry().Find("one") != nullptr &&
+                                     Host_->BackendOf("one") != nullptr &&
+                                     Host_->BackendOf("one")->IsRunning(),
+                                 TIMEOUT_MS);
+    }
+
+    void ABurstOfEventsIsOneReload() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        PluginDirectoryWatcher watcher(*Host_, {Root()});
+        QSignalSpy reloaded(&watcher, &PluginDirectoryWatcher::Reloaded);
+        for (int version = 2; version <= 21; ++version) {
+            QVERIFY(Add("one", {"fixture.pid"}, QString::number(version)));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Host_->Registry().Find("one")->Version, "21",
+                                  TIMEOUT_MS);
+        QCOMPARE(reloaded.count(), 1);
+        // The barrier: one more change, one more reload; a reload that
+        // causes a reload would show as a third.
+        QVERIFY(Add("one", {"fixture.pid"}, "22"));
+        QTRY_COMPARE_WITH_TIMEOUT(Host_->Registry().Find("one")->Version, "22",
+                                  TIMEOUT_MS);
+        QCOMPARE(reloaded.count(), 2);
+    }
+
+    void TheUserDirectoryCreatedLaterIsWatched() {
+        // Neither the user's directory nor the one above it is there.
+        const QString user = Dir_->filePath("config/plugins");
+        QVERIFY(QDir(Root()).mkpath("."));
+        QVERIFY(Start({Root(), user}));
+        PluginDirectoryWatcher watcher(*Host_, {Root(), user});
+        QSignalSpy reloaded(&watcher, &PluginDirectoryWatcher::Reloaded);
+        QVERIFY(QDir().mkpath(user));
+        // The directory is a reload of its own; the plugin written after it
+        // is an event only the new watch sees.
+        QVERIFY(reloaded.count() > 0 || reloaded.wait(TIMEOUT_MS));
+        QVERIFY(WritePlugin(user, "late", "late", {"fixture.pid"}));
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("late") != nullptr &&
+                                     Host_->BackendOf("late")->IsRunning(),
+                                 TIMEOUT_MS);
+    }
+
+    void ASiblingWriteWhileTheRootIsMissingIsNoReload() {
+        // Only the directory above the missing one is watched; roostd's own
+        // files are written there.
+        const QString config = Dir_->filePath("config");
+        const QString user = config + "/plugins";
+        QVERIFY(QDir().mkpath(config));
+        QVERIFY(Start({user}));
+        PluginDirectoryWatcher watcher(*Host_, {user}, 1ms);
+        QSignalSpy reloaded(&watcher, &PluginDirectoryWatcher::Reloaded);
+        // The barrier for a write: a second watcher of the same directory has
+        // been told of it.
+        QFileSystemWatcher witness;
+        QVERIFY(witness.addPath(config));
+        QSignalSpy told(&witness, &QFileSystemWatcher::directoryChanged);
+        for (int i = 0; i < 3; ++i) {
+            QSaveFile file(config + "/sessions.json");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QByteArray::number(i));
+            QVERIFY(file.commit());
+            // Each write is told to the witness before the next; the loop of
+            // the wait runs the watcher meanwhile.
+            QVERIFY(told.count() > i || told.wait(TIMEOUT_MS));
+        }
+        // The root appears with a plugin in it, in one step.
+        const QString staging = Dir_->filePath("staging");
+        QVERIFY(WritePlugin(staging, "late", "late", {"fixture.pid"}));
+        std::error_code error;
+        std::filesystem::rename(staging.toStdString(), user.toStdString(),
+                                error);
+        QVERIFY(!error);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("late") != nullptr &&
+                                     Host_->BackendOf("late")->IsRunning(),
+                                 TIMEOUT_MS);
+        // The one reload is the root's, none is for the writes.
+        QCOMPARE(reloaded.count(), 1);
+    }
+
+    void ABackendBinaryReplacedRestartsIt() {
+        QVERIFY(Add("one", {"fixture.pid"}));
+        QVERIFY(Start());
+        PluginDirectoryWatcher watcher(*Host_, {Root()});
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("one")->IsRunning(),
+                                 TIMEOUT_MS);
+        const qint64 pid = PidOf("one");
+        // A build writes the binary beside it and moves it over.
+        const QString binary = Root() + "/one/backend";
+        QVERIFY(QFile::copy(FIXTURE_BACKEND_PATH, binary + ".new"));
+        // A copy may keep the time of the original, as the fingerprint of a
+        // build's file is its size and time.
+        QFile written(binary + ".new");
+        QVERIFY(written.open(QIODevice::ReadWrite));
+        QVERIFY(written.setFileTime(QDateTime::currentDateTime(),
+                                    QFileDevice::FileModificationTime));
+        written.close();
+        std::error_code error;
+        std::filesystem::rename(binary.toStdString() + ".new",
+                                binary.toStdString(), error);
+        QVERIFY(!error);
+        QTRY_VERIFY_WITH_TIMEOUT(Host_->BackendOf("one") != nullptr &&
+                                     Host_->BackendOf("one")->IsRunning() &&
+                                     PidOf("one") != pid,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsAlive(pid), TIMEOUT_MS);
     }
 };
 

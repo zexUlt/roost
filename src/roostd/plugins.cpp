@@ -192,7 +192,10 @@ void PluginHost::LoadReading(const QStringList& searchPath,
     Rescan(false);
 }
 
-void PluginHost::Reload() { Rescan(true); }
+void PluginHost::Reload() {
+    Rescan(true);
+    emit Reloaded();
+}
 
 namespace {
 

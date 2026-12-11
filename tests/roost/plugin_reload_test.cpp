@@ -217,6 +217,13 @@ private:
                out.write(content) == content.size() && out.commit();
     }
 
+    // roostd watches the plugin directories too: a deleted one is a plugin
+    // gone, `plugins.changed`, and the loader unloads it, with no problem left
+    // for the watcher under test to report. A test of the watcher's own
+    // handling of a deleted directory stops roostd first; the loader keeps
+    // the list it has.
+    bool StopDaemonWatcher() { return Daemon_->Stop(); }
+
     bool WaitReloads(int count) {
         return QTest::qWaitFor([&] { return Reloaded_->count() >= count; },
                                TIMEOUT_MS);
@@ -682,6 +689,7 @@ Item {
         QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
                           {{"p.qml", Panel("v1")}}));
         QVERIFY(Boot());
+        QVERIFY(StopDaemonWatcher());
 
         ExpectProblemWarning("a-one");
         QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
@@ -717,6 +725,7 @@ Item {
         QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
                           {{"p.qml", Panel("v1")}}));
         QVERIFY(Boot());
+        QVERIFY(StopDaemonWatcher());
 
         ExpectProblemWarning("a-one");
         QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
@@ -752,6 +761,7 @@ Item {
         QVERIFY(AddPlugin("b-two", {Entry("p", "q.qml")},
                           {{"q.qml", Panel("q1")}}));
         QVERIFY(Boot());
+        QVERIFY(StopDaemonWatcher());
 
         ExpectProblemWarning("a-one");
         QVERIFY(QDir(PathOf("a-one", "")).removeRecursively());
@@ -805,6 +815,7 @@ Item {
         QVERIFY(AddPlugin("a-one", {Entry("p", "p.qml")},
                           {{"p.qml", Panel("v1")}}));
         QVERIFY(Boot());
+        QVERIFY(StopDaemonWatcher());
         const auto scan = [&] {
             return QMetaObject::invokeMethod(Loader_.get(), "PluginsChanged",
                                              Qt::DirectConnection);

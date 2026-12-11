@@ -2085,7 +2085,9 @@ private slots:
         QVERIFY(Daemon_->Stop());
         QFile logFile(log);
         QVERIFY(logFile.open(QIODevice::ReadOnly));
-        QCOMPARE(logFile.readAll().count("roostd: cannot watch"), 1);
+        // The plugin watcher warns of the same directory in its own words.
+        QCOMPARE(logFile.readAll().count("; a change in them does not reload"),
+                 1);
     }
 
     // A file under the limit whose table does not fit a frame (a problem for

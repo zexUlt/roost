@@ -24,6 +24,7 @@
 #include "roostd/log_counts_service.hpp"
 #include "roostd/log_option.hpp"
 #include "roostd/manifest.hpp"
+#include "roostd/plugin_directory_watcher.hpp"
 #include "roostd/plugins.hpp"
 #include "roostd/server.hpp"
 #include "roostd/session_channels.hpp"
@@ -177,10 +178,13 @@ int main(int argc, char* argv[]) {
     QStringList builtIn = roost::BuiltInPluginsPath(bundled);
     roost::RemoveUserPluginsDirectory(builtIn, *config);
     // The setting is read again at each plugins.reload.
+    const QStringList searchPath = roost::PluginSearchPath(*config, bundled);
     plugins.LoadReading(
-        roost::PluginSearchPath(*config, bundled),
+        searchPath,
         [&config] { return roost::ReadDisabledPlugins(roost::Store(*config)); },
         builtIn);
+    // Gone before the plugins: reloads them when the directories change.
+    roost::PluginDirectoryWatcher pluginWatcher(plugins, searchPath);
     for (const QString& problem : plugins.Registry().Problems()) {
         qWarning("roostd: %s", qUtf8Printable(problem));
     }
