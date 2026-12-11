@@ -106,6 +106,8 @@ ApplicationWindow {
     property var panelTypes: []
     // Those of them that have inputs, so links to edit; written by C++.
     property var panelsWithInputs: []
+    // Those of them whose plugin is experimental; written by C++.
+    property var experimentalPanelTypes: []
     // There is a layout edit to undo, and an undone one to redo; written by
     // C++.
     property bool canUndo: false
@@ -1144,6 +1146,7 @@ ApplicationWindow {
             onTabChosen: (path, index) => root.tabChosen(path, index)
             panelTypes: root.panelTypes
             panelsWithInputs: root.panelsWithInputs
+            experimentalPanelTypes: root.experimentalPanelTypes
             canUndo: root.canUndo
             onLayoutEdit: (action, args) => root.layoutEdit(action, args)
         }

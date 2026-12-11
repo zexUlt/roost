@@ -58,7 +58,9 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                                  that did not load or lost a contribution,
 //                                  the ids of the installed plugins that
 //                                  plugins.disabled left out, and their names
-//                                  as {id: name}
+//                                  as {id: name}, and the ids of those
+//                                  that say experimental
+//                                  (disabledExperimental)
 //   plugins.reload                 reads the plugin directories again (Reload)
 //                                  and answers as plugins.list
 //
@@ -187,6 +189,10 @@ public:
     AdapterBridge* BridgeOf(const QString& agentId) const;
 
 signals:
+    // After each Reload, changed or not: what watches the plugin paths sets
+    // them again.
+    void Reloaded();
+
     // The plugins.list answer changed in a Reload, after plugins.changed is
     // published.
     void Changed();

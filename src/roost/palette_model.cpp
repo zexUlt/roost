@@ -292,6 +292,7 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
             entry.CommandId = id;
             entry.Title = command.value(u"title"_s).toString(id);
             entry.Plugin = pluginId;
+            entry.Experimental = plugin.value(u"experimental"_s).toBool();
             if (const FixedItem* fixed = FixedOf(id)) {
                 entry.Fixed = true;
                 entry.Menu = fixed->Menu;
@@ -564,6 +565,8 @@ QVariant PaletteModel::data(const QModelIndex& index, int role) const {
             return entry.MenuPanels;
         case SeparatorRole:
             return false;
+        case ExperimentalRole:
+            return entry.Experimental;
         default:
             return {};
     }
@@ -586,6 +589,7 @@ QHash<int, QByteArray> PaletteModel::roleNames() const {
         {MenuTitleRole, "menuTitle"},
         {MenuPanelsRole, "menuPanels"},
         {SeparatorRole, "separator"},
+        {ExperimentalRole, "experimental"},
     };
 }
 

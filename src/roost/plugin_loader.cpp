@@ -203,7 +203,8 @@ std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
     for (const auto& plugin : Loaded_) {
         for (const PanelType& type : plugin->Panels) {
             if (type.Id == panelId && !type.Disabled) {
-                return PanelInfo{plugin->Id, type.Inputs, type.Outputs};
+                return PanelInfo{plugin->Id, type.Inputs, type.Outputs,
+                                 plugin->Experimental};
             }
         }
     }
@@ -217,7 +218,8 @@ PluginLoader::Declared PluginLoader::DeclaredFrom(const QJsonObject& entry) {
             entry.value("native").toObject(),
             entry.value("contributes").toObject(),
             entry.value("builtIn").toBool(),
-            false};
+            false,
+            entry.value("experimental").toBool()};
 }
 
 void PluginLoader::Preload(const QString& bundledDirectory) {
@@ -302,7 +304,8 @@ void PluginLoader::Apply(const std::vector<Declared>& listed) {
             Loaded_, [&](const auto& plugin) { return plugin->Id == d.Id; });
         if (old != Loaded_.end() && (*old)->Preloaded && d.BuiltIn &&
             d.Version == (*old)->Version && d.Native == (*old)->Native &&
-            d.Contributes == (*old)->Contributes) {
+            d.Contributes == (*old)->Contributes &&
+            d.Experimental == (*old)->Experimental) {
             d.Directory = (*old)->Directory;
         }
     }
@@ -316,7 +319,8 @@ void PluginLoader::Apply(const std::vector<Declared>& listed) {
         if (same != declared.end() && same->Version == plugin->Version &&
             same->Directory == plugin->Directory &&
             same->Native == plugin->Native &&
-            same->Contributes == plugin->Contributes) {
+            same->Contributes == plugin->Contributes &&
+            same->Experimental == plugin->Experimental) {
             continue;
         }
         reloaded = reloaded || same != declared.end();
@@ -401,9 +405,9 @@ void PluginLoader::Reload(const QString& pluginId) {
         return;
     }
     Plugin& old = **found;
-    const Declared declared{old.Id,       old.Version,     old.Directory,
-                            old.Native,   old.Contributes, false,
-                            old.Preloaded};
+    const Declared declared{old.Id,        old.Version,     old.Directory,
+                            old.Native,    old.Contributes, false,
+                            old.Preloaded, old.Experimental};
     // A directory that was not there at the last diff may be now.
     // Unload leaves the plugin in Loaded_, empty: a slot of the signal that
     // calls CreatePanel gets nothing, and the place in the order stays.
@@ -489,6 +493,7 @@ std::unique_ptr<PluginLoader::Plugin> PluginLoader::Open(
     plugin->Native = declared.Native;
     plugin->Contributes = declared.Contributes;
     plugin->Preloaded = declared.Preloaded;
+    plugin->Experimental = declared.Experimental;
     plugin->Context = std::make_unique<QQmlContext>(Engine_.rootContext());
     Plugin& ref = *plugin;
     // The library first: a plugin that is refused loads none of its QML.

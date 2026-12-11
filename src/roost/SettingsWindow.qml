@@ -68,6 +68,8 @@ ApplicationWindow {
     property var pluginsSkipped: []
     // The names of those plugins, {id: name}, as `plugins.list` says.
     property var pluginsSkippedNames: ({})
+    // The ids of those whose manifest says `experimental: true`.
+    property var pluginsSkippedExperimental: []
     // The plugins that the window is not left to be without: the titles and
     // the keys of the window's own commands (the command palette, Cmd+, , the
     // layout, copy and paste) are the `shell` plugin's manifest, and a window
@@ -308,10 +310,16 @@ ApplicationWindow {
         return typeof title === "string" && title !== "" ? title : pluginId;
     }
 
+    // The title in the side list: the page's, and for an experimental plugin
+    // the mark.
+    function pluginCategoryTitle(pluginId) {
+        return pluginTitle(pluginId) + (pluginExperimental(pluginId) ? " · experimental" : "");
+    }
+
     function buildCategories(pages, pluginList) {
         const own = pages.map(page => ({
                     "key": "plugin:" + page.pluginId,
-                    "title": pluginTitle(page.pluginId)
+                    "title": pluginCategoryTitle(page.pluginId)
                 }));
         own.sort((a, b) => a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         return builtinCategories.concat(own);
@@ -327,6 +335,11 @@ ApplicationWindow {
 
     function pluginName(id) {
         return nameIn(id, plugins, pluginsSkippedNames);
+    }
+
+    // The manifest of the plugin says `experimental: true`, loaded or skipped.
+    function pluginExperimental(id) {
+        return plugins.find(p => p.id === id)?.experimental === true || pluginsSkippedExperimental.includes(id);
     }
 
     // The ids of the plugins that are loaded or were skipped, sorted by name,
@@ -1565,6 +1578,7 @@ ApplicationWindow {
                 plugins = result.plugins ?? [];
                 pluginsSkipped = result.disabled ?? [];
                 pluginsSkippedNames = result.disabledNames ?? ({});
+                pluginsSkippedExperimental = result.disabledExperimental ?? [];
             }
         });
     }
@@ -2809,6 +2823,14 @@ ApplicationWindow {
                                         elide: Text.ElideRight
                                         color: Roost.theme.textMuted
                                         text: root.pluginName(pluginRow.modelData).toLowerCase() === pluginRow.modelData.toLowerCase() ? "" : pluginRow.modelData
+                                    }
+
+                                    // The manifest says `experimental: true`.
+                                    Label {
+                                        objectName: "pluginExperimental"
+                                        visible: root.pluginExperimental(pluginRow.modelData)
+                                        color: Roost.theme.textMuted
+                                        text: "experimental"
                                     }
                                 }
 

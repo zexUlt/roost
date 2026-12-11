@@ -6,10 +6,12 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -27,6 +29,7 @@
 
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
+#include "core/version.hpp"
 #include "core/vt_terminal.hpp"
 #include "roostd/backend.hpp"
 #include "roostd/manifest.hpp"
@@ -1269,6 +1272,133 @@ private slots:
 
         QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
                                  TIMEOUT_MS);
+    }
+
+    // A fake login shell that records its arguments, directory and
+    // environment, then leaves.
+    QString WriteFakeShell() {
+        const QString path = Dir_->filePath("fake-shell");
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return {};
+        }
+        file.write(
+            "#!/bin/sh\n"
+            "{ echo \"args=$*\"; echo \"pwd=$(pwd -P)\"; env; echo done; } "
+            "> '" +
+            Dir_->filePath("shell.out").toUtf8() + "'\n");
+        file.close();
+        file.setPermissions(file.permissions() | QFileDevice::ExeOwner);
+        return path;
+    }
+
+    // The lines of what the fake shell wrote, once it is done.
+    QStringList FakeShellOutput() {
+        QStringList lines;
+        const bool done = QTest::qWaitFor(
+            [&] {
+                QFile file(Dir_->filePath("shell.out"));
+                lines.clear();
+                if (file.open(QIODevice::ReadOnly)) {
+                    lines = QString::fromUtf8(file.readAll()).split('\n');
+                }
+                return lines.contains("done");
+            },
+            TIMEOUT_MS);
+        return done ? lines : QStringList();
+    }
+
+    void ADefaultShellIsALoginShellInTheTerminalEnvironment() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString shell = WriteFakeShell();
+        QVERIFY(!shell.isEmpty());
+        const QString home = Dir_->filePath("home");
+        QVERIFY(QDir().mkpath(home));
+        // Restored at the end: the environment is the process's.
+        const std::vector<const char*> names{"SHELL",
+                                             "HOME",
+                                             "TERM",
+                                             "TMUX",
+                                             "TERM_PROGRAM",
+                                             "TERM_SESSION_ID",
+                                             "ITERM_PROFILE",
+                                             "GHOSTTY_RESOURCES_DIR",
+                                             "KITTY_WINDOW_ID",
+                                             "LC_TERMINAL",
+                                             "WEZTERM_PANE"};
+        std::vector<std::optional<QByteArray>> saved;
+        for (const char* name : names) {
+            saved.push_back(qEnvironmentVariableIsSet(name)
+                                ? std::optional(qgetenv(name))
+                                : std::nullopt);
+        }
+        qputenv("SHELL", shell.toUtf8());
+        qputenv("HOME", home.toUtf8());
+        qputenv("TERM", "dumb");
+        qputenv("TERM_PROGRAM", "iTerm.app");
+        qputenv("TERM_SESSION_ID", "w0t0p0");
+        qputenv("ITERM_PROFILE", "x");
+        qputenv("GHOSTTY_RESOURCES_DIR", "/x");
+        qputenv("KITTY_WINDOW_ID", "1");
+        qputenv("TMUX", "/tmp/tmux,1,0");
+        qputenv("LC_TERMINAL", "iTerm2");
+        qputenv("WEZTERM_PANE", "3");
+        const auto restore = qScopeGuard([&] {
+            for (size_t i = 0; i < names.size(); ++i) {
+                if (saved[i]) {
+                    qputenv(names[i], *saved[i]);
+                } else {
+                    qunsetenv(names[i]);
+                }
+            }
+        });
+        // The directory is not there: the shell starts in $HOME.
+        const rpc::Result spawned = window->Call(
+            "shell.spawn", QJsonObject{{"cwd", Dir_->filePath("missing")}});
+        QVERIFY2(spawned, qPrintable(Why(spawned)));
+        const QStringList lines = FakeShellOutput();
+        QVERIFY(!lines.isEmpty());
+        QVERIFY2(lines.contains("args=-l"), qPrintable(lines.join('\n')));
+        QVERIFY2(lines.contains("pwd=" + QFileInfo(home).canonicalFilePath()),
+                 qPrintable(lines.join('\n')));
+        for (const QString& line :
+             {QString("TERM=xterm-256color"), QString("COLORTERM=truecolor"),
+              QString("TERM_PROGRAM=roost"),
+              "TERM_PROGRAM_VERSION=" +
+                  QString::fromStdString(roost::RoostVersion())}) {
+            QVERIFY2(lines.contains(line), qPrintable(line));
+        }
+        for (const QString& line : lines) {
+            for (const char* name :
+                 {"TERM_SESSION_ID=", "ITERM_", "GHOSTTY_", "KITTY_",
+                  "TMUX=", "LC_TERMINAL", "WEZTERM_"}) {
+                QVERIFY2(!line.startsWith(name), qPrintable(line));
+            }
+        }
+    }
+
+    void AnExistingDirectoryIsTheShellsDirectory() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString dir = Dir_->filePath("work");
+        QVERIFY(QDir().mkpath(dir));
+        const QString id = [&] {
+            const rpc::Result spawned = window->Call(
+                "shell.spawn",
+                QJsonObject{{"command", QJsonArray{WriteFakeShell()}},
+                            {"cwd", dir}});
+            return spawned ? spawned->toObject().value("id").toString()
+                           : Why(spawned);
+        }();
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        const QStringList lines = FakeShellOutput();
+        QVERIFY2(lines.contains("pwd=" + QFileInfo(dir).canonicalFilePath()),
+                 qPrintable(lines.join('\n')));
+        // An explicit command is run as given, without -l.
+        QVERIFY2(lines.contains("args="), qPrintable(lines.join('\n')));
     }
 
     void BadShellParamsAreInvalidParams() {

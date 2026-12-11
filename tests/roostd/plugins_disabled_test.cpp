@@ -51,7 +51,7 @@ private:
 
     // `name` is the manifest's "name"; left empty, the manifest has none.
     void AddPlugin(const QString& id, const QString& root = {},
-                   const QString& name = {}) {
+                   const QString& name = {}, bool experimental = false) {
         const QDir directory((root.isEmpty() ? PluginsPath() : root) + u'/' +
                              id);
         QVERIFY(directory.mkpath("."));
@@ -63,6 +63,9 @@ private:
                              {"contributes", QJsonObject{}}};
         if (!name.isEmpty()) {
             manifest.insert("name", name);
+        }
+        if (experimental) {
+            manifest.insert("experimental", true);
         }
         file.write(QJsonDocument(manifest).toJson());
     }
@@ -155,6 +158,8 @@ private slots:
         QVERIFY(DisabledOf(answer).isEmpty());
         QVERIFY(answer.value("disabledNames").isObject());
         QVERIFY(answer.value("disabledNames").toObject().isEmpty());
+        QVERIFY(answer.value("disabledExperimental").isArray());
+        QVERIFY(answer.value("disabledExperimental").toArray().isEmpty());
     }
 
     void ListedIdsAreSkippedAndTheRestKeepsItsOrder() {
@@ -187,6 +192,17 @@ private slots:
         QCOMPARE(DisabledOf(answer), (QStringList{"b", "hidden"}));
         QCOMPARE(answer.value("disabledNames").toObject(),
                  (QJsonObject{{"b", "b"}, {"hidden", "Hidden Plugin"}}));
+    }
+
+    // A skipped plugin whose manifest says `experimental: true` is named in
+    // `disabledExperimental`; the others are not.
+    void TheListSaysWhichDisabledPluginsAreExperimental() {
+        AddPlugin("hidden", {}, "Hidden", true);
+        AddPlugin("plain");
+        WriteSettings(R"({"plugins": {"disabled": ["hidden", "plain"]}})");
+        QVERIFY(Start());
+        QCOMPARE(List().value("disabledExperimental").toArray(),
+                 (QJsonArray{"hidden"}));
     }
 
     void AnIdThatIsNotInstalledIsNoProblem() {

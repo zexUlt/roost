@@ -17,6 +17,7 @@ add_library(roostd_lib STATIC
     keymap_service.cpp
     log_counts_service.cpp
     log_option.cpp
+    plugin_directory_watcher.cpp
     plugins.cpp
     server.cpp
     session_channels.cpp

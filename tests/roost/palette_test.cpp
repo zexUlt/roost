@@ -133,7 +133,8 @@ private:
             !WritePlugin(
                 "pb",
                 {{"commands", QJsonArray{Command("pb.gamma", "Gamma command")}},
-                 {"keybindings", QJsonArray{Key("pb.gamma", "Ctrl+Alt+K")}}})) {
+                 {"keybindings", QJsonArray{Key("pb.gamma", "Ctrl+Alt+K")}}},
+                {{"experimental", true}})) {
             return false;
         }
         const QDir fixture(Dir_->filePath("plugins/fixture"));
@@ -764,6 +765,40 @@ private slots:
             RowOf("pa.alpha") < 0 && RowOf("pb.gamma") >= 0, TIMEOUT_MS * 2);
         QVERIFY(RowOf("pb.gamma") < before);
         QCOMPARE(Palette()->property("currentRow").toInt(), RowOf("pb.gamma"));
+    }
+
+    // The row of a command of an experimental plugin (`pb` says it in its
+    // manifest) has the mark in its second line; the rows of the others have
+    // none.
+    void ARowOfAnExperimentalPluginHasTheMark() {
+        FailOnWarnings();
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(CellOf("pb.gamma", "experimental").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!CellOf("pa.alpha", "experimental").toBool());
+        OpenByKey();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto source = [this](const QString& command) {
+            QQuickItem* delegate = RowDelegate(command);
+            QQuickItem* item = delegate == nullptr
+                                   ? nullptr
+                                   : Descendant(delegate, "paletteSource");
+            return item == nullptr ? QString()
+                                   : item->property("text").toString();
+        };
+        Field()->setProperty("text", ">pa.alpha");
+        QTRY_COMPARE_WITH_TIMEOUT(source("pa.alpha"), QString("pa · pa.alpha"),
+                                  TIMEOUT_MS);
+        Field()->setProperty("text", ">pb.gamma");
+        QTRY_COMPARE_WITH_TIMEOUT(source("pb.gamma"),
+                                  QString("pb · experimental · pb.gamma"),
+                                  TIMEOUT_MS);
+        Snapshot("experimental");
     }
 
     // The palette opens by its key from the terminal, and Escape closes it

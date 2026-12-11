@@ -135,6 +135,8 @@ QJsonObject PluginHost::ListJson() const {
         {QStringLiteral("disabled"),
          QJsonArray::fromStringList(Registry_.Disabled())},
         {QStringLiteral("disabledNames"), disabledNames},
+        {QStringLiteral("disabledExperimental"),
+         QJsonArray::fromStringList(Registry_.DisabledExperimental())},
     };
 }
 
@@ -192,7 +194,10 @@ void PluginHost::LoadReading(const QStringList& searchPath,
     Rescan(false);
 }
 
-void PluginHost::Reload() { Rescan(true); }
+void PluginHost::Reload() {
+    Rescan(true);
+    emit Reloaded();
+}
 
 namespace {
 
@@ -249,7 +254,8 @@ void PluginHost::Rescan(bool reload) {
         if (disabled.Ids.contains(manifest->Id)) {
             qInfo("roostd: plugin %s is disabled by the settings",
                   qUtf8Printable(manifest->Id));
-            next.AddDisabled(manifest->Id, manifest->Name);
+            next.AddDisabled(manifest->Id, manifest->Name,
+                             manifest->Experimental);
             continue;
         }
         manifest->BuiltIn =

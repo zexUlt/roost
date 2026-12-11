@@ -944,6 +944,16 @@ void Shell::PublishPanelTypes() {
             withInputs.append(type);
         }
     }
+    QStringList experimental;
+    for (const QString& type : types) {
+        if (const auto info = Loader_.Info(type); info && info->Experimental) {
+            experimental.append(type);
+        }
+    }
+    if (Root_.property("experimentalPanelTypes").toStringList() !=
+        experimental) {
+        Root_.setProperty("experimentalPanelTypes", experimental);
+    }
     if (Root_.property("panelsWithInputs").toStringList() != withInputs) {
         Root_.setProperty("panelsWithInputs", withInputs);
     }

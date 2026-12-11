@@ -535,6 +535,12 @@ std::expected<PluginManifest, QString> ParseManifest(const QByteArray& json,
     }
     manifest.Version = version.toString();
     ParseName(root.value("name"), manifest);
+    const QJsonValue experimental = root.value("experimental");
+    if (!experimental.isUndefined() && !experimental.isBool()) {
+        return std::unexpected(
+            QStringLiteral("\"experimental\" must be a boolean"));
+    }
+    manifest.Experimental = experimental.toBool();
     const QJsonValue api = root.value("api");
     if (api != QJsonValue(PLUGIN_API)) {
         return std::unexpected(
@@ -652,6 +658,9 @@ QJsonObject PluginListEntry(const PluginManifest& plugin) {
     // Only when true: an older roostd never says it, and absent is false.
     if (plugin.BuiltIn) {
         entry.insert(QStringLiteral("builtIn"), true);
+    }
+    if (plugin.Experimental) {
+        entry.insert(QStringLiteral("experimental"), true);
     }
     return entry;
 }
@@ -872,10 +881,14 @@ void PluginRegistry::AddProblem(QString problem) {
     Problems_.append(std::move(problem));
 }
 
-void PluginRegistry::AddDisabled(const QString& pluginId, const QString& name) {
+void PluginRegistry::AddDisabled(const QString& pluginId, const QString& name,
+                                 bool experimental) {
     if (!Disabled_.contains(pluginId)) {
         Disabled_.append(pluginId);
         DisabledNames_.insert(pluginId, name);
+        if (experimental) {
+            DisabledExperimental_.append(pluginId);
+        }
     }
 }
 

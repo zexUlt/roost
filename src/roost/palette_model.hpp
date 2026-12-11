@@ -28,16 +28,16 @@ namespace roost {
 // copy of the keymap table says about its key (design.md §16, "Палитра").
 //
 // Roles: commandId, title, plugin (the id of the plugin that declares the
-// command), key (the keys of the table that run it, joined by ", "; a key
-// that is active in one panel type only has it in parentheses after it:
-// "Ctrl+Alt+L (sessions.list)"), conflict (a sentence that
-// names the plugins that bind one key, "" if none), overridden (keymap.json
-// took a key of the command or gave it another), capturesInput (a key of the
-// command is one that the terminal needs: Ctrl or, on macOS, Alt with a
-// letter, active in the terminal), shadowed (a sentence for each key of the
-// command without a panel type that a key of a panel type has too: "Ctrl+Alt+L
-// is shadowed in sessions.list by <title of the command that has it there>",
-// the sentences joined by "; ", "" if none).
+// command), experimental (that plugin is marked experimental), key (the keys of
+// the table that run it, joined by ", "; a key that is active in one panel type
+// only has it in parentheses after it: "Ctrl+Alt+L (sessions.list)"), conflict
+// (a sentence that names the plugins that bind one key, "" if none), overridden
+// (keymap.json took a key of the command or gave it another), capturesInput (a
+// key of the command is one that the terminal needs: Ctrl or, on macOS, Alt
+// with a letter, active in the terminal), shadowed (a sentence for each key of
+// the command without a panel type that a key of a panel type has too:
+// "Ctrl+Alt+L is shadowed in sessions.list by <title of the command that has it
+// there>", the sentences joined by "; ", "" if none).
 //
 // The filter keeps the rows whose title or id has the typed letters in order,
 // ignoring case; the rows stay in the order above, the filter ranks nothing.
@@ -106,6 +106,7 @@ public:
         MenuTitleRole,
         MenuPanelsRole,
         SeparatorRole,
+        ExperimentalRole,
     };
 
     // The `menu` of a command that has no item in the bar.
@@ -129,6 +130,8 @@ public:
         QString MenuText;
         QStringList MenuPanels;
         bool Fixed = false;
+        // The plugin of the command says `experimental: true`.
+        bool Experimental = false;
     };
 
     explicit PaletteModel(QObject* parent = nullptr);
