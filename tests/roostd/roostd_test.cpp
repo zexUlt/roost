@@ -744,15 +744,18 @@ private slots:
         QCOMPARE(socket->state(), QLocalSocket::ConnectedState);
 
         // The window reads again: the flood goes on over the same connection.
+        // Raw bytes off the socket, not RpcClient: decoding ~9000 frames of a
+        // kilobyte each took seven times longer than the transfer and made
+        // the test depend on the speed of the machine.
         std::uint64_t received = 0;
-        connect(&slow, &RpcClient::OutputReceived, this,
-                [&](std::uint32_t, const QByteArray& bytes) {
-                    received += static_cast<std::uint64_t>(bytes.size());
-                });
+        QDeadlineTimer deadline(TIMEOUT_MS);
         socket->setReadBufferSize(0);
-        socket->blockSignals(false);
-        QMetaObject::invokeMethod(socket, "readyRead");
-        QTRY_VERIFY_WITH_TIMEOUT(received > 8U * 1024 * 1024, TIMEOUT_MS);
+        while (received <= 8U * 1024 * 1024 && !deadline.hasExpired()) {
+            socket->waitForReadyRead(100);
+            received += static_cast<std::uint64_t>(socket->readAll().size());
+        }
+        QVERIFY2(received > 8U * 1024 * 1024,
+                 qPrintable(QString::number(received)));
         // No call over this connection: a reply waits behind the backlog of
         // the flood in the same stream, for longer than any timeout on a
         // loaded machine. The flood ends with the connection.
