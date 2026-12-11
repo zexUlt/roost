@@ -87,17 +87,23 @@ Backend::Backend(QString name, QStringList command, QString workingDirectory,
 
 Backend::~Backend() {
     const QSignalBlocker blocker(this);
-    Stopping_ = true;
-    RestartTimer_.stop();
-    FailPending(QStringLiteral("roostd stopped the backend of %1").arg(Name_));
+    RequestStop();
     if (Process_->state() == QProcess::NotRunning) {
         return;
     }
     const auto timeout = static_cast<int>(Options_.StopTimeout.count());
-    Process_->closeWriteChannel();
     if (!Process_->waitForFinished(timeout)) {
         Process_->kill();
         Process_->waitForFinished(timeout);
+    }
+}
+
+void Backend::RequestStop() {
+    Stopping_ = true;
+    RestartTimer_.stop();
+    FailPending(QStringLiteral("roostd stopped the backend of %1").arg(Name_));
+    if (Process_->state() != QProcess::NotRunning) {
+        Process_->closeWriteChannel();
     }
 }
 

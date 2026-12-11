@@ -170,16 +170,17 @@ int main(int argc, char* argv[]) {
 
     // Gone before the server.
     roost::PluginHost plugins(server);
-    // Read once: a plugin that is switched off or on in the settings is
-    // loaded or left out at the next start.
     const QString bundled =
         roost::BundledPluginsDirectory(QCoreApplication::applicationDirPath());
     // Built-in is the built-in path, never the user's directory, even if
     // ROOST_PLUGINS_PATH names it.
     QStringList builtIn = roost::BuiltInPluginsPath(bundled);
     roost::RemoveUserPluginsDirectory(builtIn, *config);
-    plugins.Load(roost::PluginSearchPath(*config, bundled),
-                 roost::ReadDisabledPlugins(roost::Store(*config)), builtIn);
+    // The setting is read again at each plugins.reload.
+    plugins.LoadReading(
+        roost::PluginSearchPath(*config, bundled),
+        [&config] { return roost::ReadDisabledPlugins(roost::Store(*config)); },
+        builtIn);
     for (const QString& problem : plugins.Registry().Problems()) {
         qWarning("roostd: %s", qUtf8Printable(problem));
     }
@@ -190,6 +191,8 @@ int main(int argc, char* argv[]) {
 
     // Gone before the plugins, whose registry it reads.
     roost::KeymapService keymap(*config, server, plugins.Registry());
+    QObject::connect(&plugins, &roost::PluginHost::Changed, &keymap,
+                     &roost::KeymapService::PublishAll);
 
     // Gone before the server, whose method it registers.
     roost::LogCountsService logCounts(server, roost::InstalledLogCounts(),

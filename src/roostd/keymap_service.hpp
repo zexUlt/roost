@@ -103,9 +103,8 @@ class PluginRegistry;
 // place where other documents of the store are written, so a change that
 // leaves the file as it was is not published.
 //
-// The plugin registry is read at each request. Nothing publishes the table
-// when the plugins change: the host loads them once, before this service, and
-// has no event for a change.
+// The plugin registry is read at each request. When the plugins change, the
+// table is not published by itself: whoever reloads them calls PublishAll.
 //
 // The server and the registry must outlive it; after it is gone, its method
 // fails with InternalError.
@@ -121,6 +120,11 @@ public:
 
     KeymapService(const KeymapService&) = delete;
     KeymapService& operator=(const KeymapService&) = delete;
+
+    // Publishes the table for each platform a connection asked for, as it is
+    // now: the plugins that supply keys changed. A table equal to the one last
+    // answered or published for the platform is not published again.
+    void PublishAll();
 
 private:
     struct Table {
@@ -153,7 +157,6 @@ private:
     void Sync();
     void OnPathChanged(const QString& path);
     void OnQuiet();
-    void PublishAll();
 
     QString Directory_;
     QString Path_;
@@ -168,6 +171,8 @@ private:
 
     // The platforms that each open connection asked for.
     std::map<Server::ConnectionId, std::set<EPlatform>> Asked_;
+    // The {bindings, problems} last answered or published, by platform.
+    std::map<EPlatform, QJsonObject> Sent_;
 
     QFileSystemWatcher Watcher_;
     QTimer Quiet_;

@@ -485,6 +485,12 @@ target_compile_definitions(plugins_list_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
 add_dependencies(plugins_list_test fixture_backend)
 roost_add_qt_test(plugins_disabled_test roostd/plugins_disabled_test.cpp roostd_lib)
+# Reload with the fixture backends in this process, the keymap in the real roostd.
+roost_add_qt_test(plugins_reload_test roostd/plugins_reload_test.cpp roostd_lib roost_test_helpers)
+target_compile_definitions(plugins_reload_test PRIVATE
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(plugins_reload_test fixture_backend roostd)
 roost_add_qt_test(store_service_test roostd/store_service_test.cpp roostd_lib)
 roost_add_qt_test(agents_test roostd/agents_test.cpp roostd_lib)
 target_compile_definitions(agents_test PRIVATE

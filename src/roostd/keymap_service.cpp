@@ -312,6 +312,7 @@ KeymapService::KeymapService(QString configDirectory, Server& server,
             if (const auto connection = self->Server_.ConnectionOf(call.Peer)) {
                 self->Asked_[*connection].insert(*platform);
             }
+            self->Sent_[*platform] = answer;
             return rpc::Ready(answer);
         });
     Q_ASSERT(getting);
@@ -1293,18 +1294,27 @@ void KeymapService::PublishAll() {
     }
     for (const EPlatform platform : platforms) {
         const Table table = Resolve(platform);
-        const QJsonObject payload{
-            {QStringLiteral("platform"), PlatformName(platform)},
+        const QJsonObject content{
             {QStringLiteral("bindings"), table.Bindings},
             {QStringLiteral("problems"), table.Problems},
         };
+        // What the windows have is what they were last told or answered.
+        const auto sent = Sent_.find(platform);
+        if (sent != Sent_.end() && sent->second == content) {
+            continue;
+        }
+        QJsonObject payload = content;
+        payload.insert(QStringLiteral("platform"), PlatformName(platform));
         if (!Server::EventFitsAFrame(CHANGED, payload)) {
             qWarning(
                 "roostd: the keymap for %s is too big for a frame; it is "
                 "not published",
                 qUtf8Printable(PlatformName(platform)));
+            // The windows do not have this table: the next one is told.
+            Sent_.erase(platform);
             continue;
         }
+        Sent_[platform] = content;
         Server_.Bus().Publish(CHANGED, payload);
     }
 }

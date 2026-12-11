@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -58,9 +59,14 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                                  the ids of the installed plugins that
 //                                  plugins.disabled left out, and their names
 //                                  as {id: name}
+//   plugins.reload                 reads the plugin directories again (Reload)
+//                                  and answers as plugins.list
 //
 // and publishes on the bus:
 //
+//   plugins.changed {}    after plugins.reload or Reload, when the plugins.list
+//                         answer is not the same as before; the reader asks
+//                         plugins.list again
 //   plugin.backendCrashed {plugin, reason, restartInMs}
 //   plugin.backendGaveUp  {plugin, reason}
 //   session.stateChanged  session (the fields of sessions.list), also for a
@@ -84,6 +90,10 @@ DisabledPlugins ReadDisabledPlugins(const Store& store);
 //                         again. Under session.* to come after the last
 //                         events of the process that is gone: the bus keeps
 //                         the order within one pattern only.
+//                         A reload also publishes it for agents that went to
+//                         a plugin that was running (plugin: its id), or to no
+//                         plugin (plugin: ""): the rows of a removed adapter
+//                         go with the list.
 //
 // and gives the backend of a plugin its side of the bus (design.md §5):
 //
@@ -120,17 +130,36 @@ public:
     PluginHost(const PluginHost&) = delete;
     PluginHost& operator=(const PluginHost&) = delete;
 
+    // Reads the setting of the plugins the user switched off, again at each
+    // Reload.
+    using DisabledReader = std::function<DisabledPlugins()>;
+
     // Loads the plugins found on the search path, in its order, and starts
     // their backends. A plugin that cannot load becomes a problem in
     // Registry(). A plugin whose id is in `disabled` is skipped, wherever on
     // the path it is, and is no problem; an id that is not installed does
-    // nothing. Once per host: the plugins are not read again, so a change of
-    // the setting takes effect at the next start of roostd. A plugin found in
-    // one of the `builtIn` directories (the roots of the search path, as given
-    // there) is built-in: plugins.list says `builtIn: true` of it.
+    // nothing. A plugin found in one of the `builtIn` directories (the roots
+    // of the search path, as given there) is built-in: plugins.list says
+    // `builtIn: true` of it. The path, `builtIn` and `disabled` are kept for
+    // Reload; with Load `disabled` is the same at each Reload, with LoadReading
+    // it is read again.
     void Load(const QStringList& searchPath,
               const DisabledPlugins& disabled = {},
               const QStringList& builtIn = {});
+    void LoadReading(const QStringList& searchPath, DisabledReader disabled,
+                     const QStringList& builtIn = {});
+
+    // Reads the plugin directories again, as Load did. A plugin that is gone
+    // or whose directory, plugin.json or backend file changed gets its backend
+    // stopped (a request it has not answered fails with BackendUnavailable),
+    // and one that is new or changed gets a new backend; the backend of a
+    // plugin that did not change runs on. A backend that gave up gets a new
+    // try. A backend of an adapter plugin that a reload starts is announced
+    // with session.adapterStarted. Registry() is the same object, with the new
+    // content. If the plugins.list answer is not the same as before, the bus
+    // gets plugins.changed {} and Changed() is emitted. Not offered to the
+    // backends: one could destroy itself in its own request. Load comes first.
+    void Reload();
 
     const PluginRegistry& Registry() const { return Registry_; }
 
@@ -157,8 +186,19 @@ public:
     // Null if no loaded plugin serves the agent.
     AdapterBridge* BridgeOf(const QString& agentId) const;
 
+signals:
+    // The plugins.list answer changed in a Reload, after plugins.changed is
+    // published.
+    void Changed();
+
 private:
-    void StartBackend(const PluginManifest& plugin);
+    // `announce`: a start counts as a restart for session.adapterStarted.
+    void StartBackend(const PluginManifest& plugin, bool announce);
+    // Reads the directories into a new registry and brings backends and
+    // bridges to it; `reload` is Reload() (the change is told, not the start).
+    void Rescan(bool reload);
+    // The answer of plugins.list, not yet checked to fit a frame.
+    QJsonObject ListJson() const;
     void OnNotified(const QString& pluginId, const QString& method,
                     const QJsonValue& params);
     // The answer of sessions.list: for the clients and for the backends.
@@ -190,7 +230,13 @@ private:
     QHash<QString, QString> SessionNames_;
     // In load order. Declared after the backends, so gone before them.
     std::vector<std::unique_ptr<AdapterBridge>> Bridges_;
-    bool Loaded_ = false;
+    QStringList SearchPath_;
+    QStringList BuiltIn_;
+    DisabledReader Disabled_;
+    // By plugin id, of the plugins in Registry_.
+    std::unordered_map<QString, QByteArray> Prints_;
+    // The plugins whose backend gave up.
+    QSet<QString> GaveUp_;
 };
 
 }  // namespace roost
