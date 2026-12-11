@@ -1147,6 +1147,22 @@ private slots:
         return ids;
     }
 
+    void ShellIdsDifferBetweenRoostdRuns() {
+        QVERIFY(Start());
+        Window* first = Connect();
+        QVERIFY(first);
+        const QString before = SpawnShell(*first, {"/bin/cat"});
+        QVERIFY2(before.startsWith("shell-"), qPrintable(before));
+        cleanup();
+        init();
+        QVERIFY(Start());
+        Window* second = Connect();
+        QVERIFY(second);
+        const QString after = SpawnShell(*second, {"/bin/cat"});
+        QVERIFY2(after.startsWith("shell-"), qPrintable(after));
+        QVERIFY2(after != before, qPrintable(after));
+    }
+
     void AShellSurvivesFiveAgentSessionsAndEchoesInput() {
         QVERIFY(Start());
         Window* window = Connect();

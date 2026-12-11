@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QUuid>
 
 #include <cstdint>
 #include <memory>
@@ -156,6 +157,9 @@ private:
     QHash<Server::ConnectionId, ConnectionChannels> Connections_;
     QHash<QString, Shell> Shells_;
     quint64 LastShell_ = 0;
+    // Part of every shell id: a window that holds an id of an earlier roostd
+    // run does not open a new shell that got the same number.
+    QString ShellToken_ = QUuid::createUuid().toString(QUuid::Id128).left(8);
     std::optional<EventBus::SubscriptionId> RemovedSubscription_;
 };
 

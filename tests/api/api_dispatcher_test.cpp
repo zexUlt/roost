@@ -107,9 +107,11 @@ private slots:
         QVERIFY(ConnectApi());
         const QJsonObject document{{"pins", QJsonArray{"a"}}};
         // shell.kill needs a shell of this connection to kill.
-        const QJsonValue shell =
-            *Call("shell.spawn",
-                  QJsonObject{{"command", QJsonArray{"/bin/sleep", "60"}}});
+        const auto spawned =
+            Call("shell.spawn",
+                 QJsonObject{{"command", QJsonArray{"/bin/sleep", "60"}}});
+        QVERIFY(spawned);
+        const QJsonValue shell = *spawned;
         // The params of each method; a method without a line fails the test,
         // so that a new one is not left unchecked.
         const QMap<QString, QJsonObject> params{
@@ -125,7 +127,7 @@ private slots:
             {"plugins.reload", {}},
             {"sessions.list", {}},
             {"shell.kill", {{"id", shell.toObject().value("id")}}},
-            {"shell.spawn", {}},
+            {"shell.spawn", {{"command", QJsonArray{"/bin/sleep", "60"}}}},
             {"shells.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",

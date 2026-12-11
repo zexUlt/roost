@@ -314,7 +314,7 @@ private slots:
             {"plugins.reload", {}},
             {"sessions.list", {}},
             {"shell.kill", {{"id", shell.toObject().value("id")}}},
-            {"shell.spawn", {}},
+            {"shell.spawn", {{"command", QJsonArray{"/bin/sleep", "60"}}}},
             {"shells.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",
