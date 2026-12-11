@@ -160,6 +160,19 @@ std::expected<bool, QString> TerminalSession::ViewportAtBottom(
     return Terminal_.ViewportAtBottom();
 }
 
+QString TerminalSession::Title(const Locked& lock) const {
+    return Check(lock, "Title") ? Terminal_.Title() : QString();
+}
+
+QString TerminalSession::WorkingDirectory(const Locked& lock) const {
+    return Check(lock, "WorkingDirectory") ? Terminal_.WorkingDirectory()
+                                           : QString();
+}
+
+quint64 TerminalSession::BellCount(const Locked& lock) const {
+    return Check(lock, "BellCount") ? Terminal_.BellCount() : 0;
+}
+
 bool TerminalSession::BracketedPaste(const Locked& lock) const {
     return Check(lock, "BracketedPaste") && Terminal_.BracketedPaste();
 }

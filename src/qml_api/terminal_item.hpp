@@ -106,6 +106,12 @@ class TerminalItem : public QQuickItem {
     Q_PROPERTY(int columns READ columns NOTIFY gridSizeChanged)
     Q_PROPERTY(int rows READ rows NOTIFY gridSizeChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY hasSelectionChanged)
+    // The title the program set (OSC 0, OSC 2); empty when none.
+    Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+    // The directory the program reported (OSC 7, a file:// URL) as a local
+    // path; empty when none or not a local path.
+    Q_PROPERTY(QString workingDirectory READ workingDirectory NOTIFY
+                   workingDirectoryChanged)
     // A SessionRef, {agent, id}, or null. Reads back as the ref that was
     // accepted (null for an invalid one).
     Q_PROPERTY(QVariant session READ sessionRef WRITE setSessionRef NOTIFY
@@ -175,6 +181,8 @@ public:
     Q_INVOKABLE void takeBack();
 
     bool hasSelection() const;
+    QString title() const { return Title_; }
+    QString workingDirectory() const { return WorkingDirectory_; }
     // Puts the selected text on the system clipboard; nothing is copied, and
     // the clipboard stays as it was, without a selection.
     Q_INVOKABLE void copy();
@@ -197,6 +205,11 @@ signals:
     void cellSizeChanged();
     void gridSizeChanged();
     void hasSelectionChanged();
+    void titleChanged();
+    void workingDirectoryChanged();
+    // The program rang the bell (BEL). Bells that come together may give one
+    // signal; one the session rang before it was shown gives none.
+    void bell();
     void sessionRefChanged();
     // status or statusMessage changed.
     void statusChanged();
@@ -249,6 +262,11 @@ private:
     void endDrag();
     // Reads whether the terminal has a selection and tells QML if it changed.
     void syncHasSelection();
+    // Reads the title, the directory and the bell count of the session under
+    // a short lock, on the GUI thread: the IO thread writes the output, and
+    // the pane's Updated brings us here. `shown` is a session just taken: its
+    // old bells are not rung again.
+    void syncEffects(bool shown);
     // The left button press, its drag and its release, as selecting.
     void startSelection(QMouseEvent* event);
     void finishSelection(QMouseEvent* event);
@@ -350,6 +368,9 @@ private:
     // its motions and its release are the item's.
     std::optional<QString> PressedLink_;
     bool HasSelection_ = false;
+    QString Title_;
+    QString WorkingDirectory_;
+    quint64 BellsSeen_ = 0;
     // Where the pointer was last, for the autoscroll ticks.
     QPointF LastPointer_;
     QTimer AutoscrollTimer_;

@@ -487,6 +487,32 @@ private slots:
                                  TIMEOUT_MS);
     }
 
+    // fake_tui writes what follows its Q to the terminal as output. The
+    // output is fed in the IO thread; the properties and the signal are the
+    // GUI thread's.
+    void TitleDirectoryAndBellOfTheProgramReachTheItem() {
+        QVERIFY(Prepare());
+        QVERIFY(ShowPage(QML));
+        Page_->setProperty("ref", Ref("fast-agent", "s1"));
+        SettleOpen();
+        QCOMPARE(Item_->title(), QString());
+        QCOMPARE(Item_->workingDirectory(), QString());
+        QSignalSpy bell(Item_, &TerminalItem::bell);
+
+        Item_->sendText(QStringLiteral("Q\x1b]0;zero\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->title(), QStringLiteral("zero"),
+                                  TIMEOUT_MS);
+        Item_->sendText(QStringLiteral("Q\x1b]2;two\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->title(), QStringLiteral("two"),
+                                  TIMEOUT_MS);
+        Item_->sendText(QStringLiteral("Q\x1b]7;file://host/tmp/a%20b\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->workingDirectory(),
+                                  QStringLiteral("/tmp/a b"), TIMEOUT_MS);
+        QCOMPARE(bell.count(), 0);
+        Item_->sendText(QStringLiteral("Q\x07"));
+        QTRY_COMPARE_WITH_TIMEOUT(bell.count(), 1, TIMEOUT_MS);
+    }
+
     void AResizeOfTheItemReachesThePty() {
         QVERIFY(Prepare());
         QVERIFY(ShowPage(QML));

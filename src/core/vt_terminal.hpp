@@ -81,6 +81,15 @@ public:
     // them. Snapshots of terminals with equal dumps may still differ in bytes,
     // since those carry ids the library assigns.
     std::expected<QByteArray, QString> Dump() const;
+    // The title the program set (OSC 0, OSC 2) and the working directory it
+    // reported (OSC 7: the raw value, normally a file:// URI; OSC 9 and
+    // OSC 1337 a bare path); empty when none. A snapshot carries both.
+    QString Title() const;
+    QString WorkingDirectory() const;
+    // How many BELs the terminal has seen since it was made or restored. A
+    // reader that compares it with its last value misses no bell when
+    // notifications are coalesced.
+    quint64 BellCount() const;
     // Whether the program turned bracketed paste (mode 2004) on; false too
     // when the library cannot say.
     bool BracketedPaste() const;
