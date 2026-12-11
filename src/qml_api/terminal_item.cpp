@@ -1014,6 +1014,10 @@ void TerminalItem::syncEffects(bool shown) {
         directory = raw.startsWith(u'/') ? raw
                     : url.isLocalFile()  ? url.path()
                                          : QString();
+        // `file:rel` is a local file for Qt, but not an absolute path.
+        if (!directory.startsWith(u'/')) {
+            directory.clear();
+        }
         bells = Session_->BellCount(lock);
     }
     if (title != Title_) {

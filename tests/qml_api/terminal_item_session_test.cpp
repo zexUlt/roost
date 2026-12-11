@@ -508,9 +508,53 @@ private slots:
         Item_->sendText(QStringLiteral("Q\x1b]7;file://host/tmp/a%20b\x1b\\"));
         QTRY_COMPARE_WITH_TIMEOUT(Item_->workingDirectory(),
                                   QStringLiteral("/tmp/a b"), TIMEOUT_MS);
+        // A relative path is no working directory.
+        Item_->sendText(QStringLiteral("Q\x1b]7;file:rel/dir\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->workingDirectory(), QString(),
+                                  TIMEOUT_MS);
         QCOMPARE(bell.count(), 0);
         Item_->sendText(QStringLiteral("Q\x07"));
         QTRY_COMPARE_WITH_TIMEOUT(bell.count(), 1, TIMEOUT_MS);
+        // A title written after the BEL is a barrier: a second bell for the
+        // same BEL would have come by the time the title shows.
+        Item_->sendText(QStringLiteral("Q\x1b]2;after\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->title(), QStringLiteral("after"),
+                                  TIMEOUT_MS);
+        QCOMPARE(bell.count(), 1);
+    }
+
+    // What the program did while nobody showed the session is not news: the
+    // item shows the title at once and does not ring for the old bells.
+    void ABellRungBeforeTheSessionIsShownDoesNotRingAgain() {
+        QVERIFY(Prepare());
+        QVERIFY(ShowPage(QML));
+        Page_->setProperty("ref", Ref("fast-agent", "s1"));
+        SettleOpen();
+        Item_->sendText(QStringLiteral("Q\x1b]2;warm\x1b\\"));
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->title(), QStringLiteral("warm"),
+                                  TIMEOUT_MS);
+        QSignalSpy rung(Item_, &TerminalItem::bell);
+        Item_->sendText(QStringLiteral("Q\x07"));
+        QTRY_COMPARE_WITH_TIMEOUT(rung.count(), 1, TIMEOUT_MS);
+        Page_->setProperty("ref", QVariant::fromValue(nullptr));
+        QCOMPARE(Item_->title(), QString());
+        const SessionKey key{"fast-agent", "s1"};
+        QVERIFY(!Api_->Terminals().IsShown(key));
+        const auto warm = Api_->Terminals().Session(key);
+        QVERIFY(warm);
+        {
+            const auto lock = warm->Lock();
+            QCOMPARE(warm->Title(lock), QStringLiteral("warm"));
+            QVERIFY(warm->BellCount(lock) > 0);
+        }
+        QSignalSpy bell(Item_, &TerminalItem::bell);
+
+        Page_->setProperty("ref", Ref("fast-agent", "s1"));
+
+        // The title comes in the same update that would ring.
+        QTRY_COMPARE_WITH_TIMEOUT(Item_->title(), QStringLiteral("warm"),
+                                  TIMEOUT_MS);
+        QCOMPARE(bell.count(), 0);
     }
 
     void AResizeOfTheItemReachesThePty() {
