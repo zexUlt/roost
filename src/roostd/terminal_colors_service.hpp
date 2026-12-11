@@ -23,7 +23,8 @@ class WarmPool;
 // store.patch of the document, by the store.changed event those publish; the
 // colours go to all warm terminals and to those opened later (WarmPool). A
 // file edited by hand is not noticed. Also from the same document:
-// settings.shellScrollbackLines, the history of shell terminals (WarmPool). A
+// settings.shellScrollbackLines, the history of shell terminals, and
+// settings.shellIntegration, the scripts of new shells (WarmPool). A
 // theme the daemon does not know, or a document that cannot be read, gives the
 // default theme, and a line in the log says so once.
 //
@@ -49,6 +50,7 @@ private:
     std::optional<TerminalColors> Applied_;
     QString Logged_;
     QString LoggedScrollback_;
+    QString LoggedIntegration_;
 };
 
 }  // namespace roost

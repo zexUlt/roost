@@ -19,6 +19,8 @@
 # Defines, for src/ and plugins/:
 #   ROOST_INSTALL_BINDIR           the directory of roost and roostd
 #   ROOST_INSTALL_PLUGINS_DIR      the directory with one directory per plugin id
+#   ROOST_INSTALL_SHELL_INTEGRATION_DIR  the scripts of src/roostd/shell-integration,
+#                                  found by ShellIntegrationDirectory
 #   ROOST_INSTALL_RPATH            the INSTALL_RPATH of roost and roostd
 #   ROOST_INSTALL_RPATH_TO_QT      option, ON by default: the directories of the
 #                                  Qt the build linked go into the run path of
@@ -41,12 +43,14 @@ if(APPLE)
     set(_roost_app roost.app/Contents)
     set(ROOST_INSTALL_BINDIR ${_roost_app}/MacOS)
     set(ROOST_INSTALL_PLUGINS_DIR ${_roost_app}/Resources/roost-plugins)
+    set(ROOST_INSTALL_SHELL_INTEGRATION_DIR ${_roost_app}/Resources/shell-integration)
     set(_roost_plugin_code_dir ${_roost_app}/PlugIns/roost)
     set(_roost_licenses_dir ${_roost_app}/Resources/licenses)
     set(ROOST_INSTALL_RPATH "@executable_path/../Frameworks")
 else()
     set(ROOST_INSTALL_BINDIR bin)
     set(ROOST_INSTALL_PLUGINS_DIR lib/roost/plugins)
+    set(ROOST_INSTALL_SHELL_INTEGRATION_DIR share/roost/shell-integration)
     set(_roost_licenses_dir share/licenses/roost)
     set(ROOST_INSTALL_RPATH "\$ORIGIN/../lib")
 endif()

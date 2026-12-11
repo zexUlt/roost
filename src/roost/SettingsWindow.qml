@@ -702,6 +702,7 @@ ApplicationWindow {
         focusPresetBox.currentIndex = Math.max(0, focusPresets.indexOf(focusColor.preset ?? "base"));
         const optionAsAlt = optionAsAltModes.indexOf(settingsDocument.macosOptionAsAlt);
         optionAsAltBox.currentIndex = optionAsAlt >= 0 ? optionAsAlt : optionAsAltModes.indexOf("left");
+        shellIntegrationSwitch.checked = settingsDocument.shellIntegration === true;
         updatesCheckSwitch.checked = updatesCheck;
         updatesBetaSwitch.checked = updatesBeta;
         for (let at = 0; at < pluginRows.count; ++at) {
@@ -2372,6 +2373,25 @@ ApplicationWindow {
                         visible: text !== ""
                         color: Roost.theme.warning
                         text: Roost.shellScrollbackProblem
+                    }
+
+                    FieldRow {
+                        label: "Shell integration"
+
+                        FormSwitch {
+                            id: shellIntegrationSwitch
+
+                            objectName: "shellIntegrationSwitch"
+                            Accessible.name: parent.label
+                            checked: false
+                            onToggled: root.patchSettings({
+                                "shellIntegration": checked
+                            })
+                        }
+                    }
+
+                    SettingHelp {
+                        text: "Makes zsh, bash and fish report their directory and prompt marks, so that a shell panel follows cd. Takes effect for new shells."
                     }
 
                     FieldRow {

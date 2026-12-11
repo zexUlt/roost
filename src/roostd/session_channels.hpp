@@ -61,7 +61,10 @@ class PluginHost;
 //     program and its arguments (default: $SHELL, else /bin/sh), cwd the
 //     working directory, columns and rows as for session.open (default
 //     80x24). InvalidParams for bad params; InternalError if it does not
-//     start.
+//     start. With settings.shellIntegration on, a zsh, bash or fish (the
+//     default, or the program of command, with no arguments but -l and -i)
+//     is started with scripts that report its directory and prompt marks
+//     (shell_integration.hpp); the setting is read at each spawn.
 //   shell.kill {id}                                 null
 //     Hangs the shell up; its channels get session.closed with the reason
 //     "killed". InvalidParams if the connection has no such shell.

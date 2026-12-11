@@ -507,6 +507,10 @@ target_compile_definitions(session_channels_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
 add_dependencies(session_channels_test fake_tui fixture_backend)
 
+# Real zsh, bash and fish started by SessionChannels, with the scripts of the
+# build tree (src/roostd/shell-integration, copied next to bin/).
+roost_add_qt_test(shell_integration_test roostd/shell_integration_test.cpp roostd_lib)
+
 # The real binary, started as a process.
 roost_add_qt_test(roostd_test roostd/roostd_test.cpp)
 target_compile_definitions(roostd_test PRIVATE

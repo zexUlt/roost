@@ -1043,6 +1043,7 @@ private slots:
             {"shellScrollbackLinesField", "Shell scrollback lines"},
             {"focusPresetBox", "Focus ring color"},
             {"focusCustomField", "Focus ring color (custom)"},
+            {"shellIntegrationSwitch", "Shell integration"},
             {"updatesCheckSwitch", "Check for updates"},
             {"updatesBetaSwitch", "Beta builds"}};
         for (const auto& [objectName, name] : names) {
@@ -2062,8 +2063,8 @@ private slots:
         Choose(*window, "updates");
         QQuickItem* check = window->Find("updatesCheckSwitch");
         QVERIFY(check != nullptr);
-        QQuickItem* track = window->Find("switchTrack");
-        QQuickItem* knob = window->Find("switchKnob");
+        QQuickItem* track = check->findChild<QQuickItem*>("switchTrack");
+        QQuickItem* knob = check->findChild<QQuickItem*>("switchKnob");
         QVERIFY(track != nullptr && knob != nullptr);
         const auto color = [](const QQuickItem* item) {
             return item->property("color").value<QColor>();
@@ -2092,8 +2093,9 @@ private slots:
         QVERIFY(window);
         Choose(*window, "updates");
         QQuickItem* check = window->Find("updatesCheckSwitch");
-        QQuickItem* track = window->Find("switchTrack");
-        QQuickItem* ring = window->Find("switchRing");
+        QVERIFY(check != nullptr);
+        QQuickItem* track = check->findChild<QQuickItem*>("switchTrack");
+        QQuickItem* ring = check->findChild<QQuickItem*>("switchRing");
         QVERIFY(check != nullptr && track != nullptr && ring != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(track->width() > 0, TIMEOUT_MS);
         QVERIFY(!ring->isVisible());
@@ -7460,6 +7462,28 @@ Item {
             !Document("settings").contains("shellScrollbackLines"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!problems->isVisible(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!reset->isVisible(), TIMEOUT_MS);
+    }
+
+    // Shell integration: no key is off; the switch writes true and then false,
+    // and shows what the document has.
+    void TheShellIntegrationSwitchWritesItsKey() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* integration = window->Find("shellIntegrationSwitch");
+        QVERIFY(integration != nullptr);
+        QVERIFY(!integration->property("checked").toBool());
+        Click(*window, integration);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("shellIntegration"), QJsonValue(true),
+            TIMEOUT_MS);
+        Click(*window, integration);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("shellIntegration"), QJsonValue(false),
+            TIMEOUT_MS);
+        QVERIFY(
+            PatchSettings(*window, QJsonObject{{"shellIntegration", true}}));
+        QTRY_VERIFY_WITH_TIMEOUT(integration->property("checked").toBool(),
+                                 TIMEOUT_MS);
     }
 
     // The window's own copy of an open shell follows the setting: roostd does

@@ -56,6 +56,22 @@ void TerminalColorsService::Apply(const QJsonObject& settings) {
     }
     Pool_.SetShellScrollback(scrollback.Lines);
 
+    const QJsonValue integration =
+        settings.value(QStringLiteral("shellIntegration"));
+    const QString integrationProblem =
+        integration.isUndefined() || integration.isBool()
+            ? QString()
+            : QStringLiteral(
+                  "settings.shellIntegration is ignored: it must be true or "
+                  "false; shell integration stays off");
+    if (integrationProblem != LoggedIntegration_) {
+        LoggedIntegration_ = integrationProblem;
+        if (!LoggedIntegration_.isEmpty()) {
+            qWarning("roostd: %s", qUtf8Printable(LoggedIntegration_));
+        }
+    }
+    Pool_.SetShellIntegration(integration.toBool(false));
+
     ResolvedTheme theme = ResolveTheme(settings);
     const ResolvedTerminalColors resolved = ResolveTerminalColors(theme.Tokens);
     if (resolved.Fallback) {

@@ -153,6 +153,10 @@ public:
     // Spawn, those now and those later; warm sessions keep the library's
     // limit. A session that cannot take it is logged and keeps what it has.
     void SetShellScrollback(std::size_t lines);
+    // settings.shellIntegration: whether shells started from now on get the
+    // OSC 7 and OSC 133 scripts (SessionChannels reads it at shell.spawn).
+    void SetShellIntegration(bool on) { ShellIntegration_ = on; }
+    bool ShellIntegration() const { return ShellIntegration_; }
     // The keys of the warm sessions, the one viewed most recently first. The
     // order is total: every Touch takes a new tick of the clock.
     std::vector<WarmSessionKey> KeysMostRecentFirst() const;
@@ -171,6 +175,7 @@ private:
     quint64 Clock_ = 0;
     std::optional<TerminalColors> Colors_;
     std::optional<std::size_t> ShellScrollback_;
+    bool ShellIntegration_ = false;
 };
 
 }  // namespace roost

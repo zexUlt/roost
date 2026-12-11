@@ -1,5 +1,6 @@
 #include "roostd/session_channels.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFuture>
 #include <QJsonArray>
@@ -19,6 +20,7 @@
 #include "core/version.hpp"
 #include "roostd/adapter_bridge.hpp"
 #include "roostd/plugins.hpp"
+#include "roostd/shell_integration.hpp"
 
 namespace roost {
 
@@ -443,6 +445,21 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
     spec.Arguments = argv;
     spec.WorkingDirectory = ShellDirectory(cwd.toString());
     spec.Environment = ShellEnvironment();
+    if (Pool_.ShellIntegration()) {
+        const QString scripts =
+            ShellIntegrationDirectory(QCoreApplication::applicationDirPath());
+        if (scripts.isEmpty()) {
+            qWarning(
+                "roostd: shell integration is on, but its scripts are not "
+                "next to %s; the shell starts without",
+                qUtf8Printable(QCoreApplication::applicationDirPath()));
+        } else if (const auto injection = InjectShellIntegration(
+                       spec.Program, spec.Arguments, scripts,
+                       QProcessEnvironment::systemEnvironment())) {
+            spec.Arguments = injection->Arguments;
+            spec.Environment << injection->Environment;
+        }
+    }
     const QString id =
         QStringLiteral("shell-%1-%2").arg(ShellToken_).arg(++LastShell_);
     auto session =
