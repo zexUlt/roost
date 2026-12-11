@@ -6,6 +6,7 @@
   "native": { "qt": "6.8", "qmlImportPath": "qml" },
   "backend": { "command": ["backend/pulls-backend"] },
   "contributes": {
+    "pullsSource": true,
     "commands": [
       { "id": "pulls.show", "title": "Show Pull Requests", "menu": "Session", "menuGroup": "session", "menuTitle": "Show Pull Requests" }
     ],

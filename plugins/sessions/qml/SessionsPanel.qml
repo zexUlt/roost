@@ -2003,8 +2003,9 @@ FocusScope {
         }
     }
 
-    // The pull requests of the sessions: the document of the plugin `pulls`,
-    // {"<agent>/<id>": [{number, title, state, draft, url, checks, review}]}.
+    // The pull requests of the sessions: the documents of the plugins with
+    // `contributes.pullsSource` merged by PullsFeed (RoostPulls),
+    // {"<agent>/<id>": [{number, repo, title, state, draft, url, checks, review}]}.
     // The mark shows their count and the worst state; a click opens the list,
     // PullsPopup of the plugin (the head of the terminal has the same). Without
     // that plugin, or while it has nothing, there is no mark.
@@ -2020,13 +2021,6 @@ FocusScope {
         // the ones of the list, so the mark does not repeat them. Null while
         // the plugin `pulls` is off.
         property var helper: null
-
-        function read() {
-            Roost.store.get("pulls", (error, result) => {
-                pullsFeed.map = error ? {} : (result.document.pulls ?? {});
-                pullsFeed.problem = error ? "" : (result.document.problem ?? "");
-            });
-        }
 
         function makePopup(parent) {
             try {
@@ -2058,29 +2052,11 @@ FocusScope {
 
         Component.onCompleted: {
             helper = makePopup(pullsFeed);
-            if (Roost.connected) {
-                read();
-            }
-        }
-
-        Connections {
-            target: Roost
-
-            function onConnectedChanged() {
-                if (Roost.connected) {
-                    pullsFeed.read();
-                }
-            }
-        }
-
-        Connections {
-            target: Roost.store
-
-            function onChanged(plugin, document) {
-                if (plugin === "pulls") {
-                    pullsFeed.map = document.pulls ?? {};
-                    pullsFeed.problem = document.problem ?? "";
-                }
+            if (helper !== null) {
+                // The merged documents of all the pull request sources.
+                const feed = Qt.createQmlObject("import RoostPulls\nPullsFeed {}", pullsFeed, "PullsFeed");
+                pullsFeed.map = Qt.binding(() => feed.map);
+                pullsFeed.problem = Qt.binding(() => feed.problem);
             }
         }
     }

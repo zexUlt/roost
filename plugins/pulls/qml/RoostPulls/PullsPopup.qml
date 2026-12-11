@@ -30,13 +30,14 @@ Popup {
     readonly property var rows: {
         const repos = new Set();
         const listed = (pulls ?? []).map(pull => {
-            // The number and the repository are in the address, so they are
-            // there before gh has answered.
-            const parts = String(pull.url).split("/");
-            repos.add(parts.slice(3, 5).join("/"));
+            // The repository is `repo` of the entry (a source that is no
+            // GitHub has no owner/name in its address); the address is the
+            // fallback, as it is there before gh has answered.
+            const repo = pull.repo ? String(pull.repo) : String(pull.url).split("/").slice(3, 5).join("/");
+            repos.add(repo);
             return {
                 "pull": pull,
-                "repo": parts.length > 4 ? parts[4] : ""
+                "repo": repo.split("/").pop()
             };
         });
         const several = repos.size > 1;

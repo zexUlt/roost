@@ -261,6 +261,7 @@ private:
             plugins + "/pulls/backend/" + PULLS_BACKEND_FILE,
             plugins + "/pulls/qml/RoostPulls/qmldir",
             plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
+            plugins + "/pulls/qml/RoostPulls/PullsFeed.qml",
             plugins + "/sessions/plugin.json",
             plugins + "/sessions/qml/SessionsPanel.qml",
             plugins + "/sessions/qml/RoostSessions/qmldir",

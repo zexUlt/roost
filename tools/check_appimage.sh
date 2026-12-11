@@ -273,7 +273,7 @@ for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
     plugins/keepawake/plugin.json plugins/keepawake/backend/keepawake-backend \
     plugins/keepawake/qml/KeepAwakeSettings.qml plugins/keepawake/qml/KeepAwakeStatus.qml \
     plugins/pulls/plugin.json plugins/pulls/backend/pulls-backend \
-    plugins/pulls/qml/RoostPulls/qmldir plugins/pulls/qml/RoostPulls/PullsPopup.qml; do
+    plugins/pulls/qml/RoostPulls/qmldir plugins/pulls/qml/RoostPulls/PullsPopup.qml plugins/pulls/qml/RoostPulls/PullsFeed.qml; do
     [ -e "$appdir/usr/lib/roost/$file" ] || fail "usr/lib/roost/$file is missing"
 done
 # linuxdeploy --library leaves a copy of each such module in usr/lib
