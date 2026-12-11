@@ -1,0 +1,7 @@
+{
+  "id": "chat",
+  "name": "Chat",
+  "version": "0.1.0",
+  "api": "0",
+  "native": { "qt": "6.8", "qmlImportPath": "qml" }
+}
