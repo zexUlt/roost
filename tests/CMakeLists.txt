@@ -1572,6 +1572,12 @@ target_compile_definitions(terminal_item_session_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
 add_dependencies(terminal_item_session_test roostd fake_tui fixture_backend)
 
+# A shell of the window's connection (shell.spawn, shell.kill) in a TerminalItem.
+roost_add_qt_test(terminal_item_shell_test qml_api/terminal_item_shell_test.cpp
+    roost_qml_api roost_qml_apiplugin roost_test_terminal_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(terminal_item_shell_test PRIVATE ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(terminal_item_shell_test roostd)
+
 # The tests whose code runs on more than one thread carry the label
 # `threads`. Those whose threads synchronise only through std primitives also
 # carry `threads_std`: the tsan preset, against a binary Qt, runs only them.
@@ -1615,6 +1621,7 @@ set_tests_properties(
     warm_terminals_test
     terminal_item_test
     terminal_item_session_test
+    terminal_item_shell_test
     terminal_item_input_test
     terminal_item_paste_test
     terminal_item_mouse_test

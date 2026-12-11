@@ -22,6 +22,17 @@ Api::Api(ApiOptions options, QObject* parent)
       Store_(Io_, Bus_),
       Dispatch_(Bus_, Commands_, Keymap_, Plugins_, Sessions_, Store_),
       Delay_(options.FirstReconnectDelay) {
+    // The shells of this window's connection go to roostd as they are: it
+    // checks the params and the owner.
+    for (const char* method : {"shell.spawn", "shell.kill", "shells.list"}) {
+        const QString name = QString::fromLatin1(method);
+        const bool registered =
+            Dispatch_.Register(name, [this, name](const rpc::Call& call) {
+                return Io_.Request(name, call.Params);
+            });
+        Q_ASSERT(registered);
+        Q_UNUSED(registered)
+    }
     RetryTimer_.setSingleShot(true);
     connect(&RetryTimer_, &QTimer::timeout, this, &Api::Attempt);
     connect(&Io_, &IoThread::Disconnected, this, &Api::OnDisconnected);
