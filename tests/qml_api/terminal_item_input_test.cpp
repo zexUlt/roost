@@ -280,6 +280,28 @@ private slots:
         QCOMPARE(input.count(), 2);
     }
 
+    // Option+B on the Russian layout: Alt as on the US layout (ESC b) where
+    // Option is Alt, the layout's letter where it is not.
+    void OptionAsAltOnACyrillicLayoutSendsTheUsKey() {
+        Show(NewSession());
+        QSignalSpy input(Item_, &TerminalItem::input);
+        const QString text = QString::fromUtf8("\xd0\xb8");
+        const auto press = [&] {
+            QKeyEvent event(QEvent::KeyPress, 0x0418, Qt::AltModifier, 0, 0x0B,
+                            0x80020, text);
+            event.setAccepted(false);
+            QCoreApplication::sendEvent(&Window_, &event);
+            return event.isAccepted();
+        };
+        Item_->setOptionAsAlt("both");
+        QVERIFY(press());
+        QCOMPARE(Last(input), QByteArray("\x1b"
+                                         "b"));
+        Item_->setOptionAsAlt("off");
+        QVERIFY(press());
+        QCOMPARE(Last(input), text.toUtf8());
+    }
+
     void ACommittedStringReachesTheProgram() {
         Show(NewSession());
         QSignalSpy input(Item_, &TerminalItem::input);

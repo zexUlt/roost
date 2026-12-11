@@ -332,6 +332,37 @@ private slots:
         QCOMPARE(alt->Text, QString("e"));
     }
 
+    // Option+B on the Russian layout (Qt names "и" by U+0418, the native key
+    // is kVK_ANSI_B): where Option is Alt the program gets Alt+b, as on the US
+    // layout, and the key is B; elsewhere the layout's text stays.
+    void OptionAsAltSendsTheUsKeyOnACyrillicLayout() {
+        constexpr quint32 native = 0x80000 | 0x20;
+        const auto map = [&](roost::EOptionAsAlt mode,
+                             Qt::KeyboardModifiers extra) {
+            return MapQtKey(
+                0x0418, Qt::AltModifier | extra, QString::fromUtf8("\xd0\xb8"),
+                0x0B, EKeyAction::Press,
+                {.SwapControlAndMeta = true,
+                 .OptionAsAlt = mode,
+                 .NativeKeys = roost::ENativeKeyCodes::MacVirtualKey},
+                native);
+        };
+        const auto alt = map(roost::EOptionAsAlt::Both, {});
+        QVERIFY(alt.has_value());
+        QCOMPARE(alt->Key, roost::EKey::B);
+        QCOMPARE(alt->UnshiftedCodepoint, char32_t(U'b'));
+        QCOMPARE(alt->Text, QString("b"));
+        QVERIFY(alt->Mods.Alt);
+        const auto shifted = map(roost::EOptionAsAlt::Both, Qt::ShiftModifier);
+        QVERIFY(shifted.has_value());
+        QCOMPARE(shifted->Text, QString("B"));
+
+        const auto off = map(roost::EOptionAsAlt::Off, {});
+        QVERIFY(off.has_value());
+        QCOMPARE(off->Text, QString::fromUtf8("\xd0\xb8"));
+        QVERIFY(off->ConsumedMods.Alt);
+    }
+
     void MapsToNothing_data() {
         QTest::addColumn<int>("qtKey");
         QTest::addColumn<QString>("text");

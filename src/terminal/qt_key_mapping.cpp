@@ -167,6 +167,22 @@ QString CtrlText(int key, bool shift) {
                                       : QString(typed);
 }
 
+// The character a US layout types at the key, 0 for a key of no character.
+char32_t UsCharacter(EKey key, bool shift) {
+    if (key >= EKey::A && key <= EKey::Z) {
+        const auto letter = static_cast<char32_t>(static_cast<int>(key) -
+                                                  static_cast<int>(EKey::A));
+        return (shift ? U'A' : U'a') + letter;
+    }
+    for (const SymbolKey& symbol : SymbolKeys()) {
+        if (key == symbol.Key) {
+            return static_cast<char32_t>(shift ? symbol.Shifted
+                                               : symbol.Unshifted);
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 QtKeyOptions QtKeyOptions::ForThisPlatform() {
@@ -248,6 +264,18 @@ std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
         const QChar typed(static_cast<char16_t>(key));
         event.Text =
             (typed.isLetter() && !event.Mods.Shift) ? typed.toLower() : typed;
+    } else if (const char32_t us =
+                   optionAsAlt && IsNonLatinLetter(key)
+                       ? UsCharacter(PhysicalKey(options.NativeKeys, nativeKey),
+                                     event.Mods.Shift)
+                       : 0;
+               us != 0) {
+        // Alt+key reaches the program as the key of a US layout (Option+B on
+        // the Russian layout is Alt+b), whatever the layout.
+        const EKey physical = PhysicalKey(options.NativeKeys, nativeKey);
+        event.Key = physical;
+        event.UnshiftedCodepoint = UsCharacter(physical, false);
+        event.Text = QString::fromUcs4(&us, 1);
     } else if (IsTyped(text)) {
         event.Text = text;
     } else if (event.Mods.Ctrl && event.Key != EKey::Unidentified) {
