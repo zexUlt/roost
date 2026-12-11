@@ -42,7 +42,7 @@ VtKeyEncoder NewEncoder() {
     }
     // The same on every platform: Alt is Alt (on macOS the library composes
     // text for Option otherwise).
-    encoder->SetMacosOptionAsAlt(true);
+    encoder->SetMacosOptionAsAlt(roost::EOptionAsAlt::Both);
     return std::move(*encoder);
 }
 
