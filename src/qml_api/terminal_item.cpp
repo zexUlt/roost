@@ -225,6 +225,7 @@ void TerminalItem::setSession(std::shared_ptr<TerminalSession> session) {
     }
     Session_ = std::move(session);
     syncHasSelection();
+    syncEffects(true);
     // The old session's rows are still in the scene; a clean session on the
     // same grid would leave them there.
     Renderer_.Invalidate();
@@ -364,6 +365,7 @@ bool TerminalItem::ensurePane() {
             LinkStale_ = true;
             polish();
         }
+        syncEffects(false);
         update();
     });
     connect(pane, &SessionPane::StatusChanged, this, [this, pane] {
@@ -994,6 +996,42 @@ void TerminalItem::syncHasSelection() {
     if (selected != HasSelection_) {
         HasSelection_ = selected;
         emit hasSelectionChanged();
+    }
+}
+
+void TerminalItem::syncEffects(bool shown) {
+    QString title;
+    QString directory;
+    quint64 bells = 0;
+    if (Session_) {
+        const auto lock = Session_->Lock();
+        title = Session_->Title(lock);
+        const QString raw = Session_->WorkingDirectory(lock);
+        // OSC 7 is a file:// URL; OSC 9 and OSC 1337 give a bare path.
+        // The host is dropped: shells put their own name there, and Qt would
+        // turn a foreign one into a //host/ path.
+        const QUrl url(raw);
+        directory = raw.startsWith(u'/') ? raw
+                    : url.isLocalFile()  ? url.path()
+                                         : QString();
+        // `file:rel` is a local file for Qt, but not an absolute path.
+        if (!directory.startsWith(u'/')) {
+            directory.clear();
+        }
+        bells = Session_->BellCount(lock);
+    }
+    if (title != Title_) {
+        Title_ = title;
+        emit titleChanged();
+    }
+    if (directory != WorkingDirectory_) {
+        WorkingDirectory_ = directory;
+        emit workingDirectoryChanged();
+    }
+    const bool rang = !shown && bells > BellsSeen_;
+    BellsSeen_ = bells;
+    if (rang) {
+        emit bell();
     }
 }
 
