@@ -97,8 +97,8 @@ private slots:
         QCOMPARE(Api_->Dispatch().Methods(),
                  (QStringList{"bus.publish", "commands.run", "keymap.get",
                               "keymap.resetCommand", "keymap.setCommand",
-                              "plugins.list", "sessions.list", "store.get",
-                              "store.patch", "store.set"}));
+                              "plugins.list", "plugins.reload", "sessions.list",
+                              "store.get", "store.patch", "store.set"}));
     }
 
     void EveryMethodRoundTripsInTheGuiThread() {
@@ -117,6 +117,7 @@ private slots:
              {{"command", "fixture.echo"},
               {"entries", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Z"}}}}}},
             {"plugins.list", {}},
+            {"plugins.reload", {}},
             {"sessions.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",

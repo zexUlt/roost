@@ -361,8 +361,8 @@ private slots:
         QCOMPARE(daemon.Count("hello"), 2);
         QCOMPARE(connected.size(), 1);
         QVERIFY(Api_->IsConnected());
-        // The sessions' pattern and the keymap's, one each.
-        QCOMPARE(daemon.Count("bus.subscribe"), 2);
+        // The patterns of the sessions, the keymap and the plugins, one each.
+        QCOMPARE(daemon.Count("bus.subscribe"), 3);
     }
 
     void ASecondConnectWhileTryingIsStillAWarning() {
@@ -437,8 +437,8 @@ private slots:
         QVERIFY(Publish("t.gone", 1));
         QTest::qWait(50);
         QCOMPARE(heard, 0);
-        // Only the sessions cache and the keymap are subscribed.
-        QCOMPARE(SubscriptionsAtRoostd(), 2);
+        // Only the sessions cache, the keymap and the plugins are subscribed.
+        QCOMPARE(SubscriptionsAtRoostd(), 3);
     }
 
     void ADocumentChangedWhileTheDaemonWasDownIsReadAnew() {
@@ -499,9 +499,9 @@ private slots:
         QCOMPARE(rows.size(), 1);
         QCOMPARE(changed.size(), 1);
 
-        // At roostd: the patterns of the sessions, the keymap and the store,
-        // one each.
-        QCOMPARE(SubscriptionsAtRoostd(), 3);
+        // At roostd: the patterns of the sessions, the keymap, the plugins and
+        // the store, one each.
+        QCOMPARE(SubscriptionsAtRoostd(), 4);
     }
 };
 

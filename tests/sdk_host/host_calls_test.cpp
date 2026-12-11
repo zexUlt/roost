@@ -307,6 +307,7 @@ private slots:
              {{"command", "fixture.echo"},
               {"entries", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Z"}}}}}},
             {"plugins.list", {}},
+            {"plugins.reload", {}},
             {"sessions.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",

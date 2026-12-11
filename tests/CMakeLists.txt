@@ -1784,6 +1784,17 @@ target_compile_definitions(plugins_restart_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>")
 add_dependencies(plugins_restart_test roostd)
 
+# A plugin directory added or removed while the window runs: roostd rescans
+# (plugins.reload, plugins.changed), the window reads the list again; the
+# palette commands Reload plugins and Restart roostd. Real window, launcher and
+# roostd, in a temporary tree.
+roost_add_qt_test(plugins_live_reload_test roost/plugins_live_reload_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_apiplugin
+    roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(plugins_live_reload_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>")
+add_dependencies(plugins_live_reload_test roostd)
+
 # The bug report: the zip writer with the system's unzip, then the dialog of the
 # window (toolbar button or Help menu, shortcut, Create) in Main.qml, offscreen; no roostd.
 roost_add_qt_test(bug_report_test roost/bug_report_test.cpp roost_app)

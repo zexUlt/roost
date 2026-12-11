@@ -28,6 +28,8 @@ Popup {
 
     // The model of the rows; a test reads it.
     readonly property alias commands: paletteModel
+    // Commands that the window cannot run now, left out of the rows.
+    property var hiddenCommands: []
     // The field of the top strip (CommandCenter.qml) that the palette opens
     // from: the card has its width and its place, and its own input lies over
     // it, same rect. Null: a centred card of 320.
@@ -345,6 +347,7 @@ Popup {
         id: paletteModel
 
         objectName: "paletteModel"
+        hiddenCommands: root.hiddenCommands
         onFilterChanged: list.currentIndex = rowCount() > 0 ? 0 : -1
         onRebuilt: {
             if (root.commandMode) {

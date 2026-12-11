@@ -46,9 +46,9 @@ void CountSubscribeWarnings(QtMsgType type, const QMessageLogContext& context,
     PREVIOUS_HANDLER(type, context, message);
 }
 
-// session.*, subscribed by SessionService after hello, and keymap.changed, by
-// KeymapService.
-constexpr int STANDING_SUBSCRIPTIONS = 2;
+// session.*, subscribed by SessionService after hello, keymap.changed, by
+// KeymapService, and plugins.changed, by PluginService.
+constexpr int STANDING_SUBSCRIPTIONS = 3;
 
 }  // namespace
 
