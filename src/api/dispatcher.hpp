@@ -31,6 +31,8 @@ class StoreService;
 // take the commands that the calling plugin declares in its
 // `contributes.commands` (as plugins.list says them), not the commands whose id
 // merely begins with its id; the window, which calls with no plugin, takes any.
+// Api adds shell.spawn, shell.kill and shells.list, which go to roostd as they
+// are (an `{agent: "shell", session: id}` session.open then shows the shell).
 // Not exposed: hello and session.open, session.resize and session.close, which
 // belong to the window itself. Subscribing takes a callback, so it is a pair of
 // methods here and not a by-name call.

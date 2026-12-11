@@ -418,7 +418,8 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
     spec.Arguments = argv;
     spec.WorkingDirectory = ShellDirectory(cwd.toString());
     spec.Environment = ShellEnvironment();
-    const QString id = QStringLiteral("shell-%1").arg(++LastShell_);
+    const QString id =
+        QStringLiteral("shell-%1-%2").arg(ShellToken_).arg(++LastShell_);
     auto session =
         Pool_.Spawn(WarmSessionKey{.Agent = SHELL_AGENT, .Session = id}, spec,
                     PtySize{.Columns = columns->value_or(DEFAULT_SIZE.Columns),
