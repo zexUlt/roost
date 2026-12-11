@@ -7,6 +7,7 @@
 
 #include <sys/types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -58,7 +59,8 @@ std::optional<uid_t> PeerUid(qintptr descriptor);
 //
 // A broken stream, an output or snapshot frame from the
 // peer, an input frame without a channel number, or a peer that stops reading
-// while more than MAX_UNSENT_BYTES wait for it closes the connection. Output
+// while more than MAX_UNSENT_BYTES wait for it, or one that is congested and
+// takes nothing for STALL_TIMEOUT, closes the connection. Output
 // producers stop well before that: see IsCongested.
 class Server : public QObject {
     Q_OBJECT
@@ -69,6 +71,13 @@ public:
     // they fall to RESUME_BYTES: whoever produces output for it pauses.
     static constexpr qint64 CONGESTED_BYTES = 4LL * 1024 * 1024;
     static constexpr qint64 RESUME_BYTES = 1LL * 1024 * 1024;
+
+    // A congested connection that writes nothing for this long is closed like
+    // one over MAX_UNSENT_BYTES: a window stuck on a breakpoint or stopped
+    // must not freeze the sessions it has channels on for good. Long enough
+    // for a window that is busy or woke from sleep, and the timer restarts on
+    // every write that gets through, so a slow reader is never closed.
+    static constexpr std::chrono::milliseconds STALL_TIMEOUT{30000};
 
     // Not reused: an id of a closed connection stays dead.
     using ConnectionId = quint64;
@@ -116,6 +125,11 @@ public:
 
     qsizetype ConnectionCount() const;
 
+    // For connections accepted from now on; for tests.
+    void SetStallTimeout(std::chrono::milliseconds timeout) {
+        StallTimeout_ = timeout;
+    }
+
 signals:
     // An input frame from a greeted connection. Input that comes before hello
     // is dropped: no channel can be open yet.
@@ -134,6 +148,7 @@ private:
 
     QHash<ConnectionId, detail::Connection*> Connections_;
     ConnectionId NextConnectionId_ = 1;
+    std::chrono::milliseconds StallTimeout_ = STALL_TIMEOUT;
 
     rpc::Dispatcher Dispatcher_;
     EventBus Bus_;

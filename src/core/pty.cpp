@@ -202,8 +202,12 @@ void Pty::HangUp() {
     }
 }
 
+bool Pty::IsReadPaused() const {
+    return ReadNotifier_ != nullptr && !ReadEnded_ &&
+           !ReadNotifier_->isEnabled();
+}
+
 void Pty::SetReadPaused(bool paused) {
-    ReadPaused_ = paused;
     if (ReadNotifier_ != nullptr && !ReadEnded_) {
         ReadNotifier_->setEnabled(!paused);
     }

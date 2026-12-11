@@ -33,9 +33,6 @@ using namespace roost;
 namespace {
 
 constexpr int TIMEOUT_MS = 10000;
-// How long a flood to a window that does not read runs in a test: far longer
-// than roostd needs to read the 64 MiB after which it drops such a window.
-constexpr int FLOOD_MS = 3000;
 
 // Whether a roostd, perhaps still starting, answers hello at the path.
 bool Greets(const QString& socketPath) {
@@ -725,19 +722,24 @@ private slots:
         socket->setReadBufferSize(1);
         socket->blockSignals(true);
 
-        QElapsedTimer elapsed;
-        elapsed.start();
+        // Barrier: roostd tells that it stopped reading the flood, which it
+        // does at 4 MiB unsent, long before the 64 MiB it used to drop the
+        // window at. Without the pause this never comes and the test fails.
         QByteArray stderrText;
-        int round = 0;
-        while (elapsed.elapsed() < FLOOD_MS &&
-               !stderrText.contains("closing a connection")) {
-            const QByteArray line = "echo" + QByteArray::number(round++);
-            other.SendInput(echoChannel, line + "\n");
-            QVERIFY2(QTest::qWaitFor([&] { return echoed.contains(line); },
-                                     TIMEOUT_MS),
-                     "the other channel does not answer");
-            stderrText += daemon->readAllStandardError();
-        }
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         stderrText += daemon->readAllStandardError();
+                         return stderrText.contains("pausing the output");
+                     },
+                     TIMEOUT_MS),
+                 stderrText.constData());
+        // The other window is served meanwhile, and the slow one is kept.
+        const QByteArray line = "echo";
+        other.SendInput(echoChannel, line + "\n");
+        QVERIFY2(
+            QTest::qWaitFor([&] { return echoed.contains(line); }, TIMEOUT_MS),
+            "the other channel does not answer");
+        stderrText += daemon->readAllStandardError();
         QVERIFY2(!stderrText.contains("closing a connection"),
                  stderrText.constData());
         QCOMPARE(socket->state(), QLocalSocket::ConnectedState);

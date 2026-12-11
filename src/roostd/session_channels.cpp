@@ -345,7 +345,11 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
         [this, id = *connection, number](const QByteArray& bytes) {
             Server_.SendToChannel(id, EFrameKind::Output, number, bytes);
             if (Server_.IsCongested(id)) {
-                if (WarmSession* session = SessionOf(id, number)) {
+                WarmSession* session = SessionOf(id, number);
+                if (session != nullptr && !session->IsOutputPaused()) {
+                    qInfo(
+                        "roostd: pausing the output of a session: a window "
+                        "does not read it");
                     session->SetOutputPaused(true);
                 }
             }

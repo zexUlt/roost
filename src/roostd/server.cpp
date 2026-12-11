@@ -8,6 +8,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QTimer>
 
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -61,7 +62,8 @@ class Connection : public QObject {
 
 public:
     Connection(QLocalSocket* socket, const rpc::Dispatcher& dispatcher,
-               EventBus& bus, Server::ConnectionId id, QObject* parent)
+               EventBus& bus, Server::ConnectionId id,
+               std::chrono::milliseconds stallTimeout, QObject* parent)
         : QObject(parent),
           Socket_(socket),
           Dispatcher_(dispatcher),
@@ -70,10 +72,22 @@ public:
         Socket_->setParent(this);
         connect(Socket_, &QLocalSocket::readyRead, this, &Connection::Read);
         connect(Socket_, &QLocalSocket::disconnected, this, &Connection::Shut);
+        StallTimer_.setSingleShot(true);
+        StallTimer_.setInterval(stallTimeout);
+        connect(&StallTimer_, &QTimer::timeout, this, [this] {
+            Close(QStringLiteral("the peer does not read its messages"));
+        });
         connect(Socket_, &QLocalSocket::bytesWritten, this, [this] {
-            if (Congested_ && Socket_->bytesToWrite() <= Server::RESUME_BYTES) {
+            if (!Congested_) {
+                return;
+            }
+            if (Socket_->bytesToWrite() <= Server::RESUME_BYTES) {
                 Congested_ = false;
+                StallTimer_.stop();
                 emit Drained();
+            } else {
+                // Progress: the peer reads, only slowly.
+                StallTimer_.start();
             }
         });
     }
@@ -117,6 +131,9 @@ public:
             Close(QStringLiteral("the peer does not read its messages"));
         } else if (Socket_->bytesToWrite() > Server::CONGESTED_BYTES) {
             Congested_ = true;
+            if (!StallTimer_.isActive()) {
+                StallTimer_.start();
+            }
         }
         return !Closed_;
     }
@@ -200,6 +217,7 @@ private:
             return;
         }
         Closed_ = true;
+        StallTimer_.stop();
         deleteLater();
         emit Closed();
     }
@@ -212,6 +230,8 @@ private:
     bool Greeted_ = false;
     bool Closed_ = false;
     bool Congested_ = false;
+    // Runs while congested; restarted by every write that gets through.
+    QTimer StallTimer_;
 };
 
 }  // namespace detail
@@ -433,7 +453,8 @@ void Server::Accept() {
             continue;
         }
         const ConnectionId id = NextConnectionId_++;
-        auto* connection = new Connection(socket, Dispatcher_, Bus_, id, this);
+        auto* connection =
+            new Connection(socket, Dispatcher_, Bus_, id, StallTimeout_, this);
         Connections_.insert(id, connection);
         connect(connection, &Connection::InputReceived, this,
                 [this, id](std::uint32_t channel, const QByteArray& bytes) {

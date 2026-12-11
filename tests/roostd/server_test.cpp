@@ -22,6 +22,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -33,10 +34,11 @@
 #include "roostd/server.hpp"
 
 using namespace roost;
+using namespace std::chrono_literals;
 
 namespace {
 
-constexpr int TIMEOUT_MS = 5000;
+constexpr int TIMEOUT_MS = 10000;
 
 // Runs the event loop until the future finishes. Not QTest::qWaitFor: it
 // sleeps between rounds, and a big message takes hundreds of them, as the
@@ -573,6 +575,33 @@ private slots:
         }
         QTRY_COMPARE(server->Bus().SubscriptionCount(), size_t{0});
         QTRY_COMPARE(server->ConnectionCount(), 1);
+    }
+
+    void ACongestedReaderThatTakesNothingIsDropped() {
+        const auto server = Start();
+        QVERIFY(server);
+        server->SetStallTimeout(100ms);
+        RawPeer reader;
+        QVERIFY(reader.Connect(SocketPath()));
+        reader.Socket().setReadBufferSize(1024);
+        reader.Greet();
+        reader.Call(1, "bus.subscribe", QJsonObject{{"pattern", "test.*"}});
+        QTRY_COMPARE(server->Bus().SubscriptionCount(), size_t{1});
+
+        const auto publisher = Connected();
+        QVERIFY(publisher);
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("does not read its messages"));
+        // Well over CONGESTED_BYTES and well under MAX_UNSENT_BYTES.
+        const QString chunk(4 * 1024 * 1024, u'x');
+        for (int i = 0; i < 2; ++i) {
+            QFuture<rpc::Result> published = publisher->Request(
+                "bus.publish",
+                QJsonObject{{"name", "test.big"}, {"payload", chunk}});
+            QVERIFY(WaitFor(published));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(server->Bus().SubscriptionCount(), size_t{0},
+                                  TIMEOUT_MS);
     }
 
     // --- the bus ---------------------------------------------------------
