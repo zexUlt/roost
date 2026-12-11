@@ -22,7 +22,8 @@ struct PtySpec {
     // Empty: the working directory of roostd.
     QString WorkingDirectory;
     // "NAME=value" entries on top of roostd's environment. TERM is
-    // xterm-256color unless set here.
+    // xterm-256color unless set here. "NAME" removes a variable, "PREFIX*"
+    // every variable with that prefix; entries apply in order.
     QStringList Environment;
 };
 

@@ -115,6 +115,18 @@ std::expected<void, QString> Pty::Start(const PtySpec& spec, PtySize size) {
         const qsizetype equals = entry.indexOf(u'=');
         if (equals > 0) {
             environment.insert(entry.first(equals), entry.sliced(equals + 1));
+        } else if (entry.endsWith(u'*')) {
+            const QString prefix = entry.chopped(1);
+            if (prefix.isEmpty()) {
+                continue;  // a bare "*" would wipe PATH too
+            }
+            for (const QString& name : environment.keys()) {
+                if (name.startsWith(prefix)) {
+                    environment.remove(name);
+                }
+            }
+        } else if (equals < 0) {
+            environment.remove(entry);
         }
     }
     Process_->setProcessEnvironment(environment);

@@ -11,8 +11,12 @@
 #include <optional>
 #include <utility>
 
+#include <pwd.h>
+#include <unistd.h>
+
 #include "core/frame.hpp"
 #include "core/rpc.hpp"
+#include "core/version.hpp"
 #include "roostd/adapter_bridge.hpp"
 #include "roostd/plugins.hpp"
 
@@ -23,6 +27,46 @@ namespace {
 constexpr PtySize DEFAULT_SIZE{};
 
 const QString SHELL_AGENT = QStringLiteral("shell");
+
+// $SHELL, else the passwd shell, else /bin/sh.
+QString LoginShell() {
+    QString shell = qEnvironmentVariable("SHELL");
+    if (shell.isEmpty()) {
+        if (const passwd* entry = ::getpwuid(::getuid())) {
+            shell = QString::fromLocal8Bit(entry->pw_shell);
+        }
+    }
+    return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
+}
+
+// An existing absolute directory as asked, else $HOME.
+QString ShellDirectory(const QString& cwd) {
+    return QDir::isAbsolutePath(cwd) && QDir(cwd).exists() ? cwd
+                                                           : QDir::homePath();
+}
+
+// What the window's terminal is: roost says so, other terminals' markers go.
+QStringList ShellEnvironment() {
+    return {QStringLiteral("TERM_SESSION_ID"),
+            QStringLiteral("ITERM_*"),
+            QStringLiteral("GHOSTTY_*"),
+            QStringLiteral("KITTY_*"),
+            QStringLiteral("LC_TERMINAL"),
+            QStringLiteral("LC_TERMINAL_VERSION"),
+            QStringLiteral("WEZTERM_*"),
+            QStringLiteral("VTE_VERSION"),
+            QStringLiteral("KONSOLE_*"),
+            QStringLiteral("ALACRITTY_*"),
+            QStringLiteral("STY"),
+            QStringLiteral("ZELLIJ*"),
+            QStringLiteral("TMUX"),
+            QStringLiteral("TMUX_PANE"),
+            QStringLiteral("TERM=xterm-256color"),
+            QStringLiteral("COLORTERM=truecolor"),
+            QStringLiteral("TERM_PROGRAM=roost"),
+            QStringLiteral("TERM_PROGRAM_VERSION=") +
+                QString::fromStdString(RoostVersion())};
+}
 
 rpc::Error InvalidParamsError(const QString& message) {
     return rpc::Error::FromCode(rpc::EErrorCode::InvalidParams, message);
@@ -367,13 +411,13 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
             SizeHint() + QStringLiteral(", given both or neither")));
     }
     if (argv.isEmpty()) {
-        const QString login = qEnvironmentVariable("SHELL");
-        argv.append(login.isEmpty() ? QStringLiteral("/bin/sh") : login);
+        argv = {LoginShell(), QStringLiteral("-l")};
     }
     PtySpec spec;
     spec.Program = argv.takeFirst();
     spec.Arguments = argv;
-    spec.WorkingDirectory = cwd.toString(QDir::homePath());
+    spec.WorkingDirectory = ShellDirectory(cwd.toString());
+    spec.Environment = ShellEnvironment();
     const QString id = QStringLiteral("shell-%1").arg(++LastShell_);
     auto session =
         Pool_.Spawn(WarmSessionKey{.Agent = SHELL_AGENT, .Session = id}, spec,

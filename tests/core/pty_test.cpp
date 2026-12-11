@@ -135,7 +135,7 @@ private slots:
         const QTemporaryDir dir;
         PtySpec spec = FakeTui();
         spec.WorkingDirectory = dir.path();
-        spec.Environment = {"FAKE_TUI_GREETING=hi", "TERM=vt100", "junk"};
+        spec.Environment = {"FAKE_TUI_GREETING=hi", "TERM=vt100", "=junk"};
         Pty pty;
         const Screen screen(pty);
         QVERIFY(pty.Start(spec, {}));
@@ -144,6 +144,31 @@ private slots:
         QVERIFY2(screen.WaitFor("fake tui cwd=" + cwd + " greeting=hi"),
                  screen.Printed.constData());
         QVERIFY2(screen.WaitFor("term=vt100"), screen.Printed.constData());
+    }
+
+    void RemovesVariablesByNameAndByPrefix() {
+        const testing::ScopedEnv gone("ROOST_T_GONE", "1");
+        const testing::ScopedEnv kept("ROOST_T_KEPT", "1");
+        const testing::ScopedEnv pa("ROOST_T_PRE_A", "1");
+        const testing::ScopedEnv pb("ROOST_T_PRE_B", "1");
+        const testing::ScopedEnv pc("ROOST_T_PRE_C", "1");
+        PtySpec spec{
+            .Program = "/bin/sh",
+            .Arguments = {"-c",
+                          "echo gone=[$ROOST_T_GONE] kept=[$ROOST_T_KEPT]"
+                          " a=[$ROOST_T_PRE_A] b=[$ROOST_T_PRE_B]"
+                          " c=[$ROOST_T_PRE_C] path=[${PATH:+set}]"},
+            .WorkingDirectory = {},
+            // A later NAME=v sets again what PREFIX* removed; a bare
+            // * removes nothing.
+            .Environment = {"ROOST_T_GONE", "ROOST_T_PRE_*",
+                            "ROOST_T_PRE_B=back", "*"}};
+        Pty pty;
+        const Screen screen(pty);
+        QVERIFY(pty.Start(spec, {}));
+        QVERIFY2(
+            screen.WaitFor("gone=[] kept=[1] a=[] b=[back] c=[] path=[set]"),
+            screen.Printed.constData());
     }
 
     void StartsAtTheSizeGiven() {
