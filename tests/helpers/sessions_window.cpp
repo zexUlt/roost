@@ -262,11 +262,16 @@ bool SessionsWindow::StartDaemon() {
     return Daemon_->waitForStarted(TIMEOUT_MS) && Greets(SocketPath());
 }
 
-// roostd ends the way it does at a SIGTERM.
+// roostd ends the way it does at a SIGTERM. Its backends are processes of
+// the same build, a sanitizer makes their exit take seconds:
+// ROOST_TEST_TIMEOUT_SCALE (default 1) stretches this ceiling, never a wait
+// for a state.
 void SessionsWindow::StopDaemon() {
     if (Daemon_ && Daemon_->state() != QProcess::NotRunning) {
         QCOMPARE(::kill(static_cast<pid_t>(Daemon_->processId()), SIGTERM), 0);
-        QVERIFY(Daemon_->waitForFinished(TIMEOUT_MS));
+        const int scale =
+            qEnvironmentVariableIntValue("ROOST_TEST_TIMEOUT_SCALE");
+        QVERIFY(Daemon_->waitForFinished(TIMEOUT_MS * std::max(scale, 1)));
         QCOMPARE(Daemon_->exitStatus(), QProcess::NormalExit);
         QCOMPARE(Daemon_->exitCode(), 0);
     }
