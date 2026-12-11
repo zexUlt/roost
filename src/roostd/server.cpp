@@ -70,6 +70,12 @@ public:
         Socket_->setParent(this);
         connect(Socket_, &QLocalSocket::readyRead, this, &Connection::Read);
         connect(Socket_, &QLocalSocket::disconnected, this, &Connection::Shut);
+        connect(Socket_, &QLocalSocket::bytesWritten, this, [this] {
+            if (Congested_ && Socket_->bytesToWrite() <= Server::RESUME_BYTES) {
+                Congested_ = false;
+                emit Drained();
+            }
+        });
     }
 
     // The subscriptions go with it.
@@ -85,6 +91,7 @@ public:
     Server::ConnectionId Id() const { return Id_; }
     bool Greeted() const { return Greeted_; }
     bool IsOpen() const { return !Closed_; }
+    bool IsCongested() const { return Congested_; }
     void Greet() { Greeted_ = true; }
 
     rpc::Result Subscribe(const QJsonValue& params) {
@@ -108,12 +115,16 @@ public:
         Socket_->write(frame);
         if (Socket_->bytesToWrite() > Server::MAX_UNSENT_BYTES) {
             Close(QStringLiteral("the peer does not read its messages"));
+        } else if (Socket_->bytesToWrite() > Server::CONGESTED_BYTES) {
+            Congested_ = true;
         }
         return !Closed_;
     }
 
 signals:
     void InputReceived(std::uint32_t channel, const QByteArray& bytes);
+    // The backlog of a congested connection has gone down.
+    void Drained();
     // Once, when the connection stops taking frames.
     void Closed();
 
@@ -200,6 +211,7 @@ private:
     Server::ConnectionId Id_;
     bool Greeted_ = false;
     bool Closed_ = false;
+    bool Congested_ = false;
 };
 
 }  // namespace detail
@@ -381,6 +393,11 @@ bool Server::SendToChannel(ConnectionId connection, EFrameKind kind,
     return frame && open->SendFrame(*frame);
 }
 
+bool Server::IsCongested(ConnectionId connection) const {
+    const Connection* open = OpenConnection(connection);
+    return open != nullptr && open->IsCongested();
+}
+
 bool Server::Notify(ConnectionId connection, const QString& method,
                     const QJsonValue& params) {
     Connection* open = OpenConnection(connection);
@@ -422,6 +439,8 @@ void Server::Accept() {
                 [this, id](std::uint32_t channel, const QByteArray& bytes) {
                     emit InputReceived(id, channel, bytes);
                 });
+        connect(connection, &Connection::Drained, this,
+                [this, id] { emit ConnectionDrained(id); });
         connect(connection, &Connection::Closed, this, [this, id] {
             Connections_.remove(id);
             // Not from inside a send of the layer above.

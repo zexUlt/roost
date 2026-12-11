@@ -166,6 +166,16 @@ SessionChannels::SessionChannels(Server& server, PluginHost& plugins,
     add(QStringLiteral("shells.list"), &SessionChannels::ListShells);
 
     connect(&Server_, &Server::InputReceived, this, &SessionChannels::OnInput);
+    connect(&Server_, &Server::ConnectionDrained, this,
+            [this](Server::ConnectionId connection) {
+                const auto it = Connections_.constFind(connection);
+                if (it == Connections_.cend()) {
+                    return;
+                }
+                for (const Channel& channel : it->ByNumber) {
+                    UpdatePause(channel.Session);
+                }
+            });
     connect(&Server_, &Server::ConnectionClosed, this,
             &SessionChannels::OnConnectionClosed);
 
@@ -334,6 +344,11 @@ void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {
         // A PTY emits about a megabyte at most: one frame.
         [this, id = *connection, number](const QByteArray& bytes) {
             Server_.SendToChannel(id, EFrameKind::Output, number, bytes);
+            if (Server_.IsCongested(id)) {
+                if (WarmSession* session = SessionOf(id, number)) {
+                    session->SetOutputPaused(true);
+                }
+            }
         });
 }
 
@@ -363,7 +378,9 @@ bool SessionChannels::RemoveChannel(Server::ConnectionId connection,
     }
     disconnect(channel->OutputLink);
     disconnect(channel->ClosedLink);
+    const QPointer<WarmSession> session = channel->Session;
     it->ByNumber.erase(channel);
+    UpdatePause(session);
     return true;
 }
 
@@ -570,11 +587,32 @@ void SessionChannels::OnConnectionClosed(Server::ConnectionId connection) {
     if (it == Connections_.end()) {
         return;
     }
+    QList<QPointer<WarmSession>> sessions;
     for (const Channel& channel : std::as_const(it->ByNumber)) {
         disconnect(channel.OutputLink);
         disconnect(channel.ClosedLink);
+        sessions.append(channel.Session);
     }
     Connections_.erase(it);
+    for (const QPointer<WarmSession>& session : sessions) {
+        UpdatePause(session);
+    }
+}
+
+void SessionChannels::UpdatePause(WarmSession* session) {
+    if (session == nullptr || session->IsClosed()) {
+        return;
+    }
+    bool congested = false;
+    for (auto it = Connections_.cbegin(); it != Connections_.cend(); ++it) {
+        if (!Server_.IsCongested(it.key())) {
+            continue;
+        }
+        for (const Channel& channel : it->ByNumber) {
+            congested = congested || channel.Session == session;
+        }
+    }
+    session->SetOutputPaused(congested);
 }
 
 void SessionChannels::OnSessionRemoved(const QJsonValue& payload) {

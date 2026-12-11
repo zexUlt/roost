@@ -73,6 +73,10 @@ public:
     // on is lost.
     void HangUp();
 
+    // Stops reading the PTY while paused: the program blocks once the kernel's
+    // buffer is full. No effect on what is read at exit.
+    void SetReadPaused(bool paused);
+
     bool IsRunning() const;
     qint64 ProcessId() const;
     PtySize Size() const { return Size_; }
@@ -93,6 +97,9 @@ private:
     int Master_ = -1;
     QSocketNotifier* ReadNotifier_ = nullptr;
     QSocketNotifier* WriteNotifier_ = nullptr;
+    bool ReadPaused_ = false;
+    // End of file: the notifier stays off whatever the pause says.
+    bool ReadEnded_ = false;
     QByteArray Unwritten_;
     QTimer KillTimer_;
     PtySize Size_;

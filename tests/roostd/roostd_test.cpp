@@ -1,12 +1,15 @@
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -30,6 +33,9 @@ using namespace roost;
 namespace {
 
 constexpr int TIMEOUT_MS = 10000;
+// How long a flood to a window that does not read runs in a test: far longer
+// than roostd needs to read the 64 MiB after which it drops such a window.
+constexpr int FLOOD_MS = 3000;
 
 // Whether a roostd, perhaps still starting, answers hello at the path.
 bool Greets(const QString& socketPath) {
@@ -660,6 +666,94 @@ private slots:
         QCOMPARE(ReadFile(log), QByteArray("current\n"));
         QCOMPARE(ReadFile(log + ".1"), QByteArray("older\n"));
         QVERIFY(!QFile::exists(SocketPath()));
+    }
+
+    // A shell of the window on the client's connection, running the command:
+    // its id and channel, or 0 as the channel.
+    static std::pair<QString, std::uint32_t> OpenShell(
+        RpcClient& client, const QStringList& command) {
+        const rpc::Result spawned =
+            Call(client, "shell.spawn",
+                 QJsonObject{{"command", QJsonArray::fromStringList(command)}});
+        if (!spawned) {
+            return {};
+        }
+        const QString id = spawned->toObject().value("id").toString();
+        const rpc::Result opened =
+            Call(client, "session.open",
+                 QJsonObject{{"agent", "shell"}, {"session", id}});
+        return {id, opened ? static_cast<std::uint32_t>(
+                                 opened->toObject().value("channel").toInt())
+                           : 0U};
+    }
+
+    void AFloodToAWindowThatDoesNotReadKeepsItsConnection() {
+        const auto daemon = Launch();
+        QVERIFY(daemon->waitForStarted(TIMEOUT_MS));
+        const auto stop = qScopeGuard([&] {
+            daemon->terminate();
+            daemon->waitForFinished(TIMEOUT_MS);
+        });
+        QVERIFY(Greets(SocketPath()));
+
+        RpcClient slow;
+        RpcClient other;
+        for (RpcClient* client : {&slow, &other}) {
+            QFuture<rpc::Result> hello = client->Connect(SocketPath());
+            QVERIFY(QTest::qWaitFor([&] { return hello.isFinished(); },
+                                    TIMEOUT_MS));
+            QVERIFY(hello.result());
+        }
+        // The flood is killed at the end, or with the connection at the
+        // latest.
+        const auto [flood, floodChannel] =
+            OpenShell(slow, {"/bin/sh", "-c", "exec yes"});
+        const auto [echo, echoChannel] = OpenShell(other, {"/bin/cat"});
+        QVERIFY2(floodChannel && echoChannel, qPrintable(flood + echo));
+
+        QByteArray echoed;
+        connect(&other, &RpcClient::OutputReceived, this,
+                [&](std::uint32_t channel, const QByteArray& bytes) {
+                    if (channel == echoChannel) {
+                        echoed += bytes;
+                    }
+                });
+        // The window stops reading: its socket takes no bytes from the kernel
+        // (a read buffer of one byte) and reports none.
+        auto* socket = slow.findChild<QLocalSocket*>();
+        QVERIFY(socket);
+        socket->setReadBufferSize(1);
+        socket->blockSignals(true);
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QByteArray stderrText;
+        int round = 0;
+        while (elapsed.elapsed() < FLOOD_MS &&
+               !stderrText.contains("closing a connection")) {
+            const QByteArray line = "echo" + QByteArray::number(round++);
+            other.SendInput(echoChannel, line + "\n");
+            QVERIFY2(QTest::qWaitFor([&] { return echoed.contains(line); },
+                                     TIMEOUT_MS),
+                     "the other channel does not answer");
+            stderrText += daemon->readAllStandardError();
+        }
+        QVERIFY2(!stderrText.contains("closing a connection"),
+                 stderrText.constData());
+        QCOMPARE(socket->state(), QLocalSocket::ConnectedState);
+
+        // The window reads again: the flood goes on over the same connection.
+        std::uint64_t received = 0;
+        connect(&slow, &RpcClient::OutputReceived, this,
+                [&](std::uint32_t, const QByteArray& bytes) {
+                    received += static_cast<std::uint64_t>(bytes.size());
+                });
+        socket->setReadBufferSize(0);
+        socket->blockSignals(false);
+        QMetaObject::invokeMethod(socket, "readyRead");
+        QTRY_VERIFY_WITH_TIMEOUT(received > 8U * 1024 * 1024, TIMEOUT_MS);
+        QVERIFY(Call(slow, "shell.kill", QJsonObject{{"id", flood}}));
+        QVERIFY(Call(slow, "shells.list", QJsonObject()));
     }
 
     void KilledDaemonIsReplaced() {

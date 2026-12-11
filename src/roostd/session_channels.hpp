@@ -141,6 +141,9 @@ private:
     bool RemoveChannel(Server::ConnectionId connection, std::uint32_t number);
     WarmSession* SessionOf(Server::ConnectionId connection,
                            std::uint32_t number) const;
+    // Reads the session's output only while no connection with a channel on
+    // it is congested.
+    void UpdatePause(WarmSession* session);
     void OnInput(Server::ConnectionId connection, std::uint32_t number,
                  const QByteArray& bytes);
     void OnSessionClosed(Server::ConnectionId connection, std::uint32_t number,
