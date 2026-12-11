@@ -96,6 +96,9 @@ struct PluginManifest {
     // user's plugin directory. Set by PluginHost::Load, not by ParseManifest;
     // plugins.list says it as `builtIn: true`.
     bool BuiltIn = false;
+    // `experimental: true` in the manifest: the window marks the plugin in its
+    // lists. plugins.list says it as `experimental: true`, absent otherwise.
+    bool Experimental = false;
 };
 
 // Whether a library built with SDK declaredMajor.declaredMinor loads in a roost

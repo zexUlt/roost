@@ -329,6 +329,12 @@ ApplicationWindow {
         return nameIn(id, plugins, pluginsSkippedNames);
     }
 
+    // The manifest of the plugin says `experimental: true` (a skipped plugin
+    // is not in the answer, so it is not marked).
+    function pluginExperimental(id) {
+        return plugins.find(p => p.id === id)?.experimental === true;
+    }
+
     // The ids of the plugins that are loaded or were skipped, sorted by name,
     // then by id.
     function buildPluginIds(loaded, skipped, skippedNames) {
@@ -2809,6 +2815,14 @@ ApplicationWindow {
                                         elide: Text.ElideRight
                                         color: Roost.theme.textMuted
                                         text: root.pluginName(pluginRow.modelData).toLowerCase() === pluginRow.modelData.toLowerCase() ? "" : pluginRow.modelData
+                                    }
+
+                                    // The manifest says `experimental: true`.
+                                    Label {
+                                        objectName: "pluginExperimental"
+                                        visible: root.pluginExperimental(pluginRow.modelData)
+                                        color: Roost.theme.textMuted
+                                        text: "experimental"
                                     }
                                 }
 

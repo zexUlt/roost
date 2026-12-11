@@ -147,7 +147,8 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
                         const QJsonValue& settings,
                         const QMap<QString, QByteArray>& files,
                         const QJsonValue& native = QJsonValue::Undefined,
-                        const QString& name = QString()) {
+                        const QString& name = QString(),
+                        bool experimental = false) {
     QJsonObject contributes{
         {"commands",
          QJsonArray{QJsonObject{{"id", id + ".hello"}, {"title", "Hello"}},
@@ -169,6 +170,9 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
     if (!name.isEmpty()) {
         manifest.insert("name", name);
     }
+    if (experimental) {
+        manifest.insert("experimental", true);
+    }
     const QString directory = daemon.PluginsPath() + u'/' + id;
     for (auto it = files.begin(); it != files.end(); ++it) {
         if (!WriteFile(directory + u'/' + it.key(), it.value())) {
@@ -183,12 +187,12 @@ bool AddPluginDeclaring(testing::RoostdProcess& daemon, const QString& id,
 bool AddPlugin(testing::RoostdProcess& daemon, const QString& id,
                const QString& settings, const QMap<QString, QByteArray>& files,
                const QJsonValue& native = QJsonValue::Undefined,
-               const QString& name = QString()) {
+               const QString& name = QString(), bool experimental = false) {
     return AddPluginDeclaring(daemon, id,
                               settings.isEmpty()
                                   ? QJsonValue(QJsonValue::Undefined)
                                   : QJsonValue(settings),
-                              files, native, name);
+                              files, native, name, experimental);
 }
 
 // The built plugin `id` in the plugins directory of the daemon, as built: its
@@ -4445,6 +4449,37 @@ private slots:
         QCOMPARE(id->property("color").value<QColor>(),
                  window->Singleton->theme()->textMuted());
         QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-names"));
+    }
+
+    // A plugin that says `experimental: true` has a muted mark in its row; one
+    // that does not has none.
+    void APluginRowShowsTheExperimentalMarkOnlyForAnExperimentalPlugin() {
+        if (!Daemon_->Stop()) {
+            QFAIL("roostd did not stop");
+        }
+        QVERIFY(AddPlugin(*Daemon_, "alpha", QString(), {},
+                          QJsonValue::Undefined, QString(), true));
+        QVERIFY(AddPlugin(*Daemon_, "beta", QString(), {}));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(PluginRows(*window).contains("alpha") &&
+                                     PluginRows(*window).contains("beta"),
+                                 TIMEOUT_MS);
+        QQuickItem* mark =
+            FindItem(PluginRow(*window, "alpha"), "pluginExperimental");
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
+        QCOMPARE(mark->property("text").toString(), QString("experimental"));
+        QCOMPARE(mark->property("color").value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+        QQuickItem* none =
+            FindItem(PluginRow(*window, "beta"), "pluginExperimental");
+        QVERIFY(none != nullptr);
+        QVERIFY(!none->isVisible());
+        QVERIFY(
+            testing::SaveSnapshot(window->Window(), "plugins-experimental"));
     }
 
     // A switch writes `plugins.disabled`: the whole array in one patch, with

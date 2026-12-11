@@ -74,6 +74,8 @@ Item {
     property var panelTypes: []
     // The panel types that have inputs: only they have links to edit.
     property var panelsWithInputs: []
+    // The panel types of experimental plugins: "Split with…" marks them.
+    property var experimentalPanelTypes: []
     // There is a layout edit to undo; written by the shell.
     property bool canUndo: false
     // The instance id of the panel that had the keyboard last, "" if none.
@@ -941,6 +943,7 @@ Item {
 
         view: view
         panelTypes: view.panelTypes
+        experimentalPanelTypes: view.experimentalPanelTypes
     }
 
     LinkEditor {

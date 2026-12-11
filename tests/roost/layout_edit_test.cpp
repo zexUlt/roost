@@ -1812,6 +1812,40 @@ private slots:
                     "menuSplitWith_sessions.list_right") != nullptr);
         QVERIFY(Root()->findChild<QObject*>(
                     "menuSplitWith_terminal.view_down") != nullptr);
+        // The mark of an experimental plugin is the shell's list of its panel
+        // types: shown for those, hidden for the rest.
+        const auto marked = [this](const char* row) {
+            QObject* menuRow = Root()->findChild<QObject*>(row);
+            auto* content =
+                menuRow == nullptr
+                    ? nullptr
+                    : menuRow->property("contentItem").value<QQuickItem*>();
+            QQuickItem* mark =
+                content == nullptr
+                    ? nullptr
+                    : content->findChild<QQuickItem*>("experimentalMark");
+            if (mark == nullptr) {
+                qWarning("no experimentalMark in %s", row);
+            }
+            return mark != nullptr && mark->isVisible();
+        };
+        // The marks are in the rows of the submenu: open it.
+        QVERIFY(QMetaObject::invokeMethod(
+            Root()->findChild<QObject*>("menuSplitWith"), "open"));
+        QTRY_VERIFY_WITH_TIMEOUT(Root()
+                                     ->findChild<QObject*>("menuSplitWith")
+                                     ->property("visible")
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!marked("menuSplitWith_terminal.view_down"));
+        QVERIFY(Root()->setProperty("experimentalPanelTypes",
+                                    QStringList{"terminal.view"}));
+        QTRY_VERIFY_WITH_TIMEOUT(marked("menuSplitWith_terminal.view_down"),
+                                 TIMEOUT_MS);
+        QVERIFY(!marked("menuSplitWith_sessions.list_right"));
+        QVERIFY(Root()->setProperty("experimentalPanelTypes", QStringList{}));
+        QVERIFY(QMetaObject::invokeMethod(
+            Root()->findChild<QObject*>("menuSplitWith"), "close"));
 
         // The item is clicked in the window: one write.
         QQuickItem* down = item("menuSplitDown");

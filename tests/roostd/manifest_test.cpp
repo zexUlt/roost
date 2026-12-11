@@ -212,6 +212,25 @@ private slots:
         QCOMPARE(PluginListEntry(*manifest).value("builtIn"), QJsonValue(true));
     }
 
+    // `experimental` is a boolean; the list entry says it only when true.
+    void TheExperimentalKeyIsABooleanAndTheEntrySaysItOnlyWhenTrue() {
+        auto manifest = ParseManifest(Json(Minimal()), DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->Experimental);
+        QVERIFY(!PluginListEntry(*manifest).contains("experimental"));
+        manifest = ParseManifest(Json(With(Minimal(), "experimental", false)),
+                                 DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(!manifest->Experimental);
+        QVERIFY(!PluginListEntry(*manifest).contains("experimental"));
+        manifest = ParseManifest(Json(With(Minimal(), "experimental", true)),
+                                 DIRECTORY);
+        QVERIFY2(manifest, qPrintable(Why(manifest)));
+        QVERIFY(manifest->Experimental);
+        QCOMPARE(PluginListEntry(*manifest).value("experimental"),
+                 QJsonValue(true));
+    }
+
     void TheNameIsKept() {
         const auto manifest = ParseManifest(
             Json(With(Minimal(), "name", "Claude Code")), DIRECTORY);
@@ -960,6 +979,12 @@ private slots:
                    "native", Library("lib/libfoo", SDK)))
             << "\"window.preload\" is not allowed in a plugin with "
                "\"native.library\"";
+        QTest::newRow("experimental as string")
+            << Json(With(Minimal(), "experimental", "yes"))
+            << "\"experimental\" must be a boolean";
+        QTest::newRow("experimental as number")
+            << Json(With(Minimal(), "experimental", 1))
+            << "\"experimental\" must be a boolean";
         QTest::newRow("panels as string")
             << contributes("panels", "x") << "contributes.panels";
         QTest::newRow("settings as number")

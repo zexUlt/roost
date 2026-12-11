@@ -169,6 +169,8 @@ public:
         QString Plugin;
         QVariantMap Inputs;
         QVariantMap Outputs;
+        // The plugin says `experimental: true` in its manifest.
+        bool Experimental = false;
     };
 
     PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
@@ -374,6 +376,7 @@ private:
         QString Directory;
         QJsonObject Native;
         QJsonObject Contributes;
+        bool Experimental = false;
         // Loaded by Preload, from the window's own built-in directory, and not
         // replaced since. A list that calls the plugin built-in keeps it
         // whatever directory roostd says.
@@ -406,6 +409,8 @@ private:
         bool BuiltIn = false;
         // Made by Preload: the plugin that Open makes is a preloaded one.
         bool Preloaded = false;
+        // `experimental: true` in its entry.
+        bool Experimental = false;
     };
 
     void OnPluginsChanged();
