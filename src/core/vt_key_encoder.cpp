@@ -139,6 +139,9 @@ GhosttyMods Translate(const KeyMods& mods) {
     }
     if (mods.Alt) {
         bits |= GHOSTTY_MODS_ALT;
+        if (mods.AltRight) {
+            bits |= GHOSTTY_MODS_ALT_SIDE;
+        }
     }
     if (mods.Super) {
         bits |= GHOSTTY_MODS_SUPER;
@@ -166,7 +169,7 @@ struct VtKeyEncoder::State {
 
     GhosttyKeyEncoder Encoder;
     GhosttyKeyEvent Event;
-    bool OptionAsAlt = false;
+    EOptionAsAlt OptionAsAlt = EOptionAsAlt::Off;
     // The library does not copy the text of an event: it is read during
     // Encode, and this keeps it alive until then.
     QByteArray Text;
@@ -194,8 +197,8 @@ std::expected<VtKeyEncoder, QString> VtKeyEncoder::Create() {
     return VtKeyEncoder(std::make_unique<State>(encoder, event));
 }
 
-void VtKeyEncoder::SetMacosOptionAsAlt(bool enabled) {
-    State_->OptionAsAlt = enabled;
+void VtKeyEncoder::SetMacosOptionAsAlt(EOptionAsAlt mode) {
+    State_->OptionAsAlt = mode;
 }
 
 std::expected<void, QString> VtKeyEncoder::SyncFrom(
@@ -207,9 +210,20 @@ std::expected<void, QString> VtKeyEncoder::SyncFrom(
         return std::unexpected(Failed("cannot sync the key encoder", result));
     }
     // The sync resets this option, since no terminal mode holds it.
-    const GhosttyOptionAsAlt optionAsAlt = State_->OptionAsAlt
-                                               ? GHOSTTY_OPTION_AS_ALT_TRUE
-                                               : GHOSTTY_OPTION_AS_ALT_FALSE;
+    GhosttyOptionAsAlt optionAsAlt = GHOSTTY_OPTION_AS_ALT_FALSE;
+    switch (State_->OptionAsAlt) {
+        case EOptionAsAlt::Off:
+            break;
+        case EOptionAsAlt::Left:
+            optionAsAlt = GHOSTTY_OPTION_AS_ALT_LEFT;
+            break;
+        case EOptionAsAlt::Right:
+            optionAsAlt = GHOSTTY_OPTION_AS_ALT_RIGHT;
+            break;
+        case EOptionAsAlt::Both:
+            optionAsAlt = GHOSTTY_OPTION_AS_ALT_TRUE;
+            break;
+    }
     if (const auto result = ghostty_key_encoder_set(
             State_->Encoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
             &optionAsAlt);

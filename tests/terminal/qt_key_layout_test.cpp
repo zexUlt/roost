@@ -52,7 +52,7 @@ enum EProtocol { Legacy, Kitty, KittyAlternates };
 QtKeyOptions Options(int platform) {
     if (platform == Mac) {
         return {.SwapControlAndMeta = true,
-                .OptionAsAlt = true,
+                .OptionAsAlt = roost::EOptionAsAlt::Both,
                 .NativeKeys = ENativeKeyCodes::MacVirtualKey};
     }
     return {.NativeKeys = ENativeKeyCodes::XkbKeycode};

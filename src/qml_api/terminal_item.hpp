@@ -99,6 +99,11 @@ class TerminalItem : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QFont font READ font WRITE setFont NOTIFY fontChanged)
+    // Which Option keys act as Alt on macOS: "off", "left", "right" or "both"
+    // (settings.macosOptionAsAlt). Another value is refused with a warning.
+    // No effect elsewhere.
+    Q_PROPERTY(QString optionAsAlt READ optionAsAlt WRITE setOptionAsAlt NOTIFY
+                   optionAsAltChanged)
     Q_PROPERTY(qreal cellWidth READ cellWidth NOTIFY cellSizeChanged)
     Q_PROPERTY(qreal cellHeight READ cellHeight NOTIFY cellSizeChanged)
     // Whole cells that fit in the item: at least 1, at most
@@ -136,6 +141,8 @@ class TerminalItem : public QQuickItem {
 public:
     explicit TerminalItem(QQuickItem* parent = nullptr);
 
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
     // From C++ only. The item shares the session; null shows nothing. For a
     // session that C++ owns (SingleSession). Do not mix it with the `session`
     // property, whose pane sets and clears the shared session on its own.
@@ -143,6 +150,8 @@ public:
 
     QFont font() const;
     void setFont(const QFont& font);
+    QString optionAsAlt() const;
+    void setOptionAsAlt(const QString& mode);
     qreal cellWidth() const;
     qreal cellHeight() const;
     int columns() const;
@@ -202,6 +211,7 @@ public:
 
 signals:
     void fontChanged();
+    void optionAsAltChanged();
     void cellSizeChanged();
     void gridSizeChanged();
     void hasSelectionChanged();
@@ -223,6 +233,10 @@ protected:
     void componentComplete() override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
+    // Dead keys and composed input (Option+E, then E: é): the platform's input
+    // method gets the keys the item does not take and commits the result.
+    // Preedit is not shown.
+    void inputMethodEvent(QInputMethodEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;

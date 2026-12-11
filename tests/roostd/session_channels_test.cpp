@@ -3,6 +3,8 @@
 // pool runs in a PTY, and the attach commands come from an adapter served by
 // a plugin backend.
 
+#include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -11,6 +13,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStringList>
@@ -211,6 +215,21 @@ public:
         return it != Terminals_.end() && it->second.Resize(columns, rows);
     }
 
+    // The window stops taking bytes off its socket and reports none: its
+    // connection backs up like that of a window stuck on a breakpoint.
+    void StopReading() {
+        auto* socket = Rpc.findChild<QLocalSocket*>();
+        socket->setReadBufferSize(1024);
+        socket->blockSignals(true);
+    }
+
+    void ResumeReading() {
+        auto* socket = Rpc.findChild<QLocalSocket*>();
+        socket->setReadBufferSize(0);
+        socket->blockSignals(false);
+        QMetaObject::invokeMethod(socket, "readyRead");
+    }
+
     RpcClient Rpc;
     QStringList Log;
     QList<QJsonObject> Closed;
@@ -232,6 +251,12 @@ private:
     // A plugin that serves the agents "fake" and "other"; sessions s1, s2 and
     // s3 of "fake" and s1 of "other" attach to fake_tui, stream to a shell
     // loop, and null, broken and missing do not attach.
+    // Output without end, as fast as the program can write it.
+    static QJsonObject FloodCommand() {
+        return QJsonObject{{"program", "/bin/sh"},
+                           {"args", QJsonArray{"-c", "exec yes"}}};
+    }
+
     bool WritePlugin() {
         const QDir directory(PluginsPath() + "/one");
         if (!directory.mkpath(".") ||
@@ -277,6 +302,8 @@ private:
                   Result(
                       QJsonObject{{"program", "/bin/sh"},
                                   {"args", QJsonArray{"-c", STREAM_SCRIPT}}})},
+                 {"fake/flood", Result(FloodCommand())},
+                 {"fake/flood2", Result(FloodCommand())},
                  {"fake/null", Result(QJsonValue())},
                  {"fake/broken",
                   QJsonObject{{"error", QJsonObject{{"code", 5},
@@ -741,6 +768,96 @@ private slots:
         QVERIFY(stays->WaitDump(kept, "answers da1=2 cpr=2"));
     }
 
+    bool OutputPaused(const QString& session) {
+        const WarmSession* warm = Channels_->Pool().Find(Key(session));
+        return warm != nullptr && warm->IsOutputPaused();
+    }
+
+    // A window with a channel on each of the sessions, which then stops
+    // reading; returns once roostd has stopped reading all the sessions.
+    Window* StalledWindow(const QStringList& sessions) {
+        Window* window = Connect();
+        if (window == nullptr) {
+            return nullptr;
+        }
+        for (const QString& session : sessions) {
+            if (!window->Open(session)) {
+                return nullptr;
+            }
+        }
+        window->StopReading();
+        for (const QString& session : sessions) {
+            // The flood is read in this loop: it takes the events as they come,
+            // where qWaitFor sleeps between rounds and starves the PTY.
+            const QDeadlineTimer deadline(TIMEOUT_MS);
+            while (!OutputPaused(session)) {
+                if (deadline.hasExpired()) {
+                    return nullptr;
+                }
+                QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents,
+                                                50);
+            }
+        }
+        return window;
+    }
+
+    void AClosedChannelOfAWindowThatDoesNotReadResumesTheSession() {
+        QVERIFY(Start());
+        Window* window = StalledWindow({"flood"});
+        QVERIFY(window);
+        // The answer cannot be read: the window waits for nothing.
+        window->Rpc.Request("session.close", QJsonObject{{"channel", 1}});
+        QTRY_VERIFY_WITH_TIMEOUT(!OutputPaused("flood"), TIMEOUT_MS);
+    }
+
+    void AConnectionThatClosesResumesAllItsSessions() {
+        QVERIFY(Start());
+        Window* window = StalledWindow({"flood", "flood2"});
+        QVERIFY(window);
+        window->Rpc.Disconnect();
+        QTRY_VERIFY_WITH_TIMEOUT(!OutputPaused("flood"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!OutputPaused("flood2"), TIMEOUT_MS);
+    }
+
+    void ASessionWaitsForTheCongestedOneOfTwoConnections() {
+        QVERIFY(Start());
+        Window* slow = StalledWindow({"flood"});
+        QVERIFY(slow);
+        Window* other = Connect();
+        QVERIFY(other);
+        const std::uint32_t channel = other->Open("flood");
+        QVERIFY(channel);
+        // The channel of a window that reads does not lift the pause.
+        QVERIFY(OutputPaused("flood"));
+        slow->ResumeReading();
+        QTRY_VERIFY_WITH_TIMEOUT(!OutputPaused("flood"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            other->Log.contains(QString("output %1").arg(channel)), TIMEOUT_MS);
+    }
+
+    void AWindowThatDoesNotReadAtAllIsClosedAndTheSessionGoesOn() {
+        QVERIFY(Start());
+        Server_->SetStallTimeout(100ms);
+        Window* slow = Connect();
+        QVERIFY(slow);
+        QVERIFY(slow->Open("flood"));
+        slow->StopReading();
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("does not read its messages"));
+        const QDeadlineTimer deadline(TIMEOUT_MS);
+        while (Server_->ConnectionCount() > 0) {
+            QVERIFY(!deadline.hasExpired());
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        }
+
+        Window* other = Connect();
+        QVERIFY(other);
+        const std::uint32_t channel = other->Open("flood");
+        QVERIFY(channel);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            other->Log.contains(QString("output %1").arg(channel)), TIMEOUT_MS);
+    }
+
     void AChannelOfAnotherConnectionIsNotThere() {
         QVERIFY(Start());
         Window* owner = Connect();
@@ -1148,6 +1265,22 @@ private slots:
             }
         }
         return ids;
+    }
+
+    void ShellIdsDifferBetweenRoostdRuns() {
+        QVERIFY(Start());
+        Window* first = Connect();
+        QVERIFY(first);
+        const QString before = SpawnShell(*first, {"/bin/cat"});
+        QVERIFY2(before.startsWith("shell-"), qPrintable(before));
+        cleanup();
+        init();
+        QVERIFY(Start());
+        Window* second = Connect();
+        QVERIFY(second);
+        const QString after = SpawnShell(*second, {"/bin/cat"});
+        QVERIFY2(after.startsWith("shell-"), qPrintable(after));
+        QVERIFY2(after != before, qPrintable(after));
     }
 
     void AShellSurvivesFiveAgentSessionsAndEchoesInput() {

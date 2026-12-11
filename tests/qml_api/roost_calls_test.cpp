@@ -264,13 +264,15 @@ private:
         return records;
     }
 
-    // The first record with the tag, once it has come.
-    QJsonObject WaitForTag(const QString& tag) {
+    // The record with the tag (the nth one, from 0), once it has come.
+    QJsonObject WaitForTag(const QString& tag, int nth = 0) {
         QJsonObject found;
         const bool arrived = QTest::qWaitFor(
             [&] {
+                int seen = 0;
                 for (const QJsonObject& record : Got()) {
-                    if (record.value("tag").toString() == tag) {
+                    if (record.value("tag").toString() == tag &&
+                        seen++ == nth) {
                         found = record;
                         return true;
                     }
@@ -691,6 +693,11 @@ private slots:
     void EveryMethodOfTheDispatcherIsReachableByName() {
         QVERIFY(Setup());
         const QJsonObject document{{"pins", QJsonArray{"a"}}};
+        // shell.kill needs a shell of this connection to kill.
+        Invoke("call",
+               {"shell.spawn",
+                QJsonObject{{"command", QJsonArray{"/bin/sleep", "60"}}}});
+        const QJsonValue shell = WaitForTag("shell.spawn").value("res");
         // The params of each method; a method without a line fails the test,
         // so that a new one is not left unchecked.
         const QMap<QString, QJsonObject> params{
@@ -705,6 +712,9 @@ private slots:
             {"plugins.list", {}},
             {"plugins.reload", {}},
             {"sessions.list", {}},
+            {"shell.kill", {{"id", shell.toObject().value("id")}}},
+            {"shell.spawn", {{"command", QJsonArray{"/bin/sleep", "60"}}}},
+            {"shells.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",
              {{"plugin", "fixture"}, {"patch", QJsonObject{{"n", 1}}}}},
@@ -713,8 +723,10 @@ private slots:
         const QStringList methods = Api_->Dispatch().Methods();
         QCOMPARE(QStringList(params.keyBegin(), params.keyEnd()), methods);
         for (const QString& method : methods) {
+            // The call before the loop already left a record for shell.spawn.
+            const int earlier = CountTag(method);
             Invoke("call", {method, params.value(method)});
-            const QJsonObject record = WaitForTag(method);
+            const QJsonObject record = WaitForTag(method, earlier);
             QVERIFY2(!record.contains("timedOut"), qPrintable(method));
             QVERIFY2(record.value("err").isNull(), qPrintable(method));
             QVERIFY2(record.contains("res"), qPrintable(method));

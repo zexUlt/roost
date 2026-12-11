@@ -17,6 +17,7 @@ Window {
         anchors.fill: parent
         focus: true
         font: Roost.theme.terminalFont
+        optionAsAlt: Roost.theme.terminalOptionAsAlt
         Component.onCompleted: forceActiveFocus()
     }
 }

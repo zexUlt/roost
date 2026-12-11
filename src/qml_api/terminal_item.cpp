@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QJSValue>
 #include <QKeyEvent>
 #include <QLoggingCategory>
@@ -169,6 +170,7 @@ QString refField(const QVariantMap& ref, const QString& name) {
 TerminalItem::TerminalItem(QQuickItem* parent) : QQuickItem(parent) {
     setFlag(ItemHasContents);
     setActiveFocusOnTab(true);
+    setFlag(ItemAcceptsInputMethod);
     setAcceptedMouseButtons(Qt::AllButtons);
     // Motion with no button held is a report in any-event mode.
     setAcceptHoverEvents(true);
@@ -413,6 +415,28 @@ void TerminalItem::setStatus(const QString& status, const QString& message) {
 
 QFont TerminalItem::font() const { return Renderer_.Font(); }
 
+QString TerminalItem::optionAsAlt() const {
+    return OptionAsAltName(KeyOptions_.OptionAsAlt);
+}
+
+void TerminalItem::setOptionAsAlt(const QString& mode) {
+    const auto parsed = ParseOptionAsAlt(mode);
+    if (!parsed) {
+        qWarning(
+            "TerminalItem: optionAsAlt \"%s\" is not off, left, right or both",
+            qPrintable(mode));
+        return;
+    }
+    if (*parsed == KeyOptions_.OptionAsAlt) {
+        return;
+    }
+    KeyOptions_.OptionAsAlt = *parsed;
+    if (KeyEncoder_) {
+        KeyEncoder_->SetMacosOptionAsAlt(*parsed);
+    }
+    emit optionAsAltChanged();
+}
+
 void TerminalItem::setFont(const QFont& font) {
     if (font == Renderer_.Font()) {
         return;
@@ -500,6 +524,32 @@ void TerminalItem::keyPressEvent(QKeyEvent* event) {
     refreshLink(holdsLinkModifier(modifiersAfter(*event)));
 }
 
+QVariant TerminalItem::inputMethodQuery(Qt::InputMethodQuery query) const {
+    switch (query) {
+        case Qt::ImEnabled:
+            return true;
+        case Qt::ImCursorRectangle:
+            // shortcut: the whole item, not the cell of the cursor; a
+            // candidate window of a CJK method opens at its edge.
+            return boundingRect();
+        case Qt::ImHints:
+            return static_cast<int>(Qt::ImhNoPredictiveText |
+                                    Qt::ImhNoAutoUppercase);
+        default:
+            return QQuickItem::inputMethodQuery(query);
+    }
+}
+
+void TerminalItem::inputMethodEvent(QInputMethodEvent* event) {
+    // The preedit (the accent waiting for a letter) is not shown.
+    if (Session_ && !event->commitString().isEmpty()) {
+        emitTyped(event->commitString().toUtf8());
+        event->accept();
+        return;
+    }
+    QQuickItem::inputMethodEvent(event);
+}
+
 void TerminalItem::keyReleaseEvent(QKeyEvent* event) {
     handleKey(event, EKeyAction::Release);
     refreshLink(holdsLinkModifier(modifiersAfter(*event)));
@@ -535,8 +585,9 @@ void TerminalItem::handleKey(QKeyEvent* event, EKeyAction action) {
     if (!KeyEncoder_) {
         return;
     }
-    const auto key = MapQtKey(event->key(), event->modifiers(), event->text(),
-                              nativeKey, action, KeyOptions_);
+    const auto key =
+        MapQtKey(event->key(), event->modifiers(), event->text(), nativeKey,
+                 action, KeyOptions_, event->nativeModifiers());
     if (!key) {
         return;
     }

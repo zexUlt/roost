@@ -295,6 +295,10 @@ private slots:
         QVERIFY(window);
         Host host(*window->Api, "fixture");
         const QJsonObject document{{"pins", QJsonArray{"a"}}};
+        // shell.kill needs a shell of this connection to kill.
+        const QJsonValue shell =
+            Parse(Ask(host, "shell.spawn", R"({"command":["/bin/sleep","60"]})")
+                      .Result);
         // The params of each method; a method without a line fails the test,
         // so that a new one is not left unchecked.
         const QMap<QString, QJsonObject> params{
@@ -309,6 +313,9 @@ private slots:
             {"plugins.list", {}},
             {"plugins.reload", {}},
             {"sessions.list", {}},
+            {"shell.kill", {{"id", shell.toObject().value("id")}}},
+            {"shell.spawn", {{"command", QJsonArray{"/bin/sleep", "60"}}}},
+            {"shells.list", {}},
             {"store.get", {{"plugin", "fixture"}}},
             {"store.patch",
              {{"plugin", "fixture"}, {"patch", QJsonObject{{"n", 1}}}}},

@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QUuid>
 
 #include <cstdint>
 #include <memory>
@@ -141,6 +142,9 @@ private:
     bool RemoveChannel(Server::ConnectionId connection, std::uint32_t number);
     WarmSession* SessionOf(Server::ConnectionId connection,
                            std::uint32_t number) const;
+    // Reads the session's output only while no connection with a channel on
+    // it is congested.
+    void UpdatePause(WarmSession* session);
     void OnInput(Server::ConnectionId connection, std::uint32_t number,
                  const QByteArray& bytes);
     void OnSessionClosed(Server::ConnectionId connection, std::uint32_t number,
@@ -156,6 +160,9 @@ private:
     QHash<Server::ConnectionId, ConnectionChannels> Connections_;
     QHash<QString, Shell> Shells_;
     quint64 LastShell_ = 0;
+    // Part of every shell id: a window that holds an id of an earlier roostd
+    // run does not open a new shell that got the same number.
+    QString ShellToken_ = QUuid::createUuid().toString(QUuid::Id128).left(8);
     std::optional<EventBus::SubscriptionId> RemovedSubscription_;
 };
 

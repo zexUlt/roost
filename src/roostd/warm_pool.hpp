@@ -57,6 +57,10 @@ public:
     std::expected<void, QString> SetScrollbackLines(std::size_t lines);
     // Dropped once the session is closed.
     void Write(QByteArrayView bytes);
+    // Stops reading the program's output while paused; it blocks once the
+    // PTY's buffer is full. Nothing is lost.
+    void SetOutputPaused(bool paused);
+    bool IsOutputPaused() const;
     // The default colours of the terminal; see VtTerminal::SetColors.
     std::expected<void, QString> SetColors(const TerminalColors& colors);
     // The PTY and the terminal both; sizes as for VtTerminal::Create.

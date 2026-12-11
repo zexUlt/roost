@@ -167,23 +167,68 @@ QString CtrlText(int key, bool shift) {
                                       : QString(typed);
 }
 
+// The character a US layout types at the key, 0 for a key of no character.
+char32_t UsCharacter(EKey key, bool shift) {
+    if (key >= EKey::A && key <= EKey::Z) {
+        const auto letter = static_cast<char32_t>(static_cast<int>(key) -
+                                                  static_cast<int>(EKey::A));
+        return (shift ? U'A' : U'a') + letter;
+    }
+    for (const SymbolKey& symbol : SymbolKeys()) {
+        if (key == symbol.Key) {
+            return static_cast<char32_t>(shift ? symbol.Shifted
+                                               : symbol.Unshifted);
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 QtKeyOptions QtKeyOptions::ForThisPlatform() {
 #ifdef Q_OS_MACOS
     return {.SwapControlAndMeta = true,
-            .OptionAsAlt = true,
+            .OptionAsAlt = EOptionAsAlt::Left,
             .NativeKeys = ENativeKeyCodes::MacVirtualKey};
 #else
     return {.NativeKeys = ENativeKeyCodes::XkbKeycode};
 #endif
 }
 
+std::optional<EOptionAsAlt> ParseOptionAsAlt(const QString& text) {
+    for (const auto mode : {EOptionAsAlt::Off, EOptionAsAlt::Left,
+                            EOptionAsAlt::Right, EOptionAsAlt::Both}) {
+        if (text == OptionAsAltName(mode)) {
+            return mode;
+        }
+    }
+    return std::nullopt;
+}
+
+QString OptionAsAltName(EOptionAsAlt mode) {
+    switch (mode) {
+        case EOptionAsAlt::Off:
+            return QStringLiteral("off");
+        case EOptionAsAlt::Left:
+            return QStringLiteral("left");
+        case EOptionAsAlt::Right:
+            return QStringLiteral("right");
+        case EOptionAsAlt::Both:
+            break;
+    }
+    return QStringLiteral("both");
+}
+
+bool IsRightOption(quint32 nativeModifiers) {
+    constexpr quint32 rightAltMask = 0x40;
+    return (nativeModifiers & rightAltMask) != 0;
+}
+
 std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
                                  const QString& text,
                                  std::optional<quint32> nativeKey,
-                                 EKeyAction action,
-                                 const QtKeyOptions& options) {
+                                 EKeyAction action, const QtKeyOptions& options,
+                                 quint32 nativeModifiers) {
     const bool keypad = modifiers.testFlag(Qt::KeypadModifier);
     auto mapped = MapKey(key, keypad, options);
     if (mapped.Key == EKey::Unidentified && IsNonLatinLetter(key)) {
@@ -202,23 +247,48 @@ std::optional<KeyEvent> MapQtKey(int key, Qt::KeyboardModifiers modifiers,
     event.Mods.Shift =
         modifiers.testFlag(Qt::ShiftModifier) || key == Qt::Key_Backtab;
     event.Mods.Alt = modifiers.testFlag(Qt::AltModifier);
+    event.Mods.AltRight = event.Mods.Alt && options.SwapControlAndMeta &&
+                          IsRightOption(nativeModifiers);
     const bool control = modifiers.testFlag(Qt::ControlModifier);
     const bool meta = modifiers.testFlag(Qt::MetaModifier);
     event.Mods.Ctrl = options.SwapControlAndMeta ? meta : control;
     event.Mods.Super = options.SwapControlAndMeta ? control : meta;
 
     const bool optionAsAlt =
-        options.SwapControlAndMeta && options.OptionAsAlt && event.Mods.Alt;
+        options.SwapControlAndMeta && event.Mods.Alt &&
+        ((options.OptionAsAlt == EOptionAsAlt::Both) ||
+         (options.OptionAsAlt == EOptionAsAlt::Left && !event.Mods.AltRight) ||
+         (options.OptionAsAlt == EOptionAsAlt::Right && event.Mods.AltRight));
     if (optionAsAlt && key >= 0x20 && key < 0x7f) {
         // Qt names a Latin letter by its capital, a symbol by itself.
         const QChar typed(static_cast<char16_t>(key));
         event.Text =
             (typed.isLetter() && !event.Mods.Shift) ? typed.toLower() : typed;
+    } else if (const char32_t us =
+                   optionAsAlt && IsNonLatinLetter(key)
+                       ? UsCharacter(PhysicalKey(options.NativeKeys, nativeKey),
+                                     event.Mods.Shift)
+                       : 0;
+               us != 0) {
+        // Alt+key reaches the program as the key of a US layout (Option+B on
+        // the Russian layout is Alt+b), whatever the layout.
+        const EKey physical = PhysicalKey(options.NativeKeys, nativeKey);
+        event.Key = physical;
+        event.UnshiftedCodepoint = UsCharacter(physical, false);
+        event.Text = QString::fromUcs4(&us, 1);
     } else if (IsTyped(text)) {
         event.Text = text;
     } else if (event.Mods.Ctrl && event.Key != EKey::Unidentified) {
         // Qt's text is a control code or nothing.
         event.Text = CtrlText(key, event.Mods.Shift);
+    }
+
+    if (options.SwapControlAndMeta && event.Mods.Alt && !optionAsAlt &&
+        key >= 0x20 && key < 0x7f && event.Text.isEmpty()) {
+        // A dead key (Option+E on the US layout): Option is not Alt here, so
+        // the key must not leave as Alt+letter. Not taking it leaves it to the
+        // input method, which composes it with the next key.
+        return std::nullopt;
     }
 
     if (event.Key == EKey::Unidentified) {
