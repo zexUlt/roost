@@ -229,6 +229,9 @@ private:
     QString LogsModuleDir() const {
         return PluginsDir() + "/logs/qml/RoostLogs";
     }
+    QString ChatModuleDir() const {
+        return PluginsDir() + "/chat/qml/RoostChat";
+    }
 
     // Files and links that make up the install, relative to the prefix.
     QSet<QString> ExpectedFiles() const {
@@ -265,6 +268,10 @@ private:
             plugins + "/pulls/qml/RoostPulls/qmldir",
             plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
             plugins + "/pulls/qml/RoostPulls/PullsFeed.qml",
+            plugins + "/chat/plugin.json",
+            plugins + "/chat/qml/RoostChat/qmldir",
+            plugins + "/chat/qml/RoostChat/chat_qml.qmltypes",
+            plugins + "/chat/qml/RoostChat/" + CHAT_MODULE_FILE,
             plugins + "/sessions/plugin.json",
             plugins + "/sessions/qml/SessionsPanel.qml",
             plugins + "/sessions/qml/RoostSessions/qmldir",
@@ -299,6 +306,7 @@ private:
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
+                QString("roost.app/Contents/PlugIns/roost/") + CHAT_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     NOTIFICATIONS_LIBRARY_FILE,
             });
@@ -431,6 +439,7 @@ private slots:
             PluginsDir() + "/notifications/lib/" + NOTIFICATIONS_LIBRARY_FILE;
         const QString module = SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE;
         const QString logsModule = LogsModuleDir() + "/" + LOGS_MODULE_FILE;
+        const QString chatModule = ChatModuleDir() + "/" + CHAT_MODULE_FILE;
         if (!IS_MACOS) {
             QVERIFY(!QFileInfo(adapter).isSymLink());
             QVERIFY(!QFileInfo(codex).isSymLink());
@@ -439,6 +448,7 @@ private slots:
             QVERIFY(!QFileInfo(library).isSymLink());
             QVERIFY(!QFileInfo(module).isSymLink());
             QVERIFY(!QFileInfo(logsModule).isSymLink());
+            QVERIFY(!QFileInfo(chatModule).isSymLink());
             return;
         }
         struct Link {
@@ -457,6 +467,8 @@ private slots:
              Path("roost.app/Contents/PlugIns/roost/") + SESSIONS_MODULE_FILE},
             {logsModule,
              Path("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE},
+            {chatModule,
+             Path("roost.app/Contents/PlugIns/roost/") + CHAT_MODULE_FILE},
         };
         for (const Link& link : links) {
             QVERIFY2(QFileInfo(link.Path).isSymLink(), qPrintable(link.Path));
@@ -616,6 +628,11 @@ private slots:
                      IS_MACOS ? Path("roost.app/Contents/PlugIns/roost/") +
                                     LOGS_MODULE_FILE
                               : LogsModuleDir() + "/" + LOGS_MODULE_FILE,
+                     MODULE_RUN_PATH);
+        CheckRunPath(tool,
+                     IS_MACOS ? Path("roost.app/Contents/PlugIns/roost/") +
+                                    CHAT_MODULE_FILE
+                              : ChatModuleDir() + "/" + CHAT_MODULE_FILE,
                      MODULE_RUN_PATH);
     }
 
