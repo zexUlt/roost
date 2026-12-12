@@ -64,7 +64,7 @@ JSON-объект. Незнакомый `kind` модель пропускает
 
 | Поле | У каких видов | Значение |
 |---|---|---|
-| `id` | все | строка, стабильная между перечитываниями |
+| `id` | все | строка, стабильная, пока список не сброшен (`reset`) |
 | `seq` | все | целое от 0, место в полном списке сессии; после `reset` нумерация новая |
 | `kind` | все | `user`, `assistant`, `thinking`, `tool`, `notice` |
 | `at` | все, необязательно | время, мс от эпохи |
@@ -91,94 +91,113 @@ JSON-объект. Незнакомый `kind` модель пропускает
 | `<агент>.chat.history` | `{session, before, limit?}` | `{rev, items, more}` |
 | `<агент>.chat.send` | `{session, text}` | `null` |
 | `<агент>.chat.interrupt` | `{session}` | `null` |
+| `<агент>.chat.setup` | `{allow}` | `null`: ответ человека на вопрос о загрузке читателя (ниже) |
 
 | Событие | `payload` |
 |---|---|
 | `<агент>.chat.<сессия>.reset` | `{rev, items, more}`: список сессии заменён |
 | `<агент>.chat.<сессия>.items` | `{rev, items}`: новые и изменённые элементы, по возрастанию `seq` |
-| `<агент>.chat.<сессия>.status` | `{rev, state, detail?}`: `state` — общее состояние (`working`, `blocked`, `idle`, `done`, `failed`) или `removed`, если сессии больше нет в листинге |
-| `<агент>.chat.runtime` | `{state, problem?, claudeVersion?, sdkVersion?}`: готовность чтения, общая для всех сессий агента (ниже) |
+| `<агент>.chat.<сессия>.status` | `{rev, state, detail?, problem?}`: `state` — общее состояние (`working`, `blocked`, `idle`, `done`, `failed`) или `removed`, если сессии больше нет в листинге; `detail` — чего ждёт сессия, если агент это знает; `problem` — почему не читается эта сессия, нет поля — читается |
+| `<агент>.chat.runtime` | `{state, problem?, adapterVersion?, downloadBytes?}`: готовность чтения, общая для всех сессий агента (ниже) |
 
-- `open` начинает чтение сессии. Счётчик открытий растёт на каждый `open` и падает на каждый `close`, а на нуле чтение останавливается. Снимок — последние элементы, не больше 200 и не больше 4 МиБ (хотя бы один); `more: true`, если есть более старые. `history` отдаёт до `limit` элементов (1–200, по умолчанию 200, тоже не больше 4 МиБ) с `seq` меньше `before`. Сессии нет в последнем листинге — `InvalidParams`. Если чтение не готово (`runtime.state` не `ready`), `open` всё равно отвечает, только без элементов; когда чтение готово, приходит `reset`.
+- `open` начинает чтение сессии. Счётчик открытий растёт на каждый `open` и падает на каждый `close`, а на нуле чтение останавливается. До первого завершённого листинга бэкенда `open` ждёт его, а при готовом чтении — ещё и первого чтения сессии. Сессии нет в завершённом листинге — `InvalidParams`; первый листинг не удался — ошибка с его причиной. Снимок — последние элементы, не больше 200 и не больше 4 МиБ (хотя бы один); `more: true`, если есть более старые. `reset` подчиняется тем же пределам и тоже несёт `more`. `history` отдаёт до `limit` элементов (1–200, по умолчанию 200, тоже не больше 4 МиБ) с `seq` меньше `before`: ближайшие к `before`, по возрастанию `seq`; `more: true`, если есть элементы старше первого отданного. Если чтение не готово (`runtime.state` не `ready`), `open` отвечает сразу, без элементов; когда чтение готово, приходит `reset`.
+- Сессия получает чат, только если её id — допустимый сегмент имени шины (`src/core/bus.hpp`) и не `runtime`: иначе `open` — `InvalidParams`.
 - `rev` — целое, своё у каждой сессии в каждом процессе бэкенда. Оно растёт на 1 с каждым событием сессии (`reset`, `items`, `status`), а `open` отдаёт текущее. Правила для модели:
   1. Панель подписывается на `<агент>.chat.<сессия>.*` и `<агент>.chat.runtime` до `open`. События до снимка она копит, а после снимка применяет только те, у которых `rev` больше, чем у снимка.
   2. `items`: элемент с уже загруженным `seq` заменяет прежний; `seq` больше последнего загруженного добавляется в конец; `seq` меньше первого загруженного пропускается — он придёт со страницей `history`.
   3. `reset` заменяет всё. Ответ `history` с `rev` меньше, чем у последнего `reset`, отбрасывается.
   4. `status` и `runtime` заменяют прежние значения.
   5. После `session.adapterStarted` для плагина агента и после переподключения к `roostd` панель снова вызывает `open`: `rev` нового процесса начинается заново.
-- Склейка. События сессии бэкенд публикует только после перечитывания: одно перечитывание — одно событие `items` со всеми новыми и изменёнными элементами. Пачка больше 4 МиБ режется на несколько событий по порядку `seq`. `status` публикуется только при смене состояния.
-- `send`: `text` — непустая строка без NUL, до 256 КиБ, иначе `InvalidParams`. `send` и `interrupt` от готовности чтения не зависят. Ошибки `roostd` (`session.send`, §4) проходят как есть.
+- Склейка. События сессии бэкенд публикует только после перечитывания: одно перечитывание — одно событие `items` со всеми новыми и изменёнными элементами, а если новый список не продолжает прежний (прежний — не его начало, в том числе после отката, когда список стал короче), — `reset`. Пачка больше 4 МиБ режется на несколько событий по порядку `seq`. `status` публикуется только при смене `state`, `detail` или `problem`.
+- `send`: `text` — непустая строка без NUL, до 256 КиБ, иначе `InvalidParams`. Пока сессия ждёт человека (`state: blocked`), `send` отвечает `InternalError` `session waits for an answer in the terminal` и ничего не печатает, а панель гасит кнопку отправки. `interrupt` при ожидании разрешён. `send` и `interrupt` от готовности чтения не зависят. Ошибки `roostd` (`session.send`, §4) проходят как есть. Запрос `session.send` бэкенд ждёт асинхронно: холодную сессию `roostd` запускает, спрашивая у того же бэкенда `agent.attachCommand`.
 
 ### Чат Claude
 
-Бэкенд `claude-adapter` (`plugins/claude/backend/chat*.{hpp,cpp}`, `chat-reader.mjs`). Из листинга `claude agents --json --all` он дополнительно берёт `sessionId` (36 символов) и `cwd` каждой сессии; наружу они не отдаются.
+Бэкенд `claude-adapter` (`plugins/claude/backend/chat*.{hpp,cpp}`, `acp_reader.{hpp,cpp}`). Читает сессии методом `_session/read` адаптера `claude-agent-acp` (решение и отвергнутое — ADR 015 §3, факты — prior-art §6.2, §6.10). Из листинга `claude agents --json --all` бэкенд дополнительно берёт `sessionId` (36 символов), `cwd` и `waitingFor` каждой сессии. `sessionId` и `cwd` наружу не отдаются, `waitingFor` уходит в `detail` события `status`.
 
-Готовность чтения (`runtime.state`) — `noNode`, `installing`, `failed`, `ready`. Её проверяет каждый `claude.chat.open`, и только он: при старте бэкенда ничего не ставится. Неудача сама не повторяется, повтор — следующий `open` (кнопка Retry панели).
+Готовность чтения (`runtime.state`) — `consent`, `declined`, `installing`, `failed`, `ready`. Её проверяют `claude.chat.open` и `claude.chat.setup`, и только они: при старте бэкенда ничего не качается. Неудача сама не повторяется, повтор — следующий `open` (кнопка Retry панели).
 
-1. `claude --version`, таймаут 10 с: первое слово вывода (`2.1.325 (Claude Code)`). Не запустился или вывод не такой — `failed`, причина в `problem`.
-2. `node --version` из `PATH` бэкенда. Нет `node` или версия ниже 18.14.0 (`engines` пакета) — `noNode`, в `problem` что найдено.
-3. Каталог `<данные>/claude-sdk/<версия Claude Code>/` с файлом `installed.json` `{claudeCodeVersion, sdkVersion}` — уже `ready`, без сети. Каталог данных — §8.
-4. Иначе `installing`, под блокировкой `<данные>/claude-sdk/.lock` (`QLockFile`: так не пересекаются два `roostd` на одном каталоге). Внутри бэкенда установка одна на всех ждущих. После захвата блокировки шаг 3 проверяется ещё раз.
-5. `npm view '@anthropic-ai/claude-agent-sdk@>=0' --json`: массив манифестов всех версий, при одной версии — объект. Проверено на npm 11.21.3: 362 версии, около 9,5 МБ (prior-art §4.1). Версии без `claudeCodeVersion` пропускаются. Выбирается версия с наименьшим `claudeCodeVersion` не ниже версии пользователя, а если такой нет — самая новая. Нет ни одной — `failed` (`no Agent SDK for Claude Code <версия>`). Форма `npm view … version claudeCodeVersion --json` не годится: на диапазоне, где у части версий поля нет, npm отдаёт одни номера версий без значений (замер там же).
-6. `npm install --prefix <данные>/claude-sdk/.tmp-<случайное> --omit=optional --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-agent-sdk@<версия>`, в своей группе процессов, таймаут 5 мин. Затем запись `installed.json`, `rename` временного каталога в `<версия Claude Code>` и удаление остальных каталогов `claude-sdk/`, включая брошенные `.tmp-*`. Каталог, который читает живой читатель, удаляется после его перезапуска на новой версии.
-7. Ошибки: нет `npm` — `failed` (`npm not found in PATH`); выход не 0 — `failed` с последней непустой строкой stderr (`npm error …`); таймаут — `failed` (`npm install did not finish in 300 s`). Прокси, реестр, сертификаты и учётные данные npm берёт из настроек пользователя (`.npmrc`, `HTTPS_PROXY` в окружении `roostd`, §4); своих roost не задаёт.
+1. Согласие — ключ `chatAdapter` документа плагина `claude`: `"allowed"`, `"declined"` или нет ключа. Бэкенд читает его `store.get` при старте и следит за `store.changed`. Нет ключа — `consent`, `"declined"` — `declined`, и дальше шаги не идут. `claude.chat.setup {allow}` (`allow` — булево, иначе `InvalidParams`) пишет ключ `store.patch` и при `allow: true` идёт дальше, как `open`. При `consent` и `declined` в `runtime` есть `adapterVersion` и `downloadBytes` — размер архива под платформу.
+2. Запись под платформу из `plugins/claude/backend/claude-acp.json`: `{version, archives: {<платформа>: {url, sha256, cmd, bytes}}}`. Поля и имена платформ (`darwin-aarch64`, `darwin-x86_64`, `linux-aarch64`, `linux-x86_64`) перенесены из записи `claude-acp` реестра ACP (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json), `bytes` — размер архива по `Content-Length` релиза. Новая версия адаптера — PR, который меняет этот файл. Записи под платформу нет — `failed` (`no Claude ACP adapter for <платформа>`).
+3. Каталог `<данные>/claude-acp/<версия>/` с `installed.json {version, sha256}` и исполняемым `claude-agent-acp` — уже `ready`, без сети. Каталог данных — §8. Каталог есть, а `installed.json` или файла нет — каталог удаляется, и установка идёт заново.
+4. Иначе `installing`, под блокировкой `<данные>/claude-acp/.lock`: так не пересекаются два `roostd` на одном каталоге. `QLockFile` с `setStaleLockTime(0)`: брошенную блокировку узнают по PID владельца, а не по возрасту, потому что установка дольше 30 с — норма. Захват — `tryLock(0)` с повтором по таймеру раз в 500 мс, чтобы не останавливать однопоточный бэкенд. Внутри бэкенда установка одна на всех ждущих. После захвата блокировки шаг 3 проверяется ещё раз.
+5. Скачивание `QNetworkAccessManager` по `url` в `<данные>/claude-acp/.tmp-<случайное>/archive`, переадресации только на `https`. `sha256` считается по ходу (`QCryptographicHash`). Больше `bytes` байт — обрыв (`archive is larger than expected`). 60 с без новых байт (`QNetworkRequest::setTransferTimeout`) — обрыв (`download stalled for 60 s`). Прокси — системные настройки Qt (`QNetworkProxyFactory::setUseSystemConfiguration`); за прокси не проверялось.
+6. Хеш не совпал — `failed` (`archive sha256 mismatch`). Совпал — `/usr/bin/tar -xf archive -C <временный каталог> <cmd>`: из архива достаётся один `claude-agent-acp`, вложенный `claude` (313,7 МБ) на диск не пишется. На macOS `tar` — bsdtar, он читает zip, на Linux архив — `tar.gz`. Затем `chmod 0700`, удаление `archive`, запись `installed.json`.
+7. Каталог `<версия>`, если он есть, удаляется, временный переименовывается в него, затем удаляются остальные каталоги `claude-acp/`, включая брошенные `.tmp-*`: под блокировкой их никто не пишет. Каталог версии, который читает живой адаптер, удаляется после его перезапуска на новой версии.
+8. Ошибки — `failed` с причиной в `problem`: ошибка сети или HTTP-статус, `tar exited with code N` с последней строкой его stderr, `archive has no claude-agent-acp`. Временный каталог удаляется.
 
-Сменился ответ `claude --version` — новая установка. Чаты, которые уже открыты, читаются прежним читателем, пока новый не готов. Потом читатель перезапускается, и открытые сессии перечитываются: если цепочка сообщений та же, событий нет.
+Адаптер — `<данные>/claude-acp/<версия>/claude-agent-acp` без аргументов, один процесс на бэкенд. Он запускается с первым чтением при `ready` и останавливается с последним `close`, в своей группе процессов под `ChildLifeline`, как процессы агентов выше; `tar` — так же. Окружение — только `HOME`, `PATH=/usr/bin:/bin`, `CLAUDE_CONFIG_DIR` (если он задан у `roostd`), `CLAUDE_AGENT_ACP_PROTOCOL=v1` и `CLAUDE_CODE_EXECUTABLE=<данные>/claude-acp/<версия>/claude-not-installed`. Этого пути установка не создаёт: адаптер при старте зовёт `claude auth status`, получает `ENOENT` и пишет одну строку в stderr, а чтение работает (prior-art §6.10). Stderr адаптера идёт в журнал отладочными строками. Протокол — ACP v1 по stdio, строка JSON на сообщение:
 
-Читатель — `node <каталог плагина>/backend/chat-reader.mjs <данные>/claude-sdk/<версия>`, один процесс на бэкенд. Он запускается с первым открытым чатом при `ready` и останавливается с последним `close`, в своей группе процессов под `ChildLifeline`, как процессы агентов выше; `npm` и `claude --version` — так же. Скрипт находит пакет через `createRequire(<каталог>/package.json).resolve('@anthropic-ai/claude-agent-sdk')` (в `exports` у `.` условие `default` → `sdk.mjs`) и загружает его `import()`. Протокол — строка JSON на сообщение, запросы по одному, ответы по порядку:
+1. `initialize {protocolVersion: 1, clientCapabilities: {session: {cursors: {}}}}`. В ответе нет `_meta.sessionRead.supported` — `failed` (`Claude ACP adapter <версия> cannot read sessions`). Адаптер свежей установки вышел до ответа — каталог версии удаляется и ставится заново, один раз; второй раз — `failed`.
+2. `_session/read {sessionId, replayFrom: {type: "start"}}`, дальше `replayFrom: {type: "cursor", cursorId}` с `cursorId` из последнего удачного ответа (`docs/session-read.md` адаптера). `cwd` не передаётся: адаптер сам ищет `<sessionId>.jsonl` во всех каталогах `projects/` (`src/resumed-session.ts:303-329`). Обновления `session/update` до ответа копятся и применяются только после удачного ответа; ошибка их отбрасывает, курсор остаётся прежним. Ответ `{}` — курсора нет, следующее чтение снова с начала.
+3. Запросы адаптера к клиенту получают `MethodNotFound`.
 
-| Направление | Строка |
+Запросы `_session/read` идут по одному на процесс, очередью: адаптер отказывает второму чтению той же сессии на одном соединении (`session_already_open`), а Bun читает в одном потоке, так что параллельные запросы разных сессий CPU не прибавляют. Курсор хранится в памяти бэкенда и после его перезапуска не нужен: список элементов строится заново первым чтением.
+
+| Ответ `_session/read` | Что делает бэкенд |
 |---|---|
-| читатель → бэкенд, один раз | `{"ready": true}` после загрузки SDK; не загрузился — текст в stderr и выход с кодом 2 |
-| бэкенд → читатель | `{"id": N, "sessionId": "…", "dir": "<cwd>", "known": K, "last": "<uuid или пусто>"}` |
-| читатель → бэкенд | `{"id": N, "from": F, "messages": [...]}`: `getSessionMessages(sessionId, {dir})`; если `known` > 0 и у сообщения `known − 1` тот же `uuid`, что `last`, то `from = known` и только хвост, иначе `from = 0` и все сообщения |
-| читатель → бэкенд | `{"id": N, "error": "…"}`: исключение SDK |
+| `-32602`, `data.reason: "invalid_cursor"` | чтение с начала, новый список сверяется с прежним (`items` или `reset`) |
+| `-32002` | `problem: transcript not found`; следующее чтение — по событию каталога или на опросе листинга |
+| `-32603` | `problem` с `message` адаптера; повтор — по следующему изменению файла |
+| ошибка с `retryable` | повтор по следующему изменению файла, без `problem` |
+| строка stdout больше 16 МиБ (`MAX_LINE_LENGTH` бэкенда) | чтение этой сессии проваливается с `problem: an update is larger than 16 MiB`, адаптер перезапускается |
+| адаптер упал | запуск заново при следующем чтении; три падения подряд — `failed` с последней строкой его stderr |
 
-Закрытый stdin — выход. Строка ответа длиннее 64 МиБ — ошибка чтения этой сессии в журнал, чат остаётся на прежнем списке. Упавший читатель запускается заново при следующем чтении; три падения подряд — `failed` с последней строкой его stderr.
+`problem` уходит в событие `status` и снимается первым удачным чтением.
 
-Когда перечитывать. Файл транскрипта — `<CLAUDE_CONFIG_DIR или ~/.claude>/projects/<cwd, где каждый не буквенно-цифровой символ заменён на «-»>/<sessionId>.jsonl`. Если там его нет, бэкенд ищет `projects/*/<sessionId>.jsonl`. Не нашёлся и так — поиск повторяется на каждом опросе листинга, пока чат открыт. За файлом и его каталогом следит `QFileSystemWatcher`: каталог нужен, потому что файл могут создать или заменить. Первое изменение запускает чтение через 100 мс. Изменения во время чтения дают одно чтение после него.
+Большие транскрипты. Страниц у `_session/read` нет: первое чтение отдаёт всю историю, 6151 строку `session/update` на 92 МБ за 0,65 с (prior-art §6.10). Элементы строятся по мере прихода строк и сразу режутся по пределам «Элемента». Элементы одной сессии в памяти бэкенда — не больше 64 МиБ JSON. Сверх этого самые старые заменяются одним `notice` `info` с текстом `Earlier history is not loaded` на месте последнего вытесненного `seq`, и `history` до него отдаёт `more: false`.
 
-Разбор (`chat_items`): сообщения идут в порядке ответа SDK, блоки — в порядке `content`, а `seq` — номер элемента в получившемся списке. Ответ с `from = 0`, чья цепочка разошлась с прежней (история переписана), даёт `reset`. Иначе новые элементы и `tool`, у которых сменились `status` или `output`, уходят в `items` со своими `seq`.
+Когда перечитывать. Файл транскрипта — `<CLAUDE_CONFIG_DIR или ~/.claude>/projects/<cwd, где каждый не буквенно-цифровой символ заменён на «-»>/<sessionId>.jsonl`. Если там его нет, бэкенд ищет `projects/*/<sessionId>.jsonl`. Не нашёлся и так — поиск повторяется на каждом опросе листинга, пока чат открыт. За файлом и его каталогом следит `QFileSystemWatcher`: каталог нужен, потому что файл могут создать или заменить. Путь нужен только слежке: файл читает сам адаптер. Первое изменение запускает чтение через 100 мс. Следующее чтение той же сессии — не раньше, чем через max(100 мс, длительность прошлого чтения) после его конца: повтор на 92 МБ с вызовами Agent стоит 0,27 с (prior-art §6.10). Изменения во время чтения и паузы дают одно чтение после них. Файлы подагентов не отслеживаются: в v1 их обновления отбрасываются, а результат вызова Agent пишется в файл главной сессии.
 
-| Сообщение SDK | Элемент |
+Разбор (`chat_items`): обновления идут в порядке прихода, `seq` — номер элемента в получившемся списке. Чтение по курсору только дописывает: новые элементы и `tool`, у которых сменились поля, уходят в `items`. Чтение с начала (первое, после `invalid_cursor`, после ответа `{}`) строит список целиком: если прежний список — его начало, разница уходит в `items`, иначе `reset`.
+
+| Обновление ACP | Элемент |
 |---|---|
-| `user`, `content` — строка | `user`, `id` `<uuid>.0` |
-| `user`, блок `text` | `user`, `id` `<uuid>.<номер блока>` |
-| `user`, блок `image` | `user` с текстом `[image]` |
-| `user`, текст начинается с `[Request interrupted by user` | `notice` `info` с текстом `Interrupted` (вид записи не проверен, фикстура — #374) |
-| `user`, блок `tool_result {tool_use_id, content, is_error}` | своего элемента нет: `tool` с `id = tool_use_id` получает `output` (строку или склейку текстовых блоков `content`) и `status` `failed` при `is_error`, иначе `completed`; результат без вызова — строка в журнал |
-| `assistant`, блок `text` | `assistant` |
-| `assistant`, блок `thinking` или `redacted_thinking` | `thinking`, `text` — поле `thinking` или пусто |
-| `assistant`, блок `tool_use {id, name, input}` | `tool`, `id` — `id` блока, `status: pending`, `toolKind`, `title` и `diffs` по таблице ниже |
-| `system` | не запрашиваются (`includeSystemMessages` выключен) |
+| `user_message_chunk {content}` | `user`: блок `text` — его текст, `image` — `[image]`, другой — `[<type>]` |
+| то же, текст начинается с `[Request interrupted by user` | `notice` `info` с текстом `Interrupted` (вид записи не проверен, фикстура — #374) |
+| `agent_message_chunk {content}` | `assistant`, текст блока |
+| `agent_thought_chunk {content}` | `thinking`, текст блока или пусто |
+| `tool_call {toolCallId, title, kind, status, rawInput, content}` | `tool`: `id` — `toolCallId`, `name` — `_meta.claudeCode.toolName` (`src/native-subagents.ts:1665` адаптера), без него `title`; `toolKind` — `kind`, незнакомый — `other`; `title` — первые 200 символов `title`; `input` — `rawInput`; `status`, `output` и `diffs` — ниже |
+| `tool_call_update {toolCallId, …}` | своего элемента нет: пришедшие поля заменяют поля `tool` с тем же `toolCallId`; обновление без вызова — строка в журнал |
+| `plan {entries}` | `notice` `info`: по строке на пункт, `[x]`, `[~]` или `[ ]` по `status`, затем `content` |
+| `session_info_update`, `cursor_update`, `available_commands_update`, `current_mode_update` | не элементы |
+| другое | отбрасывается, о каждом виде бэкенд пишет в журнал один раз за свою жизнь |
 
-`at` берётся из `timestamp` сообщения: в данных оно есть, в типе `SessionMessage` нет. Не берутся `usage`, `model`, `stop_reason`, `signature`, `caller`, `session_id`, `parent_tool_use_id`, `parent_agent_id`. Сообщения подагентов в чтение главной сессии не попадают, у SDK для них отдельный `getSubagentMessages`. Незнакомый тип блока или сообщения отбрасывается, и о каждом типе бэкенд пишет в журнал один раз за свою жизнь. Служебные записи пользователя, которые SDK не отбросил, видны как есть; фильтр для них — по фикстурам #374.
+- `status` ACP `pending` и `in_progress` — `pending`; `completed` и `failed` — как есть.
+- `output` — тексты блоков `content` вида `content` через перевод строки; содержимое `terminal` не берётся.
+- `diffs` — блоки `content` вида `diff {path, oldText, newText}`; `oldText: null` — поля `oldText` нет.
+- `id` элемента из чанка — `c<seq>`. Курсор только дописывает, а после чтения с начала разница считается по содержимому. Подряд идущие чанки одного вида не склеиваются: в ответе `_session/read` чанк — целый блок записи, а не кусок потока (122 обновления на 146 сообщений, prior-art §6.10); проверить на фикстурах.
+- `at` берётся из `_meta` обновления, если адаптер его туда кладёт, иначе поля нет; решают фикстуры.
+- Обновления подагентов в v1 отбрасываются. По какому полю их узнавать (чужой `sessionId` или `_meta` с вызовом-родителем), решают фикстуры #374.
 
-| `name` | `toolKind` | `title` | `diffs` |
-|---|---|---|---|
-| `Bash` | `execute` | первая строка `input.command` | — |
-| `Read` | `read` | `input.file_path` | — |
-| `Edit` | `edit` | `input.file_path` | `[{path, oldText: old_string, newText: new_string}]` |
-| `MultiEdit` | `edit` | `input.file_path` | по записи на каждый элемент `input.edits` |
-| `Write` | `edit` | `input.file_path` | `[{path, newText: content}]` |
-| `Glob`, `Grep` | `search` | `input.pattern` | — |
-| `WebFetch`, `WebSearch` | `fetch` | `input.url`, `input.query` | — |
-| `Task`, `Agent` | `other` | `input.description` | — |
-| остальные | `other` | `name` | — |
+Ожидание человека. Сессия ждёт, пока в листинге у неё есть `waitingFor` или общее состояние `blocked`; `status` тогда несёт `state: blocked`, а `detail` — значение `waitingFor`, если оно есть. Пока сессия ждёт, последний `tool` списка со статусом `pending` получает `waiting`; при другом состоянии он возвращается в `pending`, если результата всё ещё нет. Как ожидание разрешения выглядит в `waitingFor` и в транскрипте, не проверено: запрос разрешения в файл не пишется (prior-art §6.1, §6.2).
 
-Нет поля, из которого строится `title`, — `title` равен `name`. Ожидание человека: пока сессия в листинге `blocked`, последний `tool` списка со статусом `pending` получает `waiting`; при другом состоянии он возвращается в `pending`, если результата всё ещё нет. Это вывод из формы данных: запись ожидания разрешения не снята (prior-art §4.1).
-
-Пример — фикстуры `tests/fixtures/claude_sdk/` дают ровно такие элементы (файлы `tests/fixtures/chat/claude_plain_turn.items.json` и `claude_tool_call.items.json`):
+Пример. Разбор `tests/fixtures/claude_acp/plain_turn.updates.ndjson` и `tool_call.updates.ndjson` даёт ровно такие элементы, это файлы `tests/fixtures/chat/claude_plain_turn.items.json` и `claude_tool_call.items.json`. `title` и `toolKind` — текст адаптера: если снятый поток их отдаёт иначе, файлы правятся по нему в #374.
 
 ```json
-[{"id": "uuid-1.0", "seq": 0, "kind": "user", "at": 1767225600200, "text": "Neutral sample prompt."},
- {"id": "uuid-2.0", "seq": 1, "kind": "thinking", "at": 1767225600400, "text": ""},
- {"id": "uuid-3.0", "seq": 2, "kind": "assistant", "at": 1767225600600, "text": "Neutral sample text."}]
+[{"id": "c0", "seq": 0, "kind": "user", "text": "Neutral sample prompt."},
+ {"id": "c1", "seq": 1, "kind": "thinking", "text": ""},
+ {"id": "c2", "seq": 2, "kind": "assistant", "text": "Neutral sample text."}]
 ```
 
 ```json
-[{"id": "toolu-2", "seq": 0, "kind": "tool", "at": 1767225600800, "name": "Bash", "toolKind": "execute",
+[{"id": "toolu-2", "seq": 0, "kind": "tool", "name": "Bash", "toolKind": "execute",
   "title": "echo hello", "input": {"command": "echo hello"}, "status": "completed", "output": "hello"}]
 ```
 
-Ввод: `claude.chat.send {session, text}` превращается в запрос бэкенда к `roostd` `session.send {agent: "claude", session, paste: text, keys: ["Enter"]}`, а `claude.chat.interrupt {session}` — в `session.send {agent: "claude", session, keys: ["Escape"]}` (§4). Что attach Claude принимает вставку без подтверждения, включает режим 2004, когда готов к вводу, и прерывает ход по Esc, — не проверено. Ручная проверка с `ROOST_REAL_CLAUDE=1` входит в «Done when» #374.
+Ввод: `claude.chat.send {session, text}` превращается в запрос бэкенда к `roostd` `session.send {agent: "claude", session, paste: text, keys: ["Enter"]}`, а `claude.chat.interrupt {session}` — в `session.send {agent: "claude", session, keys: ["Escape"]}` (§4). `send` при ожидании отказывает (выше). Плата: листинг опрашивается раз в 3 с (`plugins/claude/backend/adapter.hpp:36`), поэтому диалог, открывшийся меньше 3 с назад, отказ не ловит. Что attach Claude принимает вставку без подтверждения, включает режим 2004, когда готов к вводу, и прерывает ход по Esc, — не проверено. Ручная проверка с `ROOST_REAL_CLAUDE=1` входит в «Done when» #374.
+
+Согласие в окне. Пока `runtime.state` — `consent`, панель вместо ленты говорит, что чат читает историю адаптером Claude ACP, roost скачает его один раз с GitHub (`downloadBytes`) и что терминал работает без него. Кнопки — «Download» и «Don't Download». Вопрос не модальный и клавиатуру не забирает: загрузка не разрушает ничего и отменяется, а модальное окно — для редкого необратимого (19-ux.md, «Опасные действия»). Ответ общий для всех сессий: событие `runtime` меняет все открытые панели. При `declined` панель вместо ленты и поля ввода говорит `Chat is off: the Claude ACP adapter is not downloaded. The terminal works as before.` и даёт кнопку «Download», то есть передумать можно там же, где отказался. Отвергнуто: модальный диалог при первом открытии (вопрос на действие, которое можно отменить, и кража фокуса у панели, восстановленной при запуске); переключатель на странице настроек плагина `claude` (страницы у плагина нет, а отказ должен быть виден там, где нет чата).
+
+### Фикстуры Claude
+
+`tests/fixtures/claude_acp/`: на каждый случай пара — транскрипт `<случай>.jsonl` и поток адаптера `<случай>.updates.ndjson` (строки stdout в ответ на `_session/read`, как пришли). Фикстуры #790 в `tests/fixtures/claude_sdk/` сняты в формате `SDKMessage` и разбору больше не нужны. Они остаются образцом формы записей (prior-art §4.1).
+
+Съёмка, без запуска `claude`:
+
+1. Транскрипт — записи `user` и `assistant` с цепочкой `parentUuid`, `sessionId`, `timestamp` и `message` в форме из `tests/fixtures/claude_sdk/`. Тексты нейтральные, id вида `uuid-N` и `toolu-N`, `sessionId` — постоянный `00000000-0000-4000-8000-000000000001`. Обезличивание — как в `tests/fixtures/claude_sdk/README.md`.
+2. Временный `CLAUDE_CONFIG_DIR` с `projects/fixture/<sessionId>.jsonl`.
+3. Адаптер закреплённой версии из `claude-acp.json` (один `claude-agent-acp`, без `claude`) с окружением бэкенда: `CLAUDE_CODE_EXECUTABLE` на несуществующий путь, `PATH=/usr/bin:/bin`, `CLAUDE_AGENT_ACP_PROTOCOL=v1`.
+4. `initialize` с курсорами, `_session/read` с начала по первой части транскрипта. Для случаев слежения — дозапись остатка и чтение по курсору. Каждая строка stdout адаптера пишется в `.updates.ndjson` как есть.
+
+Скрипт — `tests/fixtures/claude_acp/capture.py` (Python 3, только стандартная библиотека, запуск `python3 -I`), вне CI, по образцу пробы из prior-art §6.10. Случаи: обычный ход, `Bash` с результатом, `Edit` и `Write` (диффы), вызов без результата, ошибка инструмента, `plan`, сжатие (`compact_boundary`). Ожидание разрешения и прерывание снимаются с живой сессии в ручной проверке #374 тем же обезличиванием. Новая версия адаптера в `claude-acp.json` — съёмка заново и сверка разницы.
