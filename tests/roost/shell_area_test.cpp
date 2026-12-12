@@ -247,15 +247,15 @@ private slots:
 
         // Under the work area: the list keeps the whole height, the terminal
         // of the session ends above the area, and the area starts past the
-        // list.
+        // list and its divider of 1 px, which goes on down beside the area.
         QQuickItem* const list = SlotByInstance("list");
         QQuickItem* const terminal = SlotByInstance("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(
             terminal->height() + Area()->height() <= list->height() + 1,
             TIMEOUT_MS);
         QVERIFY(Area()->height() > 40);
-        QVERIFY(Area()->mapToScene(QPointF(0, 0)).x() >=
-                list->mapToScene(QPointF(list->width(), 0)).x() - 1);
+        QCOMPARE(Area()->mapToScene(QPointF(0, 0)).x(),
+                 list->mapToScene(QPointF(list->width() + 1, 0)).x());
         QVERIFY(StatusBar()->property("shellRunning").toBool());
         QVERIFY(StatusBar()->property("shellOpen").toBool());
         QVERIFY(SaveSnapshot(Window(), "open"));

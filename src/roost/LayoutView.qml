@@ -74,7 +74,9 @@ Item {
             return view.stripAtEnd ? 0 : view.stripRoom;
         }
         const slot = view.slotOf(view.leftListInstance);
-        return slot === null || !slot.visible ? 0 : slot.mapToItem(view, slot.width, 0).x;
+        // Past the divider of 1 px right of the list (SplitNode.handleSize):
+        // it goes on down beside the area and can still be dragged there.
+        return slot === null || !slot.visible ? 0 : slot.mapToItem(view, slot.width, 0).x + 1;
     }
     readonly property real workRight: view.stripAtEnd ? view.stripRoom : 0
 

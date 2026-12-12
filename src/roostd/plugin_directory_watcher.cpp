@@ -99,6 +99,10 @@ void PluginDirectoryWatcher::Watch(bool reset) {
             present.append(path);
         }
     }
+    // Qt warns of an empty list, and a reload that found nothing new is one.
+    if (present.isEmpty()) {
+        return;
+    }
     const QStringList failed = Watcher_.addPaths(present);
     if (!failed.isEmpty() && !Warned_) {
         Warned_ = true;
