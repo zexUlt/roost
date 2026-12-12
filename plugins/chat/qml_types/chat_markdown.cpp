@@ -59,7 +59,7 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         colors.value("deleted").value<QColor>();
     palette[static_cast<size_t>(ETokenKind::Inserted)] =
         colors.value("inserted").value<QColor>();
-    HighlightCodeBlocks(document, Highlighter_, palette);
+    HighlightCodeBlocks(document, markdown, Highlighter_, palette);
     for (auto it = images.rbegin(); it != images.rend(); ++it) {
         cursor.setPosition(it->first);
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);

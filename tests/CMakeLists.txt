@@ -2104,6 +2104,9 @@ set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
 # QTextDocument of real markdown, no QML engine.
 roost_add_qt_test(chat_highlight_test plugins/chat_highlight_test.cpp
     chat_highlight_lib)
+# The watchdog interrupts the QJSEngine from a thread of its own. `threads`, not
+# `threads_std`: the exchange goes through QJSEngine, which is Qt.
+set_tests_properties(chat_highlight_test PROPERTIES LABELS threads)
 
 # The model of the chat (plugins/chat) on the event sequences of
 # tests/fixtures/chat, in plain C++ with no QML engine.

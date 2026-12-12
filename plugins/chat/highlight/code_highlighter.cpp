@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QLoggingCategory>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -9,20 +10,26 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <numeric>
+#include <thread>
 #include <vector>
 
 namespace roost::chat {
 
 namespace {
 
-Q_LOGGING_CATEGORY(LogHighlight, "roost.chat.highlight")
+Q_LOGGING_CATEGORY(LogHighlight, "roost.chat.highlight", QtInfoMsg)
 
 // The files of Prism in the order they are run: the core, then a grammar after
 // the one it extends. markup comes after javascript, so that Prism does not
 // colour the script of a page inside it. v4-source.js comes first: QJSEngine
 // writes `\/` of a regular expression as `\\/` in RegExp.prototype.source,
 // and Prism makes new regular expressions of the source, so without it a
-// `//` comment is taken for an operator and a `/`.
+// `//` comment is taken for an operator and a `/`; it does nothing in an
+// engine that has no such fault.
 constexpr const char* PRISM_FILES[] = {
     "v4-source.js",
     "components/prism-core.min.js",
@@ -59,7 +66,158 @@ QString LanguageName(const QString& info) {
     return info.trimmed().section(QChar(' '), 0, 0).toLower();
 }
 
+// The lines of every fence of a markdown that are not blank, in the order of
+// the fences. A scan of the lines, not a parse: a fence may be in a list item
+// or a quote, its marker follows their markers. Where it is wrong the caller
+// sees that the sum is not that of the document.
+std::vector<int> FenceLines(const QString& markdown) {
+    static const QRegularExpression OPEN(QStringLiteral(
+        R"(^([ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})[^`]*$)"));
+    std::vector<int> fences;
+    QChar mark;
+    qsizetype size = 0;
+    bool quoted = false;
+    int lines = 0;
+    for (const QStringView line : QStringView(markdown).split(QChar('\n'))) {
+        if (mark.isNull()) {
+            const auto match = OPEN.matchView(line);
+            if (match.hasMatch()) {
+                mark = match.capturedView(2).front();
+                size = match.capturedView(2).size();
+                quoted = match.capturedView(1).contains(QChar('>'));
+                lines = 0;
+            }
+            continue;
+        }
+        QStringView body = line.trimmed();
+        while (quoted && body.startsWith(QChar('>'))) {
+            body = body.mid(1).trimmed();
+        }
+        if (body.size() >= size &&
+            std::all_of(body.begin(), body.end(),
+                        [mark](QChar c) { return c == mark; })) {
+            fences.push_back(lines);
+            mark = QChar();
+        } else if (!body.isEmpty()) {
+            ++lines;
+        }
+    }
+    if (!mark.isNull()) {
+        fences.push_back(lines);
+    }
+    return fences;
+}
+
+// By block number: whether the block is the first non-blank line of a fence of
+// the markdown. Empty when the fences of the text and those of the document do
+// not add up, and then the blocks are grouped by the language alone.
+std::vector<bool> FenceStarts(const QTextDocument& document,
+                              const QString& markdown) {
+    const std::vector<int> fences = FenceLines(markdown);
+    std::vector<bool> starts(static_cast<size_t>(document.blockCount()));
+    size_t next = 0;
+    int left = 0;
+    int lines = 0;
+    for (QTextBlock block = document.begin(); block.isValid();
+         block = block.next()) {
+        if (!block.blockFormat().hasProperty(QTextFormat::BlockCodeFence) ||
+            block.text().trimmed().isEmpty()) {
+            continue;
+        }
+        ++lines;
+        if (left == 0) {
+            while (next < fences.size() && fences[next] == 0) {
+                ++next;
+            }
+            if (next == fences.size()) {
+                return {};
+            }
+            left = fences[next++];
+            starts[static_cast<size_t>(block.blockNumber())] = true;
+        }
+        --left;
+    }
+    return lines == std::accumulate(fences.begin(), fences.end(), 0)
+               ? starts
+               : std::vector<bool>();
+}
+
 }  // namespace
+
+// Interrupts the engine when a run lasts longer than the time of Arm. Only
+// std primitives: the mutex orders the interrupt against Disarm, so that an
+// interrupt is never left set for the run after.
+class CodeHighlighter::Watchdog {
+public:
+    explicit Watchdog(QJSEngine* engine)
+        : Engine_(engine), Thread_([this] { Run(); }) {}
+
+    ~Watchdog() {
+        {
+            const std::lock_guard lock(Mutex_);
+            Stop_ = true;
+        }
+        Changed_.notify_all();
+        Thread_.join();
+    }
+
+    void Arm(std::chrono::milliseconds limit) {
+        {
+            const std::lock_guard lock(Mutex_);
+            ++Generation_;
+            Armed_ = true;
+            Fired_ = false;
+            Deadline_ = std::chrono::steady_clock::now() + limit;
+        }
+        Changed_.notify_all();
+    }
+
+    // True when the engine was interrupted since Arm; the interrupt is
+    // cleared here.
+    bool Disarm() {
+        const std::lock_guard lock(Mutex_);
+        ++Generation_;
+        Armed_ = false;
+        if (Fired_) {
+            Engine_->setInterrupted(false);
+        }
+        return Fired_;
+    }
+
+private:
+    void Run() {
+        std::unique_lock lock(Mutex_);
+        while (!Stop_) {
+            Changed_.wait(lock, [this] { return Stop_ || Armed_; });
+            if (Stop_) {
+                break;
+            }
+            const auto generation = Generation_;
+            const bool changed = Changed_.wait_until(lock, Deadline_, [&] {
+                return Stop_ || Generation_ != generation;
+            });
+            if (!changed) {
+                Fired_ = true;
+                Armed_ = false;
+                Engine_->setInterrupted(true);
+            }
+        }
+    }
+
+    QJSEngine* Engine_;
+    std::mutex Mutex_;
+    std::condition_variable Changed_;
+    std::chrono::steady_clock::time_point Deadline_;
+    unsigned Generation_ = 0;
+    bool Armed_ = false;
+    bool Fired_ = false;
+    bool Stop_ = false;
+    std::thread Thread_;  // last: it starts when the rest is made
+};
+
+CodeHighlighter::CodeHighlighter(int cacheCost) : Cache_(cacheCost) {}
+
+CodeHighlighter::~CodeHighlighter() = default;
 
 bool CodeHighlighter::Start() {
     if (Engine_) {
@@ -93,8 +251,17 @@ bool CodeHighlighter::Start() {
     }
     Spans_ = spans;
     Engine_ = std::move(engine);
+    Watchdog_ = std::make_unique<Watchdog>(Engine_.get());
     Failed_ = false;
     return true;
+}
+
+void CodeHighlighter::Warn(const QString& key, const QString& text) {
+    if (!Warned_.contains(key)) {
+        Warned_.insert(key);
+        qCWarning(LogHighlight).noquote()
+            << (text + QStringLiteral("; it is not coloured"));
+    }
 }
 
 QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
@@ -111,9 +278,17 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
         return {};
     }
     ++JsCalls_;
+    Watchdog_->Arm(std::chrono::milliseconds(WATCHDOG_MS));
     const QJSValue result = Spans_.call({QJSValue(code), QJSValue(name)});
     auto spans = std::make_unique<QList<CodeSpan>>();
-    if (result.isArray()) {
+    if (Watchdog_->Disarm()) {
+        // Cached with no colour: the same code is not run to the limit again.
+        ++Interrupts_;
+        Warn(name + QStringLiteral(" interrupted"),
+             QStringLiteral("Prism took more than %1 ms on a %2 code")
+                 .arg(WATCHDOG_MS)
+                 .arg(name));
+    } else if (result.isArray()) {
         const QVariantList flat = result.toVariant().toList();
         spans->reserve(static_cast<qsizetype>(flat.size() / 3));
         for (qsizetype i = 0; i + 2 < flat.size(); i += 3) {
@@ -124,10 +299,10 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
             spans->append({flat[i].toInt(), flat[i + 1].toInt(),
                            static_cast<ETokenKind>(kind)});
         }
-    } else if (result.isError()) {
-        qCWarning(LogHighlight).noquote()
-            << "Prism failed on a" << name << "code:" << result.toString()
-            << "; it is not coloured";
+    } else if (result.isError() || result.isNumber()) {
+        Warn(name + QStringLiteral(" failed"),
+             QStringLiteral("Prism failed on a %1 code: %2")
+                 .arg(name, result.toString()));
     }
     // An unknown language is cached too: it is asked again at every layout.
     const QList<CodeSpan> copy = *spans;
@@ -136,13 +311,19 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
     return copy;
 }
 
-void HighlightCodeBlocks(QTextDocument& document, CodeHighlighter& highlighter,
+void HighlightCodeBlocks(QTextDocument& document, const QString& markdown,
+                         CodeHighlighter& highlighter,
                          const CodePalette& palette) {
     // A fenced block is one text block per line, all with the language.
     struct Line {
         int Position;  // in the document
         int Offset;    // in the code
         int Length;
+    };
+    const std::vector<bool> starts = FenceStarts(document, markdown);
+    // Whether the block opens a fence after the one before it.
+    const auto opens = [&starts](const QTextBlock& b) {
+        return !starts.empty() && starts[static_cast<size_t>(b.blockNumber())];
     };
     QTextCursor cursor(&document);
     QTextBlock block = document.begin();
@@ -155,9 +336,10 @@ void HighlightCodeBlocks(QTextDocument& document, CodeHighlighter& highlighter,
         }
         std::vector<Line> lines;
         QString code;
-        for (;
-             block.isValid() && block.blockFormat().stringProperty(
-                                    QTextFormat::BlockCodeLanguage) == language;
+        for (; block.isValid() &&
+               block.blockFormat().stringProperty(
+                   QTextFormat::BlockCodeLanguage) == language &&
+               (lines.empty() || !opens(block));
              block = block.next()) {
             if (!lines.empty()) {
                 code += QChar('\n');

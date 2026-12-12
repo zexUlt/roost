@@ -490,7 +490,7 @@ private slots:
     void TheCodeOfAFenceThatNamesALanguageIsColoured() {
         QJsonArray items;
         items.append(Message(1, "assistant", "```cpp\nint x;  // note\n```"));
-        items.append(Message(2, "assistant", "```\nplain text here\n```"));
+        items.append(Message(2, "assistant", "```\nint y;  // other\n```"));
         Boot({{"open", Result(Snapshot(items))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -505,8 +505,9 @@ private slots:
                                  }),
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
-                                     return text.contains("plain text here") &&
-                                            !text.contains("color:#225fc2");
+                                     return text.contains("other") &&
+                                            !text.contains("color:#225fc2") &&
+                                            !text.contains("color:#5a6a7a");
                                  }),
                                  TIMEOUT_MS);
     }

@@ -2,6 +2,7 @@
 // Prism in a real QJSEngine, and the real QTextDocument that the markdown
 // becomes, with no QML engine.
 
+#include <QRegularExpression>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -31,8 +32,13 @@ CodePalette Palette() {
     return palette;
 }
 
+// The markdown that Load read last: what HighlightCodeBlocks is given with
+// the document.
+QString LAST_MARKDOWN;
+
 // The document of a markdown, as ChatMarkdown::html makes it.
 void Load(QTextDocument& document, const QString& markdown) {
+    LAST_MARKDOWN = markdown;
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
                                        QTextDocument::MarkdownDialectGitHub) |
                                        QTextDocument::MarkdownNoHTML);
@@ -84,7 +90,7 @@ private slots:
         QTextDocument document;
         Load(document, "```cpp\nint x = 1;  // note\n```\n");
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
         QCOMPARE(ColorOf(document, "// note"), COMMENT);
         QCOMPARE(ColorOf(document, "1"), NUMBER);
@@ -100,7 +106,7 @@ private slots:
         QTextDocument document;
         Load(document, "```\nint x = 1; // note\n```\n\n    int y;\n");
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QVERIFY(!HasForeground(document));
         QCOMPARE(highlighter.JsCalls(), 0);
     }
@@ -113,7 +119,8 @@ private slots:
               "insertBefore", "DFS"}) {
             QTextDocument document;
             Load(document, "```" + language + "\nint x = 1; // note\n```\n");
-            HighlightCodeBlocks(document, highlighter, Palette());
+            HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter,
+                                Palette());
             QVERIFY2(!HasForeground(document), qPrintable(language));
         }
     }
@@ -149,6 +156,15 @@ private slots:
         QTest::newRow("javascript")
             << "javascript" << "const f = (a) => a + 1; // x\n";
         QTest::newRow("js") << "js" << "function f() { return 'a'; }\n";
+        QTest::newRow("ts") << "ts" << "let a: number = 1; // c\n";
+        QTest::newRow("py") << "py" << "def f(x):\n    return 'a'  # c\n";
+        QTest::newRow("sh") << "sh" << "echo \"a\" # c\n";
+        QTest::newRow("md") << "md" << "# Title\n\n- item `code`\n";
+        QTest::newRow("golang") << "golang" << "package main // c\n";
+        QTest::newRow("zsh") << "zsh" << "echo \"a\" # c\n";
+        QTest::newRow("h") << "h" << "#include <stdio.h>\nint f(void);\n";
+        QTest::newRow("hpp") << "hpp" << "// a\nauto x = 1;\n";
+        QTest::newRow("rs") << "rs" << "fn main() { let x: u32 = 1; } // c\n";
         QTest::newRow("typescript")
             << "typescript"
             << "interface A { n: number }\nlet a: A = { n: 1 };\n";
@@ -188,7 +204,7 @@ private slots:
         QTextDocument document;
         Load(document, "```diff\n-old\n+new\n```\n");
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(ColorOf(document, "-old"), DELETED);
         QCOMPARE(ColorOf(document, "+new"), INSERTED);
     }
@@ -197,7 +213,7 @@ private slots:
         QTextDocument document;
         Load(document, "```c\n/* a\n b\n c */\nint x;\n```\n");
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(ColorOf(document, "/* a"), COMMENT);
         QCOMPARE(ColorOf(document, " b"), COMMENT);
         QCOMPARE(ColorOf(document, " c */"), COMMENT);
@@ -210,7 +226,7 @@ private slots:
         Load(document,
              "```cpp\nconst char* s = \"\xF0\x9F\x99\x82\"; int x;\n```\n");
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(ColorOf(document, "\"\xF0\x9F\x99\x82\""), STRING);
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
     }
@@ -221,7 +237,7 @@ private slots:
         CodeHighlighter highlighter;
         CodePalette palette = Palette();
         palette[static_cast<size_t>(ETokenKind::Keyword)] = QColor();
-        HighlightCodeBlocks(document, highlighter, palette);
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
         QVERIFY(!ColorOf(document, "int x; ").isValid());
         QCOMPARE(ColorOf(document, "// c"), COMMENT);
     }
@@ -230,11 +246,11 @@ private slots:
         CodeHighlighter highlighter;
         QTextDocument first;
         Load(first, "```cpp\nint x; // c\n```\n");
-        HighlightCodeBlocks(first, highlighter, Palette());
+        HighlightCodeBlocks(first, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(highlighter.JsCalls(), 1);
         QTextDocument second;
         Load(second, "```cpp\nint x; // c\n```\n");
-        HighlightCodeBlocks(second, highlighter, Palette());
+        HighlightCodeBlocks(second, LAST_MARKDOWN, highlighter, Palette());
         QCOMPARE(highlighter.JsCalls(), 1);
         QCOMPARE(ColorOf(second, "int"), KEYWORD);
         // The language is part of the key, and so is the code.
@@ -272,6 +288,49 @@ private slots:
         QCOMPARE(highlighter.JsCalls(), 1);
     }
 
+    // 8000 newlines in a markdown fence take 1.5 s in Prism (quadratic): the
+    // watchdog interrupts it and the code stays plain. What is checked is the
+    // count of interrupts, not a time. Without the watchdog it is 0.
+    void APathologicalCodeIsInterruptedAndStaysPlain() {
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("Prism took more than"));
+        CodeHighlighter highlighter;
+        const QString code(8000, QChar('\n'));
+        QVERIFY(highlighter.Spans("md", code).isEmpty());
+        QCOMPARE(highlighter.Interrupts(), 1);
+        // The interrupt is over: the next code is run and coloured.
+        QVERIFY(!highlighter.Spans("c", "int x; // c").isEmpty());
+        QCOMPARE(highlighter.Interrupts(), 1);
+        // The same code is kept with no colour, not run to the limit again.
+        QVERIFY(highlighter.Spans("md", code).isEmpty());
+        QCOMPARE(highlighter.JsCalls(), 2);
+        QCOMPARE(highlighter.Interrupts(), 1);
+    }
+
+    // The document does not tell where a fence ends and the next of the same
+    // language begins (every property of the blocks is the same), so the
+    // fences of the markdown do: the open comment of the first is not that of
+    // the second (it would be one comment).
+    void NeighbouringFencesOfOneLanguageAreNotOneCode_data() {
+        QTest::addColumn<QString>("markdown");
+        QTest::newRow("fences") << "```c\n/* a\n```\n```c\nint x;\n```\n";
+        QTest::newRow("list items")
+            << "- ```c\n  /* a\n  ```\n- ```c\n  int x;\n  ```\n";
+        QTest::newRow("tildes after blank lines")
+            << "~~~c\n/* a\n\n~~~\n\n~~~c\nint x;\n~~~\n";
+    }
+
+    void NeighbouringFencesOfOneLanguageAreNotOneCode() {
+        QFETCH(QString, markdown);
+        QTextDocument document;
+        Load(document, markdown);
+        CodeHighlighter highlighter;
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        QCOMPARE(ColorOf(document, "int"), KEYWORD);
+        QCOMPARE(ColorOf(document, "/* a"), COMMENT);
+        QCOMPARE(highlighter.JsCalls(), 2);
+    }
+
     void NothingIsRunBeforeThereIsACodeToColour() {
         CodeHighlighter highlighter;
         QVERIFY(highlighter.Spans("", "int x;").isEmpty());
@@ -297,7 +356,7 @@ private slots:
         QTextDocument document;
         Load(document, markdown);
         CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, highlighter, Palette());
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QVERIFY(!document.toHtml().isEmpty());
     }
 };

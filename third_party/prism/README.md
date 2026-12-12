@@ -16,7 +16,9 @@ QML; markup for Markdown. Nothing else of the tag is here.
 `v4-source.js` is ours, not Prism's. QJSEngine (QV4) writes `\/` of a regular
 expression as `\\/` in `RegExp.prototype.source`, and Prism makes new regular
 expressions of the source of its own, so without the file a `//` comment is
-taken for an operator. It runs before the core.
+taken for an operator. It runs before the core, and only does anything where
+`/\//.source` is not `\/`: an engine without the fault would get the `[\\/]` of
+prism-c spoiled.
 
 QJSEngine has no lookbehind, no `\p{...}` and no flag `s`: a grammar that uses
 one is left without colour, not an error. On the 145 inputs of

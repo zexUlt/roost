@@ -2,7 +2,8 @@
 // Called as Spans(code, language): a flat array [start, length, kind, ...] in
 // UTF-16 units, parents before their children, so that a child over-paints its
 // parent; null for a language without a grammar. `kind` is ETokenKind of
-// code_highlighter.hpp; the two lists are kept in step by hand.
+// code_highlighter.hpp; the two lists are kept in step by hand. -1 when the
+// grammar threw.
 (function () {
     var COMMENT = 0, KEYWORD = 1, STRING = 2, NUMBER = 3, DELETED = 4, INSERTED = 5;
     var KINDS = {
@@ -16,7 +17,7 @@
     };
     // The names of fences that Prism has no alias for.
     var ALIASES = {
-        "c++": "cpp", "cc": "cpp", "cxx": "cpp", "hpp": "cpp", "h": "c", "golang": "go",
+        "c++": "cpp", "cc": "cpp", "cxx": "cpp", "hpp": "cpp", "h": "c", "golang": "go", "rs": "rust",
         "zsh": "bash", "jsonc": "json", "patch": "diff"
     };
     var own = Object.prototype.hasOwnProperty;
@@ -55,7 +56,7 @@
         try {
             walk(Prism.tokenize(code, grammar), 0, out);
         } catch (e) {
-            return null;
+            return -1;
         }
         return out;
     };
