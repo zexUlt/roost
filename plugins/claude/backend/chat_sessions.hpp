@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "claude/backend/acp_reader.hpp"
@@ -101,6 +102,8 @@ private:
     void FindTranscript(Chat& chat);
     bool ReplacedFile(Chat& chat);
     void SyncWatcher();
+    QString NearestDirectory(const Chat& chat) const;
+    void AbandonReads();
     QString ConfigDirectory() const;
 
     QJsonObject OpenResult(const Chat& chat) const;
@@ -120,6 +123,7 @@ private:
     bool Listed_ = false;
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
+    std::set<QString> Warned_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
 };
 

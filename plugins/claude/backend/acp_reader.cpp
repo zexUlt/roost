@@ -339,8 +339,9 @@ void AcpReader::OnReadResponse(const QJsonObject& response) {
         Pump();
         return;
     }
-    Cursors_.remove(entry.SessionId);
     if (code == -32002) {
+        // The file is gone: whatever the cursor pointed into is not there.
+        Cursors_.remove(entry.SessionId);
         Finish(Failure(AcpRead::EKind::NoFile, {}));
     } else if (reason == QStringLiteral("history_read_failed")) {
         Finish(Failure(AcpRead::EKind::Problem, message));

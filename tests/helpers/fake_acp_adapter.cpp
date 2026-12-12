@@ -122,6 +122,9 @@ QList<QByteArray> Group(const QString& file, int group) {
 void Initialize(const QJsonValue& id) {
     const QJsonObject control = ReadJson("initialize.json");
     const QString mode = control.value("mode").toString("ok");
+    // Tells a test which mode this start read: starts.ndjson comes before it.
+    Append("initialize.ndjson", QJsonDocument(QJsonObject{{"mode", mode}})
+                                    .toJson(QJsonDocument::Compact));
     if (mode == "hang") {
         Hang();
     }

@@ -177,6 +177,8 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
             [this](const QString& problem, bool beforeAnswer) {
                 // An adapter of this very install that dies before it says a
                 // word may be a broken download: once, it is installed again.
+                // Nobody is waiting for the reads that were going.
+                AbandonReads();
                 if (!(beforeAnswer && Runtime_.Reinstall())) {
                     Runtime_.ReportFailure(problem);
                 }
@@ -226,15 +228,21 @@ std::optional<AcpStart> ChatSessions::Start() const {
                     .Environment = environment};
 }
 
+// The answers of the reads that are going are dropped, the open waits are
+// answered with what the chats have.
+void ChatSessions::AbandonReads() {
+    for (auto& [id, chat] : Chats_) {
+        chat->Reading = false;
+        chat->Timer.stop();
+        ++chat->Generation;
+        AnswerWaiters(*chat);
+    }
+}
+
 void ChatSessions::OnRuntime(const QJsonObject& runtime) {
     if (runtime.value(Key("state")).toString() != Key("ready")) {
         Reader_.Stop();
-        for (auto& [id, chat] : Chats_) {
-            chat->Reading = false;
-            chat->Timer.stop();
-            ++chat->Generation;
-            AnswerWaiters(*chat);
-        }
+        AbandonReads();
         return;
     }
     for (auto& [id, chat] : Chats_) {
@@ -376,6 +384,20 @@ bool ChatSessions::ReplacedFile(Chat& chat) {
     return std::exchange(chat.TooLarge, false);
 }
 
+// Where a chat without a file is watched: the nearest directory of its
+// project that is there, empty if none of three levels is.
+QString ChatSessions::NearestDirectory(const Chat& chat) const {
+    QString directory = ConfigDirectory() + QStringLiteral("/projects/") +
+                        MungedDirectory(chat.Cwd);
+    for (int up = 0; up < 3; ++up) {
+        if (QDir(directory).exists()) {
+            return directory;
+        }
+        directory = QFileInfo(directory).absolutePath();
+    }
+    return {};
+}
+
 // The file and its directory of every open chat; a chat whose file is not
 // there yet has the nearest directory that is.
 void ChatSessions::SyncWatcher() {
@@ -386,14 +408,9 @@ void ChatSessions::SyncWatcher() {
             wanted.insert(QFileInfo(chat->Path).absolutePath());
             continue;
         }
-        QString directory = ConfigDirectory() + QStringLiteral("/projects/") +
-                            MungedDirectory(chat->Cwd);
-        for (int up = 0; up < 3; ++up) {
-            if (QDir(directory).exists()) {
-                wanted.insert(directory);
-                break;
-            }
-            directory = QFileInfo(directory).absolutePath();
+        if (const QString directory = NearestDirectory(*chat);
+            !directory.isEmpty()) {
+            wanted.insert(directory);
         }
     }
     QStringList have = Watcher_.files();
@@ -420,8 +437,14 @@ void ChatSessions::SyncWatcher() {
 
 void ChatSessions::OnFileEvent(const QString& path) {
     for (auto& [id, chat] : Chats_) {
-        if (!chat->Path.isEmpty() && path != chat->Path &&
-            path != QFileInfo(chat->Path).absolutePath()) {
+        // Only the file of a chat, its directory, or, with no file, the
+        // directory it is watched by.
+        const bool mine =
+            chat->Path.isEmpty()
+                ? path == NearestDirectory(*chat)
+                : path == chat->Path ||
+                      path == QFileInfo(chat->Path).absolutePath();
+        if (!mine) {
             continue;
         }
         FindTranscript(*chat);
@@ -512,9 +535,13 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
 }
 
 void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
-    const auto log = [](ChatList& list) {
+    // A line for each warning once for the life of the backend, though every
+    // read from the start builds a new list.
+    const auto log = [this](ChatList& list) {
         for (const QString& warning : list.TakeWarnings()) {
-            qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
+            if (Warned_.insert(warning).second) {
+                qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
+            }
         }
     };
     if (!read.FromStart) {
@@ -591,7 +618,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     FindTranscript(chat);
     const bool replaced = ReplacedFile(chat);
     if (changed || replaced || chat.NoFile || (!chat.Loaded && !chat.Reading)) {
-        ScheduleRead(chat, changed);
+        ScheduleRead(chat, changed || !chat.Loaded);
     }
 }
 
@@ -736,20 +763,29 @@ void ChatSessions::Interrupt(const QString& id, Reply reply) {
         reply(Failed(QStringLiteral("nothing to interrupt")));
         return;
     }
-    QElapsedTimer& last = Interrupts_[id];
-    if (last.isValid() && last.elapsed() < Options_.InterruptGap.count()) {
+    const auto last = Interrupts_.find(id);
+    if (last != Interrupts_.end() && last->second.isValid() &&
+        last->second.elapsed() < Options_.InterruptGap.count()) {
         // A second Esc would open the rewind menu of Claude Code.
         reply(QJsonValue());
         return;
     }
-    last.start();
-    Host_.Request(Key("session.send"),
-                  {{Key("agent"), Key("claude")},
-                   {Key("session"), id},
-                   {Key("keys"), QJsonArray{Key("Escape")}}},
-                  [reply = std::move(reply)](const QJsonObject& response) {
-                      reply(FromResponse(response));
-                  });
+    Host_.Request(
+        Key("session.send"),
+        {{Key("agent"), Key("claude")},
+         {Key("session"), id},
+         {Key("keys"), QJsonArray{Key("Escape")}}},
+        [this, id, reply = std::move(reply)](const QJsonObject& response) {
+            jsonrpc::Result result = FromResponse(response);
+            if (result) {
+                // The pause is of an Esc that went.
+                Interrupts_[id].start();
+            } else if (result.error().Message ==
+                       QStringLiteral("session is not running")) {
+                result = Failed(QStringLiteral("nothing to interrupt"));
+            }
+            reply(std::move(result));
+        });
 }
 
 }  // namespace roost::claude

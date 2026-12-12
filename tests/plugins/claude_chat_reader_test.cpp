@@ -506,6 +506,33 @@ private slots:
         QVERIFY(Backend_.Of("claude.chat.s1.status").isEmpty());
     }
 
+    // A chat that has no file is woken by its own directory only, not by
+    // every write of the sessions that have one.
+    void AChatWithNoFileIgnoresTheFilesOfOthers() {
+        // init() gave s1 a file: it has none here.
+        QVERIFY(QDir(Path("config/projects")).removeRecursively());
+        QVERIFY(QDir().mkpath(Path("config/projects")));
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", SID2, "/work/p2")});
+        Script(SID1, QJsonArray{QJsonObject{
+                         {"error", QJsonObject{{"code", -32002},
+                                               {"message", "none"}}}}});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        // There before the start: its directory is not created under s1.
+        Touch(SID2, "{}\n", "/work/p2");
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QCOMPARE(ReadsOf(SID1), 1);
+        // One write at a time: the read it brings is the barrier that the
+        // watcher has handled it.
+        for (int write = 1; write <= 5; ++write) {
+            Touch(SID2, "{}\n", "/work/p2");
+            QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) >= 1 + write, TIMEOUT_MS);
+        }
+        QCOMPARE(ReadsOf(SID1), 1);
+    }
+
     void InvalidCursorReadsFromTheStart() {
         Script(SID1,
                QJsonArray{Play("plain_turn.updates.ndjson"),
@@ -589,6 +616,17 @@ private slots:
         QVERIFY(WaitForReads(3));
         QVERIFY2(Backend_.Of("claude.chat.s1.status").isEmpty(),
                  qUtf8Printable(Backend_.Describe()));
+        // An error drops the updates of the read, not the cursor.
+        const QList<QJsonObject> reads = AcpRequests("_session/read");
+        QCOMPARE(reads.size(), 3);
+        QCOMPARE(reads.at(2)
+                     .value("params")
+                     .toObject()
+                     .value("replayFrom")
+                     .toObject()
+                     .value("type")
+                     .toString(),
+                 "cursor");
     }
 
     // A line over 16 MiB is a problem of the session, not a crash: the reader
@@ -658,8 +696,18 @@ private slots:
         QVERIFY(StartBackend({"--acp-timeout-ms", "3000"}));
         const qint64 id =
             Backend_.Send("claude.chat.open", Backend::Session("s1"));
-        QVERIFY(
-            QTest::qWaitFor([&] { return Starts().size() >= 1; }, TIMEOUT_MS));
+        // The start has read the mode; starts.ndjson is written before that.
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                for (const QJsonObject& read :
+                     ReadLines(Control("initialize.ndjson"))) {
+                    if (read.value("mode") == "hang") {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TIMEOUT_MS));
         WriteFile(Control("initialize.json"), "{\"mode\":\"ok\"}");
         const QJsonObject result =
             Backend_.Await(id).value("result").toObject();
@@ -1121,8 +1169,8 @@ private slots:
         QVERIFY(Backend_.Sends.isEmpty());
     }
 
-    // roostd refuses a cold session; the error comes through as it is.
-    void TheErrorsOfRoostdPassThrough() {
+    // roostd refuses a cold session: for the panel nothing is there to stop.
+    void AColdSessionHasNothingToInterrupt() {
         Backend_.SendError = QJsonObject{{"code", -32603},
                                          {"message", "session is not running"}};
         QVERIFY(StartBackend());
@@ -1130,8 +1178,14 @@ private slots:
         const QJsonObject refused = Backend_.Run(
             "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
         QCOMPARE(refused.value("error").toObject().value("message").toString(),
-                 "session is not running");
+                 "nothing to interrupt");
         QCOMPARE(Backend_.Sends.size(), 1);
+        // No Esc went, so there is no pause: asked again, it is asked again.
+        const QJsonObject again = Backend_.Run("claude.chat.interrupt",
+                                               QJsonObject{{"session", "s1"}});
+        QCOMPARE(again.value("error").toObject().value("message").toString(),
+                 "nothing to interrupt");
+        QCOMPARE(Backend_.Sends.size(), 2);
     }
 
     // The adapter gets what the contract lists and nothing else.
