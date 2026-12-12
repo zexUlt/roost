@@ -2293,6 +2293,37 @@ private slots:
                                   QStringList{"Ctrl+Alt+O"}, TIMEOUT_MS);
     }
 
+    // A command with `internal: true` has no row on the Keys page, while the
+    // other commands of the same plugin keep theirs.
+    void AnInternalCommandHasNoKeysRow() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "keys");
+        QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keymapRow").size(), 2,
+                                  TIMEOUT_MS);
+        const QString internal = FIXTURE + ".internal";
+        QVariantList plugins = window->Object->property("plugins").toList();
+        QVERIFY(!plugins.isEmpty());
+        QVariantMap first = plugins.first().toMap();
+        QVariantMap contributes = first.value("contributes").toMap();
+        QVariantList commands = contributes.value("commands").toList();
+        commands.append(QVariantMap{
+            {"id", internal}, {"title", "Internal"}, {"internal", true}});
+        contributes.insert("commands", commands);
+        first.insert("contributes", contributes);
+        plugins.first() = first;
+        QVERIFY(window->Object->setProperty("plugins", plugins));
+        // keyRows is a binding on `plugins`: it is already made.
+        const QVariantList rows = window->Object->property("keyRows").toList();
+        QVERIFY(!rows.isEmpty());
+        QSignalSpy frame(window->Window(), &QQuickWindow::frameSwapped);
+        window->Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        QCOMPARE(window->FindAll("keymapRow").size(), 2);
+        QVERIFY(!QJsonDocument::fromVariant(rows).toJson().contains(
+            internal.toUtf8()));
+    }
+
     // The keys of the list commands that the built manifests of `sessions` and
     // `claude` declare are on the Keys page: a row for the command and the
     // panel the key is for, the key of the window in another row.

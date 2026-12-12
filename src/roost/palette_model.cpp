@@ -288,7 +288,9 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
         for (const QJsonValue& item : commands) {
             const QJsonObject command = item.toObject();
             const QString id = command.value(u"id"_s).toString();
-            if (id.isEmpty() || byId.contains(id)) {
+            // An internal command is called by code, never by a person.
+            if (id.isEmpty() || byId.contains(id) ||
+                command.value(u"internal"_s).toBool()) {
                 continue;
             }
             Entry entry;
