@@ -40,14 +40,8 @@ std::vector<QVariantMap> parseList(const QVariant& raw) {
     return items;
 }
 
-bool boolOf(const QVariantMap& map, const char* key) {
-    const QVariant value = map.value(QString::fromLatin1(key));
-    return value.typeId() == QMetaType::Bool && value.toBool();
-}
-
 QString stringOf(const QVariantMap& map, const char* key) {
-    const QVariant value = map.value(QString::fromLatin1(key));
-    return value.typeId() == QMetaType::QString ? value.toString() : QString();
+    return StringOf(map, key).value_or(QString());
 }
 
 }  // namespace
@@ -103,9 +97,6 @@ void ChatModel::setRev(qlonglong rev) {
 
 void ChatModel::awaitSnapshot() {
     Pending_.clear();
-    Rev_ = 0;
-    ResetRev_ = 0;
-    emit revChanged();
     setLoadingHistory(false);
     if (Loaded_) {
         Loaded_ = false;
@@ -118,7 +109,7 @@ void ChatModel::replaceAll(const QVariantMap& payload) {
     beginResetModel();
     Items_ = std::move(items);
     endResetModel();
-    setMore(boolOf(payload, "more"));
+    setMore(IsTrue(payload, "more"));
     setLoadingHistory(false);
 }
 
@@ -251,9 +242,14 @@ bool ChatModel::loadOlder() {
     return true;
 }
 
-void ChatModel::applyHistory(const QVariantMap& reply) {
+bool ChatModel::isAskedPage(qlonglong before) const {
+    return Loaded_ && LoadingHistory_ && !Items_.empty() &&
+           seqOf(Items_.front()) == before;
+}
+
+void ChatModel::applyHistory(qlonglong before, const QVariantMap& reply) {
     const auto rev = WholeNumber(reply.value("rev"));
-    if (!Loaded_ || !LoadingHistory_ || !rev || *rev < ResetRev_) {
+    if (!isAskedPage(before) || !rev || *rev < ResetRev_) {
         return;
     }
     std::vector<QVariantMap> page = parseList(reply.value("items"));
@@ -271,10 +267,14 @@ void ChatModel::applyHistory(const QVariantMap& reply) {
                       std::make_move_iterator(page.end()));
         endInsertRows();
     }
-    setMore(boolOf(reply, "more"));
+    setMore(IsTrue(reply, "more"));
     setLoadingHistory(false);
 }
 
-void ChatModel::historyFailed() { setLoadingHistory(false); }
+void ChatModel::historyFailed(qlonglong before) {
+    if (isAskedPage(before)) {
+        setLoadingHistory(false);
+    }
+}
 
 }  // namespace roost::chat

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QString>
 #include <QVariantMap>
 
 #include <optional>
@@ -9,6 +10,12 @@ namespace roost::chat {
 // A whole number as the JSON of the bus gives it: an integer or a double with
 // no fraction. A string or a bool is not one.
 std::optional<qlonglong> WholeNumber(const QVariant& value);
+
+// The string at `key`, nothing when it is missing or not a string.
+std::optional<QString> StringOf(const QVariantMap& map, const char* key);
+
+// True only for a bool `true` at `key`.
+bool IsTrue(const QVariantMap& map, const char* key);
 
 // An item of the list of a chat as the backend sends it (07-agent-adapters.md
 // §7 "Chat", "Element"), checked and cut to what the model knows, or nothing

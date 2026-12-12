@@ -31,8 +31,6 @@ std::optional<qlonglong> WholeNumber(const QVariant& value) {
     }
 }
 
-namespace {
-
 std::optional<QString> StringOf(const QVariantMap& map, const char* key) {
     const QVariant value = map.value(QString::fromLatin1(key));
     if (value.typeId() != QMetaType::QString) {
@@ -45,6 +43,8 @@ bool IsTrue(const QVariantMap& map, const char* key) {
     const QVariant value = map.value(QString::fromLatin1(key));
     return value.typeId() == QMetaType::Bool && value.toBool();
 }
+
+namespace {
 
 QVariantList ParseDiffs(const QVariant& raw) {
     QVariantList out;

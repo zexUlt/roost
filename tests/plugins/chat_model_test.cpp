@@ -119,6 +119,9 @@ private slots:
     void AStaleHistoryAnswerIsDropped();
     void TwoHistoryPagesInARowEndWithMoreFalse();
     void AFailedHistoryAllowsAnotherAsk();
+    void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
+    void AFailureOfAnOldAskKeepsTheNewOneOpen();
+    void UnknownValuesOfAToolFallBackToTheDefaults();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
     void AwaitSnapshotStartsOverWithANewRev();
@@ -134,6 +137,8 @@ private slots:
     void TwoTextsWithNoSharedLinesAreAllDeletedAndAdded();
     void ATextWithNoOldTextIsAllAdded();
     void TextsThatAreTheSameGiveNoHunk();
+    void ACrlfDiffHasNoCarriageReturns();
+    void OnlyTheFinalNewlineChangedStillGivesAHunk();
 };
 
 void ChatModelTest::TheSnapshotOfAPlainTurnGivesItsRows() {
@@ -297,14 +302,16 @@ void ChatModelTest::AStaleHistoryAnswerIsDropped() {
     model.applyEvent("reset",
                      {{"rev", 5}, {"items", Texts(0, 1)}, {"more", true}});
     QVERIFY(!model.loadingHistory());
-    model.applyHistory({{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
+    model.applyHistory(10,
+                       {{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
     QCOMPARE(Seqs(model), Range(0, 1));
     QVERIFY(model.more());
 
     // Asked again after the reset: the answer read before it is still dropped
     // and the new request stays open.
     QVERIFY(model.loadOlder());
-    model.applyHistory({{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
+    model.applyHistory(10,
+                       {{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
     QCOMPARE(Seqs(model), Range(0, 1));
     QVERIFY(model.loadingHistory());
     QVERIFY(model.more());
@@ -318,20 +325,22 @@ void ChatModelTest::TwoHistoryPagesInARowEndWithMoreFalse() {
     QVERIFY(model.loadOlder());
     QCOMPARE(asked.at(0).at(0).toLongLong(), 40);
     // The page overlaps the loaded items: only the ones before the first count.
-    model.applyHistory({{"rev", 1}, {"items", Texts(20, 40)}, {"more", true}});
+    model.applyHistory(40,
+                       {{"rev", 1}, {"items", Texts(20, 40)}, {"more", true}});
     QCOMPARE(Seqs(model), Range(20, 42));
     QVERIFY(model.more());
     QVERIFY(!model.loadingHistory());
 
     QVERIFY(model.loadOlder());
     QCOMPARE(asked.at(1).at(0).toLongLong(), 20);
-    model.applyHistory({{"rev", 1}, {"items", Texts(0, 19)}, {"more", false}});
+    model.applyHistory(20,
+                       {{"rev", 1}, {"items", Texts(0, 19)}, {"more", false}});
     QCOMPARE(Seqs(model), Range(0, 42));
     QVERIFY(!model.more());
     QVERIFY(!model.loadOlder());
     QCOMPARE(asked.count(), 2);
     // An answer nobody asked for changes nothing.
-    model.applyHistory({{"rev", 1}, {"items", Texts(0, 1)}, {"more", true}});
+    model.applyHistory(0, {{"rev", 1}, {"items", Texts(0, 1)}, {"more", true}});
     QVERIFY(!model.more());
 }
 
@@ -339,9 +348,59 @@ void ChatModelTest::AFailedHistoryAllowsAnotherAsk() {
     ChatModel model;
     model.applySnapshot(Snapshot(1, Texts(5, 6), true));
     QVERIFY(model.loadOlder());
-    model.historyFailed();
+    model.historyFailed(5);
     QVERIFY(!model.loadingHistory());
     QVERIFY(model.loadOlder());
+}
+
+void ChatModelTest::AnAnswerForAnOldAskAfterAResetLeavesNoGap() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(250, 252), true));
+    QSignalSpy asked(&model, &ChatModel::historyRequested);
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(0).at(0).toLongLong(), 250);
+    model.applyEvent("reset",
+                     {{"rev", 2}, {"items", Texts(800, 801)}, {"more", true}});
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(1).at(0).toLongLong(), 800);
+
+    // The answer to the first ask has a rev that is not below the reset's.
+    model.applyHistory(250,
+                       {{"rev", 2}, {"items", Texts(50, 249)}, {"more", true}});
+    QCOMPARE(Seqs(model), Range(800, 801));
+    QVERIFY(model.loadingHistory());
+
+    model.applyHistory(
+        800, {{"rev", 2}, {"items", Texts(600, 799)}, {"more", true}});
+    QCOMPARE(Seqs(model), Range(600, 801));
+    QVERIFY(!model.loadingHistory());
+}
+
+void ChatModelTest::AFailureOfAnOldAskKeepsTheNewOneOpen() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(250, 252), true));
+    QVERIFY(model.loadOlder());
+    model.applyEvent("reset",
+                     {{"rev", 2}, {"items", Texts(800, 801)}, {"more", true}});
+    QVERIFY(model.loadOlder());
+    model.historyFailed(250);
+    QVERIFY(model.loadingHistory());
+    QVERIFY(!model.loadOlder());
+    model.historyFailed(800);
+    QVERIFY(!model.loadingHistory());
+}
+
+void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {
+    QVariantMap tool = Fixture("claude_tool_call.items.json").at(0).toMap();
+    tool["toolKind"] = "teleport";
+    tool["status"] = "exploding";
+    tool["input"] = "not an object";
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {tool}));
+    QCOMPARE(Field(model, 0, "toolKind").toString(), "other");
+    QCOMPARE(Field(model, 0, "status").toString(), "pending");
+    QCOMPARE(Field(model, 0, "input").typeId(), QMetaType::QVariantMap);
+    QVERIFY(Field(model, 0, "input").toMap().isEmpty());
 }
 
 void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
@@ -574,6 +633,31 @@ void ChatModelTest::TextsThatAreTheSameGiveNoHunk() {
     QVERIFY(DiffOfTexts(QStringLiteral("a\nb\n"), QStringLiteral("a\nb\n"))
                 .isEmpty());
     QVERIFY(DiffOfTexts(QString(), QString()).isEmpty());
+}
+
+void ChatModelTest::ACrlfDiffHasNoCarriageReturns() {
+    const QVariantList hunks = ParseUnifiedDiff(
+        QStringLiteral("@@ -1,2 +1,2 @@\r\n one\r\n-two\r\n+TWO\r\n"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("header").toString(), "@@ -1,2 +1,2 @@");
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Cone", "Dtwo", "ATWO"}));
+
+    const QVariantList texts =
+        DiffOfTexts(QStringLiteral("x\r\ny\r\n"), QStringLiteral("x\r\nz\r\n"));
+    QCOMPARE(Lines(texts.at(0)), (QStringList{"Cx", "Dy", "Az"}));
+}
+
+void ChatModelTest::OnlyTheFinalNewlineChangedStillGivesAHunk() {
+    const QVariantList hunks =
+        DiffOfTexts(QStringLiteral("a\n"), QStringLiteral("a"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Da", "Aa"}));
+    QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 1);
+
+    const QVariantList inner =
+        DiffOfTexts(QStringLiteral("a\nb\n"), QStringLiteral("a\nb"));
+    QCOMPARE(Lines(inner.at(0)), (QStringList{"Ca", "Db", "Ab"}));
 }
 
 QTEST_GUILESS_MAIN(ChatModelTest)

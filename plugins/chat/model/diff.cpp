@@ -18,10 +18,20 @@ QVariantMap Line(const char* kind, const QString& text, int oldLine,
             {"newLine", newLine}};
 }
 
+// A CRLF text splits on `\n` and leaves the `\r` at the end of each line.
+void StripCr(QString& line) {
+    if (line.endsWith(u'\r')) {
+        line.chop(1);
+    }
+}
+
 QStringList LinesOf(const QString& text) {
     QStringList lines = text.split(u'\n');
     if (lines.last().isEmpty()) {
         lines.removeLast();
+    }
+    for (QString& line : lines) {
+        StripCr(line);
     }
     return lines;
 }
@@ -48,7 +58,8 @@ QVariantList ParseUnifiedDiff(const QString& diff) {
             lines.clear();
         }
     };
-    for (const QString& line : diff.split(u'\n')) {
+    for (QString line : diff.split(u'\n')) {
+        StripCr(line);
         if (oldLeft > 0 || newLeft > 0) {
             const QChar sign = line.isEmpty() ? u' ' : line.at(0);
             const QString text = line.mid(1);
@@ -102,11 +113,18 @@ QVariantList DiffOfTexts(const QString& oldText, const QString& newText) {
     while (head < most && before[head] == after[head]) {
         ++head;
     }
-    if (head == before.size() && head == after.size()) {
-        return {};
+    // The same lines but not the same texts: only the end of the last line
+    // differs (a final newline or a CR). The last line is shown changed, as
+    // there is no other line to carry the difference.
+    const bool sameLines = head == before.size() && head == after.size();
+    if (sameLines) {
+        if (oldText == newText) {
+            return {};
+        }
+        --head;
     }
     qsizetype tail = 0;
-    while (tail < most - head &&
+    while (!sameLines && tail < most - head &&
            before[before.size() - 1 - tail] == after[after.size() - 1 - tail]) {
         ++tail;
     }

@@ -72,7 +72,7 @@ public:
     QString adapterVersion() const { return AdapterVersion_; }
     qlonglong downloadBytes() const { return DownloadBytes_; }
 
-    // Forgets what was applied and starts keeping events again, for the next
+    // Drops the kept events and starts keeping events again, for the next
     // `open`: the first one of the panel, the one after
     // `session.adapterStarted` or after a reconnect. The items stay on show
     // until the snapshot comes.
@@ -99,14 +99,18 @@ public:
     // there is nothing older, the snapshot is not in or a page is on its way.
     Q_INVOKABLE bool loadOlder();
 
-    // The answer of `history`: {rev, items, more}. Dropped when no page was
-    // asked for (a reset since then took the request back) or when its `rev` is
+    // The answer of `history {before}`: {rev, items, more}. Dropped when no
+    // page was asked for (a reset since then took the request back), when
+    // `before` is not the `seq` of the first item here (the page asked for is
+    // another one: a reset and a new ask came between), or when its `rev` is
     // below the one of the last reset or snapshot: it was read from a list that
     // is gone. Of the items only those before the first one here are taken.
-    Q_INVOKABLE void applyHistory(const QVariantMap& reply);
+    Q_INVOKABLE void applyHistory(qlonglong before, const QVariantMap& reply);
 
-    // The command `history` failed: another page may be asked for.
-    Q_INVOKABLE void historyFailed();
+    // The command `history {before}` failed: another page may be asked for.
+    // Ignored when `before` is not the page on its way, so that the failure of
+    // an old request does not release the new one.
+    Q_INVOKABLE void historyFailed(qlonglong before);
 
 signals:
     void loadedChanged();
@@ -128,6 +132,7 @@ private:
     void setMore(bool more);
     void setLoadingHistory(bool loading);
     void setRev(qlonglong rev);
+    bool isAskedPage(qlonglong before) const;
     static qlonglong seqOf(const QVariantMap& item);
 
     Items Items_;
