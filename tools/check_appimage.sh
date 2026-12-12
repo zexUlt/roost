@@ -276,6 +276,8 @@ for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
     plugins/sessions/qml/RoostSessions/libsessions_qml.so plugins/claude/plugin.json \
     plugins/logs/plugin.json plugins/logs/qml/RoostLogs/qmldir \
     plugins/logs/qml/RoostLogs/liblogs_qml.so \
+    plugins/chat/plugin.json plugins/chat/qml/RoostChat/qmldir \
+    plugins/chat/qml/RoostChat/libchat_qml.so \
     plugins/notifications/plugin.json plugins/notifications/backend/notifications-backend \
     plugins/notifications/lib/libnotifications.so \
     plugins/notifications/qml/NotificationsSettings.qml \
@@ -288,7 +290,7 @@ done
 # linuxdeploy --library leaves a copy of each such module in usr/lib
 # (tools/package_linux.sh removes them): the window loads the one in the
 # plugin directory, and a second copy is a second library with its own state.
-for library in libnotifications.so libsessions_qml.so liblogs_qml.so; do
+for library in libnotifications.so libsessions_qml.so liblogs_qml.so libchat_qml.so; do
     [ ! -e "$appdir/usr/lib/$library" ] ||
         fail "usr/lib/$library is a copy of the plugin's library (package_linux.sh removes it)"
 done
