@@ -499,10 +499,10 @@ private slots:
         // order of the backend's calls.
         Select("fixchat", TWO);
         QTRY_VERIFY_WITH_TIMEOUT(ChatShows(TWO), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 2, TIMEOUT_MS);
-        QCOMPARE(Calls("close"), 1);
         QCOMPARE(watch.Sessions, QStringList());
         QCOMPARE(watch.Statuses, QStringList());
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 2, TIMEOUT_MS);
+        QCOMPARE(Calls("close"), 1);
     }
 
     // The agents that have a chat come from the manifests: the real one of

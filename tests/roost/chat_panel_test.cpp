@@ -534,7 +534,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Select(ONE);
+        // The chat has the session and its snapshot before the event comes.
+        Open();
         // The list had the keyboard back, as when the person is in it.
         QQuickItem* view = ListViewOf("list");
         QVERIFY(view != nullptr);
