@@ -1,0 +1,153 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QList>
+#include <QPair>
+#include <QString>
+#include <QVariantMap>
+
+#include <vector>
+
+namespace roost::chat {
+
+// The list of items of one chat as QML sees it (module RoostChat), built from
+// what the backend of an agent sends (07-agent-adapters.md §7 "Chat", ADR 015).
+// It talks to Roost only through its invokables and signals: the panel
+// subscribes to the events of the session and `<agent>.chat.runtime`, calls
+// `awaitSnapshot()`, then the command `open`, and hands the answer and every
+// event to the model. The model keeps no connection of its own.
+//
+// Rows are the items, ordered by `seq`, with the roles named as the fields of
+// ParseItem. They change by inserts and dataChanged; a snapshot or `reset`
+// is a model reset.
+//
+// The rules of `rev` (§7, "Commands and events"): the events of the session
+// that come before the snapshot are kept; after it only those with `rev` above
+// the snapshot's (and above the last one applied) count. `items` replaces the
+// item with a `seq` it has, adds the one after the last, and skips the one
+// before the first (it comes with a page of history). `reset` replaces the
+// list. `status` and `runtime` replace the previous values. An item of a kind
+// this model does not know is skipped.
+class ChatModel : public QAbstractListModel {
+    Q_OBJECT
+    // The snapshot of `open` is in.
+    Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
+    // The backend has items older than the first one here.
+    Q_PROPERTY(bool more READ more NOTIFY moreChanged)
+    // A page of history was asked for with loadOlder() and has not come.
+    Q_PROPERTY(
+        bool loadingHistory READ loadingHistory NOTIFY loadingHistoryChanged)
+    // The `rev` of the last snapshot or event of the session that was applied.
+    Q_PROPERTY(qlonglong rev READ rev NOTIFY revChanged)
+    // The state of the session from the last `status`: working, blocked, idle,
+    // done, failed or removed; empty before the first. `detail` is what a
+    // blocked session waits for, `problem` why the session is not read; both
+    // are empty when the event has none.
+    Q_PROPERTY(QString state READ state NOTIFY statusChanged)
+    Q_PROPERTY(QString detail READ detail NOTIFY statusChanged)
+    Q_PROPERTY(QString problem READ problem NOTIFY statusChanged)
+    // The readiness of the reader of the agent from the last `runtime`:
+    // consent, declined, installing, failed or ready; empty before the first.
+    Q_PROPERTY(QString runtimeState READ runtimeState NOTIFY runtimeChanged)
+    Q_PROPERTY(QString runtimeProblem READ runtimeProblem NOTIFY runtimeChanged)
+    Q_PROPERTY(QString adapterVersion READ adapterVersion NOTIFY runtimeChanged)
+    Q_PROPERTY(qlonglong downloadBytes READ downloadBytes NOTIFY runtimeChanged)
+
+public:
+    explicit ChatModel(QObject* parent = nullptr);
+
+    int rowCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    bool loaded() const { return Loaded_; }
+    bool more() const { return More_; }
+    bool loadingHistory() const { return LoadingHistory_; }
+    qlonglong rev() const { return Rev_; }
+    QString state() const { return State_; }
+    QString detail() const { return Detail_; }
+    QString problem() const { return Problem_; }
+    QString runtimeState() const { return RuntimeState_; }
+    QString runtimeProblem() const { return RuntimeProblem_; }
+    QString adapterVersion() const { return AdapterVersion_; }
+    qlonglong downloadBytes() const { return DownloadBytes_; }
+
+    // Forgets what was applied and starts keeping events again, for the next
+    // `open`: the first one of the panel, the one after
+    // `session.adapterStarted` or after a reconnect. The items stay on show
+    // until the snapshot comes.
+    Q_INVOKABLE void awaitSnapshot();
+
+    // The answer of `open`: {rev, items, more, status?, runtime?}. Replaces the
+    // list, then applies the kept events. Ignored with a warning when `rev` is
+    // not a whole number from 0.
+    Q_INVOKABLE void applySnapshot(const QVariantMap& snapshot);
+
+    // An event of the session, `kind` its last name part: reset, items or
+    // status, `payload` as published. Kept before the snapshot; another kind is
+    // ignored.
+    Q_INVOKABLE void applyEvent(const QString& kind,
+                                const QVariantMap& payload);
+
+    // `<agent>.chat.runtime`. It has no `rev`: applied on arrival, and before
+    // the snapshot kept and applied right after it, because the last one that
+    // came is the newest state whichever side of the snapshot it was sent.
+    Q_INVOKABLE void applyRuntime(const QVariantMap& payload);
+
+    // Asks for the page before the first item: emits historyRequested(before)
+    // for the panel to run `history {before}`. False, and nothing emitted, when
+    // there is nothing older, the snapshot is not in or a page is on its way.
+    Q_INVOKABLE bool loadOlder();
+
+    // The answer of `history`: {rev, items, more}. Dropped when no page was
+    // asked for (a reset since then took the request back) or when its `rev` is
+    // below the one of the last reset or snapshot: it was read from a list that
+    // is gone. Of the items only those before the first one here are taken.
+    Q_INVOKABLE void applyHistory(const QVariantMap& reply);
+
+    // The command `history` failed: another page may be asked for.
+    Q_INVOKABLE void historyFailed();
+
+signals:
+    void loadedChanged();
+    void moreChanged();
+    void loadingHistoryChanged();
+    void revChanged();
+    void statusChanged();
+    void runtimeChanged();
+    // The panel runs `history {before, limit: 200}` and answers with
+    // applyHistory() or historyFailed().
+    void historyRequested(qlonglong before);
+
+private:
+    using Items = std::vector<QVariantMap>;
+
+    void replaceAll(const QVariantMap& payload);
+    void applyItems(const QVariantList& raw);
+    void applyStatus(const QVariantMap& payload);
+    void setMore(bool more);
+    void setLoadingHistory(bool loading);
+    void setRev(qlonglong rev);
+    static qlonglong seqOf(const QVariantMap& item);
+
+    Items Items_;
+    bool Loaded_ = false;
+    bool More_ = false;
+    bool LoadingHistory_ = false;
+    qlonglong Rev_ = 0;
+    // The `rev` of the last snapshot or reset: older answers of `history` were
+    // read from a list that is gone.
+    qlonglong ResetRev_ = 0;
+    // The events before the snapshot, in order of arrival: {kind, payload},
+    // kind "runtime" for the runtime ones.
+    QList<QPair<QString, QVariantMap>> Pending_;
+    QString State_;
+    QString Detail_;
+    QString Problem_;
+    QString RuntimeState_;
+    QString RuntimeProblem_;
+    QString AdapterVersion_;
+    qlonglong DownloadBytes_ = 0;
+};
+
+}  // namespace roost::chat

@@ -2031,3 +2031,9 @@ add_dependencies(logs_module_test logs_qml)
 # The reader runs in a thread of its own and hands batches to the model through
 # queued signals (Qt's queue, so not threads_std).
 set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
+
+# The model of the chat (plugins/chat) on the event sequences of
+# tests/fixtures/chat, in plain C++ with no QML engine.
+roost_add_qt_test(chat_model_test plugins/chat_model_test.cpp chat_model_lib)
+target_compile_definitions(chat_model_test PRIVATE
+    CHAT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/chat")

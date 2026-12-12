@@ -693,8 +693,8 @@ private slots:
                      qPrintable(directory));
         }
         ids.sort();
-        QCOMPARE(ids, (QStringList{"claude", "codex", "keepawake", "logs",
-                                   "notifications", "pulls", "sessions",
+        QCOMPARE(ids, (QStringList{"chat", "claude", "codex", "keepawake",
+                                   "logs", "notifications", "pulls", "sessions",
                                    "shell", "terminal"}));
 
         // The adapter is started from its place in the plugin directory (on
