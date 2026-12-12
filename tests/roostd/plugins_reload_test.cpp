@@ -187,8 +187,9 @@ private slots:
         Dir_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Dir_->isValid());
         // The watcher warns of the paths it cannot watch; a path it has
-        // already is no such path.
-        QTest::failOnWarning(QRegularExpression("cannot watch"));
+        // already is no such path. Nothing new to watch is no call: Qt warns
+        // of an empty list.
+        QTest::failOnWarning(QRegularExpression("cannot watch|list is empty"));
     }
 
     void cleanup() {
