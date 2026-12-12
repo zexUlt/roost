@@ -260,7 +260,8 @@ def question_rejected():
     # Esc on AskUserQuestion, as in the live run of #374: the call, a failed
     # result, then the entry of the interrupt. While the question is open
     # the transcript has none of them yet.
-    refusal = ("The user doesn't want to proceed with this tool use. The tool use was rejected. "
+    refusal = ("The user doesn't want to proceed with this tool use. The tool use was rejected "
+               "(eg. if it was a file edit, the new_string was NOT written to the file). "
                "STOP what you are doing and wait for the user to tell you how to proceed.")
     t = Transcript()
     t.user("Neutral sample prompt.")
@@ -268,15 +269,15 @@ def question_rejected():
         "question": "Neutral question?", "header": "Choice", "multiSelect": False,
         "options": [{"label": "First", "description": "Neutral first option"},
                     {"label": "Second", "description": "Neutral second option"}]}]})
-    t.result("toolu-2", refusal, error=True)
+    t.result("toolu-2", refusal, error=True, toolUseResult="User rejected tool use")
     t.user([{"type": "text", "text": "[Request interrupted by user for tool use]"}])
     return t, None, {}
 
 
 def agent_async():
     # An Agent call that returns at once: the result is the launch note, the
-    # subagent has no steps in the read, its answer comes later as a message
-    # of the main session.
+    # subagent has no steps in the read; the main session gets the end of the
+    # agent as a task-notification entry and answers after it.
     note = ("Async agent launched successfully.\nagentId: a0001\n"
             "The agent is working in the background.")
     t = Transcript()
@@ -287,7 +288,10 @@ def agent_async():
              toolUseResult={"isAsync": True, "status": "async_launched", "agentId": "a0001",
                             "description": "Neutral task", "prompt": "Neutral subagent prompt."})
     t.text("Neutral text while the agent works.")
-    t.text("Neutral text with the answer of the agent.")
+    t.user("<task-notification>\n<task-id>a0001</task-id>\n<status>completed</status>\n"
+           "<summary>Neutral task completed</summary>\n<result>Neutral subagent answer.</result>\n"
+           "</task-notification>", origin={"kind": "task-notification"})
+    t.text("Neutral text after the end of the agent.")
     return t, None, {}
 
 
