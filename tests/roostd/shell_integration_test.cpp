@@ -194,11 +194,17 @@ private:
     // The files of the user, in a HOME of their own: what each shell reads as
     // its login (or, for fish, its interactive) start. `more` goes at the end
     // of the file that sets the prompt.
+    // Ubuntu's /etc/zsh/zshrc runs compinit, which on the CI runner asks about
+    // insecure directories and takes the first key the test types as the
+    // answer; Debian's zshrc skips it with this variable.
+    static constexpr const char* ZSHENV =
+        "export USERENV_RAN=yes\nskip_global_compinit=1\n";
+
     bool WriteHome(const QString& shell, const QByteArray& more = {}) {
         const QString home = Dir_->filePath("home");
         const QByteArray prompt = shell == "zsh" ? "PS1='%# '\n" : "PS1='$ '\n";
         if (shell == "zsh") {
-            return WriteFile(home + "/.zshenv", "export USERENV_RAN=yes\n") &&
+            return WriteFile(home + "/.zshenv", ZSHENV) &&
                    WriteFile(home + "/.zshrc",
                              "export USERRC_RAN=yes\n" + prompt + more);
         }
@@ -569,11 +575,11 @@ private slots:
         QVERIFY(WriteHome("zsh"));
         const QString home = Dir_->filePath("home");
         QVERIFY(WriteFile(home + "/.zshenv",
-                          "export USERENV_RAN=yes\n"
-                          "typeset -U path; path=(/x $path)\n"
-                          "typeset MYVAR=x\n"
-                          "for dir in a; do :; done\n"
-                          "trap 'echo fired > " +
+                          QByteArray(ZSHENV) +
+                              "typeset -U path; path=(/x $path)\n"
+                              "typeset MYVAR=x\n"
+                              "for dir in a; do :; done\n"
+                              "trap 'echo fired > " +
                               home.toUtf8() + "/trap.out' EXIT\n"));
         QVERIFY(Start());
         Channels_->Pool().SetShellIntegration(true);
@@ -611,7 +617,7 @@ private slots:
         SetUpEnvironment(guard);
         const QString zdotdir = Dir_->filePath("home/zd");
         guard.Set("ZDOTDIR", zdotdir.toUtf8());
-        QVERIFY(WriteFile(zdotdir + "/.zshenv", "export USERENV_RAN=yes\n"));
+        QVERIFY(WriteFile(zdotdir + "/.zshenv", ZSHENV));
         QVERIFY(WriteFile(zdotdir + "/.zshrc",
                           "export USERRC_RAN=yes\nPS1='%# '\n"));
         QVERIFY(Start());
