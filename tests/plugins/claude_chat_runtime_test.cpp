@@ -625,6 +625,9 @@ private slots:
     }
 
     void AZipIsExtractedAsWell() {
+#ifndef Q_OS_MACOS
+        QSKIP("GNU tar does not read zip; the registry has only tar.gz here");
+#endif
         if (QStandardPaths::findExecutable("zip").isEmpty()) {
             QSKIP("no zip to make the archive with");
         }
@@ -1056,7 +1059,7 @@ private slots:
         QVERIFY(roost::claude::ReadAcpPin(Path("https.json"), platform));
     }
 
-    void AnOpenDuringTheDownloadLeavesTheRecordOfTheInstallAlone() {
+    void ASecondSetupDuringTheDownloadLeavesTheRecordOfTheInstallAlone() {
         Server_->SetMode(TestServer::EMode::Gate);
         Backend backend;
         QVERIFY(StartBackend(backend));
@@ -1069,6 +1072,9 @@ private slots:
         WritePin(Path("pin.json"), "9.0.0", Server_->Url("/archive").toString(),
                  Sha256Of(Archive_), Archive_.size(), "./claude-agent-acp",
                  "plan9-mips");
+        // A second answer of the person reads the record again; the install
+        // in flight must not lose its own.
+        backend.Setup(true);
         const QJsonObject second = backend.Open("bg-2");
         const QJsonObject runtime =
             second.value("result").toObject().value("runtime").toObject();
