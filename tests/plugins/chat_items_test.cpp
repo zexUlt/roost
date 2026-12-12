@@ -218,6 +218,44 @@ private slots:
         QCOMPARE(list.Items()[2].value("text").toString(), "Interrupted");
     }
 
+    void ARejectedQuestionIsAFailedCardAndANotice() {
+        // Esc on AskUserQuestion: the call keeps its questions as the input,
+        // fails with the refusal as the output, and the interrupt follows.
+        ChatList list = Parsed("question_rejected");
+        QCOMPARE(list.Items().size(), 3U);
+        const QJsonObject tool = list.Items()[1];
+        QCOMPARE(tool.value("kind").toString(), "tool");
+        QCOMPARE(tool.value("name").toString(), "AskUserQuestion");
+        QCOMPARE(tool.value("toolKind").toString(), "other");
+        QCOMPARE(tool.value("status").toString(), "failed");
+        QCOMPARE(
+            tool.value("input").toObject().value("questions").toArray().size(),
+            1);
+        QVERIFY(tool.value("output").toString().startsWith(
+            "The user doesn't want to proceed"));
+        QCOMPARE(list.Items()[2].value("kind").toString(), "notice");
+        QCOMPARE(list.Items()[2].value("text").toString(), "Interrupted");
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void AnAsyncAgentIsACompletedCardWithTheLaunchNoteAndNoSteps() {
+        // The note is the whole output; the answer of the subagent is a later
+        // message of the main session, an assistant item like any other.
+        ChatList list = Parsed("agent_async");
+        QCOMPARE(list.Items().size(), 4U);
+        const QJsonObject tool = list.Items()[1];
+        QCOMPARE(tool.value("name").toString(), "Agent");
+        QCOMPARE(tool.value("toolKind").toString(), "think");
+        QCOMPARE(tool.value("status").toString(), "completed");
+        QVERIFY(tool.value("output").toString().startsWith(
+            "Async agent launched successfully"));
+        QCOMPARE(list.Items()[2].value("kind").toString(), "assistant");
+        QCOMPARE(list.Items()[3].value("kind").toString(), "assistant");
+        QCOMPARE(list.Items()[3].value("text").toString(),
+                 "Neutral text with the answer of the agent.");
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
     void TheUpdatesThatAreNoItemsLeaveTheList() {
         ChatList list;
         for (const char* kind :

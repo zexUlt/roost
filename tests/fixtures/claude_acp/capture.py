@@ -256,6 +256,41 @@ def interrupt():
     return t, None, {}
 
 
+def question_rejected():
+    # Esc on AskUserQuestion, as in the live run of #374: the call, a failed
+    # result, then the entry of the interrupt. While the question is open
+    # the transcript has none of them yet.
+    refusal = ("The user doesn't want to proceed with this tool use. The tool use was rejected. "
+               "STOP what you are doing and wait for the user to tell you how to proceed.")
+    t = Transcript()
+    t.user("Neutral sample prompt.")
+    t.tool("toolu-2", "AskUserQuestion", {"questions": [{
+        "question": "Neutral question?", "header": "Choice", "multiSelect": False,
+        "options": [{"label": "First", "description": "Neutral first option"},
+                    {"label": "Second", "description": "Neutral second option"}]}]})
+    t.result("toolu-2", refusal, error=True)
+    t.user([{"type": "text", "text": "[Request interrupted by user for tool use]"}])
+    return t, None, {}
+
+
+def agent_async():
+    # An Agent call that returns at once: the result is the launch note, the
+    # subagent has no steps in the read, its answer comes later as a message
+    # of the main session.
+    note = ("Async agent launched successfully.\nagentId: a0001\n"
+            "The agent is working in the background.")
+    t = Transcript()
+    t.user("Neutral sample prompt.")
+    t.tool("toolu-2", "Agent", {"description": "Neutral task", "prompt": "Neutral subagent prompt.",
+                                "subagent_type": "general-purpose", "run_in_background": True})
+    t.result("toolu-2", [{"type": "text", "text": note}],
+             toolUseResult={"isAsync": True, "status": "async_launched", "agentId": "a0001",
+                            "description": "Neutral task", "prompt": "Neutral subagent prompt."})
+    t.text("Neutral text while the agent works.")
+    t.text("Neutral text with the answer of the agent.")
+    return t, None, {}
+
+
 def tail():
     # The call is written first, its result and the answer later: the second
     # read goes by the cursor and brings the result of a call the first one had
@@ -270,7 +305,7 @@ def tail():
 
 
 CASES = [plain_turn, thinking_turn, user_blocks, interrupt, tool_call, edit_call, write_call, tool_pending, tool_error, plan, compact,
-         agent_call, tail]
+         agent_call, tail, question_rejected, agent_async]
 
 
 class Adapter:
