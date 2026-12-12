@@ -15,6 +15,8 @@
 //                                              escaped
 //   8  kitty 7                                shown after k set the keyboard
 //                                              flags of the Kitty protocol
+//   9  raw <bytes>                            after p: everything read since,
+//                                              escaped, the last 60 characters
 //
 // At start it asks DA1 (CSI c) and CPR (CSI 6 n) once. Keys: q asks both
 // again, Q<bytes> sends <bytes> to the terminal as a query of its own (an OSC
@@ -22,7 +24,9 @@
 // ?, a colour scheme report) and shows everything that is read after it on
 // line 7 (the last 60 characters), k asks for the flags 7 of the Kitty
 // keyboard protocol (disambiguate, event types, alternate keys: CSI > 7 u) and
-// then shows line 8, so that the line tells the terminal has taken the flags, x
+// then shows line 8, so that the line tells the terminal has taken the flags, p
+// turns bracketed paste (CSI ? 2004 h) on and from then on takes every read as
+// raw input for line 9 (so x, e, q and k no longer act), x
 // prints "bye" and exits with 0, e exits with 7. With --ignore-hangup it
 // ignores SIGHUP and the end of its input and waits to be killed.
 
@@ -213,6 +217,8 @@ int main(int argc, char** argv) {
     Answers answers;
     bool querying = false;
     std::string reply;
+    bool rawing = false;
+    std::string raw;
     Line(4, "answers da1=0 cpr=0");
     Ask();
 
@@ -280,6 +286,21 @@ int main(int argc, char** argv) {
             Line(7,
                  "reply " + (shown.size() > 60 ? shown.substr(shown.size() - 60)
                                                : shown));
+            continue;
+        }
+        if (bytes == "p") {
+            Put("\x1b[?2004h");
+            rawing = true;
+            raw.clear();
+            Line(9, "raw ");
+            continue;
+        }
+        if (rawing) {
+            raw += bytes;
+            const std::string shown = Escaped(raw);
+            Line(9,
+                 "raw " + (shown.size() > 60 ? shown.substr(shown.size() - 60)
+                                             : shown));
             continue;
         }
         if (bytes == "x") {

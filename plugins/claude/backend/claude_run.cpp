@@ -58,8 +58,8 @@ ClaudeRun::~ClaudeRun() {
         plugin::StopRun(Process_);
         Finished_ = true;
         Promise_.addResult(std::unexpected(
-            QStringLiteral("the adapter stopped before claude %1 finished")
-                .arg(Request_.Args.value(0))));
+            QStringLiteral("the adapter stopped before %1 %2 finished")
+                .arg(Request_.Name, Request_.Args.value(0))));
         Promise_.finish();
     }
 }
@@ -81,6 +81,9 @@ QFuture<RunResult> ClaudeRun::Start() {
     if (!directory.isEmpty()) {
         Process_.setWorkingDirectory(directory);
     }
+    if (Request_.Environment) {
+        Process_.setProcessEnvironment(*Request_.Environment);
+    }
     Process_.setStandardInputFile(QProcess::nullDevice());
     // Default signal handlers. The session, a group of its own to kill on a
     // timeout, is made by Lifeline_.Arm, which also makes claude die with the
@@ -88,36 +91,36 @@ QFuture<RunResult> ClaudeRun::Start() {
     Process_.setUnixProcessParameters(
         QProcess::UnixProcessFlag::ResetSignalHandlers);
 
+    const QString& name = Request_.Name;
     connect(&Process_, &QProcess::errorOccurred, this,
-            [this, verb](QProcess::ProcessError error) {
+            [this, verb, name](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart) {
                     Finish(std::unexpected(
-                        QStringLiteral("cannot run claude %1: %2")
-                            .arg(verb, Process_.errorString())));
+                        QStringLiteral("cannot run %1 %2: %3")
+                            .arg(name, verb, Process_.errorString())));
                 }
             });
     connect(
         &Process_, &QProcess::finished, this,
-        [this, verb](int code, QProcess::ExitStatus status) {
+        [this, verb, name](int code, QProcess::ExitStatus status) {
             if (status != QProcess::NormalExit) {
                 Finish(std::unexpected(
-                    QStringLiteral("claude %1 crashed").arg(verb)));
+                    QStringLiteral("%1 %2 crashed").arg(name, verb)));
                 return;
             }
             Finish(RunOutput{.ExitCode = code,
                              .StandardOutput = Process_.readAllStandardOutput(),
                              .StandardError = Process_.readAllStandardError()});
         });
-    connect(&TimeoutTimer_, &QTimer::timeout, this, [this, verb] {
-        Finish(
-            std::unexpected(QStringLiteral("claude %1 did not finish in %2 ms")
-                                .arg(verb)
-                                .arg(Request_.Timeout.count())));
+    connect(&TimeoutTimer_, &QTimer::timeout, this, [this, verb, name] {
+        Finish(std::unexpected(QStringLiteral("%1 %2 did not finish in %3 ms")
+                                   .arg(name, verb)
+                                   .arg(Request_.Timeout.count())));
     });
     if (const auto armed = Lifeline_.Arm(Process_); !armed) {
         Finish(std::unexpected(
-            QStringLiteral("no pipe for the lifeline of claude %1: %2")
-                .arg(verb, armed.error())));
+            QStringLiteral("no pipe for the lifeline of %1 %2: %3")
+                .arg(name, verb, armed.error())));
         return future;
     }
     TimeoutTimer_.start(Request_.Timeout);

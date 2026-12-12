@@ -14,6 +14,7 @@
 
 #include "core/pty.hpp"
 #include "core/terminal_theme.hpp"
+#include "core/vt_key_encoder.hpp"
 #include "core/vt_terminal.hpp"
 
 namespace roost {
@@ -57,6 +58,11 @@ public:
     std::expected<void, QString> SetScrollbackLines(std::size_t lines);
     // Dropped once the session is closed.
     void Write(QByteArrayView bytes);
+    // Whether the program has turned bracketed paste (mode 2004) on.
+    bool BracketedPaste() const { return Terminal_.BracketedPaste(); }
+    // The bytes of a key press by the modes of the session's terminal now, as
+    // a key in a window (VtKeyEncoder).
+    std::expected<QByteArray, QString> EncodeKey(EKey key) const;
     // Stops reading the program's output while paused; it blocks once the
     // PTY's buffer is full. Nothing is lost.
     void SetOutputPaused(bool paused);

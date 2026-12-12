@@ -5,6 +5,8 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QNetworkProxyFactory>
+#include <QStandardPaths>
 
 #include <chrono>
 #include <csignal>
@@ -37,8 +39,25 @@ int main(int argc, char** argv) {
         "jobs-dir",
         "Where Claude Code keeps <id>/state.json (default ~/.claude/jobs).",
         "dir");
-    parser.addOptions(
-        {pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs, jobsDir});
+    const QCommandLineOption acpStallMs(
+        "acp-stall-ms",
+        "Milliseconds the download of the chat adapter may get no new byte.",
+        "ms");
+    const QCommandLineOption acpLockPollMs(
+        "acp-lock-poll-ms",
+        "Milliseconds between tries of the lock of the chat adapter install.",
+        "ms");
+    const QCommandLineOption acpLockWaitMs(
+        "acp-lock-wait-ms",
+        "Milliseconds to wait for the lock of the chat adapter install that "
+        "another process holds.",
+        "ms");
+    const QCommandLineOption acpTar(
+        "acp-tar", "The tar that extracts the chat adapter (for tests).",
+        "path");
+    parser.addOptions({pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
+                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
+                       acpTar});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -60,6 +79,37 @@ int main(int argc, char** argv) {
     }
     options.Timeouts.NewSession = roost::plugin::Milliseconds(
         parser.value(newSessionTimeoutMs), options.Timeouts.NewSession);
+
+    // The chat adapter: downloaded into the data directory of roost
+    // (design.md §8), ROOST_DATA first. The pinned record is in the directory
+    // of the plugin, where roostd starts the backend (on macOS the binary
+    // itself is elsewhere); ROOST_CLAUDE_ACP_PIN is another one, for tests.
+    options.Chat.DataDir =
+        qEnvironmentVariableIsSet("ROOST_DATA")
+            ? qEnvironmentVariable("ROOST_DATA")
+        : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                .isEmpty()
+            ? QString()
+            : QStandardPaths::writableLocation(
+                  QStandardPaths::GenericDataLocation) +
+                  QStringLiteral("/roost");
+    options.Chat.PinPath =
+        qEnvironmentVariableIsSet("ROOST_CLAUDE_ACP_PIN")
+            ? qEnvironmentVariable("ROOST_CLAUDE_ACP_PIN")
+            : QDir::currentPath() + QStringLiteral("/backend/claude-acp.json");
+    // The record of a test may point at a local http server; the shipped one
+    // is https only.
+    options.Chat.AllowHttp = qEnvironmentVariableIsSet("ROOST_CLAUDE_ACP_PIN");
+    options.Chat.LockWait = roost::plugin::Milliseconds(
+        parser.value(acpLockWaitMs), options.Chat.LockWait);
+    if (parser.isSet(acpTar)) {
+        options.Chat.TarProgram = parser.value(acpTar);
+    }
+    options.Chat.StallTimeout = roost::plugin::Milliseconds(
+        parser.value(acpStallMs), options.Chat.StallTimeout);
+    options.Chat.LockPoll = roost::plugin::Milliseconds(
+        parser.value(acpLockPollMs), options.Chat.LockPoll);
+    QNetworkProxyFactory::setUseSystemConfiguration(true);
 
     roost::claude::Adapter adapter(options, roost::plugin::SendStdio);
 

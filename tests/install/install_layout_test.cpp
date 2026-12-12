@@ -247,6 +247,7 @@ private:
         QSet<QString> files{
             plugins + "/claude/plugin.json",
             plugins + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
+            plugins + "/claude/backend/claude-acp.json",
             plugins + "/logs/plugin.json",
             plugins + "/logs/qml/LogPanel.qml",
             plugins + "/logs/qml/LogStatus.qml",

@@ -1,0 +1,8 @@
+The *.jsonl and *.updates.ndjson fixtures here were captured by capture.py
+against claude-agent-acp v0.117.1 (ADAPTER_VERSION in capture.py), the
+darwin-arm64 binary pinned there by ADAPTER_SHA256.
+
+A new adapter version needs a recapture: rerun capture.py and diff the
+result. Once plugins/claude/backend/claude-acp.json exists (design.md §7,
+step 4.4), capture.py takes the pinned version and sha256 from it instead of
+its own constants, and this note moves there.

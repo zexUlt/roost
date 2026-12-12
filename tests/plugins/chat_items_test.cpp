@@ -1,0 +1,605 @@
+// The mapping of `session/update` to chat items (design.md §7, "Chat Claude"),
+// on the streams the pinned claude-agent-acp gave for the transcripts of
+// tests/fixtures/claude_acp/, and on synthetic updates for what no stream has.
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QString>
+#include <QTest>
+
+#include <deque>
+
+#include "claude/backend/chat_items.hpp"
+
+using namespace roost::claude;
+
+namespace {
+
+QString Fixture(const QString& relative) {
+    return QStringLiteral(FIXTURES_DIR "/") + relative;
+}
+
+QByteArray ReadFile(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The stdout lines of a captured stream; each read ends with its response.
+std::vector<QList<QByteArray>> Reads(const QString& name) {
+    std::vector<QList<QByteArray>> reads(1);
+    for (const QByteArray& line :
+         ReadFile(
+             Fixture(QStringLiteral("claude_acp/%1.updates.ndjson").arg(name)))
+             .split('\n')) {
+        if (line.isEmpty()) {
+            continue;
+        }
+        reads.back().append(line);
+        if (ParseLine(line).Kind == Line::EKind::Response) {
+            reads.emplace_back();
+        }
+    }
+    reads.pop_back();
+    return reads;
+}
+
+void ApplyRead(ChatList& list, const QList<QByteArray>& read) {
+    for (const QByteArray& line : read) {
+        const Line parsed = ParseLine(line);
+        if (parsed.Kind == Line::EKind::Update) {
+            list.Apply(parsed.Update);
+        }
+    }
+}
+
+// All the reads of a stream into one list.
+ChatList Parsed(const QString& name) {
+    ChatList list;
+    for (const auto& read : Reads(name)) {
+        ApplyRead(list, read);
+    }
+    return list;
+}
+
+QJsonArray ToArray(const std::deque<QJsonObject>& items) {
+    QJsonArray array;
+    for (const QJsonObject& item : items) {
+        array.append(item);
+    }
+    return array;
+}
+
+QJsonObject Chunk(const QString& kind, const QString& text) {
+    return {{"sessionUpdate", kind},
+            {"content", QJsonObject{{"type", "text"}, {"text", text}}}};
+}
+
+QJsonObject Call(const QString& id, const QString& status = "pending") {
+    return {{"sessionUpdate", "tool_call"},
+            {"toolCallId", id},
+            {"_meta",
+             QJsonObject{{"claudeCode", QJsonObject{{"toolName", "Bash"}}}}},
+            {"rawInput", QJsonObject{{"command", "x"}}},
+            {"status", status},
+            {"title", "x"},
+            {"kind", "execute"},
+            {"content", QJsonArray()}};
+}
+
+}  // namespace
+
+class ChatItemsTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void TheSharedFixturesAreWhatTheStreamsGive_data() {
+        QTest::addColumn<QString>("stream");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("plain turn") << "plain_turn" << "claude_plain_turn";
+        QTest::newRow("tool call") << "tool_call" << "claude_tool_call";
+    }
+    void TheSharedFixturesAreWhatTheStreamsGive() {
+        QFETCH(QString, stream);
+        QFETCH(QString, expected);
+        const QJsonDocument want = QJsonDocument::fromJson(ReadFile(
+            Fixture(QStringLiteral("chat/%1.items.json").arg(expected))));
+        QVERIFY(want.isArray());
+        ChatList list = Parsed(stream);
+        QCOMPARE(ToArray(list.Items()), want.array());
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void ThinkingAndTheBlocksOfAUserKeepTheirOwnItems() {
+        ChatList thinking = Parsed("thinking_turn");
+        QCOMPARE(thinking.Items().size(), 3U);
+        QCOMPARE(thinking.Items()[1].value("kind").toString(), "thinking");
+        QCOMPARE(thinking.Items()[1].value("text").toString(),
+                 "Neutral thinking.");
+        // The chunks of one message are not merged: an image is an item.
+        ChatList blocks = Parsed("user_blocks");
+        QCOMPARE(blocks.Items().size(), 3U);
+        QCOMPARE(blocks.Items()[1].value("kind").toString(), "user");
+        QCOMPARE(blocks.Items()[1].value("text").toString(), "[image]");
+    }
+
+    void TheResultOfAToolChangesTheCallInPlace() {
+        // The first read of the tail has the call, the second its result.
+        const auto reads = Reads("tail");
+        QCOMPARE(reads.size(), 2U);
+        ChatList list;
+        ApplyRead(list, reads[0]);
+        QCOMPARE(list.TakeChanged().size(), 2U);
+        QCOMPARE(list.Items()[1].value("status").toString(), "pending");
+        QVERIFY(!list.Items()[1].contains("output"));
+        ApplyRead(list, reads[1]);
+        const std::vector<QJsonObject> changed = list.TakeChanged();
+        QCOMPARE(changed.size(), 2U);
+        QCOMPARE(changed[0].value("seq").toInt(), 1);
+        QCOMPARE(changed[0].value("status").toString(), "completed");
+        QCOMPARE(changed[0].value("output").toString(), "hello");
+        QCOMPARE(changed[1].value("kind").toString(), "assistant");
+        QCOMPARE(changed[1].value("seq").toInt(), 2);
+    }
+
+    void TheEditAndWriteDiffsComeFromTheCall() {
+        ChatList edit = Parsed("edit_call");
+        QCOMPARE(edit.Items().size(), 2U);
+        const QJsonObject tool = edit.Items()[1];
+        QCOMPARE(tool.value("name").toString(), "Edit");
+        QCOMPARE(tool.value("toolKind").toString(), "edit");
+        QCOMPARE(tool.value("title").toString(), "Edit a.txt");
+        QCOMPARE(tool.value("status").toString(), "completed");
+        QCOMPARE(tool.value("output").toString(),
+                 "The file /work/project/a.txt has been updated.");
+        const QJsonArray diffs = tool.value("diffs").toArray();
+        QCOMPARE(diffs.size(), 1);
+        QCOMPARE(diffs[0].toObject(),
+                 (QJsonObject{{"path", "/work/project/a.txt"},
+                              {"oldText", "old line\nkept line"},
+                              {"newText", "new line\nkept line"}}));
+        // Write has no old text: null in the update, no field in the item.
+        const QJsonObject write = Parsed("write_call").Items()[1];
+        QCOMPARE(write.value("diffs").toArray()[0].toObject(),
+                 (QJsonObject{{"path", "/work/project/b.txt"},
+                              {"newText", "first\nsecond\n"}}));
+    }
+
+    void ACallWithoutAResultStaysPending() {
+        const QJsonObject tool = Parsed("tool_pending").Items()[1];
+        QCOMPARE(tool.value("status").toString(), "pending");
+        QVERIFY(!tool.contains("output"));
+        QVERIFY(!tool.contains("diffs"));
+    }
+
+    void AFailedToolHasItsTextAsTheOutput() {
+        const QJsonObject tool = Parsed("tool_error").Items()[1];
+        QCOMPARE(tool.value("status").toString(), "failed");
+        QCOMPARE(tool.value("output").toString(), "Exit code 1");
+    }
+
+    void TheOutputOfASubagentCallIsItsAnswerNotItsPrompt() {
+        // `rawOutput` is a list of text blocks, and the `content` of the call
+        // holds the prompt of the subagent. No update of the subagent is in
+        // the stream, so the list is the call and the answer after it.
+        ChatList list = Parsed("agent_call");
+        QCOMPARE(list.Items().size(), 3U);
+        QCOMPARE(list.Items()[1].value("name").toString(), "Agent");
+        QCOMPARE(list.Items()[1].value("toolKind").toString(), "think");
+        QCOMPARE(list.Items()[1].value("output").toString(),
+                 "Neutral subagent answer.");
+        QCOMPARE(list.Items()[2].value("kind").toString(), "assistant");
+    }
+
+    void APlanIsOneNoticeWithAMarkPerEntry() {
+        ChatList list = Parsed("plan");
+        QCOMPARE(list.Items().size(), 2U);
+        QCOMPARE(list.Items()[1].value("kind").toString(), "notice");
+        QCOMPARE(list.Items()[1].value("level").toString(), "info");
+        QCOMPARE(list.Items()[1].value("text").toString(),
+                 "[x] First step\n[~] Doing the second step\n[ ] Third step");
+    }
+
+    void TheSummaryAfterACompactionIsAUserItemAndTheBoundaryNothing() {
+        ChatList list = Parsed("compact");
+        QCOMPARE(list.Items().size(), 4U);
+        QCOMPARE(list.Items()[2].value("kind").toString(), "user");
+        QVERIFY(list.Items()[2].value("text").toString().startsWith(
+            "This session is being continued"));
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void AnInterruptedRequestIsANoticeAndItsToolFailed() {
+        ChatList list = Parsed("interrupt");
+        QCOMPARE(list.Items().size(), 3U);
+        QCOMPARE(list.Items()[1].value("status").toString(), "failed");
+        QCOMPARE(list.Items()[2].value("kind").toString(), "notice");
+        QCOMPARE(list.Items()[2].value("level").toString(), "info");
+        QCOMPARE(list.Items()[2].value("text").toString(), "Interrupted");
+    }
+
+    void TheUpdatesThatAreNoItemsLeaveTheList() {
+        ChatList list;
+        for (const char* kind :
+             {"session_info_update", "cursor_update",
+              "available_commands_update", "current_mode_update"}) {
+            list.Apply({{"sessionUpdate", kind}});
+        }
+        QVERIFY(list.Items().empty());
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void AnUnknownKindIsDroppedAndNamedOnce() {
+        ChatList list;
+        list.Apply({{"sessionUpdate", "usage_update"}});
+        list.Apply({{"sessionUpdate", "usage_update"}});
+        list.Apply({{"sessionUpdate", "other_update"}});
+        QVERIFY(list.Items().empty());
+        const QStringList warnings = list.TakeWarnings();
+        QCOMPARE(warnings.size(), 2);
+        QVERIFY(warnings[0].contains("usage_update"));
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void AnUpdateWithoutACallIsDroppedWithAWarning() {
+        ChatList list;
+        list.Apply({{"sessionUpdate", "tool_call_update"},
+                    {"toolCallId", "toolu-9"},
+                    {"status", "completed"}});
+        QVERIFY(list.Items().empty());
+        const QStringList warnings = list.TakeWarnings();
+        QCOMPARE(warnings.size(), 1);
+        QVERIFY(warnings[0].contains("toolu-9"));
+    }
+
+    void TheStatusesOfAcpAreTwoOfTheItem() {
+        ChatList list;
+        for (const char* status :
+             {"in_progress", "pending", "completed", "failed", "x"}) {
+            list.Apply(Call(status, status));
+        }
+        QStringList got;
+        for (const QJsonObject& item : list.Items()) {
+            got.append(item.value("status").toString());
+        }
+        QCOMPARE(got, (QStringList{"pending", "pending", "completed", "failed",
+                                   "pending"}));
+    }
+
+    void ANameWithoutMetaIsTheTitleAndAnUnknownKindIsOther() {
+        ChatList list;
+        list.Apply({{"sessionUpdate", "tool_call"},
+                    {"toolCallId", "t"},
+                    {"title", "Read x"},
+                    {"kind", "teleport"},
+                    {"status", "pending"}});
+        QCOMPARE(list.Items()[0].value("name").toString(), "Read x");
+        QCOMPARE(list.Items()[0].value("toolKind").toString(), "other");
+        QCOMPARE(list.Items()[0].value("input").toObject(), QJsonObject());
+    }
+
+    void TheTitleHasTwoHundredCharactersAtMost() {
+        ChatList list;
+        QJsonObject call = Call("t");
+        call.insert("title", QString(300, QLatin1Char('a')));
+        list.Apply(call);
+        QCOMPARE(list.Items()[0].value("title").toString().size(), 200);
+        // Not in the middle of a surrogate pair.
+        call.insert("toolCallId", "u");
+        call.insert("title", QString(199, QLatin1Char('a')) +
+                                 QString::fromUtf8("\xF0\x9F\x98\x80"));
+        list.Apply(call);
+        QCOMPARE(list.Items()[1].value("title").toString(),
+                 QString(199, QLatin1Char('a')));
+    }
+
+    void TheNameFromALongTitleHasTheLimitOfTheTitle() {
+        ChatList list;
+        list.Apply({{"sessionUpdate", "tool_call"},
+                    {"toolCallId", "t"},
+                    {"title", QString(300, QLatin1Char('a'))},
+                    {"status", "pending"}});
+        QCOMPARE(list.Items()[0].value("name").toString().size(), 200);
+    }
+
+    void TheSameCallAgainReplacesWhatItBringsInOneItem() {
+        ChatList list;
+        list.Apply(Call("t"));
+        QJsonObject again = Call("t", "completed");
+        again.insert("kind", "read");
+        again.insert("_meta", QJsonObject{{"claudeCode",
+                                           QJsonObject{{"toolName", "Read"}}}});
+        again.insert("rawOutput", "done");
+        list.Apply(again);
+        QCOMPARE(list.Items().size(), 1U);
+        const QJsonObject tool = list.Items()[0];
+        QCOMPARE(tool.value("name").toString(), "Read");
+        QCOMPARE(tool.value("toolKind").toString(), "read");
+        QCOMPARE(tool.value("status").toString(), "completed");
+        QCOMPARE(tool.value("output").toString(), "done");
+    }
+
+    void ACallWithoutAResultHasNoOutputWhateverItsContentShows() {
+        // The content of a pending call is the prompt of a subagent.
+        QJsonObject call = Call("t");
+        call.insert("content",
+                    QJsonArray{QJsonObject{
+                        {"type", "content"},
+                        {"content",
+                         QJsonObject{{"type", "text"}, {"text", "prompt"}}}}});
+        ChatList list;
+        list.Apply(call);
+        QVERIFY(!list.Items()[0].contains("output"));
+    }
+
+    void AnOutputOverTheLimitIsCutAndMarked() {
+        ChatList list;
+        list.Apply(Call("t"));
+        QVERIFY(!list.Items()[0].contains("truncated"));
+        list.Apply(
+            {{"sessionUpdate", "tool_call_update"},
+             {"toolCallId", "t"},
+             {"status", "completed"},
+             {"rawOutput", QString(MAX_OUTPUT_BYTES + 10, QLatin1Char('a'))}});
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+    }
+
+    void ATextIsNotCutInTheMiddleOfASurrogatePair() {
+        // The high half fits, the low one does not.
+        ChatList list;
+        list.Apply(Chunk("agent_message_chunk",
+                         QString(MAX_TEXT_BYTES - 2, QLatin1Char('a')) +
+                             QString::fromUtf8("\xF0\x9F\x98\x80")));
+        const QString text = list.Items()[0].value("text").toString();
+        QCOMPARE(text, QString(MAX_TEXT_BYTES - 2, QLatin1Char('a')));
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+    }
+
+    void ATextOverTheLimitIsCutAndMarked_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QString>("item");
+        QTest::newRow("assistant") << "agent_message_chunk" << "assistant";
+        QTest::newRow("user") << "user_message_chunk" << "user";
+        QTest::newRow("thinking") << "agent_thought_chunk" << "thinking";
+    }
+    void ATextOverTheLimitIsCutAndMarked() {
+        QFETCH(QString, kind);
+        QFETCH(QString, item);
+        ChatList list;
+        // The quote is two bytes in JSON, so the limit is reached at half.
+        list.Apply(Chunk(kind, QString(MAX_TEXT_BYTES, QLatin1Char('"'))));
+        list.Apply(Chunk(kind, QString(MAX_TEXT_BYTES, QLatin1Char('a'))));
+        list.Apply(Chunk(kind, QStringLiteral("short")));
+        QCOMPARE(list.Items()[0].value("kind").toString(), item);
+        QCOMPARE(list.Items()[0].value("text").toString().size(),
+                 static_cast<qsizetype>(MAX_TEXT_BYTES / 2));
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+        QCOMPARE(list.Items()[1].value("text").toString().size(),
+                 static_cast<qsizetype>(MAX_TEXT_BYTES));
+        QVERIFY(!list.Items()[1].contains("truncated"));
+        QVERIFY(!list.Items()[2].contains("truncated"));
+    }
+
+    void TheOutputAndTheInputOfAToolHaveTheirLimits() {
+        ChatList list;
+        QJsonObject call = Call("t");
+        call.insert("rawInput",
+                    QJsonObject{{"command",
+                                 QString(MAX_INPUT_BYTES, QLatin1Char('a'))}});
+        list.Apply(call);
+        QCOMPARE(list.Items()[0].value("input").toObject(), QJsonObject());
+        QCOMPARE(list.Items()[0].value("title").toString(), "x");
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+        list.Apply(
+            {{"sessionUpdate", "tool_call_update"},
+             {"toolCallId", "t"},
+             {"status", "completed"},
+             {"rawOutput", QString(MAX_OUTPUT_BYTES + 10, QLatin1Char('a'))}});
+        QCOMPARE(list.Items()[0].value("output").toString().size(),
+                 static_cast<qsizetype>(MAX_OUTPUT_BYTES));
+    }
+
+    void ADiffOverTheLimitKeepsOnlyItsPath() {
+        const QString big(MAX_DIFF_FIELD_BYTES + 1, QLatin1Char('a'));
+        QJsonObject call = Call("t");
+        call.insert("content",
+                    QJsonArray{QJsonObject{{"type", "diff"},
+                                           {"path", "/a"},
+                                           {"oldText", big},
+                                           {"newText", "x"}},
+                               QJsonObject{{"type", "diff"},
+                                           {"path", "/b"},
+                                           {"oldText", QJsonValue::Null},
+                                           {"newText", "y"}}});
+        ChatList list;
+        list.Apply(call);
+        const QJsonArray diffs = list.Items()[0].value("diffs").toArray();
+        QCOMPARE(diffs.size(), 2);
+        QCOMPARE(diffs[0].toObject(),
+                 (QJsonObject{{"path", "/a"}, {"truncated", true}}));
+        QCOMPARE(diffs[1].toObject(),
+                 (QJsonObject{{"path", "/b"}, {"newText", "y"}}));
+    }
+
+    void TheDiffsTogetherHaveTheirLimitToo() {
+        // Three of 200 KiB each: the third goes over 512 KiB.
+        const QString part(200 * 1024, QLatin1Char('a'));
+        QJsonArray blocks;
+        for (const char* path : {"/a", "/b", "/c"}) {
+            blocks.append(QJsonObject{
+                {"type", "diff"}, {"path", path}, {"newText", part}});
+        }
+        QJsonObject call = Call("t");
+        call.insert("content", blocks);
+        ChatList list;
+        list.Apply(call);
+        const QJsonArray diffs = list.Items()[0].value("diffs").toArray();
+        QCOMPARE(diffs.size(), 3);
+        QVERIFY(diffs[0].toObject().contains("newText"));
+        QVERIFY(diffs[1].toObject().contains("newText"));
+        QCOMPARE(diffs[2].toObject(),
+                 (QJsonObject{{"path", "/c"}, {"truncated", true}}));
+    }
+
+    void TheWaitingFlagMovesToTheLastPendingToolAndBack() {
+        ChatList list;
+        list.Apply(Call("a", "completed"));
+        list.Apply(Call("b"));
+        list.Apply(Call("c"));
+        list.TakeChanged();
+        list.SetWaiting(true);
+        QCOMPARE(list.Items()[1].value("status").toString(), "pending");
+        QCOMPARE(list.Items()[2].value("status").toString(), "waiting");
+        QCOMPARE(list.TakeChanged().size(), 1U);
+        // A newer call takes the wait over; the older one is pending again.
+        list.Apply(Call("d"));
+        list.Reapply();
+        QCOMPARE(list.Items()[2].value("status").toString(), "pending");
+        QCOMPARE(list.Items()[3].value("status").toString(), "waiting");
+        list.SetWaiting(false);
+        QCOMPARE(list.Items()[3].value("status").toString(), "pending");
+        QCOMPARE(list.TakeChanged().size(), 2U);
+        // Nothing pending: no card, nothing changes.
+        ChatList done;
+        done.Apply(Call("a", "completed"));
+        done.TakeChanged();
+        done.SetWaiting(true);
+        QVERIFY(done.TakeChanged().empty());
+    }
+
+    void AResultEndsTheWait() {
+        ChatList list;
+        list.Apply(Call("a"));
+        list.SetWaiting(true);
+        list.Apply({{"sessionUpdate", "tool_call_update"},
+                    {"toolCallId", "a"},
+                    {"status", "completed"},
+                    {"rawOutput", "done"}});
+        list.Reapply();
+        QCOMPARE(list.Items()[0].value("status").toString(), "completed");
+        QCOMPARE(list.Items()[0].value("output").toString(), "done");
+    }
+
+    void AReadFromTheStartThatContinuesTheListGivesItems() {
+        const auto reads = Reads("tail");
+        ChatList before;
+        ApplyRead(before, reads[0]);
+        ChatList after;
+        ApplyRead(after, reads[0]);
+        ApplyRead(after, reads[1]);
+        const ItemsDiff diff = DiffItems(before.Items(), after.Items());
+        QVERIFY(!diff.Reset);
+        // The call, whose result came, and the answer; the prompt is the same.
+        QCOMPARE(diff.Items.size(), 2U);
+        QCOMPARE(diff.Items[0].value("status").toString(), "completed");
+        QCOMPARE(diff.Items[1].value("kind").toString(), "assistant");
+        // The same list is no change.
+        QVERIFY(DiffItems(after.Items(), after.Items()).Items.empty());
+        QVERIFY(!DiffItems(after.Items(), after.Items()).Reset);
+        // Nothing before: all of it, not a reset.
+        const ItemsDiff first = DiffItems({}, after.Items());
+        QVERIFY(!first.Reset);
+        QCOMPARE(first.Items.size(), 3U);
+    }
+
+    void AShorterListOrAnotherPastIsAReset() {
+        ChatList longer;
+        longer.Apply(Chunk("user_message_chunk", "one"));
+        longer.Apply(Chunk("agent_message_chunk", "two"));
+        ChatList shorter;
+        shorter.Apply(Chunk("user_message_chunk", "one"));
+        ItemsDiff diff = DiffItems(longer.Items(), shorter.Items());
+        QVERIFY(diff.Reset);
+        QCOMPARE(diff.Items.size(), 1U);
+        // Another text at the same place, or another call: not a continuation.
+        ChatList edited;
+        edited.Apply(Chunk("user_message_chunk", "One"));
+        edited.Apply(Chunk("agent_message_chunk", "two"));
+        QVERIFY(DiffItems(longer.Items(), edited.Items()).Reset);
+        ChatList calls;
+        calls.Apply(Call("a"));
+        ChatList other;
+        other.Apply(Call("b"));
+        QVERIFY(DiffItems(calls.Items(), other.Items()).Reset);
+        // A tool with another input is another call, even under the same id.
+        ChatList changed;
+        QJsonObject call = Call("a");
+        call.insert("rawInput", QJsonObject{{"command", "y"}});
+        changed.Apply(call);
+        QVERIFY(DiffItems(calls.Items(), changed.Items()).Reset);
+        // Likewise a tool of another name with the same input.
+        ChatList renamed;
+        QJsonObject named = Call("a");
+        named.insert("_meta", QJsonObject{{"claudeCode",
+                                           QJsonObject{{"toolName", "Read"}}}});
+        renamed.Apply(named);
+        QVERIFY(DiffItems(calls.Items(), renamed.Items()).Reset);
+        // Everything gone.
+        QVERIFY(DiffItems(longer.Items(), {}).Reset);
+    }
+
+    void TheOldestItemsOverTheCapAreOneNotice() {
+        // A cap of three texts of 1 KiB: the fifth push evicts the first two.
+        ChatList list(3500);
+        for (int i = 0; i < 5; ++i) {
+            list.Apply(
+                Chunk("agent_message_chunk",
+                      QString(1000, QLatin1Char(static_cast<char>('a' + i)))));
+        }
+        const std::deque<QJsonObject>& items = list.Items();
+        QVERIFY(items.size() < 5U);
+        QCOMPARE(items.front().value("kind").toString(), "notice");
+        QCOMPARE(items.front().value("text").toString(),
+                 "Earlier history is not loaded");
+        QCOMPARE(items.back().value("seq").toInt(), 4);
+        // The seq are in a row, the notice standing where the last evicted was.
+        for (std::size_t i = 1; i < items.size(); ++i) {
+            QCOMPARE(items[i].value("seq").toInt(),
+                     items[i - 1].value("seq").toInt() + 1);
+        }
+        QCOMPARE(items.back().value("text").toString().at(0), QLatin1Char('e'));
+        // The notice is a change like any: the reader gets it by its seq.
+        const std::vector<QJsonObject> changed = list.TakeChanged();
+        QVERIFY(!changed.empty());
+        QCOMPARE(changed.front().value("id").toString(), "evicted");
+        QCOMPARE(changed.front().value("seq").toInt(),
+                 items.front().value("seq").toInt());
+        // The tool whose call went is an update without a call.
+        ChatList tools(3500);
+        tools.Apply(Call("old"));
+        for (int i = 0; i < 4; ++i) {
+            tools.Apply(
+                Chunk("agent_message_chunk", QString(1000, QLatin1Char('a'))));
+        }
+        tools.TakeWarnings();
+        tools.Apply({{"sessionUpdate", "tool_call_update"},
+                     {"toolCallId", "old"},
+                     {"status", "completed"}});
+        QCOMPARE(tools.TakeWarnings().size(), 1);
+        // The list with evicted items continues in one that was read again
+        // only if it is the same: a notice is not the item it replaced.
+        ChatList again(3500);
+        again.Apply(
+            Chunk("agent_message_chunk", QString(1000, QLatin1Char('a'))));
+        QVERIFY(DiffItems(list.Items(), again.Items()).Reset);
+    }
+
+    void ALineIsAnUpdateAResponseOrNeither() {
+        const Line update = ParseLine(
+            R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"plan"}}})");
+        QCOMPARE(update.Kind, Line::EKind::Update);
+        QCOMPARE(update.SessionId, "s");
+        QCOMPARE(update.Update.value("sessionUpdate").toString(), "plan");
+        QCOMPARE(ParseLine(R"({"jsonrpc":"2.0","id":2,"result":{}})").Kind,
+                 Line::EKind::Response);
+        QCOMPARE(ParseLine(R"({"jsonrpc":"2.0","id":2,"method":"x"})").Kind,
+                 Line::EKind::Other);
+        QCOMPARE(ParseLine("not json").Kind, Line::EKind::Malformed);
+        QCOMPARE(ParseLine("[1]").Kind, Line::EKind::Malformed);
+        QCOMPARE(ParseLine(R"({"method":"session/update","params":{}})").Kind,
+                 Line::EKind::Other);
+    }
+};
+
+QTEST_GUILESS_MAIN(ChatItemsTest)
+#include "chat_items_test.moc"
