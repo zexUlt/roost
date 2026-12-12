@@ -2,7 +2,9 @@
 
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QHash>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QNetworkAccessManager>
@@ -36,6 +38,12 @@ struct ChatRuntimeOptions {
     std::chrono::milliseconds StallTimeout{60'000};
     // How often a lock held by someone else is tried again.
     std::chrono::milliseconds LockPoll{500};
+    // How long a lock held by someone else is waited for. A lock whose owner
+    // is gone is taken by its PID, but not when the host name changed; this
+    // ends the wait for one that never goes.
+    std::chrono::milliseconds LockWait{600'000};
+    // The record may name an http archive: only for the record of a test.
+    bool AllowHttp = false;
 };
 
 // The adapter archive of the native chat as the plugin pins it
@@ -51,9 +59,11 @@ struct AcpPin {
     qint64 Bytes = 0;
 };
 
-// The record for a platform, or why there is none.
+// The record for a platform, or why there is none. The url is https, or http
+// when `allowHttp`.
 std::expected<AcpPin, QString> ReadAcpPin(const QString& path,
-                                          const QString& platform);
+                                          const QString& platform,
+                                          bool allowHttp = false);
 
 // Whether the directory of a version holds the pinned adapter: installed.json
 // with the pinned version and sha256, and the executable member.
@@ -95,12 +105,16 @@ public:
     // consent is the key `chatAdapter`.
     void ApplyDocument(const QJsonObject& document);
 
-    // A chat is opened or closed. The first open checks the readiness; one
-    // that fails is tried again only by an open that follows a close of the
-    // last (the Retry of the panel), so that a failure does not repeat itself.
-    void Open();
-    // Null-safe: a close at zero does nothing.
-    void Close();
+    // The chat of a session is opened or closed; the count is per session. The
+    // first open checks the readiness; one that fails is tried again only by an
+    // open of a session that was closed before (the Retry of its panel), so
+    // that neither a failure nor a panel of another session repeats it.
+    void Open(const QString& session);
+    // Null-safe: a close of a session at zero does nothing.
+    void Close(const QString& session);
+
+    // The store answered the last `Save`: the document is the truth again.
+    void ConsentSaved();
 
     // The answer of the person. `allow: false` stops an install and removes
     // its .tmp-* directory.
@@ -138,7 +152,11 @@ private:
 
     EConsent Consent_ = EConsent::Unset;
     bool Checked_ = false;
-    int Opens_ = 0;
+    // Opens per session; a session closed to zero stays with 0.
+    QHash<QString, int> Opens_;
+    // Saves the store has not answered yet: its changes are not trusted.
+    int PendingSaves_ = 0;
+    QElapsedTimer LockSince_;
     EState State_ = EState::Consent;
     QString Problem_;
     std::optional<AcpPin> Pin_;
