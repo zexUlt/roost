@@ -596,9 +596,9 @@ void ChatModelTest::TwoTextsWithSharedEdgesKeepThreeLinesOfContext() {
     QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 7);
     QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 8);
     // Fewer shared lines than the context: all of them.
-    const QVariantList short_ =
+    const QVariantList few =
         DiffOfTexts(QStringLiteral("a\nb\nc"), QStringLiteral("a\nB\nc"));
-    QCOMPARE(Lines(short_.at(0)), (QStringList{"Ca", "Db", "AB", "Cc"}));
+    QCOMPARE(Lines(few.at(0)), (QStringList{"Ca", "Db", "AB", "Cc"}));
 }
 
 void ChatModelTest::TwoTextsWithNoSharedLinesAreAllDeletedAndAdded() {
