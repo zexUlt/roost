@@ -496,15 +496,32 @@ Item {
     // The terminal slot that shows the chat of the session of the panel
     // `instance` (the setting `openInChat` is on), or null. The panel is the
     // one with the keyboard if it takes a session, else the one that a list
-    // with the keyboard feeds: the choice of OpenChat (layout_commands.cpp).
+    // with the keyboard feeds, else the first in the tree that takes a
+    // session: the choice of OpenChat (layout_commands.cpp).
     function chatShownInTerminalSlot(instance) {
         const own = view.slotOf(instance);
         if (own === null) {
             return null;
         }
         const takesSession = slot => slot.links.some(link => link.input === "session");
-        const fed = fedBy(instance).filter(slot => takesSession(slot) && slot.panelType !== "chat.view");
-        const target = takesSession(own) ? own : (fed[0] ?? null);
+        const firstTaking = node => {
+            if (node === null) {
+                return null;
+            }
+            if (node.kind === "leaf") {
+                const slot = view.slotOf(node.instance);
+                return slot !== null && takesSession(slot) ? slot : null;
+            }
+            for (const child of node.children) {
+                const found = firstTaking(child);
+                if (found !== null) {
+                    return found;
+                }
+            }
+            return null;
+        };
+        const fed = fedBy(instance).filter(slot => takesSession(slot));
+        const target = takesSession(own) ? own : (fed.find(slot => slot.panelType !== "chat.view") ?? fed[0] ?? firstTaking(view.tree));
         return target !== null && target.panelType !== "chat.view" && target.shownType === "chat.view" ? target : null;
     }
 

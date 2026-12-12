@@ -782,6 +782,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(SessionOf(PanelByInstance("chat.view-2")),
                                   ONE, TIMEOUT_MS);
+        // The keyboard is in the side chat, so the move to the slot is the
+        // answer's own.
+        FocusSlot("chat.view-2");
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
         QMetaObject::invokeMethod(PanelByInstance("chat.view-2"),
                                   "answerInTerminal");
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
@@ -835,6 +839,31 @@ private slots:
             QCOMPARE(ChatLeaves(), QStringList());
             QCOMPARE(SlotCount(), 2);
         }
+    }
+
+    // The keyboard in a list that feeds nothing: the command takes the first
+    // panel that shows a session, as OpenChat does, and with the setting on
+    // that is the slot that shows the chat already.
+    void WithTheSettingOnAListThatFeedsNothingMakesNoSecondChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        FocusSlot(SLOT);
+        Api_->Commands().Run("layout.splitRight",
+                             QJsonObject{{"panel", "sessions.list"}});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("sessions.list-2") != nullptr,
+                                 TIMEOUT_MS);
+        FocusSlot("sessions.list-2");
+        const Layout before = Shell_->CurrentLayout();
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+        QCOMPARE(ChatLeaves(), QStringList());
     }
 
     // Two lists, each with the terminal it feeds: the keyboard in the second
