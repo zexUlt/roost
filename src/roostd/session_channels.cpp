@@ -2,7 +2,6 @@
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QFuture>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -13,10 +12,8 @@
 #include <optional>
 #include <utility>
 
-#include <pwd.h>
-#include <unistd.h>
-
 #include "core/frame.hpp"
+#include "core/login_shell.hpp"
 #include "core/rpc.hpp"
 #include "core/version.hpp"
 #include "roostd/adapter_bridge.hpp"
@@ -30,12 +27,6 @@ namespace {
 constexpr PtySize DEFAULT_SIZE{};
 
 const QString SHELL_AGENT = QStringLiteral("shell");
-
-// An absolute path of an executable file: what a shell can be started from.
-bool UsableShell(const QString& path) {
-    const QFileInfo info(path);
-    return QDir::isAbsolutePath(path) && info.isFile() && info.isExecutable();
-}
 
 // An existing absolute directory as asked, else $HOME.
 QString ShellDirectory(const QString& cwd) {
@@ -183,23 +174,6 @@ SessionChannels::SessionChannels(Server& server, PluginHost& plugins,
             OnSessionRemoved(payload);
         });
     Q_ASSERT(RemovedSubscription_);
-}
-
-QString SystemPasswdShell() {
-    const passwd* entry = ::getpwuid(::getuid());
-    return entry ? QString::fromLocal8Bit(entry->pw_shell) : QString();
-}
-
-// The passwd shell, else $SHELL (roostd inherits it from whoever started it,
-// so it is accidental), else /bin/sh; an unusable candidate falls through.
-QString SessionChannels::LoginShell() const {
-    for (const QString& shell :
-         {PasswdShell_(), qEnvironmentVariable("SHELL")}) {
-        if (UsableShell(shell)) {
-            return shell;
-        }
-    }
-    return QStringLiteral("/bin/sh");
 }
 
 SessionChannels::~SessionChannels() {
@@ -451,7 +425,8 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
             SizeHint() + QStringLiteral(", given both or neither")));
     }
     if (argv.isEmpty()) {
-        argv = {LoginShell(), QStringLiteral("-l")};
+        argv = {LoginShell(PasswdShell_(), qEnvironmentVariable("SHELL")),
+                QStringLiteral("-l")};
     }
     PtySpec spec;
     spec.Program = argv.takeFirst();

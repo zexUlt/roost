@@ -1528,6 +1528,8 @@ private slots:
         QTest::newRow("missing") << QString("/nonexistent/shell");
         QTest::newRow("directory") << QString("/tmp");
         QTest::newRow("not executable") << QString("@plain");
+        QTest::newRow("nologin") << QString("@sbin/nologin");
+        QTest::newRow("false") << QString("@bin/false");
     }
 
     void AnUnusablePasswdShellFallsThroughToShell() {
@@ -1537,11 +1539,18 @@ private slots:
         QVERIFY(window);
         const QString shell = WriteFakeShell();
         QVERIFY(!shell.isEmpty());
-        if (passwd == "@plain") {
-            passwd = Dir_->filePath("plain");
+        if (passwd.startsWith('@')) {
+            // An executable named like the system's own (the host's are not
+            // used), except "plain", which is not executable.
+            passwd = Dir_->filePath(passwd.mid(1));
+            QVERIFY(QDir().mkpath(QFileInfo(passwd).path()));
             QFile file(passwd);
             QVERIFY(file.open(QIODevice::WriteOnly));
             file.write("#!/bin/sh\n");
+            file.close();
+            if (QFileInfo(passwd).fileName() != "plain") {
+                file.setPermissions(file.permissions() | QFileDevice::ExeOwner);
+            }
         }
         PasswdShell_ = passwd;
         const std::optional<QByteArray> saved =

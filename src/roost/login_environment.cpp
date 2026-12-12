@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "core/appimage_environment.hpp"
+#include "core/login_shell.hpp"
 
 namespace roost {
 
@@ -66,13 +67,15 @@ std::optional<QProcessEnvironment> LoginEnvironment::Parse(
     return environment;
 }
 
-LoginEnvironment::Settings LoginEnvironment::Settings::OfThisProcess() {
+LoginEnvironment::Settings LoginEnvironment::Settings::OfThisProcess(
+    const QString& passwdShell) {
     Settings settings;
     settings.Base = QProcessEnvironment::systemEnvironment();
     settings.HasTerminal =
         !settings.Base.value(QStringLiteral("TERM")).isEmpty() &&
         ::isatty(0) != 0;
-    settings.Shell = settings.Base.value(QStringLiteral("SHELL"));
+    settings.Shell =
+        LoginShell(passwdShell, settings.Base.value(QStringLiteral("SHELL")));
     settings.InAppImage = LoginEnvironment::InAppImage(
         settings.Base.value(QStringLiteral("APPDIR")),
         QCoreApplication::applicationDirPath());

@@ -234,7 +234,7 @@ private:
         for (const QString& argument : arguments) {
             command.append(argument);
         }
-        // No program: the default shell, $SHELL -l.
+        // No program: the default shell (the passwd one first), -l.
         const rpc::Result spawned = shell.Client->Call(
             "shell.spawn", program.isEmpty()
                                ? QJsonObject{}
@@ -743,8 +743,8 @@ private slots:
                  screen.constData());
     }
 
-    // The default shell of the window is `$SHELL -l`: for bash it stays a
-    // login shell, with the logout of the user.
+    // The default shell of the window (the passwd one first) runs with -l: for
+    // bash it stays a login shell, with the logout of the user.
     void BashStaysALoginShell() {
         const QString path = Find("bash");
         if (path.isEmpty() || BashMajorVersion(path) < 4) {

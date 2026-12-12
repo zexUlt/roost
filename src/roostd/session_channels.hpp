@@ -13,15 +13,13 @@
 #include <memory>
 #include <optional>
 
+#include "core/login_shell.hpp"
 #include "roostd/server.hpp"
 #include "roostd/warm_pool.hpp"
 
 namespace roost {
 
 class PluginHost;
-
-// The shell of the user in passwd (the Directory Services UserShell on macOS).
-QString SystemPasswdShell();
 
 // The session channels of design.md §4, over the warm pool of §3. It adds to
 // the server:
@@ -166,10 +164,6 @@ private:
     // The bus event session.removed {agent, id}: the session is gone from its
     // agent, so the warm one is evicted with the reason "removed".
     void OnSessionRemoved(const QJsonValue& payload);
-
-    // The default shell of shell.spawn: the passwd shell, else $SHELL, else
-    // /bin/sh.
-    QString LoginShell() const;
 
     Server& Server_;
     PluginHost& Plugins_;
