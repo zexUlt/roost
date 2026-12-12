@@ -123,7 +123,7 @@ Item {
     // `path` (TabNode) shows `index` as if the user clicked it.
     signal tabStepped(var path, int index)
     // An edit of the layout, for the shell to apply: the action (splitRight,
-    // splitDown, intoTabs, outOfTabs, moveLeft, moveRight, moveUp, moveDown,
+    // splitDown, openChat, intoTabs, outOfTabs, moveLeft, moveRight, moveUp, moveDown,
     // rotate, swap, tabLeft, tabRight, close, toggleLists, editLinks, setLink,
     // undo, reset) and its
     // arguments, `instance` among them. See roost::Shell::OnLayoutEdit.
@@ -890,6 +890,8 @@ Item {
         const actions = {
             "layout.splitRight": "splitRight",
             "layout.splitDown": "splitDown",
+            // Declared by the manifest of the plugin `chat`.
+            "chat.open": "openChat",
             "layout.intoTabs": "intoTabs",
             "layout.outOfTabs": "outOfTabs",
             "layout.moveLeft": "moveLeft",

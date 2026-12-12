@@ -1191,6 +1191,8 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         edit =
             SplitPanel(Layout_, instance, action == QLatin1String("splitRight"),
                        text("panel"), known);
+    } else if (action == QLatin1String("openChat")) {
+        edit = OpenChat(Layout_, instance, known);
     } else if (action == QLatin1String("intoTabs")) {
         edit = MoveIntoTabs(Layout_, instance);
     } else if (action == QLatin1String("outOfTabs")) {

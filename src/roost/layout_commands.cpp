@@ -156,6 +156,60 @@ QString InputType(const LayoutKnownPanels& known, const QString& panel,
                                      : found->Inputs.value(input).toString();
 }
 
+constexpr const char* SESSION_REF = "SessionRef";
+constexpr const char* CHAT_PANEL = "chat.view";
+
+// The names of the ports of `declared` that have the type.
+QStringList PortsOfType(const QVariantMap& declared, const char* type) {
+    QStringList names;
+    for (auto it = declared.cbegin(); it != declared.cend(); ++it) {
+        if (it.value().toString() == QLatin1String(type)) {
+            names.append(it.key());
+        }
+    }
+    return names;
+}
+
+// The link of the leaf into its input of type SessionRef, or null.
+const LayoutLink* SessionLinkOf(const LayoutNode& leaf,
+                                const LayoutKnownPanels& known) {
+    for (auto it = leaf.Links.cbegin(); it != leaf.Links.cend(); ++it) {
+        if (InputType(known, leaf.Panel, it.key()) ==
+            QLatin1String(SESSION_REF)) {
+            return &it.value();
+        }
+    }
+    return nullptr;
+}
+
+// The chat split off a panel shows the session of that panel: the same link,
+// or the source itself when the source is a list. Only for a chat with one
+// SessionRef input; another one is left unfed.
+void FeedLikeSource(LayoutNode& added, const LayoutNode& source,
+                    const LayoutKnownPanels& known) {
+    const auto found = known.constFind(added.Panel);
+    if (found == known.constEnd()) {
+        return;
+    }
+    const QStringList inputs = PortsOfType(found->Inputs, SESSION_REF);
+    if (inputs.size() != 1) {
+        return;
+    }
+    if (const LayoutLink* link = SessionLinkOf(source, known)) {
+        added.Links.insert(inputs.first(), *link);
+        return;
+    }
+    const auto from = known.constFind(source.Panel);
+    const QStringList outputs = from == known.constEnd()
+                                    ? QStringList()
+                                    : PortsOfType(from->Outputs, SESSION_REF);
+    if (outputs.size() == 1) {
+        added.Links.insert(inputs.first(), {.From = source.Instance,
+                                            .Output = outputs.first(),
+                                            .Problem = {}});
+    }
+}
+
 // The leaf that is shown when the node is looked at, the hidden ones left
 // out; null when the node is collapsed.
 const LayoutNode* ShownVisibleLeaf(const LayoutNode& node,
@@ -393,6 +447,9 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     QString base = type == source.Panel ? source.Instance : type;
     base.remove(COUNTER_SUFFIX);
     added.Instance = NewInstanceId(layout, base);
+    if (type == QLatin1String(CHAT_PANEL) && type != source.Panel) {
+        FeedLikeSource(added, source, known);
+    }
     if (!path.empty()) {
         LayoutNode& parent = At(tree.Root, path, path.size() - 1);
         if (parent.Kind == ELayoutNodeKind::Split &&
@@ -412,6 +469,49 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     split.Sizes = {LayoutSize::Rest(), LayoutSize::Rest()};
     source = std::move(split);
     return Done(std::move(tree), layout, instance);
+}
+
+LayoutEdit OpenChat(const Layout& layout, const QString& instance,
+                    const LayoutKnownPanels& known) {
+    if (!known.contains(QLatin1String(CHAT_PANEL))) {
+        return Refuse(layout, QStringLiteral("there is no panel type %1: is "
+                                             "the plugin chat disabled?")
+                                  .arg(QLatin1String(CHAT_PANEL)));
+    }
+    // The panel the chat opens beside: the one that has the keyboard if it
+    // shows a session, else the first that does.
+    std::vector<const LayoutNode*> leaves;
+    CollectLeaves(layout.Root, leaves);
+    const LayoutNode* target = FindLeaf(layout.Root, instance);
+    if (target == nullptr || SessionLinkOf(*target, known) == nullptr) {
+        const auto shows =
+            std::ranges::find_if(leaves, [&known](const LayoutNode* leaf) {
+                return SessionLinkOf(*leaf, known) != nullptr;
+            });
+        if (shows == leaves.end()) {
+            return Refuse(layout, QStringLiteral("no panel shows a session: "
+                                                 "there is nothing to open "
+                                                 "a chat of"));
+        }
+        target = *shows;
+    }
+    // A chat of the same session is there already: the keyboard goes to it.
+    const LayoutLink& link = *SessionLinkOf(*target, known);
+    for (const LayoutNode* leaf : leaves) {
+        const LayoutLink* other = SessionLinkOf(*leaf, known);
+        if (leaf->Panel == QLatin1String(CHAT_PANEL) && other != nullptr &&
+            other->From == link.From && other->Output == link.Output) {
+            return Done(layout, layout, leaf->Instance);
+        }
+    }
+    LayoutEdit edit = SplitPanel(layout, target->Instance, true,
+                                 QLatin1String(CHAT_PANEL), known);
+    if (edit.Refused.isEmpty()) {
+        // The keyboard goes to the chat that was made, under the id that
+        // SplitPanel gave it.
+        edit.Focus = NewInstanceId(layout, QLatin1String(CHAT_PANEL));
+    }
+    return edit;
 }
 
 LayoutEdit MoveIntoTabs(const Layout& layout, const QString& instance) {
