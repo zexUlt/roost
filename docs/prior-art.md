@@ -429,7 +429,12 @@ Warp запускает настоящий `claude` в своём термина
 - `--bg` сессия шла в auto mode: команда `Bash` вне каталога выполнилась без вопроса, так что ожидание разрешения не воспроизведено, а `waitingFor` в этом режиме даёт вопрос. Как выглядит ожидание разрешения, по-прежнему не проверено.
 - `Agent` асинхронный: `tool_call` `kind: think`, `toolName: Agent`, вывод `Async agent launched successfully…`; шагов подагента в `_session/read` нет, после конца подагента главная сессия отвечает обычным `agent_message_chunk`; запись `task-notification` (`type: user`, `origin.kind: task-notification`, XML) адаптер отбрасывает, `user_message_chunk` из неё нет (синтетика `agent_async`).
 - Другие обновления живого потока: `cursor_update` (`before:<uuid>` с `anchor {type: user_message}` и `capabilities {fork}`, в конце `read:v1:…`) и `session_info_update {title}`. У `haiku` блоков `thinking` не было.
-- Расхождение: после Esc на вопросе `claude agents --json` больше 30 с отдавал `state: working` при `status: idle` (сессия у пустого приглашения) до следующего хода; чат показывает `working`, а Interrupt включён впустую. Адаптер roost уточняет `done` при `status: busy` до `working` (`plugins/claude/backend/agents.cpp:28-33`), обратного для `working` при `idle` нет, и чинить его вслепую нельзя: так может выглядеть и фоновый подагент после конца хода главной сессии. Ишью: https://github.com/zexUlt/roost/issues/807
+- После Esc на вопросе `claude agents --json` отдаёт `state: working` при `status: idle`, и так до следующего хода. При этом сессия стоит у пустого приглашения. Замер на claude 2.1.346 (haiku, опрос раз в 2 с):
+  - После Esc на вопросе строка 500 с держалась `working` и `idle`, в `~/.claude/jobs/<id>/state.json` было `tempo: idle` и `inFlight.tasks: 0`.
+  - Ход кончился, а фоновый подагент (`Agent` с `ping -c 90`) ещё работал. Все 100 с строка была `working` и `busy`, в `state.json` было `inFlight.kinds: [local_agent]`. После конца подагента — `done` и `idle`.
+  - Вывод: подагент не даёт `working` и `idle`. Поэтому адаптер roost читает `working` при `idle` как `idle` (`plugins/claude/backend/agents.cpp`).
+  - Фоновый `Bash` (`run_in_background`, `ping -c 90`) после конца хода: строка `done` + `busy`, а адаптер уже читает эту пару как `working`. В `state.json` было `inFlight.kinds: [local_bash]`. После конца задачи строка стала `done` + `idle`.
+  - `Monitor` не замерялся.
 - Первое чтение большого транскрипта (адаптер напрямую: `initialize` и `_session/read` с начала):
 
 | Транскрипт | Обновлений | `initialize` | `_session/read` | Пик RSS адаптера |

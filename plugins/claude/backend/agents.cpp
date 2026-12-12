@@ -17,8 +17,14 @@ namespace {
 QString StateOf(const QJsonObject& entry, const QString& id,
                 QStringList& warnings) {
     const QString state = entry.value(QStringLiteral("state")).toString();
-    if (state == QStringLiteral("working") ||
-        state == QStringLiteral("blocked") || state == QStringLiteral("idle") ||
+    const QString status = entry.value(QStringLiteral("status")).toString();
+    if (state == QStringLiteral("working")) {
+        // Esc on a question leaves `working` at an empty prompt until the next
+        // turn; a background subagent keeps `status: busy`, not `idle`.
+        return status == QStringLiteral("idle") ? QStringLiteral("idle")
+                                                : state;
+    }
+    if (state == QStringLiteral("blocked") || state == QStringLiteral("idle") ||
         state == QStringLiteral("failed")) {
         return state;
     }
@@ -27,9 +33,8 @@ QString StateOf(const QJsonObject& entry, const QString& id,
     }
     if (state == QStringLiteral("done")) {
         // A finished session that took a new turn.
-        const bool busy = entry.value(QStringLiteral("status")).toString() ==
-                          QStringLiteral("busy");
-        return busy ? QStringLiteral("working") : state;
+        return status == QStringLiteral("busy") ? QStringLiteral("working")
+                                                : state;
     }
     warnings.append(
         QStringLiteral("session %1 is in state \"%2\"; it is taken as idle")
