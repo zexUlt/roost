@@ -405,7 +405,7 @@ QFuture<rpc::Result> PluginHost::OnBackendRequest(const QString& pluginId,
     }
     if (const auto served = BackendMethods_.find(method);
         served != BackendMethods_.end()) {
-        return rpc::Ready(served->second(pluginId, params));
+        return served->second(pluginId, params);
     }
     return rpc::Ready(std::unexpected(rpc::Error::FromCode(
         rpc::EErrorCode::MethodNotFound,
@@ -413,6 +413,15 @@ QFuture<rpc::Result> PluginHost::OnBackendRequest(const QString& pluginId,
 }
 
 bool PluginHost::ServeBackends(const QString& method, BackendMethod handler) {
+    return ServeBackendsAsync(
+        method, [handler = std::move(handler)](const QString& pluginId,
+                                               const QJsonValue& params) {
+            return rpc::Ready(handler(pluginId, params));
+        });
+}
+
+bool PluginHost::ServeBackendsAsync(const QString& method,
+                                    AsyncBackendMethod handler) {
     if (method.startsWith(QStringLiteral("bus."))) {
         return false;
     }

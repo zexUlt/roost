@@ -172,6 +172,11 @@ public:
                                                     const QJsonValue& params)>;
     [[nodiscard]] bool ServeBackends(const QString& method,
                                      BackendMethod handler);
+    // The same for a method that answers later, as session.send does.
+    using AsyncBackendMethod = std::function<QFuture<rpc::Result>(
+        const QString& pluginId, const QJsonValue& params)>;
+    [[nodiscard]] bool ServeBackendsAsync(const QString& method,
+                                          AsyncBackendMethod handler);
 
     // The names the user gave to sessions (`names` of the `sessions` document,
     // {"<agent>/<id>": "<name>"}): the sessions roostd serves carry the name
@@ -232,7 +237,7 @@ private:
     // What each backend subscribed to, gone before the backends: their
     // listeners write to them.
     std::unordered_map<QString, std::unique_ptr<BusSubscriptions>> Subscribed_;
-    std::unordered_map<QString, BackendMethod> BackendMethods_;
+    std::unordered_map<QString, AsyncBackendMethod> BackendMethods_;
     QHash<QString, QString> SessionNames_;
     // In load order. Declared after the backends, so gone before them.
     std::vector<std::unique_ptr<AdapterBridge>> Bridges_;

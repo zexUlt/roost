@@ -85,6 +85,17 @@ void WarmSession::Write(QByteArrayView bytes) {
     }
 }
 
+std::expected<QByteArray, QString> WarmSession::EncodeKey(EKey key) const {
+    auto encoder = VtKeyEncoder::Create();
+    if (!encoder) {
+        return std::unexpected(encoder.error());
+    }
+    if (auto synced = encoder->SyncFrom(Terminal_); !synced) {
+        return std::unexpected(synced.error());
+    }
+    return encoder->Encode(KeyEvent{.Key = key});
+}
+
 std::expected<void, QString> WarmSession::SetColors(
     const TerminalColors& colors) {
     return Terminal_.SetColors(colors);
