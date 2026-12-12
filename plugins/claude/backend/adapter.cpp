@@ -61,6 +61,9 @@ constexpr QLatin1StringView NEW_SESSION{"claude.newSession"};
 constexpr QLatin1StringView CHAT_SETUP{"claude.chat.setup"};
 constexpr QLatin1StringView CHAT_OPEN{"claude.chat.open"};
 constexpr QLatin1StringView CHAT_CLOSE{"claude.chat.close"};
+constexpr QLatin1StringView CHAT_HISTORY{"claude.chat.history"};
+constexpr QLatin1StringView CHAT_SEND{"claude.chat.send"};
+constexpr QLatin1StringView CHAT_INTERRUPT{"claude.chat.interrupt"};
 
 constexpr std::array<CommandSpec, 4> COMMANDS{{
     {QLatin1StringView("claude.stop"), QLatin1StringView("stop"), true,
@@ -175,21 +178,41 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
     : QObject(parent),
       Options_(std::move(options)),
       Send_(std::move(send)),
-      Chat_(Options_.Chat, [this](const QString& value) {
-          SendRequest(QStringLiteral("store.patch"),
-                      QJsonObject{{QStringLiteral("patch"),
-                                   QJsonObject{{QStringLiteral("chatAdapter"),
-                                                value}}}},
-                      [](const QJsonObject& response) {
-                          if (response.contains(QStringLiteral("error"))) {
-                              qWarning(
-                                  "cannot store the answer about the chat "
-                                  "adapter: %s",
-                                  qUtf8Printable(QJsonDocument(response).toJson(
-                                      QJsonDocument::Compact)));
-                          }
-                      });
-      }) {
+      Chat_(Options_.Chat,
+            [this](const QString& value) {
+                SendRequest(
+                    QStringLiteral("store.patch"),
+                    QJsonObject{
+                        {QStringLiteral("patch"),
+                         QJsonObject{{QStringLiteral("chatAdapter"), value}}}},
+                    [](const QJsonObject& response) {
+                        if (response.contains(QStringLiteral("error"))) {
+                            qWarning(
+                                "cannot store the answer about the chat "
+                                "adapter: %s",
+                                qUtf8Printable(QJsonDocument(response).toJson(
+                                    QJsonDocument::Compact)));
+                        }
+                    });
+            }),
+      Sessions_(
+          Chat_,
+          ChatHost{.Publish =
+                       [this](const QString& name, const QJsonObject& payload) {
+                           Notify(QStringLiteral("bus.publish"),
+                                  {{QStringLiteral("name"), name},
+                                   {QStringLiteral("payload"), payload}});
+                       },
+                   .Request =
+                       [this](const QString& method, const QJsonObject& params,
+                              std::function<void(const QJsonObject&)> answer) {
+                           SendRequest(method, params, std::move(answer));
+                       },
+                   .RunListing =
+                       [this](std::function<void(
+                                  std::expected<std::vector<Session>, QString>)>
+                                  done) { RunListing(std::move(done)); }},
+          Options_.Reading) {
     connect(&Chat_, &ChatRuntime::Changed, this,
             [this](const QJsonObject& runtime) {
                 Notify(QStringLiteral("bus.publish"),
@@ -387,21 +410,108 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
             return jsonrpc::Result(QJsonValue());
         });
     }
-    if (!args.isObject() ||
-        !IsSessionId(object.value(QStringLiteral("session")).toString())) {
+    const QString session = object.value(QStringLiteral("session")).toString();
+    // `runtime` is an event of the agent, not of a session.
+    if (!args.isObject() || !IsSessionId(session) ||
+        session == QStringLiteral("runtime")) {
         return jsonrpc::Ready(InvalidParams(
             QStringLiteral("%1 takes {session}: a session id").arg(id)));
     }
+    // The two calls of the counter of the runtime are these two functions: a
+    // chat is opened or closed for the session.
+    const auto runtimeOpened = [this](const QString& /*session*/) {
+        Chat_.Open();
+    };
+    const auto runtimeClosed = [this](const QString& /*session*/) {
+        Chat_.Close();
+    };
     if (id == CHAT_OPEN) {
-        return WhenDocumentRead([this] {
-            Chat_.Open();
-            return jsonrpc::Result(
-                QJsonObject{{QStringLiteral("runtime"), Chat_.Runtime()}});
+        return Async([=, this](ChatSessions::Reply reply) {
+            AfterDocument([=, this] {
+                runtimeOpened(session);
+                AfterPolled([=, this] {
+                    if (!*Last_) {
+                        runtimeClosed(session);
+                        reply(Failed(Last_->error()));
+                        return;
+                    }
+                    Sessions_.Open(session, [=](jsonrpc::Result result) {
+                        if (!result) {
+                            runtimeClosed(session);
+                        }
+                        reply(std::move(result));
+                    });
+                });
+            });
         });
     }
-    return WhenDocumentRead([this] {
-        Chat_.Close();
+    if (id == CHAT_CLOSE) {
+        return WhenDocumentRead([=, this] {
+            if (Sessions_.Close(session)) {
+                runtimeClosed(session);
+            }
+            return jsonrpc::Result(QJsonValue());
+        });
+    }
+    if (id == CHAT_HISTORY) {
+        return jsonrpc::Ready(Sessions_.History(object));
+    }
+    if (id == CHAT_SEND) {
+        return Async([=, this](ChatSessions::Reply reply) {
+            Sessions_.Send(session, object.value(QStringLiteral("text")),
+                           std::move(reply));
+        });
+    }
+    return Async([=, this](ChatSessions::Reply reply) {
+        AfterPolled([=, this] { Sessions_.Interrupt(session, reply); });
+    });
+}
+
+QFuture<jsonrpc::Result> Adapter::Async(
+    std::function<void(ChatSessions::Reply)> start) {
+    auto promise = std::make_shared<QPromise<jsonrpc::Result>>();
+    promise->start();
+    QFuture<jsonrpc::Result> future = promise->future();
+    start([promise](jsonrpc::Result result) {
+        Settle(*promise, std::move(result));
+    });
+    return future;
+}
+
+void Adapter::AfterDocument(std::function<void()> then) {
+    WhenDocumentRead([then = std::move(then)] {
+        then();
         return jsonrpc::Result(QJsonValue());
+    });
+}
+
+void Adapter::AfterPolled(std::function<void()> then) {
+    WhenPolled([then = std::move(then)] {
+        then();
+        return jsonrpc::Result(QJsonValue());
+    });
+}
+
+void Adapter::RunListing(
+    std::function<void(std::expected<std::vector<Session>, QString>)> done) {
+    auto* run = new ClaudeRun(
+        {.Program = Options_.Program,
+         .Args = {QStringLiteral("agents"), QStringLiteral("--json"),
+                  QStringLiteral("--all")},
+         .WorkingDirectory = {},
+         .Timeout = Options_.PollTimeout},
+        this);
+    run->Start().then(this, [done = std::move(done)](RunResult result) {
+        if (!result) {
+            done(std::unexpected(result.error()));
+        } else if (result->ExitCode != 0) {
+            done(std::unexpected(
+                FailureReason(*result, QStringLiteral("agents"))));
+        } else if (auto listing = ParseAgents(result->StandardOutput)) {
+            done(std::move(listing->Sessions));
+        } else {
+            done(std::unexpected(listing.error()));
+        }
     });
 }
 
@@ -493,7 +603,8 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     if (id == NEW_SESSION) {
         return StartSession(params.value(QStringLiteral("args")));
     }
-    if (id == CHAT_SETUP || id == CHAT_OPEN || id == CHAT_CLOSE) {
+    if (id == CHAT_SETUP || id == CHAT_OPEN || id == CHAT_CLOSE ||
+        id == CHAT_HISTORY || id == CHAT_SEND || id == CHAT_INTERRUPT) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(
@@ -726,6 +837,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         KnownIds_ = std::move(ids);
         Known_ = std::move(known);
         Last_ = std::move(listing->Sessions);
+        Sessions_.OnListing(**Last_);
     }
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
     for (Waiting& one : waiting) {

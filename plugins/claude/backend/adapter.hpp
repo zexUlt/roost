@@ -20,6 +20,7 @@
 
 #include "claude/backend/agents.hpp"
 #include "claude/backend/chat_runtime.hpp"
+#include "claude/backend/chat_sessions.hpp"
 #include "claude/backend/claude_run.hpp"
 #include "common/child_lifeline.hpp"
 #include "common/json_rpc.hpp"
@@ -52,6 +53,8 @@ struct AdapterOptions {
     QString JobsDir;
     // The readiness of the chat reading (chat_runtime.hpp).
     ChatRuntimeOptions Chat;
+    // The reading of the sessions (chat_sessions.hpp).
+    ChatOptions Reading;
 };
 
 // The Claude adapter (design.md §7): lists Claude Code's background sessions
@@ -79,11 +82,13 @@ struct AdapterOptions {
 //   claude.chat.setup {allow}  the answer of the person to the question of
 //       the download of the adapter, stored in the document of the plugin
 //       (`chatAdapter`); `allow: false` stops a download. Result null.
-//   claude.chat.open {session}, claude.chat.close {session}  the part of the
-//       commands that is the readiness of the reading: open checks it and
-//       starts the install once the person agreed, and answers {runtime};
-//       close answers null, and a close with no open does nothing. The rest
-//       of them (the session itself) comes with the reader.
+//   claude.chat.open {session}, claude.chat.close {session}, .history,
+//       .send, .interrupt  the chat of a session (chat_sessions.hpp):
+//       open checks the readiness of the reading, starts the install once the
+//       person agreed, waits for the first listing and answers the snapshot;
+//       close answers null, and a close with no open does nothing. The reads
+//       of the transcripts go through AcpReader, the events are published as
+//       claude.chat.<session>.reset, .items and .status.
 //
 // The document is read, and store.changed followed, at the first chat command,
 // not at the start.
@@ -173,6 +178,18 @@ private:
     // claude.chat.setup, .open and .close, after the document is read.
     QFuture<jsonrpc::Result> RunChatCommand(const QString& id,
                                             const QJsonValue& args);
+    // A future that is settled by the reply that `start` is given, now or
+    // later.
+    static QFuture<jsonrpc::Result> Async(
+        std::function<void(ChatSessions::Reply)> start);
+    // `then` runs once the document of the plugin is read, or the first run of
+    // `claude agents` has ended.
+    void AfterDocument(std::function<void()> then);
+    void AfterPolled(std::function<void()> then);
+    // A run of `claude agents --json --all` of its own, for a chat that
+    // needs the state of this moment.
+    void RunListing(
+        std::function<void(std::expected<std::vector<Session>, QString>)> done);
     using ResponseHandler = std::function<void(const QJsonObject& response)>;
     // A request of the backend to roostd, answered by OnResponse.
     void SendRequest(const QString& method, const QJsonValue& params,
@@ -245,6 +262,8 @@ private:
     qint64 NextRequest_ = 1;
     std::map<qint64, ResponseHandler> Requests_;
     ChatRuntime Chat_;
+    // The chats of the open sessions: files, reads, events.
+    ChatSessions Sessions_;
     // The first chat command subscribes to store.changed and reads the
     // document; the backend that nobody opens a chat in does neither.
     bool DocumentRequested_ = false;

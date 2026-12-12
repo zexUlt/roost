@@ -700,6 +700,24 @@ target_compile_definitions(claude_chat_runtime_test PRIVATE
     PINNED_RECORD="${PROJECT_SOURCE_DIR}/plugins/claude/backend/claude-acp.json")
 add_dependencies(claude_chat_runtime_test claude-adapter)
 
+# A stand-in for claude-agent-acp: ACP v1 over stdio, plays the streams of
+# tests/fixtures/claude_acp/ for `_session/read`.
+qt_add_executable(fake_acp_adapter helpers/fake_acp_adapter.cpp)
+target_link_libraries(fake_acp_adapter PRIVATE roost::compile_options Qt6::Core)
+target_compile_definitions(fake_acp_adapter PRIVATE
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+# The reading of the chats: the real claude-adapter over stdio with the test as
+# its roostd, a fake `claude` for the listing and fake_acp_adapter as the
+# installed adapter.
+roost_add_qt_test(claude_chat_reader_test plugins/claude_chat_reader_test.cpp
+    claude_adapter_lib)
+target_compile_definitions(claude_chat_reader_test PRIVATE
+    CLAUDE_ADAPTER_PATH="$<TARGET_FILE:claude-adapter>"
+    FAKE_ACP_PATH="$<TARGET_FILE:fake_acp_adapter>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_dependencies(claude_chat_reader_test claude-adapter fake_acp_adapter)
+
 # ClaudeRun on a run that cannot start, in a child process of its own.
 roost_add_qt_test(claude_run_test plugins/claude_run_test.cpp claude_adapter_lib)
 

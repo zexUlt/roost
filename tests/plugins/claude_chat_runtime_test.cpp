@@ -181,8 +181,23 @@ public:
         environment.insert("ROOST_DATA", data);
         environment.insert("ROOST_CLAUDE_ACP_PIN", pin);
         environment.insert("HOME", home);
-        // No `claude` anywhere: the listing fails, and nothing is run.
-        environment.insert("PATH", home + "/empty");
+        // A `claude` that lists bg-1 and bg-2, with no transcript: open
+        // waits for a listing, and nothing is read, so no adapter is run.
+        const QString bin = home + "/bin";
+        QDir().mkpath(bin);
+        QFile claude(bin + "/claude");
+        if (!claude.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            claude.write("#!/bin/sh\necho '[{\"kind\":\"background\",\"id\":"
+                         "\"bg-1\",\"state\":\"idle\"},{\"kind\":"
+                         "\"background\",\"id\":\"bg-2\",\"state\":"
+                         "\"idle\"}]'\n") < 0 ||
+            !claude.setPermissions(QFileDevice::ReadOwner |
+                                   QFileDevice::WriteOwner |
+                                   QFileDevice::ExeOwner)) {
+            return false;
+        }
+        claude.close();
+        environment.insert("PATH", bin);
         Process_.setProcessEnvironment(environment);
         Process_.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         connect(&Process_, &QProcess::readyReadStandardOutput, this,

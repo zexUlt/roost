@@ -1,0 +1,747 @@
+#include "claude/backend/chat_sessions.hpp"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
+#include <QRegularExpression>
+#include <QSet>
+
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+#include "common/backend_process.hpp"
+
+namespace roost::claude {
+
+namespace jsonrpc = plugin::jsonrpc;
+
+namespace {
+
+QString Key(const char* text) { return QString::fromLatin1(text); }
+
+jsonrpc::Result InvalidParams(const QString& message) {
+    return std::unexpected(
+        jsonrpc::Error::FromCode(jsonrpc::EErrorCode::InvalidParams, message));
+}
+
+jsonrpc::Result Failed(const QString& message) {
+    return std::unexpected(
+        jsonrpc::Error::FromCode(jsonrpc::EErrorCode::InternalError, message));
+}
+
+// The answer of roostd as the result of our own command: its errors pass as
+// they are.
+jsonrpc::Result FromResponse(const QJsonObject& response) {
+    const QJsonValue error = response.value(Key("error"));
+    if (!error.isObject()) {
+        return QJsonValue();
+    }
+    const QJsonObject object = error.toObject();
+    jsonrpc::Error result;
+    result.Code = object.value(Key("code")).toInt(result.Code);
+    result.Message = object.value(Key("message")).toString();
+    if (object.contains(Key("data"))) {
+        result.Data = object.value(Key("data"));
+    }
+    return std::unexpected(std::move(result));
+}
+
+std::size_t JsonSize(const QJsonObject& item) {
+    return static_cast<std::size_t>(
+        QJsonDocument(item).toJson(QJsonDocument::Compact).size());
+}
+
+std::int64_t SeqOf(const QJsonObject& item) {
+    return item.value(Key("seq")).toInteger();
+}
+
+struct Page {
+    QJsonArray Items;
+    bool More = false;
+};
+
+// Up to `limit` items with `seq` below `before`, the nearest to it, in
+// ascending order, within MAX_PAGE_BYTES but at least one.
+Page TakePage(const std::deque<QJsonObject>& items, std::int64_t before,
+              int limit) {
+    const auto end = std::ranges::lower_bound(
+        items, before, {}, [](const QJsonObject& item) { return SeqOf(item); });
+    std::size_t bytes = 0;
+    int count = 0;
+    for (auto it = end; it != items.begin(); --it) {
+        const std::size_t size = JsonSize(*(it - 1));
+        if (count > 0 && (count >= limit || bytes + size > MAX_PAGE_BYTES)) {
+            break;
+        }
+        bytes += size;
+        ++count;
+    }
+    const auto begin = end - count;
+    Page page;
+    for (auto it = begin; it != end; ++it) {
+        page.Items.append(*it);
+    }
+    page.More = begin != items.begin();
+    return page;
+}
+
+// What roost calls a path of a directory of projects/ of Claude Code: every
+// character that is no ASCII letter or digit becomes "-".
+QString MungedDirectory(const QString& cwd) {
+    QString result = cwd;
+    for (QChar& c : result) {
+        if (c.unicode() >= 128 || !c.isLetterOrNumber()) {
+            c = u'-';
+        }
+    }
+    return result;
+}
+
+bool IsTranscriptId(const QString& text) {
+    static const QRegularExpression PATTERN(
+        QStringLiteral(R"(\A[0-9A-Za-z_-]+\z)"));
+    return PATTERN.match(text).hasMatch();
+}
+
+unsigned long long InodeOf(const QString& path) {
+    struct stat info{};
+    return ::stat(QFile::encodeName(path).constData(), &info) == 0
+               ? static_cast<unsigned long long>(info.st_ino)
+               : 0;
+}
+
+const Session* Find(const std::vector<Session>& sessions, const QString& id) {
+    const auto it = std::ranges::find(sessions, id, &Session::Id);
+    return it == sessions.end() ? nullptr : &*it;
+}
+
+}  // namespace
+
+struct ChatSessions::Chat {
+    QString Id;
+    int Opens = 0;
+    // From the listing.
+    QString TranscriptId;
+    QString Cwd;
+    QString State;
+    QString WaitingFor;
+    bool Present = true;
+    // Why the session is not read; empty: it is.
+    QString Problem;
+    QString Path;
+    unsigned long long Inode = 0;
+    bool NoFile = false;
+    // An update of the transcript was over the line limit: no read until the
+    // file is another one.
+    bool TooLarge = false;
+    std::unique_ptr<ChatList> List = std::make_unique<ChatList>();
+    std::int64_t Rev = 0;
+    // The list holds a read.
+    bool Loaded = false;
+    // The next read from the start gives a `reset` whatever the diff.
+    bool ForceReset = false;
+    bool Reading = false;
+    // The file changed during the read or the pause.
+    bool Dirty = false;
+    // Counts what drops the answers of the reads that are going.
+    quint64 Generation = 0;
+    QTimer Timer;
+    QElapsedTimer ReadStarted;
+    QElapsedTimer LastEnd;
+    qint64 LastMilliseconds = 0;
+    std::vector<Reply> Waiters;
+    QJsonObject LastStatus;
+};
+
+ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
+                           ChatOptions options, QObject* parent)
+    : QObject(parent),
+      Runtime_(runtime),
+      Host_(std::move(host)),
+      Options_(options),
+      Reader_([this] { return Start(); }, options.Reader) {
+    connect(&Runtime_, &ChatRuntime::Changed, this, &ChatSessions::OnRuntime);
+    connect(&Reader_, &AcpReader::Answered, this,
+            [this] { Runtime_.AdapterAnswered(); });
+    connect(&Reader_, &AcpReader::Failed, this,
+            [this](const QString& problem, bool beforeAnswer) {
+                // An adapter of this very install that dies before it says a
+                // word may be a broken download: once, it is installed again.
+                if (!(beforeAnswer && Runtime_.Reinstall())) {
+                    Runtime_.ReportFailure(problem);
+                }
+            });
+    connect(&Watcher_, &QFileSystemWatcher::fileChanged, this,
+            &ChatSessions::OnFileEvent);
+    connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this,
+            &ChatSessions::OnFileEvent);
+}
+
+ChatSessions::~ChatSessions() = default;
+
+bool ChatSessions::Ready() const {
+    return !Runtime_.AdapterProgram().isEmpty();
+}
+
+bool ChatSessions::IsOpen(const QString& id) const {
+    return Chats_.contains(id);
+}
+
+QString ChatSessions::ConfigDirectory() const {
+    const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    return configured.isEmpty() ? QDir::homePath() + QStringLiteral("/.claude")
+                                : configured;
+}
+
+std::optional<AcpStart> ChatSessions::Start() const {
+    const QString program = Runtime_.AdapterProgram();
+    if (program.isEmpty()) {
+        return std::nullopt;
+    }
+    // Nothing is inherited: the adapter gets what design.md §7 lists. The
+    // path of `claude` leads nowhere, so that the adapter does not run one.
+    QProcessEnvironment environment;
+    environment.insert(Key("HOME"), QDir::homePath());
+    environment.insert(Key("PATH"), Key("/usr/bin:/bin"));
+    if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        !config.isEmpty()) {
+        environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
+    }
+    environment.insert(Key("CLAUDE_AGENT_ACP_PROTOCOL"), Key("v1"));
+    environment.insert(
+        Key("CLAUDE_CODE_EXECUTABLE"),
+        Runtime_.AdapterDirectory() + QStringLiteral("/claude-not-installed"));
+    return AcpStart{.Program = program,
+                    .Version = Runtime_.AdapterVersion(),
+                    .Environment = environment};
+}
+
+void ChatSessions::OnRuntime(const QJsonObject& runtime) {
+    if (runtime.value(Key("state")).toString() != Key("ready")) {
+        Reader_.Stop();
+        for (auto& [id, chat] : Chats_) {
+            chat->Reading = false;
+            chat->Timer.stop();
+            ++chat->Generation;
+            AnswerWaiters(*chat);
+        }
+        return;
+    }
+    for (auto& [id, chat] : Chats_) {
+        ScheduleRead(*chat, true);
+    }
+}
+
+bool ChatSessions::IsWaiting(const Chat& chat) const {
+    return !chat.WaitingFor.isEmpty() || chat.State == Key("blocked");
+}
+
+QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
+    QJsonObject status{
+        {Key("state"), chat.Present ? chat.State : Key("removed")}};
+    if (chat.Present && !chat.WaitingFor.isEmpty()) {
+        status.insert(Key("detail"), chat.WaitingFor);
+    }
+    if (!chat.Problem.isEmpty()) {
+        status.insert(Key("problem"), chat.Problem);
+    }
+    return status;
+}
+
+QJsonObject ChatSessions::OpenResult(const Chat& chat) const {
+    const Page page =
+        TakePage(chat.List->Items(), std::numeric_limits<std::int64_t>::max(),
+                 MAX_PAGE_ITEMS);
+    return {{Key("rev"), static_cast<qint64>(chat.Rev)},
+            {Key("items"), page.Items},
+            {Key("more"), page.More},
+            {Key("status"), StatusOf(chat)},
+            {Key("runtime"), Runtime_.Runtime()}};
+}
+
+void ChatSessions::PublishEvent(Chat& chat, const QString& kind,
+                                QJsonObject payload) {
+    payload.insert(Key("rev"), static_cast<qint64>(++chat.Rev));
+    Host_.Publish(QStringLiteral("claude.chat.%1.%2").arg(chat.Id, kind),
+                  payload);
+}
+
+void ChatSessions::PublishStatus(Chat& chat) {
+    const QJsonObject status = StatusOf(chat);
+    if (chat.LastStatus.isEmpty()) {
+        // The first one is what the open answers with.
+        chat.LastStatus = status;
+        return;
+    }
+    if (status == chat.LastStatus) {
+        return;
+    }
+    chat.LastStatus = status;
+    PublishEvent(chat, Key("status"), status);
+}
+
+void ChatSessions::PublishReset(Chat& chat) {
+    const Page page =
+        TakePage(chat.List->Items(), std::numeric_limits<std::int64_t>::max(),
+                 MAX_PAGE_ITEMS);
+    PublishEvent(chat, Key("reset"),
+                 {{Key("items"), page.Items}, {Key("more"), page.More}});
+}
+
+void ChatSessions::PublishItems(Chat& chat,
+                                const std::vector<QJsonObject>& items) {
+    QJsonArray batch;
+    std::size_t bytes = 0;
+    const auto flush = [&] {
+        if (!batch.isEmpty()) {
+            PublishEvent(chat, Key("items"), {{Key("items"), batch}});
+            batch = {};
+            bytes = 0;
+        }
+    };
+    for (const QJsonObject& item : items) {
+        const std::size_t size = JsonSize(item);
+        if (!batch.isEmpty() && bytes + size > MAX_PAGE_BYTES) {
+            flush();
+        }
+        batch.append(item);
+        bytes += size;
+    }
+    flush();
+}
+
+void ChatSessions::SetProblem(Chat& chat, const QString& problem) {
+    if (chat.Problem == problem) {
+        return;
+    }
+    chat.Problem = problem;
+    PublishStatus(chat);
+}
+
+void ChatSessions::AnswerWaiters(Chat& chat) {
+    std::vector<Reply> waiters = std::exchange(chat.Waiters, {});
+    for (Reply& reply : waiters) {
+        reply(OpenResult(chat));
+    }
+}
+
+// The transcript of the session: where the listing says it is, else in any
+// directory of projects/.
+void ChatSessions::FindTranscript(Chat& chat) {
+    if (!chat.Path.isEmpty() && QFile::exists(chat.Path)) {
+        return;
+    }
+    chat.Path.clear();
+    if (!IsTranscriptId(chat.TranscriptId)) {
+        return;
+    }
+    const QString name = chat.TranscriptId + QStringLiteral(".jsonl");
+    const QString projects = ConfigDirectory() + QStringLiteral("/projects");
+    const QString guess =
+        projects + u'/' + MungedDirectory(chat.Cwd) + u'/' + name;
+    if (QFile::exists(guess)) {
+        chat.Path = guess;
+        return;
+    }
+    const QDir directory(projects);
+    for (const QString& entry :
+         directory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString candidate = directory.filePath(entry) + u'/' + name;
+        if (QFile::exists(candidate)) {
+            chat.Path = candidate;
+            return;
+        }
+    }
+}
+
+// True if the file is another one than at the last look and the chat was
+// blocked by a line over the limit in the old one: it is read again.
+bool ChatSessions::ReplacedFile(Chat& chat) {
+    if (chat.Path.isEmpty()) {
+        return false;
+    }
+    const unsigned long long inode = InodeOf(chat.Path);
+    if (inode == chat.Inode) {
+        return false;
+    }
+    chat.Inode = inode;
+    return std::exchange(chat.TooLarge, false);
+}
+
+// The file and its directory of every open chat; a chat whose file is not
+// there yet has the nearest directory that is.
+void ChatSessions::SyncWatcher() {
+    QSet<QString> wanted;
+    for (const auto& [id, chat] : Chats_) {
+        if (!chat->Path.isEmpty()) {
+            wanted.insert(chat->Path);
+            wanted.insert(QFileInfo(chat->Path).absolutePath());
+            continue;
+        }
+        QString directory = ConfigDirectory() + QStringLiteral("/projects/") +
+                            MungedDirectory(chat->Cwd);
+        for (int up = 0; up < 3; ++up) {
+            if (QDir(directory).exists()) {
+                wanted.insert(directory);
+                break;
+            }
+            directory = QFileInfo(directory).absolutePath();
+        }
+    }
+    QStringList have = Watcher_.files();
+    have += Watcher_.directories();
+    QStringList stale;
+    for (const QString& path : have) {
+        if (!wanted.contains(path)) {
+            stale.append(path);
+        }
+    }
+    if (!stale.isEmpty()) {
+        Watcher_.removePaths(stale);
+    }
+    QStringList missing;
+    for (const QString& path : wanted) {
+        if (!have.contains(path)) {
+            missing.append(path);
+        }
+    }
+    if (!missing.isEmpty()) {
+        Watcher_.addPaths(missing);
+    }
+}
+
+void ChatSessions::OnFileEvent(const QString& path) {
+    for (auto& [id, chat] : Chats_) {
+        if (!chat->Path.isEmpty() && path != chat->Path &&
+            path != QFileInfo(chat->Path).absolutePath()) {
+            continue;
+        }
+        FindTranscript(*chat);
+        ReplacedFile(*chat);
+        ScheduleRead(*chat, false);
+    }
+    // A file that was replaced is no longer watched by its name.
+    SyncWatcher();
+}
+
+void ChatSessions::ScheduleRead(Chat& chat, bool immediately) {
+    if (!Ready() || chat.Opens == 0 || chat.TooLarge ||
+        !IsTranscriptId(chat.TranscriptId)) {
+        return;
+    }
+    if (chat.Reading) {
+        chat.Dirty = true;
+        return;
+    }
+    if (chat.Timer.isActive()) {
+        return;
+    }
+    // Not sooner than the longer of 100 ms and the last read after its end.
+    qint64 wait = 0;
+    if (chat.LastEnd.isValid()) {
+        const qint64 pause =
+            std::max<qint64>(MIN_READ_PAUSE.count(), chat.LastMilliseconds);
+        wait = std::max<qint64>(0, pause - chat.LastEnd.elapsed());
+    }
+    if (!immediately) {
+        wait = std::max<qint64>(wait, MIN_READ_PAUSE.count());
+    }
+    chat.Timer.start(std::chrono::milliseconds(wait));
+}
+
+void ChatSessions::StartRead(Chat& chat) {
+    if (!Ready() || chat.Reading || chat.Opens == 0) {
+        return;
+    }
+    chat.Reading = true;
+    chat.Dirty = false;
+    chat.ReadStarted.start();
+    const QString id = chat.Id;
+    const quint64 generation = chat.Generation;
+    Reader_.Read(chat.TranscriptId, [this, id, generation](AcpRead read) {
+        const auto it = Chats_.find(id);
+        if (it == Chats_.end() || it->second->Generation != generation) {
+            return;
+        }
+        OnRead(*it->second, std::move(read));
+    });
+}
+
+void ChatSessions::OnRead(Chat& chat, AcpRead read) {
+    chat.Reading = false;
+    chat.LastMilliseconds = chat.ReadStarted.elapsed();
+    chat.LastEnd.start();
+    switch (read.Kind) {
+        case AcpRead::EKind::Updates:
+            chat.NoFile = false;
+            ApplyRead(chat, read);
+            SetProblem(chat, {});
+            break;
+        case AcpRead::EKind::NoFile: {
+            // A chat with nothing in it, for now.
+            chat.NoFile = true;
+            AcpRead empty;
+            ApplyRead(chat, empty);
+            SetProblem(chat, {});
+            break;
+        }
+        case AcpRead::EKind::TooLarge:
+            chat.TooLarge = true;
+            chat.Inode = InodeOf(chat.Path);
+            SetProblem(chat, read.Problem);
+            break;
+        case AcpRead::EKind::Problem:
+        case AcpRead::EKind::Timeout:
+            SetProblem(chat, read.Problem);
+            break;
+        case AcpRead::EKind::Retry:
+            break;
+    }
+    AnswerWaiters(chat);
+    if (chat.Dirty) {
+        ScheduleRead(chat, false);
+    }
+}
+
+void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
+    const auto log = [](ChatList& list) {
+        for (const QString& warning : list.TakeWarnings()) {
+            qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
+        }
+    };
+    if (!read.FromStart) {
+        for (const QJsonObject& update : read.Updates) {
+            chat.List->Apply(update);
+        }
+        chat.List->Reapply();
+        log(*chat.List);
+        PublishItems(chat, chat.List->TakeChanged());
+        return;
+    }
+    auto next = std::make_unique<ChatList>();
+    for (const QJsonObject& update : read.Updates) {
+        next->Apply(update);
+    }
+    next->SetWaiting(IsWaiting(chat));
+    next->TakeChanged();
+    log(*next);
+    const ItemsDiff diff = DiffItems(chat.List->Items(), next->Items());
+    chat.List = std::move(next);
+    const bool first = !std::exchange(chat.Loaded, true);
+    const bool forced = std::exchange(chat.ForceReset, false);
+    if (first) {
+        // An open that waits is answered with the list itself.
+        if (chat.Waiters.empty()) {
+            PublishReset(chat);
+        }
+    } else if (forced || diff.Reset) {
+        PublishReset(chat);
+    } else {
+        PublishItems(chat, diff.Items);
+    }
+}
+
+void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
+    if (found == nullptr) {
+        chat.Present = false;
+        PublishStatus(chat);
+        return;
+    }
+    chat.Present = true;
+    const bool changed = !chat.TranscriptId.isEmpty() &&
+                         chat.TranscriptId != found->TranscriptId;
+    chat.Cwd = found->WorkingDirectory;
+    chat.State = found->State;
+    chat.WaitingFor = found->WaitingFor;
+    if (changed) {
+        // Another file: the cursor, the answer that is on its way and the
+        // path are the old one's.
+        Reader_.Forget(chat.TranscriptId);
+        ++chat.Generation;
+        chat.Reading = false;
+        chat.Dirty = false;
+        chat.Timer.stop();
+        chat.Path.clear();
+        chat.Inode = 0;
+        chat.TooLarge = false;
+        chat.NoFile = false;
+        chat.ForceReset = chat.Loaded;
+        chat.Problem.clear();
+    }
+    chat.TranscriptId = found->TranscriptId;
+    if (chat.Loaded && !changed) {
+        // The change of what the session waits for: the one `tool`, and no
+        // read.
+        chat.List->SetWaiting(IsWaiting(chat));
+        PublishItems(chat, chat.List->TakeChanged());
+    }
+    PublishStatus(chat);
+    FindTranscript(chat);
+    const bool replaced = ReplacedFile(chat);
+    if (changed || replaced || chat.NoFile || (!chat.Loaded && !chat.Reading)) {
+        ScheduleRead(chat, changed);
+    }
+}
+
+void ChatSessions::OnListing(const std::vector<Session>& sessions) {
+    Listing_ = sessions;
+    Listed_ = true;
+    for (auto& [id, chat] : Chats_) {
+        ApplyListing(*chat, Find(Listing_, id));
+    }
+    SyncWatcher();
+}
+
+void ChatSessions::Open(const QString& id, Reply reply) {
+    const Session* found = Find(Listing_, id);
+    if (!Listed_ || found == nullptr) {
+        reply(InvalidParams(
+            QStringLiteral("session %1 is not in the listing").arg(id)));
+        return;
+    }
+    std::unique_ptr<Chat>& slot = Chats_[id];
+    if (!slot) {
+        slot = std::make_unique<Chat>();
+        slot->Id = id;
+        slot->Timer.setSingleShot(true);
+        Chat* chat = slot.get();
+        connect(&chat->Timer, &QTimer::timeout, this,
+                [this, chat] { StartRead(*chat); });
+        ++slot->Opens;
+        ApplyListing(*slot, found);
+        SyncWatcher();
+    } else {
+        ++slot->Opens;
+        if (slot->TooLarge) {
+            // Opened again: the line limit is tried once more.
+            slot->TooLarge = false;
+            slot->Problem.clear();
+            PublishStatus(*slot);
+            ScheduleRead(*slot, true);
+        }
+    }
+    Chat& chat = *slot;
+    if (!Ready() || chat.Loaded || !IsTranscriptId(chat.TranscriptId)) {
+        reply(OpenResult(chat));
+        return;
+    }
+    chat.Waiters.push_back(std::move(reply));
+    ScheduleRead(chat, true);
+}
+
+bool ChatSessions::Close(const QString& id) {
+    const auto it = Chats_.find(id);
+    if (it == Chats_.end()) {
+        return false;
+    }
+    Chat& chat = *it->second;
+    if (--chat.Opens > 0) {
+        return true;
+    }
+    ++chat.Generation;
+    AnswerWaiters(chat);
+    Reader_.Forget(chat.TranscriptId);
+    Chats_.erase(it);
+    SyncWatcher();
+    if (Chats_.empty()) {
+        Reader_.Stop();
+    }
+    return true;
+}
+
+jsonrpc::Result ChatSessions::History(const QJsonObject& args) {
+    const auto before = jsonrpc::ToInteger(args.value(Key("before")));
+    if (!before) {
+        return InvalidParams(
+            QStringLiteral("claude.chat.history takes {session, before, "
+                           "limit?}: before is an integer"));
+    }
+    int limit = MAX_PAGE_ITEMS;
+    if (args.contains(Key("limit"))) {
+        const auto given = jsonrpc::ToInteger(args.value(Key("limit")));
+        if (!given || *given < 1 || *given > MAX_PAGE_ITEMS) {
+            return InvalidParams(
+                QStringLiteral("limit is an integer from 1 to 200"));
+        }
+        limit = static_cast<int>(*given);
+    }
+    const auto it = Chats_.find(args.value(Key("session")).toString());
+    if (it == Chats_.end()) {
+        return InvalidParams(
+            QStringLiteral("the chat of the session is not open"));
+    }
+    const Page page = TakePage(it->second->List->Items(), *before, limit);
+    return QJsonObject{{Key("rev"), static_cast<qint64>(it->second->Rev)},
+                       {Key("items"), page.Items},
+                       {Key("more"), page.More}};
+}
+
+void ChatSessions::Send(const QString& id, const QJsonValue& text,
+                        Reply reply) {
+    if (!text.isString() || text.toString().isEmpty() ||
+        text.toString().contains(QChar(0)) ||
+        static_cast<std::size_t>(text.toString().toUtf8().size()) >
+            MAX_SEND_BYTES) {
+        reply(InvalidParams(QStringLiteral(
+            "text is a non-empty string without NUL, up to 256 KiB")));
+        return;
+    }
+    // The state is that of a run of `claude agents` that starts now, not of
+    // the last poll.
+    Host_.RunListing([this, id, text = text.toString(),
+                      reply = std::move(reply)](
+                         std::expected<std::vector<Session>, QString> run) {
+        if (!run) {
+            reply(Failed(run.error()));
+            return;
+        }
+        const Session* session = Find(*run, id);
+        if (session == nullptr) {
+            reply(InvalidParams(
+                QStringLiteral("session %1 is not in the listing").arg(id)));
+            return;
+        }
+        if (session->State == Key("blocked")) {
+            reply(Failed(QStringLiteral(
+                "session is blocked; continue in the terminal")));
+            return;
+        }
+        Host_.Request(Key("session.send"),
+                      {{Key("agent"), Key("claude")},
+                       {Key("session"), id},
+                       {Key("paste"), text},
+                       {Key("keys"), QJsonArray{Key("Enter")}}},
+                      [reply](const QJsonObject& response) {
+                          reply(FromResponse(response));
+                      });
+    });
+}
+
+void ChatSessions::Interrupt(const QString& id, Reply reply) {
+    const Session* session = Find(Listing_, id);
+    if (session == nullptr || session->State != Key("working")) {
+        reply(Failed(QStringLiteral("nothing to interrupt")));
+        return;
+    }
+    QElapsedTimer& last = Interrupts_[id];
+    if (last.isValid() && last.elapsed() < Options_.InterruptGap.count()) {
+        // A second Esc would open the rewind menu of Claude Code.
+        reply(QJsonValue());
+        return;
+    }
+    last.start();
+    Host_.Request(Key("session.send"),
+                  {{Key("agent"), Key("claude")},
+                   {Key("session"), id},
+                   {Key("keys"), QJsonArray{Key("Escape")}}},
+                  [reply = std::move(reply)](const QJsonObject& response) {
+                      reply(FromResponse(response));
+                  });
+}
+
+}  // namespace roost::claude

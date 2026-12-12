@@ -109,6 +109,22 @@ public:
     // {state, problem?, adapterVersion?, downloadBytes?}
     QJsonObject Runtime() const;
 
+    // What the reader of the sessions takes from the readiness (acp_reader).
+    // The adapter binary and the directory of its version, empty unless the
+    // state is `ready`.
+    QString AdapterProgram() const;
+    QString AdapterDirectory() const;
+    QString AdapterVersion() const;
+    // The reader gave up on a ready adapter: `failed` with the reason. Retry
+    // (a close, then an open) checks the install again.
+    void ReportFailure(const QString& problem);
+    // The adapter that was installed by this process exited before it
+    // answered: its directory is removed and installed again. True once per
+    // install; false for an adapter that was there before, or once the
+    // adapter has answered (AdapterAnswered).
+    bool Reinstall();
+    void AdapterAnswered() { Fresh_ = false; }
+
 signals:
     // The runtime changed; this is the payload of the event.
     void Changed(const QJsonObject& runtime);
@@ -138,6 +154,8 @@ private:
 
     EConsent Consent_ = EConsent::Unset;
     bool Checked_ = false;
+    // Installed by this process and not yet heard from.
+    bool Fresh_ = false;
     int Opens_ = 0;
     EState State_ = EState::Consent;
     QString Problem_;

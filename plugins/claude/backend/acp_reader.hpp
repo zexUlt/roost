@@ -1,0 +1,153 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QString>
+#include <QTimer>
+
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "common/child_lifeline.hpp"
+
+// The process of claude-agent-acp and `_session/read` over its stdio
+// (design.md §7, "Chat Claude"): one process per backend, the reads one at a
+// time in a queue, a cursor per session.
+namespace roost::claude {
+
+// One line of the adapter's stdout may not be longer than this.
+inline constexpr qsizetype MAX_LINE_LENGTH = 16LL * 1024 * 1024;
+
+// What the adapter is started with: the binary, its version for the messages,
+// and the whole environment (nothing is inherited).
+struct AcpStart {
+    QString Program;
+    QString Version;
+    QProcessEnvironment Environment;
+};
+
+// The answer to one read, by the table of design.md §7 (checked top to
+// bottom).
+struct AcpRead {
+    enum class EKind {
+        // The updates of the read, in the order they came.
+        Updates,
+        // -32002: the file is not there yet.
+        NoFile,
+        // An error that the person is told about; Problem is its text.
+        Problem,
+        // An error that goes away by itself: read again at the next change.
+        Retry,
+        // A line over MAX_LINE_LENGTH: Problem is set, the adapter restarts,
+        // and this is no crash.
+        TooLarge,
+        // No answer in time: Problem is set, the adapter was killed.
+        Timeout
+    };
+    EKind Kind = EKind::Updates;
+    std::vector<QJsonObject> Updates;
+    // Updates: the read began at the start of the transcript (the first one,
+    // one after `{}`, or the fallback after invalid_cursor).
+    bool FromStart = true;
+    QString Problem;
+};
+
+class AcpReader : public QObject {
+    Q_OBJECT
+
+public:
+    // Called whenever the adapter has to be started: nullopt if the reading
+    // is not ready.
+    using StartSource = std::function<std::optional<AcpStart>()>;
+    using Done = std::function<void(AcpRead)>;
+
+    struct Options {
+        // For `initialize` and for each `_session/read`.
+        std::chrono::milliseconds Timeout{30'000};
+        // Crashes and timeouts in a row after which the reader gives up.
+        int MaxFailures = 3;
+    };
+
+    AcpReader(StartSource source, Options options, QObject* parent = nullptr);
+    ~AcpReader() override;
+
+    AcpReader(const AcpReader&) = delete;
+    AcpReader& operator=(const AcpReader&) = delete;
+
+    // Queues a read of a session; `done` is called once, unless Forget or Stop
+    // drops it first. One session has at most one read queued or going.
+    void Read(const QString& sessionId, Done done);
+    // Drops the cursor, and the read of the session if it is queued or going:
+    // `done` is never called for it.
+    void Forget(const QString& sessionId);
+    // Kills the adapter and drops everything, cursors included.
+    void Stop();
+
+    bool Running() const { return State_ != EState::Stopped; }
+
+signals:
+    // The adapter answered `initialize`: it is installed right.
+    void Answered();
+    // The reader gave up: the adapter cannot read sessions, exited before it
+    // answered (`beforeAnswer`), or failed `MaxFailures` times in a row. It
+    // has stopped and dropped everything.
+    void Failed(const QString& problem, bool beforeAnswer);
+
+private:
+    enum class EState { Stopped, Starting, Idle, Reading };
+    struct Entry {
+        QString SessionId;
+        Done Callback;
+        // Set once sent.
+        bool FromStart = true;
+    };
+
+    void Pump();
+    void StartProcess();
+    void SendRead();
+    void Write(const QJsonObject& message);
+    void OnOutput();
+    void OnLine(const QByteArray& line);
+    void OnInitialized(const QJsonObject& response);
+    void OnReadResponse(const QJsonObject& response);
+    void OnExited(const QString& how);
+    void OnTimeout();
+    // Kills the process; the queue stays.
+    void Kill();
+    // Entry going now to the callback, the reader Idle (or Stopped after a
+    // kill), and the queue pumped.
+    void Finish(AcpRead result);
+    // One crash or timeout in a row: true if that was the last one allowed.
+    bool CountFailure();
+    void GiveUp(const QString& problem, bool beforeAnswer);
+
+    StartSource Source_;
+    Options Options_;
+    EState State_ = EState::Stopped;
+    std::unique_ptr<QProcess> Process_;
+    std::unique_ptr<plugin::ChildLifeline> Lifeline_;
+    QTimer Timer_;
+    QByteArray Buffer_;
+    QString Version_;
+    QString LastStderr_;
+    qint64 NextId_ = 1;
+    qint64 InitializeId_ = 0;
+    qint64 ReadId_ = 0;
+    std::deque<Entry> Queue_;
+    // The entry that is sent: the front of the queue while Reading.
+    std::vector<QJsonObject> Updates_;
+    QHash<QString, QString> Cursors_;
+    int Failures_ = 0;
+    // Lines of the adapter that are no JSON are logged once.
+    bool MalformedLogged_ = false;
+};
+
+}  // namespace roost::claude
