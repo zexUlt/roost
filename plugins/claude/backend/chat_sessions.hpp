@@ -1,0 +1,130 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QFileSystemWatcher>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+#include <chrono>
+#include <expected>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+#include "claude/backend/acp_reader.hpp"
+#include "claude/backend/agents.hpp"
+#include "claude/backend/chat_items.hpp"
+#include "claude/backend/chat_runtime.hpp"
+#include "common/json_rpc.hpp"
+
+namespace roost::claude {
+
+// The pauses and limits of the reading (design.md §7, "Chat Claude").
+inline constexpr std::chrono::milliseconds MIN_READ_PAUSE{100};
+inline constexpr int MAX_PAGE_ITEMS = 200;
+inline constexpr std::size_t MAX_PAGE_BYTES = 4ULL * 1024 * 1024;
+inline constexpr std::size_t MAX_SEND_BYTES = 256ULL * 1024;
+
+struct ChatHost {
+    // bus.publish of an event of this plugin.
+    std::function<void(const QString& name, const QJsonObject& payload)>
+        Publish;
+    // A request of the backend to roostd; the handler gets the whole response.
+    std::function<void(const QString& method, const QJsonObject& params,
+                       std::function<void(const QJsonObject&)>)>
+        Request;
+    // A fresh `claude agents --json --all`.
+    std::function<void(
+        std::function<void(std::expected<std::vector<Session>, QString>)>)>
+        RunListing;
+};
+
+struct ChatOptions {
+    AcpReader::Options Reader;
+    // Esc is sent at most once in this time.
+    std::chrono::milliseconds InterruptGap{1'000};
+};
+
+// The chats of the sessions that are open (design.md §7, "Chat" and "Chat
+// Claude"): for each, the list of items, the file watch of its transcript,
+// the reads through AcpReader, and the events. The listing comes from the
+// adapter after every run of `claude agents`.
+class ChatSessions : public QObject {
+    Q_OBJECT
+
+public:
+    using Reply = std::function<void(plugin::jsonrpc::Result)>;
+
+    ChatSessions(ChatRuntime& runtime, ChatHost host, ChatOptions options,
+                 QObject* parent = nullptr);
+    ~ChatSessions() override;
+
+    ChatSessions(const ChatSessions&) = delete;
+    ChatSessions& operator=(const ChatSessions&) = delete;
+
+    // The sessions of the last successful run of `claude agents`.
+    void OnListing(const std::vector<Session>& sessions);
+
+    // `reply` gets {rev, items, more, status, runtime}, or InvalidParams for a
+    // session that the last listing does not have. Counts one open on success;
+    // the caller counts that of the runtime.
+    void Open(const QString& id, Reply reply);
+    // False for a session that is not open: there is nothing to count.
+    bool Close(const QString& id);
+    // {session, before, limit?} -> {rev, items, more}
+    plugin::jsonrpc::Result History(const QJsonObject& args);
+    void Send(const QString& id, const QJsonValue& text, Reply reply);
+    void Interrupt(const QString& id, Reply reply);
+
+    // Tells whether the session has a chat open.
+    bool IsOpen(const QString& id) const;
+    // The first listing has come.
+    bool Listed() const { return Listed_; }
+
+private:
+    struct Chat;
+
+    bool Ready() const;
+    std::optional<AcpStart> Start() const;
+    void OnRuntime(const QJsonObject& runtime);
+    void ApplyListing(Chat& chat, const Session* found);
+    void ScheduleRead(Chat& chat, bool immediately);
+    void StartRead(Chat& chat);
+    void OnRead(Chat& chat, AcpRead read);
+    void ApplyRead(Chat& chat, AcpRead& read);
+    void SetProblem(Chat& chat, const QString& problem);
+    void AnswerWaiters(Chat& chat);
+    void OnFileEvent(const QString& path);
+    void FindTranscript(Chat& chat);
+    bool ReplacedFile(Chat& chat);
+    void SyncWatcher();
+    QString NearestDirectory(const Chat& chat) const;
+    void AbandonReads();
+    QString ConfigDirectory() const;
+
+    QJsonObject OpenResult(const Chat& chat) const;
+    QJsonObject StatusOf(const Chat& chat) const;
+    void PublishStatus(Chat& chat);
+    // Publishes an event of the session with the next `rev`.
+    void PublishEvent(Chat& chat, const QString& kind, QJsonObject payload);
+    void PublishItems(Chat& chat, const std::vector<QJsonObject>& items);
+    void PublishReset(Chat& chat);
+
+    ChatRuntime& Runtime_;
+    ChatHost Host_;
+    ChatOptions Options_;
+    AcpReader Reader_;
+    QFileSystemWatcher Watcher_;
+    std::vector<Session> Listing_;
+    bool Listed_ = false;
+    // The last Esc sent, by session.
+    std::map<QString, QElapsedTimer> Interrupts_;
+    std::set<QString> Warned_;
+    std::map<QString, std::unique_ptr<Chat>> Chats_;
+};
+
+}  // namespace roost::claude

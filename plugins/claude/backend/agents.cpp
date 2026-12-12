@@ -161,6 +161,16 @@ std::expected<Listing, QString> ParseAgents(QByteArrayView output) {
         session.Title = name.isEmpty() ? session.Id : name;
         session.WorkingDirectory =
             entry.value(QStringLiteral("cwd")).toString();
+        session.TranscriptId =
+            entry.value(QStringLiteral("sessionId")).toString();
+        const QJsonValue waiting = entry.value(QStringLiteral("waitingFor"));
+        session.WaitingFor =
+            waiting.isString()
+                ? waiting.toString()
+                : (waiting.isObject()
+                       ? QString::fromUtf8(QJsonDocument(waiting.toObject())
+                                               .toJson(QJsonDocument::Compact))
+                       : QString());
         const std::optional<qint64> startedAt = plugin::jsonrpc::ToInteger(
             entry.value(QStringLiteral("startedAt")));
         session.StartedAt = startedAt.value_or(0) > 0 ? *startedAt : 0;

@@ -320,14 +320,18 @@ private slots:
              .State = "working",
              .StartedAt = 1790150000000,
              .Detail = "",
-             .Prs = {}},
+             .Prs = {},
+             .TranscriptId = {},
+             .WaitingFor = {}},
             {.Id = "bg-1b2c3d4e",
              .Title = "Review the PR",
              .WorkingDirectory = "/work/beta",
              .State = "blocked",
              .StartedAt = 1790150100000,
              .Detail = "",
-             .Prs = {}},
+             .Prs = {},
+             .TranscriptId = {},
+             .WaitingFor = {}},
             // No name: the id is the title.
             {.Id = "bg-2c3d4e5f",
              .Title = "bg-2c3d4e5f",
@@ -335,7 +339,9 @@ private slots:
              .State = "done",
              .StartedAt = 1790150200000,
              .Detail = "",
-             .Prs = {}},
+             .Prs = {},
+             .TranscriptId = {},
+             .WaitingFor = {}},
             // Done, but busy with a new turn.
             {.Id = "bg-3d4e5f60",
              .Title = "Answer a question",
@@ -343,7 +349,9 @@ private slots:
              .State = "working",
              .StartedAt = 1790150300000,
              .Detail = "",
-             .Prs = {}},
+             .Prs = {},
+             .TranscriptId = {},
+             .WaitingFor = {}},
         };
         QCOMPARE(listing->Sessions, expected);
     }
@@ -478,7 +486,9 @@ private slots:
                          .State = "blocked",
                          .StartedAt = 0,
                          .Detail = "wait",
-                         .Prs = {}})
+                         .Prs = {},
+                         .TranscriptId = {},
+                         .WaitingFor = {}})
                      .value("detail"),
                  QJsonValue("wait"));
         QVERIFY(!ToJson({.Id = "s1",
@@ -487,7 +497,9 @@ private slots:
                          .State = "blocked",
                          .StartedAt = 0,
                          .Detail = "",
-                         .Prs = {}})
+                         .Prs = {},
+                         .TranscriptId = {},
+                         .WaitingFor = {}})
                      .contains("detail"));
     }
 
@@ -550,7 +562,9 @@ private slots:
                          .State = "done",
                          .StartedAt = 5,
                          .Detail = "",
-                         .Prs = {}}),
+                         .Prs = {},
+                         .TranscriptId = {},
+                         .WaitingFor = {}}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "done"},
                               {"title", "t"},
@@ -562,7 +576,9 @@ private slots:
                          .State = "idle",
                          .StartedAt = 0,
                          .Detail = "",
-                         .Prs = {}}),
+                         .Prs = {},
+                         .TranscriptId = {},
+                         .WaitingFor = {}}),
                  (QJsonObject{{"id", "s1"},
                               {"state", "idle"},
                               {"title", "s1"},
@@ -637,7 +653,9 @@ private slots:
                                                .State = "idle",
                                                .StartedAt = 0,
                                                .Detail = "",
-                                               .Prs = {}})}));
+                                               .Prs = {},
+                                               .TranscriptId = {},
+                                               .WaitingFor = {}})}));
     }
 
     void AttachRunsClaudeAttach() {

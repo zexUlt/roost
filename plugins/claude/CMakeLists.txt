@@ -4,10 +4,12 @@ set(ROOST_CLAUDE_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/claude)
 
 # Everything of the adapter but main(), so that tests drive the real thing.
 add_library(claude_adapter_lib STATIC
+    backend/acp_reader.cpp
     backend/adapter.cpp
     backend/agents.cpp
     backend/chat_items.cpp
     backend/chat_runtime.cpp
+    backend/chat_sessions.cpp
     backend/claude_run.cpp
 )
 target_include_directories(claude_adapter_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)

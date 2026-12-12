@@ -173,6 +173,9 @@ public:
     QList<QJsonObject> Runtimes;
     // The store keeps its patches unanswered until ReleasePatches.
     bool HoldPatches = false;
+    // bg-1 has a sessionId, so that an open of it reads, and the reading
+    // runs the adapter.
+    bool Transcripts = false;
 
     ~Backend() override { Stop(); }
 
@@ -183,8 +186,27 @@ public:
         environment.insert("ROOST_DATA", data);
         environment.insert("ROOST_CLAUDE_ACP_PIN", pin);
         environment.insert("HOME", home);
-        // No `claude` anywhere: the listing fails, and nothing is run.
-        environment.insert("PATH", home + "/empty");
+        // A `claude` that lists bg-1 and bg-2, with no transcript: open
+        // waits for a listing, and nothing is read, so no adapter is run.
+        const QString bin = home + "/bin";
+        QDir().mkpath(bin);
+        QFile claude(bin + "/claude");
+        if (!claude.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            claude.write(
+                QByteArray("#!/bin/sh\necho '[{\"kind\":\"background\","
+                           "\"id\":\"bg-1\",\"state\":\"idle\"") +
+                (Transcripts ? ",\"sessionId\":\"11111111-1111-4111-"
+                               "8111-111111111111\""
+                             : "") +
+                "},{\"kind\":\"background\",\"id\":\"bg-2\","
+                "\"state\":\"idle\"}]'\n") < 0 ||
+            !claude.setPermissions(QFileDevice::ReadOwner |
+                                   QFileDevice::WriteOwner |
+                                   QFileDevice::ExeOwner)) {
+            return false;
+        }
+        claude.close();
+        environment.insert("PATH", bin);
         Process_.setProcessEnvironment(environment);
         Process_.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         connect(&Process_, &QProcess::readyReadStandardOutput, this,
@@ -800,6 +822,19 @@ private slots:
         QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
         QCOMPARE(Server_->Requests(), 2);
         QCOMPARE(Entries(Root()), QStringList{"1.0.0"});
+    }
+
+    // An adapter of a fresh install that exits before it answers is installed
+    // again once; the second one is `failed`, not a third download.
+    void AnAdapterThatDiesBeforeItAnswersIsInstalledAgainOnce() {
+        Backend backend;
+        backend.Transcripts = true;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 2);
     }
 
     void TwoOpensDuringAnInstallAreOneInstall() {

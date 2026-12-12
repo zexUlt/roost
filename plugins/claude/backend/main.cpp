@@ -47,6 +47,15 @@ int main(int argc, char** argv) {
         "acp-lock-poll-ms",
         "Milliseconds between tries of the lock of the chat adapter install.",
         "ms");
+    const QCommandLineOption acpTimeoutMs(
+        "acp-timeout-ms",
+        "Milliseconds the chat adapter may take to answer initialize or one "
+        "_session/read.",
+        "ms");
+    const QCommandLineOption interruptGapMs(
+        "interrupt-gap-ms",
+        "Milliseconds in which a second interrupt of a chat sends no Esc.",
+        "ms");
     const QCommandLineOption acpLockWaitMs(
         "acp-lock-wait-ms",
         "Milliseconds to wait for the lock of the chat adapter install that "
@@ -57,7 +66,7 @@ int main(int argc, char** argv) {
         "path");
     parser.addOptions({pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
                        jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
-                       acpTar});
+                       acpTar, acpTimeoutMs, interruptGapMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -109,6 +118,10 @@ int main(int argc, char** argv) {
         parser.value(acpStallMs), options.Chat.StallTimeout);
     options.Chat.LockPoll = roost::plugin::Milliseconds(
         parser.value(acpLockPollMs), options.Chat.LockPoll);
+    options.Reading.Reader.Timeout = roost::plugin::Milliseconds(
+        parser.value(acpTimeoutMs), options.Reading.Reader.Timeout);
+    options.Reading.InterruptGap = roost::plugin::Milliseconds(
+        parser.value(interruptGapMs), options.Reading.InterruptGap);
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 
     roost::claude::Adapter adapter(options, roost::plugin::SendStdio);

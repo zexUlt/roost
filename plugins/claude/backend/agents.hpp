@@ -26,8 +26,19 @@ struct Session {
     QString Detail;
     // https URLs of the pull requests in `children` of its state.json.
     QStringList Prs;
+    // For the chat only (design.md §7, "Chat Claude"), never sent to roostd:
+    // `sessionId` of the transcript, and what the session waits for
+    // (`waitingFor`).
+    QString TranscriptId;
+    QString WaitingFor;
 
-    bool operator==(const Session&) const = default;
+    // The fields roostd is told about; the two above are not among them.
+    bool operator==(const Session& other) const {
+        return Id == other.Id && Title == other.Title &&
+               WorkingDirectory == other.WorkingDirectory &&
+               State == other.State && StartedAt == other.StartedAt &&
+               Detail == other.Detail && Prs == other.Prs;
+    }
 };
 
 // {id, state, title, cwd, startedAt?, detail?, prs?}, as agent.listSessions

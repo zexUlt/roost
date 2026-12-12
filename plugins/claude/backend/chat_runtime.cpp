@@ -211,6 +211,9 @@ void ChatRuntime::Open(const QString& session) {
     ++Opens_[session];
     if (!Checked_ || (again && State_ == EState::Failed)) {
         Checked_ = true;
+        if (again) {
+            Reinstalled_ = false;
+        }
         Ensure();
     }
 }
@@ -253,6 +256,36 @@ QJsonObject ChatRuntime::Runtime() const {
         }
     }
     return runtime;
+}
+
+QString ChatRuntime::AdapterDirectory() const {
+    return State_ == EState::Ready && Pin_ ? VersionDirectory() : QString();
+}
+
+QString ChatRuntime::AdapterProgram() const {
+    return State_ == EState::Ready && Pin_
+               ? VersionDirectory() + u'/' + Pin_->Member
+               : QString();
+}
+
+QString ChatRuntime::AdapterVersion() const {
+    return Pin_ ? Pin_->Version : QString();
+}
+
+void ChatRuntime::ReportFailure(const QString& problem) {
+    if (State_ == EState::Ready) {
+        Fail(problem);
+    }
+}
+
+bool ChatRuntime::Reinstall() {
+    if (!Fresh_ || Reinstalled_ || State_ != EState::Ready || !Pin_) {
+        return false;
+    }
+    Reinstalled_ = true;
+    QDir(VersionDirectory()).removeRecursively();
+    Ensure();
+    return true;
 }
 
 void ChatRuntime::SetState(EState state, const QString& problem) {
@@ -543,6 +576,7 @@ void ChatRuntime::Install() {
         QDir(root.filePath(name)).removeRecursively();
     }
     StopInstall();
+    Fresh_ = true;
     SetState(EState::Ready);
 }
 
