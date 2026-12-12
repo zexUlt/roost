@@ -93,7 +93,9 @@ std::expected<QByteArray, QString> WarmSession::EncodeKey(EKey key) const {
     if (auto synced = encoder->SyncFrom(Terminal_); !synced) {
         return std::unexpected(synced.error());
     }
-    return encoder->Encode(KeyEvent{.Key = key});
+    KeyEvent event;
+    event.Key = key;
+    return encoder->Encode(event);
 }
 
 std::expected<void, QString> WarmSession::SetColors(
