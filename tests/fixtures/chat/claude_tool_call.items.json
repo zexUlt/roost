@@ -1,0 +1,4 @@
+[
+  {"id": "toolu-2", "seq": 0, "kind": "tool", "name": "Bash", "toolKind": "execute",
+   "title": "echo hello", "input": {"command": "echo hello"}, "status": "completed", "output": "hello"}
+]

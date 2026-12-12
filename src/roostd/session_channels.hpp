@@ -11,9 +11,11 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 
+#include "core/login_shell.hpp"
 #include "roostd/server.hpp"
 #include "roostd/warm_pool.hpp"
 
@@ -74,10 +76,10 @@ class PluginHost;
 //
 //   shell.spawn {command?, cwd?, columns?, rows?}   {id}
 //     Starts a shell of the calling connection: command is an array of the
-//     program and its arguments (default: $SHELL, else /bin/sh), cwd the
-//     working directory, columns and rows as for session.open (default
-//     80x24). InvalidParams for bad params; InternalError if it does not
-//     start. With settings.shellIntegration on, a zsh, bash or fish (the
+//     program and its arguments (default: the passwd shell, else $SHELL, else
+//     /bin/sh), cwd the working directory, columns and rows as for session.open
+//     (default 80x24). InvalidParams for bad params; InternalError if it does
+//     not start. With settings.shellIntegration on, a zsh, bash or fish (the
 //     default, or the program of command, with no arguments but -l and -i)
 //     is started with scripts that report its directory and prompt marks
 //     (shell_integration.hpp); the setting is read at each spawn.
@@ -117,6 +119,12 @@ public:
     SessionChannels& operator=(const SessionChannels&) = delete;
 
     WarmPool& Pool() { return Pool_; }
+
+    // Test seam: where the passwd shell comes from (getpwuid by default; a
+    // test does not depend on the shell of the real account).
+    void SetPasswdShell(std::function<QString()> lookup) {
+        PasswdShell_ = std::move(lookup);
+    }
 
     // The channels of all connections.
     qsizetype ChannelCount() const;
@@ -204,6 +212,7 @@ private:
     // The session.send requests that wait, per session; the first is in work.
     QHash<WarmSessionKey, std::deque<std::shared_ptr<PendingSend>>> SendQueues_;
     quint64 LastShell_ = 0;
+    std::function<QString()> PasswdShell_ = SystemPasswdShell;
     // The missing scripts are logged once, not at every shell.
     bool LoggedNoScripts_ = false;
     // Part of every shell id: a window that holds an id of an earlier roostd

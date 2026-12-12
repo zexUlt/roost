@@ -1719,9 +1719,10 @@ target_compile_definitions(install_layout_test PRIVATE
     NOTIFICATIONS_LIBRARY_FILE="$<TARGET_FILE_NAME:notifications_library>"
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
     LOGS_MODULE_FILE="$<TARGET_FILE_NAME:logs_qml>"
+    CHAT_MODULE_FILE="$<TARGET_FILE_NAME:chat_qml>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(install_layout_test roost roostd claude-adapter codex-adapter
-    notifications-backend notifications_library sessions_qml logs_qml)
+    notifications-backend notifications_library sessions_qml logs_qml chat_qml)
 # The manifest of the install in the build directory, shared with sdk_install_test.
 set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_dir)
 
@@ -2031,3 +2032,9 @@ add_dependencies(logs_module_test logs_qml)
 # The reader runs in a thread of its own and hands batches to the model through
 # queued signals (Qt's queue, so not threads_std).
 set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
+
+# The model of the chat (plugins/chat) on the event sequences of
+# tests/fixtures/chat, in plain C++ with no QML engine.
+roost_add_qt_test(chat_model_test plugins/chat_model_test.cpp chat_model_lib)
+target_compile_definitions(chat_model_test PRIVATE
+    CHAT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/chat")

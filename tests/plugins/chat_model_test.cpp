@@ -1,0 +1,664 @@
+// The model of the chat (plugins/chat/qml_types/chat_model.hpp) and the diffs
+// it shows, driven with no QML engine by the event sequences that
+// tests/fixtures/chat gives: what the backend sends, as the bus delivers it.
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTest>
+
+#include "chat/model/diff.hpp"
+#include "chat/qml_types/chat_model.hpp"
+
+using namespace roost::chat;
+
+namespace {
+
+QVariantList Fixture(const char* name) {
+    QFile file(QStringLiteral(CHAT_FIXTURES_DIR "/") +
+               QString::fromLatin1(name));
+    if (!file.open(QIODevice::ReadOnly)) {
+        qFatal("cannot read %s", qPrintable(file.fileName()));
+    }
+    return QJsonDocument::fromJson(file.readAll()).array().toVariantList();
+}
+
+QVariantMap WithStatus(QVariantMap item, const char* status,
+                       const QString& output = {}) {
+    item["status"] = QString::fromLatin1(status);
+    if (output.isEmpty()) {
+        item.remove("output");
+    } else {
+        item["output"] = output;
+    }
+    return item;
+}
+
+QVariantMap Snapshot(qlonglong rev, const QVariantList& items,
+                     bool more = false) {
+    return {{"rev", rev},
+            {"items", items},
+            {"more", more},
+            {"status", QVariantMap{{"state", "idle"}}},
+            {"runtime", QVariantMap{{"state", "ready"}}}};
+}
+
+QVariantMap Items(qlonglong rev, const QVariantList& items) {
+    return {{"rev", rev}, {"items", items}};
+}
+
+QVariantMap Text(qlonglong seq, const QString& kind, const QString& text) {
+    return {{"id", QStringLiteral("c%1").arg(seq)},
+            {"seq", seq},
+            {"kind", kind},
+            {"text", text}};
+}
+
+QVariant Field(const ChatModel& model, int row, const char* name) {
+    const auto roles = model.roleNames();
+    for (auto it = roles.cbegin(); it != roles.cend(); ++it) {
+        if (it.value() == name) {
+            return model.data(model.index(row), it.key());
+        }
+    }
+    return {};  // not a role: the model has no such field
+}
+
+QList<qlonglong> Seqs(const ChatModel& model) {
+    QList<qlonglong> seqs;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        seqs.append(Field(model, row, "seq").toLongLong());
+    }
+    return seqs;
+}
+
+QList<qlonglong> Range(qlonglong first, qlonglong last) {
+    QList<qlonglong> seqs;
+    for (qlonglong seq = first; seq <= last; ++seq) {
+        seqs.append(seq);
+    }
+    return seqs;
+}
+
+QVariantList Texts(qlonglong first, qlonglong last) {
+    QVariantList items;
+    for (qlonglong seq = first; seq <= last; ++seq) {
+        items.append(Text(seq, "assistant", QString::number(seq)));
+    }
+    return items;
+}
+
+// The lines of a hunk as "<kind letter><text>", to compare at a glance.
+QStringList Lines(const QVariant& hunk) {
+    QStringList lines;
+    for (const QVariant& line : hunk.toMap().value("lines").toList()) {
+        const QVariantMap map = line.toMap();
+        lines.append(map.value("kind").toString().at(0).toUpper() +
+                     map.value("text").toString());
+    }
+    return lines;
+}
+
+}  // namespace
+
+class ChatModelTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    // The model
+    void TheSnapshotOfAPlainTurnGivesItsRows();
+    void TheSnapshotOfAToolCallGivesTheCardWithItsOutput();
+    void AToolResultUpdatesTheItemInPlace();
+    void WaitingAndBackIsOneItemsEventEach();
+    void EventsBeforeTheSnapshotAreKeptAndTheOldOnesDropped();
+    void AnEventWithAnOldRevAfterTheSnapshotIsDropped();
+    void ResetReplacesTheList();
+    void ASeqBeforeTheFirstLoadedIsSkippedAndOneAfterTheLastAdded();
+    void AStaleHistoryAnswerIsDropped();
+    void TwoHistoryPagesInARowEndWithMoreFalse();
+    void AFailedHistoryAllowsAnotherAsk();
+    void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
+    void AFailureOfAnOldAskKeepsTheNewOneOpen();
+    void UnknownValuesOfAToolFallBackToTheDefaults();
+    void UnknownKindsAndFieldsAreSkipped();
+    void StatusAndRuntimeReplaceThePreviousOnes();
+    void AwaitSnapshotStartsOverWithANewRev();
+    void ASnapshotWithoutRevIsIgnored();
+    // The diffs
+    void ATruncatedDiffShowsThePathOnly();
+    void APatchAndTheTwoTextsBecomeHunks();
+    void AUnifiedDiffOfSeveralHunksAndFiles();
+    void ADeletedLineThatReadsLikeAFileHeaderStaysInTheHunk();
+    void ACountThatIsLeftOutMeansOne();
+    void ATextWithoutHunksGivesNoHunks();
+    void TwoTextsWithSharedEdgesKeepThreeLinesOfContext();
+    void TwoTextsWithNoSharedLinesAreAllDeletedAndAdded();
+    void ATextWithNoOldTextIsAllAdded();
+    void TextsThatAreTheSameGiveNoHunk();
+    void ACrlfDiffHasNoCarriageReturns();
+    void OnlyTheFinalNewlineChangedStillGivesAHunk();
+};
+
+void ChatModelTest::TheSnapshotOfAPlainTurnGivesItsRows() {
+    ChatModel model;
+    QSignalSpy loaded(&model, &ChatModel::loadedChanged);
+    QVERIFY(!model.loaded());
+    model.applySnapshot(Snapshot(3, Fixture("claude_plain_turn.items.json")));
+    QCOMPARE(loaded.count(), 1);
+    QVERIFY(model.loaded());
+    QCOMPARE(model.rev(), 3);
+    QCOMPARE(Seqs(model), Range(0, 2));
+    QCOMPARE(Field(model, 0, "kind").toString(), "user");
+    QCOMPARE(Field(model, 0, "text").toString(), "Neutral sample prompt.");
+    QCOMPARE(Field(model, 1, "kind").toString(), "thinking");
+    QCOMPARE(Field(model, 1, "text").toString(), "");
+    QCOMPARE(Field(model, 2, "kind").toString(), "assistant");
+    QCOMPARE(Field(model, 2, "id").toString(), "c2");
+    QCOMPARE(model.state(), "idle");
+    QCOMPARE(model.runtimeState(), "ready");
+    QVERIFY(!model.more());
+}
+
+void ChatModelTest::TheSnapshotOfAToolCallGivesTheCardWithItsOutput() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Fixture("claude_tool_call.items.json")));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(Field(model, 0, "kind").toString(), "tool");
+    QCOMPARE(Field(model, 0, "name").toString(), "Bash");
+    QCOMPARE(Field(model, 0, "toolKind").toString(), "execute");
+    QCOMPARE(Field(model, 0, "title").toString(), "echo hello");
+    QCOMPARE(Field(model, 0, "input").toMap().value("command").toString(),
+             "echo hello");
+    QCOMPARE(Field(model, 0, "status").toString(), "completed");
+    QCOMPARE(Field(model, 0, "output").toString(), "hello");
+    QVERIFY(Field(model, 0, "diffs").toList().isEmpty());
+}
+
+void ChatModelTest::AToolResultUpdatesTheItemInPlace() {
+    QVariantMap done = Fixture("claude_tool_call.items.json").at(0).toMap();
+    done["seq"] = 1;  // after the prompt
+    ChatModel model;
+    model.applySnapshot(
+        Snapshot(1, {Text(0, "user", "run it"), WithStatus(done, "pending")}));
+    QCOMPARE(Field(model, 1, "status").toString(), "pending");
+    QVERIFY(!Field(model, 1, "output").isValid());
+
+    QSignalSpy inserted(&model, &ChatModel::rowsInserted);
+    QSignalSpy changed(&model, &ChatModel::dataChanged);
+    QSignalSpy reset(&model, &ChatModel::modelReset);
+    model.applyEvent("items", Items(2, {done}));
+    QCOMPARE(Seqs(model), Range(0, 1));
+    QCOMPARE(Field(model, 1, "status").toString(), "completed");
+    QCOMPARE(Field(model, 1, "output").toString(), "hello");
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(changed.at(0).at(0).toModelIndex().row(), 1);
+    QCOMPARE(inserted.count(), 0);
+    QCOMPARE(reset.count(), 0);
+}
+
+void ChatModelTest::WaitingAndBackIsOneItemsEventEach() {
+    const QVariantMap done =
+        Fixture("claude_tool_call.items.json").at(0).toMap();
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {WithStatus(done, "pending")}));
+    QSignalSpy changed(&model, &ChatModel::dataChanged);
+
+    model.applyEvent("items", Items(2, {WithStatus(done, "waiting")}));
+    model.applyEvent(
+        "status",
+        {{"rev", 3}, {"state", "blocked"}, {"detail", "permission prompt"}});
+    QCOMPARE(Field(model, 0, "status").toString(), "waiting");
+    QCOMPARE(model.state(), "blocked");
+    QCOMPARE(model.detail(), "permission prompt");
+    QCOMPARE(changed.count(), 1);
+
+    model.applyEvent("items", Items(4, {WithStatus(done, "pending")}));
+    model.applyEvent("status", {{"rev", 5}, {"state", "working"}});
+    QCOMPARE(Field(model, 0, "status").toString(), "pending");
+    QCOMPARE(model.state(), "working");
+    QCOMPARE(model.detail(), "");
+    QCOMPARE(changed.count(), 2);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.rev(), 5);
+}
+
+void ChatModelTest::EventsBeforeTheSnapshotAreKeptAndTheOldOnesDropped() {
+    ChatModel model;
+    QSignalSpy inserted(&model, &ChatModel::rowsInserted);
+    // The panel subscribed first: two events older than the snapshot, two
+    // newer.
+    model.applyEvent("items", Items(4, {Text(3, "assistant", "old")}));
+    model.applyEvent("status", {{"rev", 5}, {"state", "failed"}});
+    model.applyEvent("items", Items(6, {Text(3, "assistant", "three")}));
+    model.applyRuntime({{"state", "installing"}});
+    model.applyEvent("status", {{"rev", 7}, {"state", "working"}});
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(inserted.count(), 0);
+    QVERIFY(!model.loaded());
+    QCOMPARE(model.state(), "");
+
+    model.applySnapshot(Snapshot(5, Texts(0, 2)));
+    QCOMPARE(Seqs(model), Range(0, 3));
+    QCOMPARE(Field(model, 3, "text").toString(), "three");
+    QCOMPARE(model.state(), "working");
+    // The runtime event came after the snapshot was asked for: the newest.
+    QCOMPARE(model.runtimeState(), "installing");
+    QCOMPARE(model.rev(), 7);
+}
+
+void ChatModelTest::AnEventWithAnOldRevAfterTheSnapshotIsDropped() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(5, Texts(0, 1)));
+    model.applyEvent("items", Items(5, {Text(2, "assistant", "same rev")}));
+    model.applyEvent("items", Items(3, {Text(1, "assistant", "older")}));
+    QCOMPARE(Seqs(model), Range(0, 1));
+    QCOMPARE(Field(model, 1, "text").toString(), "1");
+    model.applyEvent("items", Items(6, {Text(2, "assistant", "new")}));
+    model.applyEvent("items", Items(6, {Text(3, "assistant", "twice")}));
+    QCOMPARE(Seqs(model), Range(0, 2));
+    // An event of a kind this model does not know is not applied.
+    model.applyEvent("delta", Items(7, {Text(3, "assistant", "x")}));
+    QCOMPARE(model.rev(), 6);
+}
+
+void ChatModelTest::ResetReplacesTheList() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(2, Texts(0, 4), true));
+    QVERIFY(model.more());
+    QSignalSpy reset(&model, &ChatModel::modelReset);
+    model.applyEvent("reset",
+                     {{"rev", 3}, {"items", Texts(0, 1)}, {"more", false}});
+    QCOMPARE(reset.count(), 1);
+    QCOMPARE(Seqs(model), Range(0, 1));
+    QVERIFY(!model.more());
+    QCOMPARE(model.rev(), 3);
+}
+
+void ChatModelTest::ASeqBeforeTheFirstLoadedIsSkippedAndOneAfterTheLastAdded() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(10, 12), true));
+    model.applyEvent("items", Items(2, {Text(5, "assistant", "earlier"),
+                                        Text(13, "assistant", "next"),
+                                        Text(11, "assistant", "again")}));
+    QCOMPARE(Seqs(model), (QList<qlonglong>{10, 11, 12, 13}));
+    QCOMPARE(Field(model, 1, "text").toString(), "again");
+}
+
+void ChatModelTest::AStaleHistoryAnswerIsDropped() {
+    ChatModel model;
+    QVERIFY(!model.loadOlder());  // no snapshot yet
+    model.applySnapshot(Snapshot(4, Texts(10, 12), true));
+    QSignalSpy asked(&model, &ChatModel::historyRequested);
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.count(), 1);
+    QCOMPARE(asked.at(0).at(0).toLongLong(), 10);
+    QVERIFY(model.loadingHistory());
+    QVERIFY(!model.loadOlder());  // one page at a time
+    QCOMPARE(asked.count(), 1);
+
+    // A reset takes the request back; the answer to it comes afterwards.
+    model.applyEvent("reset",
+                     {{"rev", 5}, {"items", Texts(0, 1)}, {"more", true}});
+    QVERIFY(!model.loadingHistory());
+    model.applyHistory(10,
+                       {{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
+    QCOMPARE(Seqs(model), Range(0, 1));
+    QVERIFY(model.more());
+
+    // Asked again after the reset: the answer read before it is still dropped
+    // and the new request stays open.
+    QVERIFY(model.loadOlder());
+    model.applyHistory(10,
+                       {{"rev", 4}, {"items", Texts(0, 0)}, {"more", false}});
+    QCOMPARE(Seqs(model), Range(0, 1));
+    QVERIFY(model.loadingHistory());
+    QVERIFY(model.more());
+}
+
+void ChatModelTest::TwoHistoryPagesInARowEndWithMoreFalse() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(40, 42), true));
+    QSignalSpy asked(&model, &ChatModel::historyRequested);
+
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(0).at(0).toLongLong(), 40);
+    // The page overlaps the loaded items: only the ones before the first count.
+    model.applyHistory(40,
+                       {{"rev", 1}, {"items", Texts(20, 40)}, {"more", true}});
+    QCOMPARE(Seqs(model), Range(20, 42));
+    QVERIFY(model.more());
+    QVERIFY(!model.loadingHistory());
+
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(1).at(0).toLongLong(), 20);
+    model.applyHistory(20,
+                       {{"rev", 1}, {"items", Texts(0, 19)}, {"more", false}});
+    QCOMPARE(Seqs(model), Range(0, 42));
+    QVERIFY(!model.more());
+    QVERIFY(!model.loadOlder());
+    QCOMPARE(asked.count(), 2);
+    // An answer nobody asked for changes nothing.
+    model.applyHistory(0, {{"rev", 1}, {"items", Texts(0, 1)}, {"more", true}});
+    QVERIFY(!model.more());
+}
+
+void ChatModelTest::AFailedHistoryAllowsAnotherAsk() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(5, 6), true));
+    QVERIFY(model.loadOlder());
+    model.historyFailed(5);
+    QVERIFY(!model.loadingHistory());
+    QVERIFY(model.loadOlder());
+}
+
+void ChatModelTest::AnAnswerForAnOldAskAfterAResetLeavesNoGap() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(250, 252), true));
+    QSignalSpy asked(&model, &ChatModel::historyRequested);
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(0).at(0).toLongLong(), 250);
+    model.applyEvent("reset",
+                     {{"rev", 2}, {"items", Texts(800, 801)}, {"more", true}});
+    QVERIFY(model.loadOlder());
+    QCOMPARE(asked.at(1).at(0).toLongLong(), 800);
+
+    // The answer to the first ask has a rev that is not below the reset's.
+    model.applyHistory(250,
+                       {{"rev", 2}, {"items", Texts(50, 249)}, {"more", true}});
+    QCOMPARE(Seqs(model), Range(800, 801));
+    QVERIFY(model.loadingHistory());
+
+    model.applyHistory(
+        800, {{"rev", 2}, {"items", Texts(600, 799)}, {"more", true}});
+    QCOMPARE(Seqs(model), Range(600, 801));
+    QVERIFY(!model.loadingHistory());
+}
+
+void ChatModelTest::AFailureOfAnOldAskKeepsTheNewOneOpen() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, Texts(250, 252), true));
+    QVERIFY(model.loadOlder());
+    model.applyEvent("reset",
+                     {{"rev", 2}, {"items", Texts(800, 801)}, {"more", true}});
+    QVERIFY(model.loadOlder());
+    model.historyFailed(250);
+    QVERIFY(model.loadingHistory());
+    QVERIFY(!model.loadOlder());
+    model.historyFailed(800);
+    QVERIFY(!model.loadingHistory());
+}
+
+void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {
+    QVariantMap tool = Fixture("claude_tool_call.items.json").at(0).toMap();
+    tool["toolKind"] = "teleport";
+    tool["status"] = "exploding";
+    tool["input"] = "not an object";
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {tool}));
+    QCOMPARE(Field(model, 0, "toolKind").toString(), "other");
+    QCOMPARE(Field(model, 0, "status").toString(), "pending");
+    QCOMPARE(Field(model, 0, "input").typeId(), QMetaType::QVariantMap);
+    QVERIFY(Field(model, 0, "input").toMap().isEmpty());
+}
+
+void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
+    QVariantMap withExtras = Text(1, "assistant", "kept");
+    withExtras["futureField"] = QVariantMap{{"x", 1}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(
+        1, {Text(0, "user", "first"), withExtras,
+            Text(2, "hologram", "unknown kind"),
+            QVariantMap{{"id", "no-seq"}, {"kind", "assistant"}},
+            QVariantMap{{"seq", 3}, {"kind", "assistant"}},
+            QVariantMap{{"id", "c4"}, {"seq", -1}, {"kind", "assistant"}},
+            Text(5, "notice", "careful")}));
+    QCOMPARE(Seqs(model), (QList<qlonglong>{0, 1, 5}));
+    QCOMPARE(Field(model, 1, "text").toString(), "kept");
+    QVERIFY(!Field(model, 1, "futureField").isValid());
+    QCOMPARE(Field(model, 2, "level").toString(), "info");
+
+    model.applyEvent("items", Items(2, {Text(6, "hologram", "x"),
+                                        Text(7, "assistant", "after")}));
+    QCOMPARE(Seqs(model), (QList<qlonglong>{0, 1, 5, 7}));
+    // An item of a kind it does not know does not replace a known one.
+    model.applyEvent("items", Items(3, {Text(1, "hologram", "x")}));
+    QCOMPARE(Field(model, 1, "text").toString(), "kept");
+}
+
+void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QSignalSpy status(&model, &ChatModel::statusChanged);
+    QSignalSpy runtime(&model, &ChatModel::runtimeChanged);
+
+    model.applyEvent("status",
+                     {{"rev", 2},
+                      {"state", "failed"},
+                      {"problem", "an update is larger than 16 MiB"}});
+    QCOMPARE(model.state(), "failed");
+    QCOMPARE(model.problem(), "an update is larger than 16 MiB");
+    model.applyEvent("status", {{"rev", 3}, {"state", "idle"}});
+    QCOMPARE(model.problem(), "");
+    QCOMPARE(status.count(), 2);
+
+    model.applyRuntime({{"state", "consent"},
+                        {"adapterVersion", "0.40.0"},
+                        {"downloadBytes", 184000000.0}});
+    QCOMPARE(model.runtimeState(), "consent");
+    QCOMPARE(model.adapterVersion(), "0.40.0");
+    QCOMPARE(model.downloadBytes(), 184000000);
+    model.applyRuntime(
+        {{"state", "failed"}, {"problem", "archive sha256 mismatch"}});
+    QCOMPARE(model.runtimeState(), "failed");
+    QCOMPARE(model.runtimeProblem(), "archive sha256 mismatch");
+    QCOMPARE(model.adapterVersion(), "");
+    QCOMPARE(model.downloadBytes(), 0);
+    QCOMPARE(runtime.count(), 2);
+}
+
+void ChatModelTest::AwaitSnapshotStartsOverWithANewRev() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(50, Texts(0, 2)));
+    model.awaitSnapshot();
+    QVERIFY(!model.loaded());
+    QCOMPARE(model.rowCount(), 3);  // stays on show
+    // The new process of the backend counts from the start again.
+    model.applyEvent("items", Items(2, {Text(3, "assistant", "kept")}));
+    model.applySnapshot(Snapshot(1, Texts(0, 1)));
+    QCOMPARE(Seqs(model), (QList<qlonglong>{0, 1, 3}));
+    QCOMPARE(model.rev(), 2);
+    model.applyEvent("items", Items(3, {Text(4, "assistant", "next")}));
+    QCOMPARE(Seqs(model), (QList<qlonglong>{0, 1, 3, 4}));
+}
+
+void ChatModelTest::ASnapshotWithoutRevIsIgnored() {
+    ChatModel model;
+    QTest::ignoreMessage(QtWarningMsg, "chat: a snapshot has no rev; ignored");
+    model.applySnapshot({{"items", Texts(0, 1)}});
+    QVERIFY(!model.loaded());
+    QCOMPARE(model.rowCount(), 0);
+}
+
+void ChatModelTest::ATruncatedDiffShowsThePathOnly() {
+    QVariantMap tool = Fixture("claude_tool_call.items.json").at(0).toMap();
+    tool["toolKind"] = "edit";
+    tool["diffs"] =
+        QVariantList{QVariantMap{{"path", "/src/big.cpp"}, {"truncated", true}},
+                     QVariantMap{{"path", "/src/cut.cpp"},
+                                 {"truncated", true},
+                                 {"oldText", "a\n"},
+                                 {"newText", "b\n"}}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {tool}));
+    const QVariantList diffs = Field(model, 0, "diffs").toList();
+    QCOMPARE(diffs.size(), 2);
+    for (const QVariant& diff : diffs) {
+        QVERIFY(diff.toMap().value("truncated").toBool());
+        QVERIFY(diff.toMap().value("hunks").toList().isEmpty());
+    }
+    QCOMPARE(diffs.at(0).toMap().value("path").toString(), "/src/big.cpp");
+}
+
+void ChatModelTest::APatchAndTheTwoTextsBecomeHunks() {
+    QVariantMap tool = Fixture("claude_tool_call.items.json").at(0).toMap();
+    tool["diffs"] = QVariantList{
+        QVariantMap{{"path", "a.txt"},
+                    {"patch", "@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n"}},
+        QVariantMap{
+            {"path", "b.txt"}, {"oldText", "x\ny\n"}, {"newText", "x\nz\n"}},
+        QVariantMap{{"path", ""}, {"newText", "no path, skipped"}}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {tool}));
+    const QVariantList diffs = Field(model, 0, "diffs").toList();
+    QCOMPARE(diffs.size(), 2);
+    const QVariantList patch = diffs.at(0).toMap().value("hunks").toList();
+    QCOMPARE(patch.size(), 1);
+    QCOMPARE(Lines(patch.at(0)), (QStringList{"Cone", "Dtwo", "ATWO"}));
+    const QVariantList texts = diffs.at(1).toMap().value("hunks").toList();
+    QCOMPARE(texts.size(), 1);
+    QCOMPARE(Lines(texts.at(0)), (QStringList{"Cx", "Dy", "Az"}));
+}
+
+void ChatModelTest::AUnifiedDiffOfSeveralHunksAndFiles() {
+    const QVariantList hunks =
+        ParseUnifiedDiff(QStringLiteral("diff --git a/a.txt b/a.txt\n"
+                                        "index 1111111..2222222 100644\n"
+                                        "--- a/a.txt\n"
+                                        "+++ b/a.txt\n"
+                                        "@@ -1,3 +1,3 @@ void f()\n"
+                                        " one\n"
+                                        "-two\n"
+                                        "+TWO\n"
+                                        " three\n"
+                                        "@@ -10,2 +10,3 @@\n"
+                                        " ten\n"
+                                        " eleven\n"
+                                        "+twelve\n"
+                                        "diff --git a/b.txt b/b.txt\n"
+                                        "--- a/b.txt\n"
+                                        "+++ b/b.txt\n"
+                                        "@@ -1 +1 @@\n"
+                                        "-old\n"
+                                        "+new\n"
+                                        "\\ No newline at end of file\n"));
+    QCOMPARE(hunks.size(), 3);
+    QCOMPARE(hunks.at(0).toMap().value("header").toString(),
+             "@@ -1,3 +1,3 @@ void f()");
+    QCOMPARE(Lines(hunks.at(0)),
+             (QStringList{"Cone", "Dtwo", "ATWO", "Cthree"}));
+    const QVariantList first = hunks.at(0).toMap().value("lines").toList();
+    QCOMPARE(first.at(1).toMap().value("oldLine").toInt(), 2);
+    QCOMPARE(first.at(1).toMap().value("newLine").toInt(), 0);
+    QCOMPARE(first.at(2).toMap().value("oldLine").toInt(), 0);
+    QCOMPARE(first.at(2).toMap().value("newLine").toInt(), 2);
+    QCOMPARE(first.at(3).toMap().value("oldLine").toInt(), 3);
+    QCOMPARE(first.at(3).toMap().value("newLine").toInt(), 3);
+    QCOMPARE(hunks.at(1).toMap().value("oldStart").toInt(), 10);
+    QCOMPARE(hunks.at(1).toMap().value("newCount").toInt(), 3);
+    QCOMPARE(Lines(hunks.at(1)), (QStringList{"Cten", "Celeven", "Atwelve"}));
+    QCOMPARE(Lines(hunks.at(2)), (QStringList{"Dold", "Anew"}));
+}
+
+void ChatModelTest::ADeletedLineThatReadsLikeAFileHeaderStaysInTheHunk() {
+    const QVariantList hunks =
+        ParseUnifiedDiff(QStringLiteral("@@ -1,2 +1,2 @@\n"
+                                        " keep\n"
+                                        "--- x\n"
+                                        "+++ y\n"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Ckeep", "D-- x", "A++ y"}));
+}
+
+void ChatModelTest::ACountThatIsLeftOutMeansOne() {
+    const QVariantList hunks =
+        ParseUnifiedDiff(QStringLiteral("@@ -3 +3,2 @@\n-a\n+b\n+c\n"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 2);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Da", "Ab", "Ac"}));
+}
+
+void ChatModelTest::ATextWithoutHunksGivesNoHunks() {
+    QVERIFY(ParseUnifiedDiff(QString()).isEmpty());
+    QVERIFY(
+        ParseUnifiedDiff(QStringLiteral("Binary files differ\n")).isEmpty());
+}
+
+void ChatModelTest::TwoTextsWithSharedEdgesKeepThreeLinesOfContext() {
+    const QVariantList hunks = DiffOfTexts(
+        QStringLiteral("1\n2\n3\n4\n5\nold\n7\n8\n9\n10\n11\n"),
+        QStringLiteral("1\n2\n3\n4\n5\nnew\nnewer\n7\n8\n9\n10\n11\n"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"C3", "C4", "C5", "Dold", "Anew",
+                                              "Anewer", "C7", "C8", "C9"}));
+    QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 7);
+    QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 8);
+    // Fewer shared lines than the context: all of them.
+    const QVariantList few =
+        DiffOfTexts(QStringLiteral("a\nb\nc"), QStringLiteral("a\nB\nc"));
+    QCOMPARE(Lines(few.at(0)), (QStringList{"Ca", "Db", "AB", "Cc"}));
+}
+
+void ChatModelTest::TwoTextsWithNoSharedLinesAreAllDeletedAndAdded() {
+    const QVariantList hunks =
+        DiffOfTexts(QStringLiteral("a\nb\n"), QStringLiteral("c\n"));
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Da", "Db", "Ac"}));
+    // All deleted: the new text is gone.
+    QCOMPARE(Lines(DiffOfTexts(QStringLiteral("a\n"), QString()).at(0)),
+             (QStringList{"Da"}));
+}
+
+void ChatModelTest::ATextWithNoOldTextIsAllAdded() {
+    // A new or overwritten file: ACP gives no oldText, the model gets none.
+    const QVariantList hunks =
+        DiffOfTexts(QString(), QStringLiteral("one\ntwo\n\nfour"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Aone", "Atwo", "A", "Afour"}));
+    QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 0);
+    QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 4);
+
+    QVariantMap tool = Fixture("claude_tool_call.items.json").at(0).toMap();
+    tool["diffs"] =
+        QVariantList{QVariantMap{{"path", "new.txt"}, {"newText", "hello\n"}}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {tool}));
+    const QVariantMap diff = Field(model, 0, "diffs").toList().at(0).toMap();
+    QCOMPARE(Lines(diff.value("hunks").toList().at(0)),
+             (QStringList{"Ahello"}));
+}
+
+void ChatModelTest::TextsThatAreTheSameGiveNoHunk() {
+    QVERIFY(DiffOfTexts(QStringLiteral("a\nb\n"), QStringLiteral("a\nb\n"))
+                .isEmpty());
+    QVERIFY(DiffOfTexts(QString(), QString()).isEmpty());
+}
+
+void ChatModelTest::ACrlfDiffHasNoCarriageReturns() {
+    const QVariantList hunks = ParseUnifiedDiff(
+        QStringLiteral("@@ -1,2 +1,2 @@\r\n one\r\n-two\r\n+TWO\r\n"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("header").toString(), "@@ -1,2 +1,2 @@");
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Cone", "Dtwo", "ATWO"}));
+
+    const QVariantList texts =
+        DiffOfTexts(QStringLiteral("x\r\ny\r\n"), QStringLiteral("x\r\nz\r\n"));
+    QCOMPARE(Lines(texts.at(0)), (QStringList{"Cx", "Dy", "Az"}));
+}
+
+void ChatModelTest::OnlyTheFinalNewlineChangedStillGivesAHunk() {
+    const QVariantList hunks =
+        DiffOfTexts(QStringLiteral("a\n"), QStringLiteral("a"));
+    QCOMPARE(hunks.size(), 1);
+    QCOMPARE(Lines(hunks.at(0)), (QStringList{"Da", "Aa"}));
+    QCOMPARE(hunks.at(0).toMap().value("oldCount").toInt(), 1);
+    QCOMPARE(hunks.at(0).toMap().value("newCount").toInt(), 1);
+
+    const QVariantList inner =
+        DiffOfTexts(QStringLiteral("a\nb\n"), QStringLiteral("a\nb"));
+    QCOMPARE(Lines(inner.at(0)), (QStringList{"Ca", "Db", "Ab"}));
+}
+
+QTEST_GUILESS_MAIN(ChatModelTest)
+#include "chat_model_test.moc"

@@ -364,6 +364,19 @@ private slots:
         QVERIFY(!Settings::OfThisProcess().InAppImage);
     }
 
+    // The same choice as the window shell of roostd: the passwd shell wins
+    // over $SHELL, and an unusable one gives way to it.
+    void ThePasswdShellWinsOverShell() {
+        const QString passwd = WriteShell({"A=1"}, "passwd-shell");
+        QVERIFY(!passwd.isEmpty());
+        const ScopedEnv shell("SHELL", QByteArray("/bin/sh"));
+        QCOMPARE(Settings::OfThisProcess(passwd).Shell, passwd);
+        QCOMPARE(Settings::OfThisProcess("/nonexistent/passwd").Shell,
+                 "/bin/sh");
+        const QString nologin = WriteScript("exit 1\n", "nologin");
+        QCOMPARE(Settings::OfThisProcess(nologin).Shell, "/bin/sh");
+    }
+
     void NoUsableShellIsAFallback_data() {
         QTest::addColumn<QString>("shell");
         QTest::addColumn<QString>("body");
