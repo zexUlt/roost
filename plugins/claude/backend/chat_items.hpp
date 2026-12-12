@@ -1,0 +1,124 @@
+#pragma once
+
+#include <QByteArrayView>
+#include <QHash>
+#include <QJsonObject>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <set>
+#include <vector>
+
+// The chat of a Claude session: what the `session/update` notifications of
+// `_session/read` of claude-agent-acp turn into (design.md §7, "Chat Claude",
+// the table of the parsing). Pure: no process, no file, no clock.
+namespace roost::claude {
+
+// The limits of one item (design.md §7, "Item"), in bytes of JSON after
+// escaping.
+inline constexpr std::size_t MAX_TEXT_BYTES = 256 * 1024;
+inline constexpr std::size_t MAX_OUTPUT_BYTES = 64 * 1024;
+inline constexpr std::size_t MAX_INPUT_BYTES = 64 * 1024;
+inline constexpr std::size_t MAX_DIFF_FIELD_BYTES = 256 * 1024;
+inline constexpr std::size_t MAX_DIFFS_BYTES = 512 * 1024;
+inline constexpr int MAX_TITLE_CHARS = 200;
+// All items of one session in memory, as JSON; more evicts the oldest.
+inline constexpr std::size_t MAX_LIST_BYTES = 64ULL * 1024 * 1024;
+
+// The text of the notice that stands for the evicted items.
+inline constexpr const char* EVICTED_TEXT = "Earlier history is not loaded";
+
+// What a line of the adapter's stdout is, as far as the list cares.
+struct Line {
+    enum class EKind { Update, Response, Other };
+    EKind Kind = EKind::Other;
+    // The `update` of a `session/update` notification; for Update.
+    QJsonObject Update;
+    // The `sessionId` of the notification, for Update.
+    QString SessionId;
+};
+
+// A `session/update` notification gives Update, a message with an `id` and no
+// `method` gives Response, anything else (also a line that is not JSON) Other.
+Line ParseLine(QByteArrayView line);
+
+// The items one read builds, in the order of `seq`. Feed it the updates of a
+// read in the order they came: a read from the start into a fresh list, a read
+// by a cursor into the list it continues.
+class ChatList {
+public:
+    // `maxBytes` is the cap of MAX_LIST_BYTES; tests lower it.
+    explicit ChatList(std::size_t maxBytes = MAX_LIST_BYTES);
+
+    // One `update` of a `session/update`. An update that is no item and no
+    // change of one (design.md §7) leaves the list as it is.
+    void Apply(const QJsonObject& update);
+
+    // Tells that the session waits for a human (a `waitingFor` or `blocked` in
+    // the listing): the last `tool` with status `pending` becomes `waiting`.
+    // False puts a `waiting` one back to `pending`. The flag is kept, so
+    // that Reapply after a read puts it on the call that is last by then.
+    void SetWaiting(bool waiting);
+    // Puts the kept waiting flag on the list again; after a read, which may
+    // have brought a newer `pending` call or the result of the waiting one.
+    void Reapply();
+
+    // The items with `seq` from the first one that is still held, ascending.
+    const std::deque<QJsonObject>& Items() const { return Items_; }
+    // The items added or changed since the last call, ascending by `seq`.
+    std::vector<QJsonObject> TakeChanged();
+    // Lines for the log: an update with no call, a kind of update the list
+    // does not know. One line per unknown kind for the life of the list.
+    QStringList TakeWarnings();
+
+    // The `seq` the next new item gets.
+    std::int64_t NextSeq() const { return NextSeq_; }
+
+private:
+    void Push(QJsonObject item);
+    void Replaced(std::int64_t seq);
+    void Evict();
+    QJsonObject* Tool(const QString& id);
+    void ApplyToolCall(const QJsonObject& update);
+    void ApplyToolUpdate(const QJsonObject& update);
+
+    std::size_t MaxBytes_;
+    std::deque<QJsonObject> Items_;
+    std::deque<std::size_t> Sizes_;
+    std::size_t Bytes_ = 0;
+    // `seq` of Items_.front().
+    std::int64_t FirstSeq_ = 0;
+    std::int64_t NextSeq_ = 0;
+    // toolCallId -> seq of its item.
+    QHash<QString, std::int64_t> Tools_;
+    QSet<std::int64_t> Changed_;
+    // `seq` of the tools with status `pending` or `waiting`.
+    std::set<std::int64_t> OpenTools_;
+    QStringList Warnings_;
+    QSet<QString> UnknownKinds_;
+    bool Waiting_ = false;
+};
+
+// What changes between the list a read gave before and the one a read from the
+// start gave now.
+struct ItemsDiff {
+    // True: the new list does not continue the old one, and `Items` is all of
+    // it. False: `Items` are the new and the changed ones.
+    bool Reset = false;
+    std::vector<QJsonObject> Items;
+};
+
+// The old list continues in the new one if every old item has the item of its
+// `seq` in the new list with the same `id` and `kind` and, but for a `tool`,
+// the same fields; a `tool` keeps `name` and `input` and may have its status,
+// output and diffs changed. Anything else (an old item missing, a new list
+// shorter) is a reset with all of `after`. Without a reset `Items` are the
+// new items and the changed tools. An empty `before` is no reset.
+ItemsDiff DiffItems(const std::deque<QJsonObject>& before,
+                    const std::deque<QJsonObject>& after);
+
+}  // namespace roost::claude

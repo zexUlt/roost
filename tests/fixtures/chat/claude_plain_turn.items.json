@@ -1,0 +1,4 @@
+[
+  {"id": "c0", "seq": 0, "kind": "user", "text": "Neutral sample prompt."},
+  {"id": "c1", "seq": 1, "kind": "assistant", "text": "Neutral sample text."}
+]
