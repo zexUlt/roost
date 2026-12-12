@@ -370,8 +370,12 @@ private slots:
         QTest::newRow("done") << "done" << "" << "done" << false;
         QTest::newRow("done, idle") << "done" << "idle" << "done" << false;
         QTest::newRow("done, busy") << "done" << "busy" << "working" << false;
+        // Esc on a question: an empty prompt until the next turn.
         QTest::newRow("working, idle")
-            << "working" << "idle" << "working" << false;
+            << "working" << "idle" << "idle" << false;
+        // The turn ended, a background subagent still works.
+        QTest::newRow("working, busy")
+            << "working" << "busy" << "working" << false;
         QTest::newRow("unknown") << "pondering" << "" << "idle" << true;
         QTest::newRow("none") << "" << "" << "idle" << true;
     }
