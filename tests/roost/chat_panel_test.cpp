@@ -290,6 +290,13 @@ private:
         return texts;
     }
 
+    // Whether the text of a row that the feed has made satisfies `test`.
+    template <typename TTest>
+    bool AnyText(TTest test) {
+        const QStringList texts = Texts();
+        return std::any_of(texts.begin(), texts.end(), test);
+    }
+
     // Whether the item is on screen: visible, with a size, inside the panel.
     bool Shown(const QQuickItem* item) {
         if (item == nullptr || !item->isVisible() || item->width() <= 0 ||
@@ -441,13 +448,11 @@ private slots:
         // The feed shows the end of the list, the way a chat does.
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count - 1)), TIMEOUT_MS);
         // The markdown is laid out: bold and code are not left as marks.
-        QTRY_VERIFY_WITH_TIMEOUT(
-            std::any_of(Texts().begin(), Texts().end(),
-                        [](const QString& text) {
-                            return text.contains("bold") &&
-                                   !text.contains("**bold**");
-                        }),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("bold") &&
+                                            !text.contains("**bold**");
+                                 }),
+                                 TIMEOUT_MS);
         QVERIFY(ItemsNamed("chatToolName").size() >= 1);
         QVERIFY(Shown(In("chatInput")));
         QVERIFY(!Shown(In("chatCard")));
@@ -460,12 +465,10 @@ private slots:
                   QJsonArray{Message(6, "assistant", "A later answer.")}}});
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), count + 1, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count)), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            std::any_of(Texts().begin(), Texts().end(),
-                        [](const QString& text) {
-                            return text.contains("A later answer.");
-                        }),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("A later answer.");
+                                 }),
+                                 TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
@@ -975,6 +978,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Texts().size() == 1 && Texts().first().contains("ENDMARK"),
             TIMEOUT_MS);
+        NextFrame();
+        Barrier();
+        // Let the window run the fetches it has queued, if any.
+        QCoreApplication::processEvents();
+        QVERIFY(!server.hasPendingConnections());
         const QString html = Texts().first();
         // Raw HTML is text, never a tag.
         QVERIFY2(!html.contains("<img") && !html.contains("<table") &&
@@ -986,11 +994,6 @@ private slots:
                      "<span style=\" font-family:[^>]*>code span")),
                  qPrintable(html));
         QVERIFY(html.contains("fenced block"));
-        NextFrame();
-        Barrier();
-        // Let the window run the fetches it has queued, if any.
-        QTest::qWait(0);
-        QVERIFY(!server.hasPendingConnections());
         QVERIFY(testing::SaveSnapshot(Window(), "markdown"));
     }
 
