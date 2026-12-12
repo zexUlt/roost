@@ -336,6 +336,9 @@ private:
         Host_->Load({PluginsPath()});
         Channels_ =
             std::make_unique<SessionChannels>(*Server_, *Host_, options);
+        // Never the passwd shell of the real account: the test sets its own.
+        PasswdShell_.clear();
+        Channels_->SetPasswdShell([this] { return PasswdShell_; });
         return true;
     }
 
@@ -364,6 +367,7 @@ private:
         return keys;
     }
 
+    QString PasswdShell_;
     std::unique_ptr<QTemporaryDir> Dir_;
     std::unique_ptr<Server> Server_;
     std::unique_ptr<PluginHost> Host_;
@@ -1494,6 +1498,108 @@ private slots:
                 QVERIFY2(!line.startsWith(name), qPrintable(line));
             }
         }
+    }
+
+    // $SHELL comes from whatever started roostd; the passwd shell is the
+    // user's own. The fake shell writes shell.out, /bin/sh does not.
+    void ThePasswdShellWinsOverShell() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        PasswdShell_ = WriteFakeShell();
+        QVERIFY(!PasswdShell_.isEmpty());
+        const std::optional<QByteArray> saved =
+            qEnvironmentVariableIsSet("SHELL") ? std::optional(qgetenv("SHELL"))
+                                               : std::nullopt;
+        const auto restore = qScopeGuard(
+            [&] { saved ? qputenv("SHELL", *saved) : qunsetenv("SHELL"); });
+        qputenv("SHELL", "/bin/sh");
+        const rpc::Result spawned = window->Call("shell.spawn");
+        QVERIFY2(spawned, qPrintable(Why(spawned)));
+        const QStringList lines = FakeShellOutput();
+        QVERIFY(!lines.isEmpty());
+        QVERIFY2(lines.contains("args=-l"), qPrintable(lines.join('\n')));
+    }
+
+    void AnUnusablePasswdShellFallsThroughToShell_data() {
+        QTest::addColumn<QString>("passwd");
+        QTest::newRow("empty") << QString();
+        QTest::newRow("relative") << QString("fake-shell");
+        QTest::newRow("missing") << QString("/nonexistent/shell");
+        QTest::newRow("directory") << QString("/tmp");
+        QTest::newRow("not executable") << QString("@plain");
+        QTest::newRow("nologin") << QString("@sbin/nologin");
+        QTest::newRow("false") << QString("@bin/false");
+    }
+
+    void AnUnusablePasswdShellFallsThroughToShell() {
+        QFETCH(QString, passwd);
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString shell = WriteFakeShell();
+        QVERIFY(!shell.isEmpty());
+        if (passwd.startsWith('@')) {
+            // An executable named like the system's own (the host's are not
+            // used), except "plain", which is not executable.
+            passwd = Dir_->filePath(passwd.mid(1));
+            QVERIFY(QDir().mkpath(QFileInfo(passwd).path()));
+            QFile file(passwd);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("#!/bin/sh\n");
+            file.close();
+            if (QFileInfo(passwd).fileName() != "plain") {
+                file.setPermissions(file.permissions() | QFileDevice::ExeOwner);
+            }
+        }
+        PasswdShell_ = passwd;
+        const std::optional<QByteArray> saved =
+            qEnvironmentVariableIsSet("SHELL") ? std::optional(qgetenv("SHELL"))
+                                               : std::nullopt;
+        const auto restore = qScopeGuard(
+            [&] { saved ? qputenv("SHELL", *saved) : qunsetenv("SHELL"); });
+        qputenv("SHELL", shell.toUtf8());
+        const rpc::Result spawned = window->Call("shell.spawn");
+        QVERIFY2(spawned, qPrintable(Why(spawned)));
+        const QStringList lines = FakeShellOutput();
+        QVERIFY(!lines.isEmpty());
+        QVERIFY2(lines.contains("args=-l"), qPrintable(lines.join('\n')));
+    }
+
+    void WithNothingUsableTheShellIsBinSh_data() {
+        QTest::addColumn<bool>("shellSet");
+        QTest::addColumn<QString>("shell");
+        QTest::newRow("no SHELL") << false << QString();
+        QTest::newRow("empty SHELL") << true << QString();
+        QTest::newRow("relative SHELL") << true << QString("zsh");
+        QTest::newRow("missing SHELL") << true << QString("/nonexistent/sh");
+    }
+
+    void WithNothingUsableTheShellIsBinSh() {
+        QFETCH(bool, shellSet);
+        QFETCH(QString, shell);
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        PasswdShell_ = "/nonexistent/passwd-shell";
+        const std::optional<QByteArray> saved =
+            qEnvironmentVariableIsSet("SHELL") ? std::optional(qgetenv("SHELL"))
+                                               : std::nullopt;
+        const auto restore = qScopeGuard(
+            [&] { saved ? qputenv("SHELL", *saved) : qunsetenv("SHELL"); });
+        if (shellSet) {
+            qputenv("SHELL", shell.toUtf8());
+        } else {
+            qunsetenv("SHELL");
+        }
+        const rpc::Result spawned = window->Call("shell.spawn");
+        QVERIFY2(spawned, qPrintable(Why(spawned)));
+        const std::uint32_t channel =
+            OpenShell(*window, spawned->toObject().value("id").toString());
+        QVERIFY(channel);
+        window->Rpc.SendInput(channel, "echo sh=$0\n");
+        QVERIFY2(window->WaitDump(channel, "sh=/bin/sh"),
+                 window->Dump(channel).constData());
     }
 
     void AnExistingDirectoryIsTheShellsDirectory() {
