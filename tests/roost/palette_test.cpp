@@ -236,8 +236,10 @@ private:
                                             .toArray();
             for (const QJsonValue& command : commands) {
                 const QString id = command.toObject().value("id").toString();
-                // Not offered: the window has no launcher to restart roostd.
-                if (id != "shell.restartDaemon") {
+                // Not offered: the window has no launcher to restart roostd,
+                // and internal commands are run by commands.run only (#800).
+                if (id != "shell.restartDaemon" &&
+                    !command.toObject().value("internal").toBool()) {
                     ids.append(id);
                 }
             }

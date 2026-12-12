@@ -1,0 +1,29 @@
+{
+  "version": "0.117.1",
+  "archives": {
+    "darwin-aarch64": {
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.117.1/claude-agent-acp-darwin-arm64.zip",
+      "sha256": "58480d5aa55e941d2c75f8a7109e86c03fa25538b4cbc9e5639894b48c6f2ce0",
+      "cmd": "./claude-agent-acp",
+      "bytes": 184510405
+    },
+    "darwin-x86_64": {
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.117.1/claude-agent-acp-darwin-x64.zip",
+      "sha256": "2ce9512cf6ebf5868acf0b71d12438fba4290359bd1a122f966e7a52d8680c4d",
+      "cmd": "./claude-agent-acp",
+      "bytes": 188559171
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.117.1/claude-agent-acp-linux-arm64.tar.gz",
+      "sha256": "fb1c62e51db545e05e2c4b18b748edd9d5e2acddbe166ed59f93b3bb04c944f4",
+      "cmd": "./claude-agent-acp",
+      "bytes": 204706821
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.117.1/claude-agent-acp-linux-x64.tar.gz",
+      "sha256": "b5629b4dadc8b4f6129e34adee9a2b19cd79674cfbe84dab853d4e8737d674e5",
+      "cmd": "./claude-agent-acp",
+      "bytes": 202654630
+    }
+  }
+}

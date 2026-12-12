@@ -35,7 +35,9 @@ int Probe(const QString& directory) {
     auto* run = new ClaudeRun({.Program = QStringLiteral("/usr/bin/true"),
                                .Args = {QStringLiteral("x")},
                                .WorkingDirectory = directory,
-                               .Timeout = std::chrono::milliseconds(5000)});
+                               .Timeout = std::chrono::milliseconds(5000),
+                               .Name = QStringLiteral("claude"),
+                               .Environment = std::nullopt});
     QFuture<RunResult> future = run->Start();
     QEventLoop loop;
     QFutureWatcher<RunResult> watcher;

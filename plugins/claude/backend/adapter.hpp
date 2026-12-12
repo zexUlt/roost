@@ -14,10 +14,12 @@
 #include <chrono>
 #include <expected>
 #include <functional>
+#include <map>
 #include <optional>
 #include <vector>
 
 #include "claude/backend/agents.hpp"
+#include "claude/backend/chat_runtime.hpp"
 #include "claude/backend/claude_run.hpp"
 #include "common/child_lifeline.hpp"
 #include "common/json_rpc.hpp"
@@ -48,6 +50,8 @@ struct AdapterOptions {
     // Where Claude Code keeps <id>/state.json of each background session
     // (~/.claude/jobs); empty reads none, so no session has a detail.
     QString JobsDir;
+    // The readiness of the chat reading (chat_runtime.hpp).
+    ChatRuntimeOptions Chat;
 };
 
 // The Claude adapter (design.md §7): lists Claude Code's background sessions
@@ -69,6 +73,25 @@ struct AdapterOptions {
 //   claude.respawnAll {}         `<Program> respawn --all`
 //   claude.newSession {cwd, prompt, flags?}
 //       `<Program> --bg <flags...> -- <prompt>` in the directory cwd
+//
+// The commands of the chat (design.md §7, "Чат Claude"), all `internal`:
+//
+//   claude.chat.setup {allow}  the answer of the person to the question of
+//       the download of the adapter, stored in the document of the plugin
+//       (`chatAdapter`); `allow: false` stops a download. Result null.
+//   claude.chat.open {session}, claude.chat.close {session}  the part of the
+//       commands that is the readiness of the reading: open checks it and
+//       starts the install once the person agreed, and answers {runtime};
+//       close answers null, and a close with no open does nothing. The rest
+//       of them (the session itself) comes with the reader.
+//
+// The document is read, and store.changed followed, at the first chat command,
+// not at the start.
+//
+// Each change of the readiness is published as the event
+// `claude.chat.runtime` {state, problem?, adapterVersion?, downloadBytes?}.
+// Nothing downloads before the first open or setup, and these wait for the
+// document of the plugin.
 //
 // The result of the first four is null. The result of newSession is
 // {agent: "claude", id, title}: the id and name from the line
@@ -147,6 +170,19 @@ private:
     // the one that is, which may have started before the change.
     void PollSoon();
     QFuture<jsonrpc::Result> RunCommand(const QJsonObject& params);
+    // claude.chat.setup, .open and .close, after the document is read.
+    QFuture<jsonrpc::Result> RunChatCommand(const QString& id,
+                                            const QJsonValue& args);
+    using ResponseHandler = std::function<void(const QJsonObject& response)>;
+    // A request of the backend to roostd, answered by OnResponse.
+    void SendRequest(const QString& method, const QJsonValue& params,
+                     ResponseHandler answer);
+    void OnResponse(const QJsonObject& response);
+    void OnBusEvent(const QJsonObject& params);
+    void OnDocument(const QJsonObject& document);
+    // The answer now if the document of the plugin is read, else once it is.
+    QFuture<jsonrpc::Result> WhenDocumentRead(
+        std::function<jsonrpc::Result()> answer);
     QFuture<jsonrpc::Result> StartSession(const QJsonValue& args);
     // One run of claude for a command: failures become errors, a run with exit
     // 0 is answered by onSuccess, and a run of `claude agents` follows.
@@ -206,6 +242,14 @@ private:
     // The ids of Pending_, oldest first.
     QStringList PendingOrder_;
     std::vector<Waiting> Waiting_;
+    qint64 NextRequest_ = 1;
+    std::map<qint64, ResponseHandler> Requests_;
+    ChatRuntime Chat_;
+    // The first chat command subscribes to store.changed and reads the
+    // document; the backend that nobody opens a chat in does neither.
+    bool DocumentRequested_ = false;
+    bool DocumentRead_ = false;
+    std::vector<Waiting> WaitingForDocument_;
     // The state a detail was read in and the detail, by session id, for the
     // sessions of the last successful run that are blocked, done or failed.
     QHash<QString, std::pair<QString, QString>> Details_;
