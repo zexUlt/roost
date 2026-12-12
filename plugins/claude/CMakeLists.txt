@@ -6,6 +6,7 @@ set(ROOST_CLAUDE_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/claude)
 add_library(claude_adapter_lib STATIC
     backend/adapter.cpp
     backend/agents.cpp
+    backend/chat_items.cpp
     backend/chat_runtime.cpp
     backend/claude_run.cpp
 )
