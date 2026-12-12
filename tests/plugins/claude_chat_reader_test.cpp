@@ -388,7 +388,7 @@ private slots:
 
     // open waits for the first listing; a session that the listing lacks is
     // InvalidParams.
-    void openWaitsForTheListing() {
+    void OpenWaitsForTheListing() {
         WriteFile(Path("agents.hold"), "");
         QVERIFY(StartBackend());
         const qint64 id =
@@ -418,7 +418,7 @@ private slots:
                  -32602);
     }
 
-    void openGivesTheSnapshot() {
+    void OpenGivesTheSnapshot() {
         QVERIFY(StartBackend());
         const QJsonObject result = Backend_.Open().value("result").toObject();
         QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
@@ -434,7 +434,7 @@ private slots:
         QCOMPARE(Reads(), 1);
     }
 
-    void aWriteReadsByTheCursor() {
+    void AWriteReadsByTheCursor() {
         Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
                                 Play("tail.updates.ndjson", 1)});
         QVERIFY(StartBackend());
@@ -474,7 +474,7 @@ private slots:
 
     // -32002: an empty chat without a problem; the file that comes later gives
     // items.
-    void aFileThatComesAfterOpen() {
+    void AFileThatComesAfterOpen() {
         QVERIFY(QDir().rmdir(Path("config/projects")) ||
                 QDir(Path("config/projects")).removeRecursively());
         QVERIFY(QDir().mkpath(Path("config/projects")));
@@ -498,7 +498,7 @@ private slots:
         QVERIFY(Backend_.Of("claude.chat.s1.status").isEmpty());
     }
 
-    void invalidCursorReadsFromTheStart() {
+    void InvalidCursorReadsFromTheStart() {
         Script(SID1,
                QJsonArray{Play("plain_turn.updates.ndjson"),
                           QJsonObject{{"invalidCursor", true},
@@ -528,7 +528,7 @@ private slots:
 
     // history_read_failed is a problem even with retryable; the next good read
     // takes it away.
-    void anUnreadableFileIsAProblem() {
+    void AnUnreadableFileIsAProblem() {
         Script(
             SID1,
             QJsonArray{
@@ -560,7 +560,7 @@ private slots:
 
     // "History changed during the read" is retryable without a reason: no
     // problem, the next change reads again.
-    void aRetryableRaceIsNoProblem() {
+    void ARetryableRaceIsNoProblem() {
         Script(
             SID1,
             QJsonArray{
@@ -586,7 +586,7 @@ private slots:
     // A line over 16 MiB is a problem of the session, not a crash: the reader
     // goes on after any number of them, and the session is read again once the
     // file is another one.
-    void aHugeLineIsNoCrash() {
+    void AHugeLineIsNoCrash() {
         const QJsonObject giant{{"giant", true}};
         Script(SID1, QJsonArray{giant, giant, giant, giant,
                                 Play("plain_turn.updates.ndjson")});
@@ -607,7 +607,7 @@ private slots:
         }
     }
 
-    void aHugeLineBlocksTheSessionUntilTheFileIsReplaced() {
+    void AHugeLineBlocksTheSessionUntilTheFileIsReplaced() {
         Script(SID1, QJsonArray{QJsonObject{{"giant", true}},
                                 Play("plain_turn.updates.ndjson")});
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
@@ -643,7 +643,7 @@ private slots:
                  "c0,c1");
     }
 
-    void aSilentAdapterIsKilledAndTheQueueGoesOn() {
+    void ASilentAdapterIsKilledAndTheQueueGoesOn() {
         // On initialize: killed, started again.
         WriteFile(Control("initialize.json"), "{\"mode\":\"hang\"}");
         QVERIFY(StartBackend({"--acp-timeout-ms", "400"}));
@@ -658,7 +658,7 @@ private slots:
         QVERIFY(Starts().size() >= 2);
     }
 
-    void aSilentReadIsAProblemAndTheOtherSessionIsRead() {
+    void ASilentReadIsAProblemAndTheOtherSessionIsRead() {
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
         Script(SID1, QJsonArray{QJsonObject{{"hang", true}}});
         Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
@@ -677,7 +677,7 @@ private slots:
         QCOMPARE(ItemIds(other.value("items").toArray()), "c0,c1");
     }
 
-    void aNewSessionIdIsAReset() {
+    void ANewSessionIdIsAReset() {
         Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
@@ -703,7 +703,7 @@ private slots:
 
     // The wait of the listing is one `items` and one `status`, and the adapter
     // is not read.
-    void aWaitInTheListingIsOneItemsEvent() {
+    void AWaitInTheListingIsOneItemsEvent() {
         Script(SID1, QJsonArray{Play("tool_pending.updates.ndjson")});
         QVERIFY(StartBackend());
         const QJsonObject result = Backend_.Open().value("result").toObject();
@@ -750,7 +750,7 @@ private slots:
 
     // The next read of a session is not sooner than the longer of 100 ms and
     // the last read, after its end.
-    void theNextReadWaitsForThePause() {
+    void TheNextReadWaitsForThePause() {
         Script(SID1,
                QJsonArray{Play("plain_turn.updates.ndjson"),
                           QJsonObject{{"file", "plain_turn.updates.ndjson"},
@@ -772,7 +772,7 @@ private slots:
                  qUtf8Printable(QString::number(start - end)));
     }
 
-    void closeCountsOpensAndStopsTheReading() {
+    void CloseCountsOpensAndStopsTheReading() {
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
         QVERIFY(Backend_.Close().contains("result"));
@@ -794,7 +794,7 @@ private slots:
         QCOMPARE(Reads(), reads);
     }
 
-    void historyAndTheLimitsOfAPage() {
+    void HistoryAndTheLimitsOfAPage() {
         // 450 items; then the same list whose first one is another.
         const auto stream = [this](const QString& name, int count,
                                    const QString& first) {
@@ -879,7 +879,7 @@ private slots:
         QCOMPARE(reset.value("more").toBool(), true);
     }
 
-    void aBatchOverFourMebibytesIsCut() {
+    void ABatchOverFourMebibytesIsCut() {
         // 20 messages of 250 000 characters, read by the cursor.
         QByteArray text;
         for (int i = 0; i < 20; ++i) {
@@ -934,7 +934,7 @@ private slots:
         }
     }
 
-    void sendAndInterruptGoThroughSessionSend() {
+    void SendAndInterruptGoThroughSessionSend() {
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
         const QJsonObject sent = Backend_.Run(
@@ -982,7 +982,7 @@ private slots:
 
     // A session that is blocked now is not sent to, even if the last poll said
     // otherwise: the state is of a run of `claude agents` of its own.
-    void sendIsRefusedWhileBlocked() {
+    void SendIsRefusedWhileBlocked() {
         QVERIFY(StartBackend({"--poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         const qsizetype runs = AgentsRuns();
@@ -997,7 +997,7 @@ private slots:
         QCOMPARE(AgentsRuns(), runs + 1);
     }
 
-    void interruptNeedsAWorkingSession() {
+    void InterruptNeedsAWorkingSession() {
         Agents({Entry("s1", "idle", SID1)});
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
@@ -1009,7 +1009,7 @@ private slots:
     }
 
     // roostd refuses a cold session; the error comes through as it is.
-    void theErrorsOfRoostdPassThrough() {
+    void TheErrorsOfRoostdPassThrough() {
         Backend_.SendError = QJsonObject{{"code", -32603},
                                          {"message", "session is not running"}};
         QVERIFY(StartBackend());
@@ -1022,7 +1022,7 @@ private slots:
     }
 
     // The adapter gets what the contract lists and nothing else.
-    void theAdapterEnvironmentIsStripped() {
+    void TheAdapterEnvironmentIsStripped() {
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
         const QList<QJsonObject> starts = Starts();
@@ -1057,7 +1057,7 @@ private slots:
                      {"session", QJsonObject{{"cursors", QJsonObject{}}}}}}}));
     }
 
-    void aCrashedAdapterIsStartedAgain() {
+    void ACrashedAdapterIsStartedAgain() {
         const QJsonObject crash{{"crash", true}};
         Script(SID1,
                QJsonArray{crash, crash, Play("plain_turn.updates.ndjson")});
@@ -1067,7 +1067,7 @@ private slots:
         QCOMPARE(Starts().size(), 3);
     }
 
-    void threeCrashesInARowFailTheRuntime() {
+    void ThreeCrashesInARowFailTheRuntime() {
         Script(SID1, QJsonArray{QJsonObject{{"crash", true}}});
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
@@ -1089,7 +1089,7 @@ private slots:
         QCOMPARE(Starts().size(), 3);
     }
 
-    void anAdapterThatCannotReadSessionsFailsTheRuntime_data() {
+    void AnAdapterThatCannotReadSessionsFailsTheRuntime_data() {
         QTest::addColumn<QString>("control");
         QTest::addColumn<QString>("problem");
         QTest::newRow("exit")
@@ -1099,7 +1099,7 @@ private slots:
             << QStringLiteral(R"({"mode":"unsupported"})")
             << QStringLiteral("Claude ACP adapter 9.9.9 cannot read sessions");
     }
-    void anAdapterThatCannotReadSessionsFailsTheRuntime() {
+    void AnAdapterThatCannotReadSessionsFailsTheRuntime() {
         QFETCH(QString, control);
         QFETCH(QString, problem);
         WriteFile(Control("initialize.json"), control.toUtf8());
@@ -1124,7 +1124,7 @@ private slots:
 
     // While the reading is not ready open answers at once with no items, and
     // the reset comes with the readiness; send does not depend on it.
-    void openBeforeTheConsent() {
+    void OpenBeforeTheConsent() {
         Backend_.Document = QJsonObject{};
         QVERIFY(StartBackend());
         const QJsonObject result = Backend_.Open().value("result").toObject();
