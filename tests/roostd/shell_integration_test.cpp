@@ -169,6 +169,8 @@ private:
         }
         Host_ = std::make_unique<PluginHost>(*Server_, BackendOptions{});
         Channels_ = std::make_unique<SessionChannels>(*Server_, *Host_);
+        // Never the passwd shell of the real account: $SHELL stands for it.
+        Channels_->SetPasswdShell([] { return QString(); });
         return true;
     }
 

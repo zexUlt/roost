@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QFuture>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -30,15 +31,10 @@ constexpr PtySize DEFAULT_SIZE{};
 
 const QString SHELL_AGENT = QStringLiteral("shell");
 
-// $SHELL, else the passwd shell, else /bin/sh.
-QString LoginShell() {
-    QString shell = qEnvironmentVariable("SHELL");
-    if (shell.isEmpty()) {
-        if (const passwd* entry = ::getpwuid(::getuid())) {
-            shell = QString::fromLocal8Bit(entry->pw_shell);
-        }
-    }
-    return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
+// An absolute path of an executable file: what a shell can be started from.
+bool UsableShell(const QString& path) {
+    const QFileInfo info(path);
+    return QDir::isAbsolutePath(path) && info.isFile() && info.isExecutable();
 }
 
 // An existing absolute directory as asked, else $HOME.
@@ -187,6 +183,23 @@ SessionChannels::SessionChannels(Server& server, PluginHost& plugins,
             OnSessionRemoved(payload);
         });
     Q_ASSERT(RemovedSubscription_);
+}
+
+QString SystemPasswdShell() {
+    const passwd* entry = ::getpwuid(::getuid());
+    return entry ? QString::fromLocal8Bit(entry->pw_shell) : QString();
+}
+
+// The passwd shell, else $SHELL (roostd inherits it from whoever started it,
+// so it is accidental), else /bin/sh; an unusable candidate falls through.
+QString SessionChannels::LoginShell() const {
+    for (const QString& shell :
+         {PasswdShell_(), qEnvironmentVariable("SHELL")}) {
+        if (UsableShell(shell)) {
+            return shell;
+        }
+    }
+    return QStringLiteral("/bin/sh");
 }
 
 SessionChannels::~SessionChannels() {
