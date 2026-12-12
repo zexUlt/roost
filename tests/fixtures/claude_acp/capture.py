@@ -6,11 +6,13 @@ JSONL files in the format of Claude Code, and the adapter runs with
 CLAUDE_CODE_EXECUTABLE on a path that does not exist (design.md section 7,
 "Claude fixtures").
 
-    python3 -I capture.py <adapter> <scratch> [<out>]
+    python3 -I capture.py <adapter> <scratch> [<out>] [--sha256=<hex>]
 
-<adapter> is the unpacked `claude-agent-acp` of the version pinned in
-plugins/claude/backend/claude-acp.json, <scratch> an empty directory for
-CLAUDE_CONFIG_DIR and HOME, <out> this directory by default.
+<adapter> is the unpacked `claude-agent-acp` of ADAPTER_VERSION below, checked
+against ADAPTER_SHA256 before it runs; <scratch> an empty directory for
+CLAUDE_CONFIG_DIR and HOME, <out> this directory by default. ADAPTER_SHA256
+only has the darwin-arm64 binary pinned; on another platform pass
+--sha256=<hex> of the unpacked binary explicitly.
 
 For every case the script writes <case>.jsonl (the transcript as it was before
 the last read, then the whole of it) and <case>.updates.ndjson: the stdout
@@ -19,8 +21,10 @@ the read being the last line of its group. A case with a tail appends the rest
 of the transcript and reads again by the cursor of the first answer.
 """
 
+import hashlib
 import json
 import os
+import platform
 import queue
 import subprocess
 import sys
@@ -29,6 +33,28 @@ import threading
 SESSION = "00000000-0000-4000-8000-000000000001"
 TIMEOUT = 30
 CWD = "/work/project"
+
+# TODO(4.4): once plugins/claude/backend/claude-acp.json exists, take the
+# version and sha256 below from it instead of pinning them here.
+ADAPTER_VERSION = "0.117.1"
+# sha256 of the `claude-agent-acp` binary itself (not the release archive).
+# Pinned for darwin-arm64 only; another platform must pass --sha256 <hex>.
+ADAPTER_SHA256 = {
+    "darwin-arm64":
+        "fa9ee278a057a31e21c892afacad7fa210221ba2b3e6d9bafd345801ff02d7f0",
+}
+
+
+def adapter_platform():
+    system = {"Darwin": "darwin", "Linux": "linux"}.get(platform.system())
+    machine = {"arm64": "arm64", "aarch64": "arm64"}.get(platform.machine())
+    return "%s-%s" % (system, machine) if system and machine else None
+
+
+def check_adapter_sha256(path, expected):
+    got = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    if got != expected:
+        sys.exit("claude-agent-acp sha256 mismatch: got %s, want %s" % (got, expected))
 
 
 class Transcript:
@@ -101,7 +127,7 @@ def lines(entries):
 
 # A case is a function returning (transcript, split, subagents): `split` is the
 # number of entries visible to the first read, or None for one read of all of
-# them; `subagents` maps agent id to the entries of agents/agent-<id>.jsonl.
+# them; `subagents` maps agent id to the entries of subagents/agent-<id>.jsonl.
 
 
 def plain_turn():
@@ -256,8 +282,10 @@ class Adapter:
             "CLAUDE_AGENT_ACP_PROTOCOL": "v1",
             "CLAUDE_CODE_EXECUTABLE": os.path.join(home, "claude-not-installed"),
         }
+        self.stderr_path = os.path.join(home, "adapter-stderr.log")
+        self.stderr = open(self.stderr_path, "wb")
         self.proc = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=env, cwd=home)
+                                     stderr=self.stderr, env=env, cwd=home)
         self.out = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
         self.next_id = 0
@@ -277,7 +305,8 @@ class Adapter:
         while True:
             line = self.out.get(timeout=TIMEOUT)
             if line is None:
-                raise RuntimeError("adapter exited during %s" % method)
+                raise RuntimeError(
+                    "adapter exited during %s; stderr: %s" % (method, self._stderr_tail()))
             got.append(line)
             try:
                 message = json.loads(line)
@@ -286,12 +315,18 @@ class Adapter:
             if message.get("id") == self.next_id and "method" not in message:
                 return got
 
+    def _stderr_tail(self):
+        self.stderr.flush()
+        with open(self.stderr_path, "rb") as f:
+            return f.read().decode("utf-8", "replace")
+
     def close(self):
         self.proc.stdin.close()
         try:
             self.proc.wait(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        self.stderr.close()
 
 
 def read(adapter, params):
@@ -345,10 +380,21 @@ def capture(case, adapter_path, scratch, out):
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
+    args = sys.argv[1:]
+    sha256_override = None
+    for arg in list(args):
+        if arg.startswith("--sha256="):
+            sha256_override = arg[len("--sha256="):]
+            args.remove(arg)
+    if len(args) not in (2, 3):
         sys.exit(__doc__)
-    adapter, scratch = sys.argv[1], sys.argv[2]
-    out = sys.argv[3] if len(sys.argv) == 4 else os.path.dirname(os.path.abspath(__file__))
+    adapter, scratch = args[0], args[1]
+    out = args[2] if len(args) == 3 else os.path.dirname(os.path.abspath(__file__))
+    plat = adapter_platform()
+    expected = sha256_override or ADAPTER_SHA256.get(plat)
+    if expected is None:
+        sys.exit("no pinned sha256 for platform %r; pass --sha256=<hex>" % plat)
+    check_adapter_sha256(adapter, expected)
     if os.listdir(scratch):
         sys.exit("scratch must be an empty directory")
     for case in CASES:

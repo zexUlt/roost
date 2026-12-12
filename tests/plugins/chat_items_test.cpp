@@ -293,6 +293,68 @@ private slots:
                  QString(199, QLatin1Char('a')));
     }
 
+    void TheNameFromALongTitleHasTheLimitOfTheTitle() {
+        ChatList list;
+        list.Apply({{"sessionUpdate", "tool_call"},
+                    {"toolCallId", "t"},
+                    {"title", QString(300, QLatin1Char('a'))},
+                    {"status", "pending"}});
+        QCOMPARE(list.Items()[0].value("name").toString().size(), 200);
+    }
+
+    void TheSameCallAgainReplacesWhatItBringsInOneItem() {
+        ChatList list;
+        list.Apply(Call("t"));
+        QJsonObject again = Call("t", "completed");
+        again.insert("kind", "read");
+        again.insert("_meta", QJsonObject{{"claudeCode",
+                                           QJsonObject{{"toolName", "Read"}}}});
+        again.insert("rawOutput", "done");
+        list.Apply(again);
+        QCOMPARE(list.Items().size(), 1U);
+        const QJsonObject tool = list.Items()[0];
+        QCOMPARE(tool.value("name").toString(), "Read");
+        QCOMPARE(tool.value("toolKind").toString(), "read");
+        QCOMPARE(tool.value("status").toString(), "completed");
+        QCOMPARE(tool.value("output").toString(), "done");
+    }
+
+    void ACallWithoutAResultHasNoOutputWhateverItsContentShows() {
+        // The content of a pending call is the prompt of a subagent.
+        QJsonObject call = Call("t");
+        call.insert("content",
+                    QJsonArray{QJsonObject{
+                        {"type", "content"},
+                        {"content",
+                         QJsonObject{{"type", "text"}, {"text", "prompt"}}}}});
+        ChatList list;
+        list.Apply(call);
+        QVERIFY(!list.Items()[0].contains("output"));
+    }
+
+    void AnOutputOverTheLimitIsCutAndMarked() {
+        ChatList list;
+        list.Apply(Call("t"));
+        QVERIFY(!list.Items()[0].contains("truncated"));
+        list.Apply(
+            {{"sessionUpdate", "tool_call_update"},
+             {"toolCallId", "t"},
+             {"status", "completed"},
+             {"rawOutput", QString(MAX_OUTPUT_BYTES + 10, QLatin1Char('a'))}});
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+    }
+
+    void ATextIsNotCutInTheMiddleOfASurrogatePair() {
+        // The high half fits, the low one does not.
+        ChatList list;
+        list.Apply(Chunk("agent_message_chunk",
+                         QString(MAX_TEXT_BYTES - 2, QLatin1Char('a')) +
+                             QString::fromUtf8("\xF0\x9F\x98\x80")));
+        const QString text = list.Items()[0].value("text").toString();
+        QCOMPARE(text, QString(MAX_TEXT_BYTES - 2, QLatin1Char('a')));
+        QVERIFY(list.Items()[0].value("truncated").toBool());
+    }
+
     void ATextOverTheLimitIsCutAndMarked_data() {
         QTest::addColumn<QString>("kind");
         QTest::addColumn<QString>("item");
@@ -465,6 +527,13 @@ private slots:
         call.insert("rawInput", QJsonObject{{"command", "y"}});
         changed.Apply(call);
         QVERIFY(DiffItems(calls.Items(), changed.Items()).Reset);
+        // Likewise a tool of another name with the same input.
+        ChatList renamed;
+        QJsonObject named = Call("a");
+        named.insert("_meta", QJsonObject{{"claudeCode",
+                                           QJsonObject{{"toolName", "Read"}}}});
+        renamed.Apply(named);
+        QVERIFY(DiffItems(calls.Items(), renamed.Items()).Reset);
         // Everything gone.
         QVERIFY(DiffItems(longer.Items(), {}).Reset);
     }
@@ -489,6 +558,12 @@ private slots:
                      items[i - 1].value("seq").toInt() + 1);
         }
         QCOMPARE(items.back().value("text").toString().at(0), QLatin1Char('e'));
+        // The notice is a change like any: the reader gets it by its seq.
+        const std::vector<QJsonObject> changed = list.TakeChanged();
+        QVERIFY(!changed.empty());
+        QCOMPARE(changed.front().value("id").toString(), "evicted");
+        QCOMPARE(changed.front().value("seq").toInt(),
+                 items.front().value("seq").toInt());
         // The tool whose call went is an update without a call.
         ChatList tools(3500);
         tools.Apply(Call("old"));
@@ -519,7 +594,8 @@ private slots:
                  Line::EKind::Response);
         QCOMPARE(ParseLine(R"({"jsonrpc":"2.0","id":2,"method":"x"})").Kind,
                  Line::EKind::Other);
-        QCOMPARE(ParseLine("not json").Kind, Line::EKind::Other);
+        QCOMPARE(ParseLine("not json").Kind, Line::EKind::Malformed);
+        QCOMPARE(ParseLine("[1]").Kind, Line::EKind::Malformed);
         QCOMPARE(ParseLine(R"({"method":"session/update","params":{}})").Kind,
                  Line::EKind::Other);
     }

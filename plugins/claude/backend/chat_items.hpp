@@ -34,7 +34,7 @@ inline constexpr const char* EVICTED_TEXT = "Earlier history is not loaded";
 
 // What a line of the adapter's stdout is, as far as the list cares.
 struct Line {
-    enum class EKind { Update, Response, Other };
+    enum class EKind { Update, Response, Malformed, Other };
     EKind Kind = EKind::Other;
     // The `update` of a `session/update` notification; for Update.
     QJsonObject Update;
@@ -43,7 +43,8 @@ struct Line {
 };
 
 // A `session/update` notification gives Update, a message with an `id` and no
-// `method` gives Response, anything else (also a line that is not JSON) Other.
+// `method` gives Response, a line that is no JSON object Malformed (the caller
+// logs it), anything else Other.
 Line ParseLine(QByteArrayView line);
 
 // The items one read builds, in the order of `seq`. Feed it the updates of a

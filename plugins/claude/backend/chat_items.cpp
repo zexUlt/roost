@@ -192,7 +192,9 @@ bool SameCall(const QJsonObject& a, const QJsonObject& b) {
 Line ParseLine(QByteArrayView line) {
     const QJsonDocument document = QJsonDocument::fromJson(line.toByteArray());
     if (!document.isObject()) {
-        return {};
+        Line bad;
+        bad.Kind = Line::EKind::Malformed;
+        return bad;
     }
     const QJsonObject message = document.object();
     Line result;
@@ -376,7 +378,7 @@ void ChatList::ApplyToolCall(const QJsonObject& update) {
     QJsonObject item{
         {Key("id"), id},
         {Key("kind"), QStringLiteral("tool")},
-        {Key("name"), name.isEmpty() ? title : name},
+        {Key("name"), name.isEmpty() ? TitleOf(title) : name},
         {Key("toolKind"), ToolKindOf(update.value(Key("kind")).toString())},
         {Key("title"), TitleOf(title)},
         {Key("input"), QJsonObject()},
@@ -396,7 +398,6 @@ void ChatList::ApplyToolUpdate(const QJsonObject& update) {
         return;
     }
     const std::int64_t seq = Tools_.value(id);
-    const QString kind = update.value(Key("sessionUpdate")).toString();
     const QJsonObject meta = update.value(Key("_meta"))
                                  .toObject()
                                  .value(Key("claudeCode"))
@@ -405,13 +406,11 @@ void ChatList::ApplyToolUpdate(const QJsonObject& update) {
         tool->insert(Key("title"),
                      TitleOf(update.value(Key("title")).toString()));
     }
-    if (update.contains(Key("kind")) &&
-        kind == QStringLiteral("tool_call_update")) {
+    if (update.contains(Key("kind"))) {
         tool->insert(Key("toolKind"),
                      ToolKindOf(update.value(Key("kind")).toString()));
     }
-    if (kind == QStringLiteral("tool_call_update") &&
-        meta.value(Key("toolName")).isString()) {
+    if (meta.value(Key("toolName")).isString()) {
         tool->insert(Key("name"), meta.value(Key("toolName")));
     }
     if (update.value(Key("rawInput")).isObject()) {
