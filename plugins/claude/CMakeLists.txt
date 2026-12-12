@@ -6,10 +6,11 @@ set(ROOST_CLAUDE_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/claude)
 add_library(claude_adapter_lib STATIC
     backend/adapter.cpp
     backend/agents.cpp
+    backend/chat_runtime.cpp
     backend/claude_run.cpp
 )
 target_include_directories(claude_adapter_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
-target_link_libraries(claude_adapter_lib PUBLIC roost_plugin_backend)
+target_link_libraries(claude_adapter_lib PUBLIC roost_plugin_backend Qt6::Network)
 
 qt_add_executable(claude-adapter backend/main.cpp)
 target_link_libraries(claude-adapter PRIVATE claude_adapter_lib Qt6::Core)
@@ -17,7 +18,12 @@ set_target_properties(claude-adapter PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${ROOST_CLAUDE_PLUGIN_DIR}/backend)
 
 configure_file(plugin.json ${ROOST_CLAUDE_PLUGIN_DIR}/plugin.json COPYONLY)
+# The pinned archive of the chat adapter, beside the binary that reads it.
+configure_file(backend/claude-acp.json
+    ${ROOST_CLAUDE_PLUGIN_DIR}/backend/claude-acp.json COPYONLY)
 
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude
     COMPONENT roost)
+install(FILES backend/claude-acp.json
+    DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude/backend COMPONENT roost)
 roost_install_plugin_binary(claude claude-adapter backend)

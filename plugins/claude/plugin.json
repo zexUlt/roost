@@ -11,7 +11,10 @@
       { "id": "claude.stop", "title": "Stop Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Stop Claude Session" },
       { "id": "claude.remove", "title": "Remove Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Remove Claude Session" },
       { "id": "claude.respawn", "title": "Respawn Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn Claude Session" },
-      { "id": "claude.respawnAll", "title": "Respawn all Claude sessions", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn All Claude Sessions" }
+      { "id": "claude.respawnAll", "title": "Respawn all Claude sessions", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn All Claude Sessions" },
+      { "id": "claude.chat.setup", "title": "Claude chat: allow the adapter download", "internal": true },
+      { "id": "claude.chat.open", "title": "Open the Claude chat of a session", "internal": true },
+      { "id": "claude.chat.close", "title": "Close the Claude chat of a session", "internal": true }
     ],
     "keybindings": [
       { "command": "claude.respawn", "key": "Ctrl+Shift+R", "mac": "Cmd+R" },
