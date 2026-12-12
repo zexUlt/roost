@@ -10,6 +10,8 @@
 #include <memory>
 #include <optional>
 
+#include "core/login_shell.hpp"
+
 namespace roost {
 
 // The environment of the roostd that the window starts (design.md §4,
@@ -18,9 +20,10 @@ namespace roost {
 // A window started from Finder or a desktop launcher has no terminal and the
 // bare PATH of the session: no `claude`, and the sessions and attaches of
 // roostd would inherit that. Then the login shell is asked for its environment
-// (`$SHELL -l -i -c`, printing `env -0` between two markers, so that what the
-// rc files print is ignored), asynchronously: the GUI thread never waits. With
-// a terminal the window's own environment is the one to pass on.
+// (`<shell> -l -i -c`, the shell as chosen by LoginShell, printing `env -0`
+// between two markers, so that what the rc files print is ignored),
+// asynchronously: the GUI thread never waits. With a terminal the window's own
+// environment is the one to pass on.
 //
 // The read ends as soon as the end marker is in the output: the shell and what
 // it started (its process group) are killed then, not waited for.
@@ -42,15 +45,18 @@ public:
         QProcessEnvironment Base;
         // Whether the window has a terminal: then Base is used as it is.
         bool HasTerminal = true;
-        // The login shell ($SHELL).
+        // The login shell: the passwd one, else $SHELL, else /bin/sh
+        // (LoginShell, the same choice as the window shell of roostd).
         QString Shell;
         std::chrono::milliseconds Timeout = DEFAULT_TIMEOUT;
         // Whether the window runs inside an AppImage (InAppImage).
         bool InAppImage = false;
 
         // This process: its environment, TERM and a tty on stdin, the AppImage
-        // of DaemonLauncher::CommandFor.
-        static Settings OfThisProcess();
+        // of DaemonLauncher::CommandFor. `passwdShell` is a test seam: where
+        // the passwd shell comes from (the real account by default).
+        static Settings OfThisProcess(
+            const QString& passwdShell = SystemPasswdShell());
     };
 
     // Variables AppRun of an AppImage sets, and the user's own copies would

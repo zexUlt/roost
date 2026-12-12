@@ -12,10 +12,8 @@
 #include <optional>
 #include <utility>
 
-#include <pwd.h>
-#include <unistd.h>
-
 #include "core/frame.hpp"
+#include "core/login_shell.hpp"
 #include "core/rpc.hpp"
 #include "core/version.hpp"
 #include "roostd/adapter_bridge.hpp"
@@ -29,17 +27,6 @@ namespace {
 constexpr PtySize DEFAULT_SIZE{};
 
 const QString SHELL_AGENT = QStringLiteral("shell");
-
-// $SHELL, else the passwd shell, else /bin/sh.
-QString LoginShell() {
-    QString shell = qEnvironmentVariable("SHELL");
-    if (shell.isEmpty()) {
-        if (const passwd* entry = ::getpwuid(::getuid())) {
-            shell = QString::fromLocal8Bit(entry->pw_shell);
-        }
-    }
-    return shell.isEmpty() ? QStringLiteral("/bin/sh") : shell;
-}
 
 // An existing absolute directory as asked, else $HOME.
 QString ShellDirectory(const QString& cwd) {
@@ -438,7 +425,8 @@ QFuture<rpc::Result> SessionChannels::SpawnShell(const rpc::Call& call) {
             SizeHint() + QStringLiteral(", given both or neither")));
     }
     if (argv.isEmpty()) {
-        argv = {LoginShell(), QStringLiteral("-l")};
+        argv = {LoginShell(PasswdShell_(), qEnvironmentVariable("SHELL")),
+                QStringLiteral("-l")};
     }
     PtySpec spec;
     spec.Program = argv.takeFirst();

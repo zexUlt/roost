@@ -9,6 +9,7 @@ add_library(roost_core STATIC
     log_file.cpp
     log_handler.cpp
     log_sink.cpp
+    login_shell.cpp
     plugin_path.cpp
     protocol.cpp
     pty.cpp
