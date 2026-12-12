@@ -14,6 +14,7 @@
 | [ghostty](https://github.com/ghostty-org/ghostty) (вставка, macOS) | `0d43d59` | 2026-11-29 | только `macos/.../NSPasteboard+Extension.swift`, `Ghostty.Shell.swift`, `src/Surface.zig` (03-terminal.md, «Ввод», абзац «Вставка») |
 | [iTerm2](https://github.com/gnachman/iTerm2) | `67396d1` | 2026-11-29 | только вставка файла и картинки (03-terminal.md, «Ввод», абзац «Вставка») |
 | [codex](https://github.com/openai/codex) (вставка) | `8b2a4a4` | 2026-11-29 | только `codex-rs/tui/src/keymap.rs`, `clipboard_paste.rs` (03-terminal.md, «Ввод», абзац «Вставка») |
+| Claude Code + [Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) | Claude Code 2.1.325; SDK npm 0.3.346, PyPI 0.2.193 | 2026-12-12 | только чтение транскрипта сессии (§4.1) |
 | [qtbase](https://github.com/qt/qtbase) | `d8133df` | 2026-11-15 | только платформа `offscreen` |
 | [qtdeclarative](https://github.com/qt/qtdeclarative) | `aa3b2a9` | 2026-11-15 | только выбор бэкенда и цикла рендера |
 
@@ -196,6 +197,61 @@ Rust, Apache-2.0, TUI-мультиплексор с сервером, переж
 Вывод: ACP как единственный интерфейс не подходит — он не показывает родной TUI и не знает отсоединённых сессий. Годится запасным адаптером для агентов без API богаче.
 
 Открыто: можно ли ответить на запрос разрешения сессии `--bg`, не подключаясь к ней, — не проверено.
+
+### 4.1 Чтение сессии Claude через Agent SDK (замер 2026-12-12)
+
+Версии: Claude Code 2.1.325 (`claude --version`); `@anthropic-ai/claude-agent-sdk` 0.3.346 (npm, внутри Claude Code 2.1.346); `claude-agent-sdk` 0.2.193 (PyPI, внутри тоже 2.1.346); Node v26.14.0, Python 3.14. Сессию с `claude --bg` не запускали: замер шёл на транскрипте сессии, в которой работал автор замера, плюс `claude agents --json`. Всё про запись в PTY и про разрешения — рассуждение, не прогон; помечено ниже.
+
+Что читает SDK (проверено):
+
+- `getSessionMessages(sessionId, {dir?, limit?, offset?, includeSystemMessages?})` / `get_session_messages` читают файл транскрипта `~/.claude/projects/<cwd, где каждый не-алфавитно-цифровой символ заменён на «-»>/<sessionId>.jsonl` (https://code.claude.com/docs/en/agent-sdk/sessions.md, `sdk.d.ts` пакета: `getSessionMessages`). Процесс `claude` для чтения не запускается: чтение отработало и после `npm install --omit=optional`, без нативного бинарника.
+- `sessionId` — поле `sessionId` из `claude agents --json` (36 символов). Поле `id` — его первые 8 символов (`sessionId.startsWith(id)` на всех 15 записях). Правило пути проверено: файл нашёлся у 21 из 22 записей `claude agents --json --all`.
+- Поля записи `agents --json` в 2.1.325: `cwd, id, kind, name, pid, sessionId, startedAt, state, status`. Значения `state`: `working`, `blocked`, `done`. Поля `waitingFor` нет ни у одной из 15 записей; как выглядит запись сессии, ждущей разрешения, — не проверено.
+- Для подагента есть `getSubagentMessages(parentSessionId, agentId)`; `session_id` в его сообщениях — id родителя.
+
+Сколько стоит чтение и как скоро видны новые сообщения (замер на живом файле, 735 КБ, 56 сообщений):
+
+| Что | Значение |
+|---|---|
+| один вызов `getSubagentMessages`, TS | 3–14 мс |
+| один вызов `get_subagent_messages`, Python | 17 мс (с запуском интерпретатора не считали) |
+| `fs.watch` на файл транскрипта | события приходили на каждую дозапись; после события вызов SDK сразу возвращал на одно сообщение больше (56 → 57 → 58, дозаписи 13 837 и 2 244 байта) |
+| опрос SDK | у SDK нет подписки и нет «читать с позиции»; каждый вызов разбирает файл заново (по 6 мс на 735 КБ это не мешает; для файла в десятки МБ не замерялось) |
+
+Вывод: задержка чтения определяется тем, когда Claude дописывает в файл, а не SDK. Запись идёт целым сообщением: один блок содержимого — одна строка файла, у блоков одного ответа один `message.id`. Потока по токенам в файле нет; момент между событием и дозаписью (сколько секунд Claude держит ответ в памяти) не измерялся. Roost может следить за файлом сам: путь известен по `cwd` и `sessionId` из листинга.
+
+Формы сообщений (`tests/fixtures/claude_sdk/`): `{type: user|assistant|system, uuid, session_id, message, parent_tool_use_id, parent_agent_id, timestamp}`; `timestamp` в данных есть, в `SessionMessage` из `sdk.d.ts` — нет. `message` — сырое сообщение Messages API: у пользователя `content` строкой (prompt) или массивом `tool_result {tool_use_id, content, is_error}`; у ассистента массив из одного блока `thinking {thinking, signature}` (в этой записи текст `thinking` пуст, есть только подпись), `text` или `tool_use {id, name, input, caller}`, плюс `usage`, `stop_reason`. В сыром файле кроме `user` и `assistant` лежат записи `attachment`, `api-request`, `api-request-blob`, `api-request-shape`; SDK их отбрасывает (475 КБ файла → 71 КБ сообщений). Сообщений с разрешением и прерыванием в записи нет.
+
+Запись в сессию (рассуждение, живой прогон — в #374):
+
+- Окно уже вставляет в PTY вставку и клавиши: кодирование ESC[200~ … ESC[201~ при включённом режиме приложения — `src/core/vt_terminal.hpp:106`, выбор по `BracketedPaste` — `src/qml_api/terminal_item.cpp:680`. Промпт «вставка + Enter» и Esc для прерывания идут тем же путём, что ввод пользователя в терминальную панель. Что attach Claude принимает вставку без запроса подтверждения и что Esc прерывает ход — не проверено.
+- Появится ли своё сообщение в чтении — не проверено; по устройству (запись целым сообщением, 3 мс на разбор) ожидаем появление после того, как Claude допишет запись пользователя.
+
+Разрешения (рассуждение, не прогон):
+
+- Ответ на запрос разрешения внутри `query()` SDK (`canUseTool`) работает только для сессии, которую ведёт сам SDK (https://code.claude.com/docs/en/agent-sdk/user-input.md, упомянуто на странице sessions.md); сессией `--bg` владеет демон Claude, и этот канал недоступен.
+- Ожидающий запрос в чтении — вероятно, последнее сообщение ассистента с `tool_use`, на которое нет `tool_result`. Это вывод из формы данных: ожидающего разрешения на записи не было, не проверено.
+- Ответ клавишами «1»/Enter и Esc — не проверено. Пока не проверено, чат показывает «Ответьте в терминале» (по `state: blocked` из листинга), кнопки — только после прогона в #374.
+
+Формат транскрипта и лицензия:
+
+- Формат записи документирован как внутренний: «The entry format is internal to Claude Code and changes between versions, so scripts that parse these files directly can break on any release» (https://code.claude.com/docs/en/sessions.md, «Where transcripts are stored»). Единственный поддерживаемый интерфейс чтения — SDK; он читает те же файлы и стоит на том же формате.
+- Хранение: 30 дней по умолчанию (`cleanupPeriodDays`), `claude rm` транскрипт не удаляет (там же).
+- npm-пакет: `"license": "SEE LICENSE IN README.md"`, `LICENSE.md`: «© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements …», README отсылает к Commercial Terms. Нативный бинарник в `@anthropic-ai/claude-agent-sdk-darwin-arm64` — та же лицензия. PyPI-пакет: MIT (`METADATA`, `licenses/LICENSE`), но колесо несёт тот же бинарник (305 МБ из 306).
+- Условия встраивания Claude Code в продукт (https://code.claude.com/docs/en/legal-and-compliance.md): нужен Commercial Terms, бинарник без изменений, пользователь входит со своим ключом или подпиской. Можно ли класть `sdk.mjs` без бинарника в `.dmg` и AppImage Apache-2.0-проекта, из текста не следует; юридический вопрос, не проверено.
+
+Рантайм:
+
+| Вариант | Размер | Вывод |
+|---|---|---|
+| npm по умолчанию | 388 МБ (бинарник 320 МБ) | нет |
+| npm `--omit=optional` | 67 МБ `node_modules`, из них `sdk.mjs` 1,3 МБ; читает без бинарника | нужен Node на машине пользователя или свой в пакете |
+| PyPI | 306 МБ колесо; зависимости `anyio`, `jsonschema`, `mcp` | нужен Python на машине пользователя |
+| читать JSONL самим в C++ в `roostd` | 0 | выбранный вариант |
+
+Node и Python на машине пользователя не гарантированы, а свой рантайм в пакете — десятки МБ и лицензия SDK под вопросом. Чтение файла — это разбор строк JSON и склейка по `parentUuid`, `QJsonDocument` его делает без новых зависимостей (docs/design/10-licenses.md: новая зависимость только по согласованию).
+
+Решение для M10: читать транскрипт самим; `src/roostd` следит за файлом по `cwd` и `sessionId`, дочитывает с запомненной позиции и отдаёт сообщения чату. Плата: формат внутренний, дрейф между версиями Claude ломает чтение без предупреждения. Смягчение: разбор терпимый к незнакомым полям и типам записей, фикстуры из `tests/fixtures/claude_sdk/` и проверка на настоящем `claude` под `ROOST_REAL_CLAUDE=1` вне CI. Отвергнуто: SDK на Node (рантайм и лицензия), SDK на Python (то же), `claude -p --resume … --output-format stream-json` (посылает prompt и запускает ход, а не читает историю; на запущенную `--bg` сессию не пробовали).
 
 ---
 
