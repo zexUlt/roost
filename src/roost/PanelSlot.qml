@@ -191,7 +191,16 @@ FocusScope {
             delayed: true
             restoreMode: Binding.RestoreNone
             value: !source || !source.panel ? null : root.forTerminal(source.panel[modelData.output] ?? null)
-            when: root.panel !== null && root.panel.parent === root && source !== null && source.panel !== null
+            readonly property bool active: root.panel !== null && root.panel.parent === root && source !== null && source.panel !== null
+            when: active
+            // `RestoreNone` leaves the last value when `when` goes false; a source
+            // that is gone while the terminal is still ours must give it a null,
+            // or it keeps the session to the end of the window.
+            onActiveChanged: {
+                if (!active && root.panel !== null && root.panel.parent === root) {
+                    root.panel[modelData.input] = null;
+                }
+            }
         }
     }
 
