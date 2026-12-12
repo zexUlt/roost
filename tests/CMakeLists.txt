@@ -2100,6 +2100,11 @@ add_dependencies(logs_module_test logs_qml)
 # queued signals (Qt's queue, so not threads_std).
 set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
 
+# The colours of the code blocks of the chat: Prism in a QJSEngine, a
+# QTextDocument of real markdown, no QML engine.
+roost_add_qt_test(chat_highlight_test plugins/chat_highlight_test.cpp
+    chat_highlight_lib)
+
 # The model of the chat (plugins/chat) on the event sequences of
 # tests/fixtures/chat, in plain C++ with no QML engine.
 roost_add_qt_test(chat_model_test plugins/chat_model_test.cpp chat_model_lib)

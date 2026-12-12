@@ -484,6 +484,33 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
+    // The code of a fence with a language gets the colours of the theme in the
+    // HTML of the message (the default theme: accent, text secondary); the
+    // code of a fence with none stays as it was.
+    void TheCodeOfAFenceThatNamesALanguageIsColoured() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "```cpp\nint x;  // note\n```"));
+        items.append(Message(2, "assistant", "```\nplain text here\n```"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY2_WITH_TIMEOUT(Rows() == 2, qPrintable(Described()),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("note") &&
+                                            text.contains("color:#225fc2") &&
+                                            text.contains("color:#5a6a7a");
+                                 }),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("plain text here") &&
+                                            !text.contains("color:#225fc2");
+                                 }),
+                                 TIMEOUT_MS);
+    }
+
     void ScrollingUpAsksForOlderHistory() {
         Boot({{"open",
                Result(Snapshot(Messages(100, 200), "idle", "ready", true))},

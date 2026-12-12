@@ -25,6 +25,27 @@ set_target_properties(chat_model_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # the meta types of the library.
 qt_extract_metatypes(chat_model_lib)
 
+# The colours of the code blocks: Prism (third_party/prism) in a QJSEngine.
+# Static, so that tests drive the real thing without the QML module. The Prism
+# files and code_tokens.js are Qt resources under :/roost/chat/prism/.
+file(GLOB ROOST_PRISM_COMPONENTS RELATIVE ${PROJECT_SOURCE_DIR}/third_party/prism
+    CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/third_party/prism/components/*.js)
+set(ROOST_PRISM_FILES v4-source.js ${ROOST_PRISM_COMPONENTS})
+foreach(file ${ROOST_PRISM_FILES})
+    set_source_files_properties(${PROJECT_SOURCE_DIR}/third_party/prism/${file}
+        PROPERTIES QT_RESOURCE_ALIAS ${file})
+endforeach()
+set_source_files_properties(highlight/code_tokens.js
+    PROPERTIES QT_RESOURCE_ALIAS code_tokens.js)
+add_library(chat_highlight_lib STATIC highlight/code_highlighter.cpp)
+target_include_directories(chat_highlight_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
+target_link_libraries(chat_highlight_lib PUBLIC Qt6::Qml Qt6::Gui)
+set_target_properties(chat_highlight_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+list(TRANSFORM ROOST_PRISM_FILES PREPEND ${PROJECT_SOURCE_DIR}/third_party/prism/)
+qt_add_resources(chat_highlight_lib chat_prism
+    PREFIX /roost/chat/prism
+    FILES ${ROOST_PRISM_FILES} highlight/code_tokens.js)
+
 # The QML module RoostChat: a shared plugin the engine loads from the plugin's
 # own directory. NO_CACHEGEN, as the modules of roost (src/roost).
 qt_add_plugin(chat_qml CLASS_NAME RoostChatPlugin)
@@ -42,7 +63,8 @@ qt_add_qml_module(chat_qml
 )
 target_include_directories(chat_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module
     ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
-target_link_libraries(chat_qml PRIVATE chat_model_lib Qt6::Qml Qt6::Gui)
+target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib Qt6::Qml
+    Qt6::Gui)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
 # manifest, the panel, qmldir and qmltypes of the module, and its library.
