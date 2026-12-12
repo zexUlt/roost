@@ -1687,6 +1687,43 @@ private slots:
         QVERIFY(listed.value("keybindings").toArray().isEmpty());
     }
 
+    // The registry keeps the first declaration of an id: a later internal
+    // one is dropped, so the command is not internal and its key acts.
+    void OnlyTheFirstDeclarationDecidesInternal() {
+        const QJsonObject contributes{
+            {"commands", QJsonArray{QJsonObject{{"id", "a.x"}, {"title", "X"}},
+                                    QJsonObject{{"id", "a.x"},
+                                                {"title", "X again"},
+                                                {"internal", true}}}},
+            {"keybindings",
+             QJsonArray{QJsonObject{{"command", "a.x"}, {"key", "Ctrl+J"}}}}};
+        const auto a = ParseManifest(
+            Json(With(Minimal("a"), "contributes", contributes)), "/plugins/a");
+        QVERIFY2(a, qPrintable(Why(a)));
+        PluginRegistry registry(EPlatform::Linux);
+        QVERIFY(registry.Add(*a));
+        QVERIFY(!registry.IsInternalCommand("a.x"));
+        QVERIFY(registry.KeyOwner("Ctrl+J"));
+        QCOMPARE(registry.Problems(),
+                 QStringList{"command a.x of plugin a is ignored: plugin a "
+                             "has it"});
+    }
+
+    // An internal command is in no menu: a bad `menu` is not a problem.
+    void BadMenuOfAnInternalCommandIsNotAProblem() {
+        const QJsonObject contributes{
+            {"commands", QJsonArray{QJsonObject{{"id", "a.send"},
+                                                {"title", "Send"},
+                                                {"internal", true},
+                                                {"menu", "Chat"}}}}};
+        const auto a = ParseManifest(
+            Json(With(Minimal("a"), "contributes", contributes)), "/plugins/a");
+        QVERIFY2(a, qPrintable(Why(a)));
+        PluginRegistry registry(EPlatform::Linux);
+        QVERIFY(registry.Add(*a));
+        QVERIFY(registry.Problems().isEmpty());
+    }
+
     void KeyOfAnUndeclaredCommandIsIgnored() {
         PluginRegistry registry;
         QVERIFY(registry.Add(Plugin("one", {"one.run"})));

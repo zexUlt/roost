@@ -1646,10 +1646,10 @@ private slots:
 
         const QJsonObject linux = Get("linux");
         QCOMPARE(ProblemsWith(linux,
-                              "entry 0 is ignored: the command gamma.send is "
-                              "internal")
-                     .size(),
-                 1);
+                              "keymap.json entry 0 is ignored: the command "
+                              "gamma.send is internal: a key cannot run it"),
+                 (QStringList{"keymap.json entry 0 is ignored: the command "
+                              "gamma.send is internal: a key cannot run it"}));
         QCOMPARE(
             ProblemsWith(linux, "key Ctrl+Alt+Y of plugin gamma is ignored")
                 .size(),
@@ -1660,6 +1660,32 @@ private slots:
         QVERIFY(linux.value("bindings")
                     .toArray()
                     .contains(Binding("F5", "alpha.save", "user")));
+    }
+
+    void SetOfAnInternalCommandIsRefused() {
+        QVERIFY(WritePlugin(QJsonObject{
+            {"id", "gamma"},
+            {"version", "1"},
+            {"api", "0"},
+            {"contributes",
+             QJsonObject{
+                 {"commands", QJsonArray{QJsonObject{{"id", "gamma.send"},
+                                                     {"title", "Send"},
+                                                     {"internal", true}}}}}}}));
+        const QByteArray text =
+            "[ {\"key\":\"Ctrl+K\",\"command\":\"alpha.new\"} ]";
+        QVERIFY(SaveFile(text));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const rpc::Result answer =
+            Set("gamma.send", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Y"}}});
+        QVERIFY(!answer);
+        QCOMPARE(answer.error().Code,
+                 static_cast<int>(rpc::EErrorCode::InvalidParams));
+        QVERIFY(answer.error().Message.contains(
+            "the command gamma.send is internal: a key cannot run it"));
+        QCOMPARE(FileBytes(), text);
     }
 
     void BrokenEntriesAreSkippedWithAProblem() {

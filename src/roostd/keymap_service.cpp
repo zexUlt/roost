@@ -893,6 +893,11 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
         return InvalidParams(QStringLiteral("no plugin has the command %1")
                                  .arg(target->Command));
     }
+    if (Plugins_.IsInternalCommand(target->Command)) {
+        return InvalidParams(
+            QStringLiteral("the command %1 is internal: a key cannot run it")
+                .arg(target->Command));
+    }
     // The keys asked for, as entries of the file; each one is checked as the
     // file's own are, for both platforms: the file is shared.
     struct Wanted {

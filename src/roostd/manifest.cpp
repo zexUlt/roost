@@ -754,7 +754,7 @@ bool PluginRegistry::Add(PluginManifest manifest) {
         }
         Commands_.insert(command.Id, index);
         kept.Commands[position] = true;
-        if (!command.MenuProblem.isEmpty()) {
+        if (!command.MenuProblem.isEmpty() && !command.Internal) {
             Problems_.append(
                 QStringLiteral("menu of command %1 of plugin %2 is ignored: %3")
                     .arg(command.Id, manifest.Id, command.MenuProblem));
@@ -780,10 +780,10 @@ bool PluginRegistry::Add(PluginManifest manifest) {
             continue;
         }
         // The plugin is not in Plugins_ yet: its own list says it.
-        if (std::ranges::any_of(
-                manifest.Commands, [&](const PluginCommand& own) {
-                    return own.Id == binding.Command && own.Internal;
-                })) {
+        // The first declaration is the one the registry keeps.
+        if (std::ranges::find(manifest.Commands, binding.Command,
+                              &PluginCommand::Id)
+                ->Internal) {
             KeyProblem(QStringLiteral("key %1 of plugin %2 is ignored: its "
                                       "command %3 is internal")
                            .arg(written, manifest.Id, binding.Command));
@@ -922,10 +922,10 @@ const PluginManifest* PluginRegistry::CommandOwner(
 
 bool PluginRegistry::IsInternalCommand(const QString& commandId) const {
     const PluginManifest* owner = CommandOwner(commandId);
+    // The first declaration is the one the registry keeps.
     return owner != nullptr &&
-           std::ranges::any_of(owner->Commands, [&](const PluginCommand& c) {
-               return c.Id == commandId && c.Internal;
-           });
+           std::ranges::find(owner->Commands, commandId, &PluginCommand::Id)
+               ->Internal;
 }
 
 const PluginManifest* PluginRegistry::AgentOwner(const QString& agentId) const {
