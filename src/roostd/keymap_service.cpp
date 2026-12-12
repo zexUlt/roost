@@ -146,6 +146,12 @@ std::expected<std::variant<Entry, OtherPlatform>, QString> ParseEntry(
                 QStringLiteral("no plugin has the command %1")
                     .arg(*entry.Command));
         }
+        if (plugins.IsInternalCommand(*entry.Command)) {
+            return std::unexpected(
+                QStringLiteral(
+                    "the command %1 is internal: a key cannot run it")
+                    .arg(*entry.Command));
+        }
     } else if (!command.isNull()) {
         return std::unexpected(
             QStringLiteral("\"command\" is neither a string nor null"));

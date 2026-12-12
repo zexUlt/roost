@@ -420,6 +420,21 @@ private slots:
         QVERIFY(!entry->Fixed);
     }
 
+    // A command with `internal: true` is no entry: not in the palette, not in
+    // the menu (the menu is built from the same entries).
+    void AnInternalCommandIsNoEntry() {
+        const auto entries = PaletteModel::BuildEntries(
+            Plugins({PluginOf("pa", {QJsonObject{{"id", "pa.shown"},
+                                                 {"title", "Shown"},
+                                                 {"internal", false}},
+                                     QJsonObject{{"id", "pa.code"},
+                                                 {"title", "Code"},
+                                                 {"internal", true}}})}),
+            Table({}), EPlatform::Linux);
+        QVERIFY(Find(entries, "pa.shown") != nullptr);
+        QVERIFY(Find(entries, "pa.code") == nullptr);
+    }
+
     // Without the fields a command is in the menu Session, in the default
     // group, under its title; so is a command that names a menu the bar has
     // not. "none" keeps it out of the bar.

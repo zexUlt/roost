@@ -988,6 +988,12 @@ private slots:
         QTest::newRow("experimental as number")
             << Json(With(Minimal(), "experimental", 1))
             << "\"experimental\" must be a boolean";
+        QTest::newRow("internal as string")
+            << contributes("commands",
+                           QJsonArray{QJsonObject{{"id", "claude.chat.send"},
+                                                  {"title", "Send"},
+                                                  {"internal", "yes"}}})
+            << "\"internal\" of command claude.chat.send must be a boolean";
         QTest::newRow("panels as string")
             << contributes("panels", "x") << "contributes.panels";
         QTest::newRow("settings as number")
@@ -1649,6 +1655,36 @@ private slots:
                      "key Ctrl+Q of plugin two is ignored: its command "
                      "shared.run belongs to plugin one",
                  }));
+    }
+
+    // A key on an internal command does not act; the command stays in the
+    // list for `commands.run` and for the window to hide.
+    void KeyOfAnInternalCommandIsIgnored() {
+        const QJsonObject contributes{
+            {"commands",
+             QJsonArray{QJsonObject{
+                 {"id", "a.send"}, {"title", "Send"}, {"internal", true}}}},
+            {"keybindings", QJsonArray{QJsonObject{{"command", "a.send"},
+                                                   {"key", "Ctrl+J"}}}}};
+        const auto a = ParseManifest(
+            Json(With(Minimal("a"), "contributes", contributes)), "/plugins/a");
+        QVERIFY2(a, qPrintable(Why(a)));
+        PluginRegistry registry(EPlatform::Linux);
+        QVERIFY(registry.Add(*a));
+        QVERIFY(registry.IsInternalCommand("a.send"));
+        QVERIFY(!registry.IsInternalCommand("a.nothing"));
+        QVERIFY(!registry.KeyOwner("Ctrl+J"));
+        QCOMPARE(registry.Problems(),
+                 QStringList{"key Ctrl+J of plugin a is ignored: its command "
+                             "a.send is internal"});
+        const QJsonObject listed = registry.ListEntry(registry.Plugins()[0])
+                                       .value("contributes")
+                                       .toObject();
+        QCOMPARE(listed.value("commands").toArray().size(), 1);
+        QCOMPARE(
+            listed.value("commands").toArray()[0].toObject().value("internal"),
+            QJsonValue(true));
+        QVERIFY(listed.value("keybindings").toArray().isEmpty());
     }
 
     void KeyOfAnUndeclaredCommandIsIgnored() {

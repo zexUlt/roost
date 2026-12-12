@@ -27,6 +27,9 @@ struct PluginCommand {
     // not used; empty if it is, or is left out. The window puts the command
     // in Session then, and the registry reports it as a problem.
     QString MenuProblem;
+    // `internal: true`: for calls from plugin code, not for a person: kept out
+    // of the palette, the menu and the Keys page, and no key may run it.
+    bool Internal = false;
 };
 
 // As declared: the registry parses the chords (design.md §16), so a broken one
@@ -222,6 +225,8 @@ public:
                                    const QString& when = {}) const;
     const PluginManifest* KeyOwner(const KeyChord& chord,
                                    const QString& when = {}) const;
+    // Whether the plugin that owns the command says `internal: true` for it.
+    bool IsInternalCommand(const QString& commandId) const;
 
     // In load order.
     const std::vector<PluginManifest>& Plugins() const { return Plugins_; }

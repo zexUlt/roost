@@ -305,10 +305,17 @@ Checked ParseCommands(const QJsonValue& value, PluginManifest& manifest) {
                 "a command needs an id such as \"plugin.doThing\" and a "
                 "title"));
         }
+        const QJsonValue internal = command.value("internal");
+        if (!internal.isUndefined() && !internal.isBool()) {
+            return Fail(
+                QStringLiteral("\"internal\" of command %1 must be a boolean")
+                    .arg(id.toString()));
+        }
         manifest.Commands.append(
             {.Id = id.toString(),
              .Title = title.toString(),
-             .MenuProblem = MenuProblemOf(command.value("menu"))});
+             .MenuProblem = MenuProblemOf(command.value("menu")),
+             .Internal = internal.toBool()});
     }
     return {};
 }
@@ -772,6 +779,16 @@ bool PluginRegistry::Add(PluginManifest manifest) {
                                ownerOf(*command)));
             continue;
         }
+        // The plugin is not in Plugins_ yet: its own list says it.
+        if (std::ranges::any_of(
+                manifest.Commands, [&](const PluginCommand& own) {
+                    return own.Id == binding.Command && own.Internal;
+                })) {
+            KeyProblem(QStringLiteral("key %1 of plugin %2 is ignored: its "
+                                      "command %3 is internal")
+                           .arg(written, manifest.Id, binding.Command));
+            continue;
+        }
         // Whether the key acts depends on the platform of the window and on
         // the other plugins' keys, which the palette explains itself; the
         // list keeps every key of an owned command.
@@ -901,6 +918,14 @@ const PluginManifest* PluginRegistry::CommandOwner(
     const QString& commandId) const {
     const auto it = Commands_.constFind(commandId);
     return it == Commands_.cend() ? nullptr : &Plugins_[*it];
+}
+
+bool PluginRegistry::IsInternalCommand(const QString& commandId) const {
+    const PluginManifest* owner = CommandOwner(commandId);
+    return owner != nullptr &&
+           std::ranges::any_of(owner->Commands, [&](const PluginCommand& c) {
+               return c.Id == commandId && c.Internal;
+           });
 }
 
 const PluginManifest* PluginRegistry::AgentOwner(const QString& agentId) const {

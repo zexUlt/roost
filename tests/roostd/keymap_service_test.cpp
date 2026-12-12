@@ -1620,6 +1620,48 @@ private slots:
                  }));
     }
 
+    // A key of the user's on an internal command is a problem and binds
+    // nothing, and so is the key a plugin contributes for it.
+    void AKeyOnAnInternalCommandIsAProblem() {
+        QVERIFY(WritePlugin(QJsonObject{
+            {"id", "gamma"},
+            {"version", "1"},
+            {"api", "0"},
+            {"contributes",
+             QJsonObject{
+                 {"commands", QJsonArray{QJsonObject{{"id", "gamma.send"},
+                                                     {"title", "Send"},
+                                                     {"internal", true}}}},
+                 {"keybindings",
+                  QJsonArray{QJsonObject{{"command", "gamma.send"},
+                                         {"key", "Ctrl+Alt+Y"}}}}}}}));
+        QVERIFY(SaveFile(QJsonArray{
+            QJsonObject{{"key", "Ctrl+Alt+Z"},
+                        {"command", "gamma.send"},
+                        {"args", QJsonObject{{"text", "hi"}}}},
+            QJsonObject{{"key", "F5"}, {"command", "alpha.save"}},
+        }));
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QVERIFY(Connect());
+
+        const QJsonObject linux = Get("linux");
+        QCOMPARE(ProblemsWith(linux,
+                              "entry 0 is ignored: the command gamma.send is "
+                              "internal")
+                     .size(),
+                 1);
+        QCOMPARE(
+            ProblemsWith(linux, "key Ctrl+Alt+Y of plugin gamma is ignored")
+                .size(),
+            1);
+        for (const QJsonValue& binding : linux.value("bindings").toArray()) {
+            QVERIFY(binding.toObject().value("command") != "gamma.send");
+        }
+        QVERIFY(linux.value("bindings")
+                    .toArray()
+                    .contains(Binding("F5", "alpha.save", "user")));
+    }
+
     void BrokenEntriesAreSkippedWithAProblem() {
         QVERIFY(SaveFile(QJsonArray{
             "text",

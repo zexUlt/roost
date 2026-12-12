@@ -197,7 +197,7 @@ private:
             "id": "fixture", "version": "1", "api": "0",
             "backend": {"command": ["backend"]},
             "contributes": {"commands": [
-                {"id": "fixture.echo", "title": "Echo"},
+                {"id": "fixture.echo", "title": "Echo", "internal": true},
                 {"id": "fixture.pid", "title": "Process id"},
                 {"id": "fixture.fds", "title": "Open descriptors"},
                 {"id": "fixture.stderr", "title": "Write to stderr"},
@@ -327,6 +327,7 @@ private slots:
         };
         QVERIFY(call("bus.subscribe", {{"pattern", "plugin.*"}}));
 
+        // fixture.echo is `internal`: commands.run runs it like any other.
         const rpc::Result echoed = call(
             "commands.run", {{"command", "fixture.echo"}, {"args", "hello"}});
         QVERIFY(echoed);
