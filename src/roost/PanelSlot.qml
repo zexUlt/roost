@@ -8,6 +8,14 @@ import Roost.Api
 // `linkOutput`; this item only shows the panel, or says why there is none, and
 // keeps the links of the panel as bindings. The panel is owned by
 // the loader and never deleted from here.
+//
+// A slot that follows the setting of the chat plugin (the terminal of the
+// default layout, design.md §6) has a second panel, `chatPanel`, the chat.view
+// that the shell makes while the setting is on. The slot shows one of the two
+// at a time: the chat when the agent of the session that the links bring has a
+// chat (`chatAgents`) and the person has not asked for the terminal of this
+// session, else `panel`. The panel that is not shown is hidden and gets no
+// session from the links, so a terminal that is not shown holds no channel.
 FocusScope {
     id: root
 
@@ -18,6 +26,11 @@ FocusScope {
     property string instanceId
     // The live panel, or null.
     property Item panel: null
+    // The chat of the same place, or null: see above. `panel` stays the one
+    // that the slot is made for; the links of the slot feed `chatPanel` too.
+    property Item chatPanel: null
+    // The ids of the agents that have a chat; given by the layout view.
+    property var chatAgents: []
     // Why there is no panel; empty when there is one.
     property string error
     // The property of the panel that a link writes to, and the one it reads
@@ -38,8 +51,36 @@ FocusScope {
     readonly property real minimumWidth: root.declared("minimumWidth")
     readonly property real minimumHeight: root.declared("minimumHeight")
 
+    // The session that the links bring: the output of the source of the first
+    // link that has a panel, or null.
+    readonly property var linkedSession: {
+        for (const link of root.links) {
+            const source = root.resolveSource(link.from);
+            if (source && source.panel) {
+                return source.panel[link.output] ?? null;
+            }
+        }
+        return null;
+    }
+    // The session that the person asked to see in the terminal, {agent, id},
+    // or null. It holds while the links bring that session, and goes with the
+    // first other: the state of the window, not stored.
+    property var terminalFor: null
+    readonly property bool terminalAsked: root.terminalFor !== null && root.sameSession(root.terminalFor, root.linkedSession)
+    // Whether the chat is what the slot shows.
+    readonly property bool chatShown: root.chatPanel !== null && !root.terminalAsked && root.linkedSession !== null && root.chatAgents.includes(root.linkedSession.agent)
+    // The type of the panel that is shown: what the keys with `when` and the
+    // menu read, so that a key of the terminal does not act in the chat.
+    readonly property string shownType: root.chatShown ? "chat.view" : root.panelType
+    // The panel that is shown, or null.
+    readonly property Item shownPanel: root.chatShown ? root.chatPanel : root.panel
+
+    function sameSession(a, b) {
+        return a !== null && b !== null && a !== undefined && b !== undefined && a.agent === b.agent && a.id === b.id;
+    }
+
     function declared(name) {
-        const value = root.panel !== null ? root.panel[name] : undefined;
+        const value = root.shownPanel !== null ? root.shownPanel[name] : undefined;
         return typeof value === "number" && Number.isFinite(value) && value > 40 ? value : 40;
     }
 
@@ -49,19 +90,70 @@ FocusScope {
     // view opens the panel menu.
     signal menuRequested(real x, real y)
 
-    onPanelChanged: {
-        if (panel === null) {
-            return;
+    // Set while the slot has hidden `panel` for the chat: a panel that is
+    // never hidden by the slot keeps its own `visible`.
+    property bool panelHidden: false
+
+    // The panels that exist, each in the slot, only the shown one visible. The
+    // keyboard follows the shown panel when it was in the slot, and is not
+    // taken into it otherwise.
+    function arrange() {
+        const had = root.activeFocus;
+        const shown = root.shownPanel;
+        const hidePanel = root.chatShown;
+        if (root.panel !== null) {
+            root.panel.parent = root;
+            root.panel.anchors.fill = root;
+            if (hidePanel || root.panelHidden) {
+                root.panel.visible = !hidePanel;
+            }
+            // Focusing the slot focuses the panel.
+            root.panel.focus = !hidePanel;
         }
-        panel.parent = root;
-        panel.anchors.fill = root;
-        // Focusing the slot focuses the panel.
-        panel.focus = true;
+        root.panelHidden = hidePanel;
+        if (root.chatPanel !== null) {
+            root.chatPanel.parent = root;
+            root.chatPanel.anchors.fill = root;
+            root.chatPanel.visible = hidePanel;
+            root.chatPanel.focus = hidePanel;
+        }
+        if (had && shown !== null) {
+            if (typeof shown.takeKeyboard === "function") {
+                shown.takeKeyboard();
+            } else {
+                shown.forceActiveFocus();
+            }
+        }
     }
 
-    // One binding per link: the output of the source panel to the input of
-    // this one. Off while a panel is missing; an output that is undefined (an
-    // uninitialised `property var`) is written as null.
+    onPanelChanged: arrange()
+    onChatPanelChanged: arrange()
+    onShownPanelChanged: arrange()
+
+    // The chat asks for the terminal of its session ("Answer in terminal").
+    Connections {
+        target: root.chatPanel
+        ignoreUnknownSignals: true
+
+        function onTerminalRequested() {
+            const session = root.linkedSession;
+            root.terminalFor = session === null ? null : {
+                "agent": session.agent,
+                "id": session.id
+            };
+        }
+    }
+
+    onLinkedSessionChanged: {
+        if (!root.sameSession(root.terminalFor, root.linkedSession)) {
+            root.terminalFor = null;
+        }
+    }
+
+    // One binding per link and per panel: the output of the source panel to the
+    // input of the panel that is shown, null to the other one. Off while a
+    // panel is missing; an output that is undefined (an uninitialised
+    // `property var`) is written as null.
     Instantiator {
         model: root.links
 
@@ -71,8 +163,22 @@ FocusScope {
 
             target: root.panel
             property: modelData.input
-            value: source && source.panel ? (source.panel[modelData.output] ?? null) : null
+            value: root.chatShown || !source || !source.panel ? null : (source.panel[modelData.output] ?? null)
             when: root.panel !== null && source !== null && source.panel !== null
+        }
+    }
+
+    Instantiator {
+        model: root.links
+
+        delegate: Binding {
+            required property var modelData
+            readonly property var source: root.resolveSource(modelData.from)
+
+            target: root.chatPanel
+            property: modelData.input
+            value: !root.chatShown || !source || !source.panel ? null : (source.panel[modelData.output] ?? null)
+            when: root.chatPanel !== null && source !== null && source.panel !== null
         }
     }
 

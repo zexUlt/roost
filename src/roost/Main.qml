@@ -93,6 +93,9 @@ ApplicationWindow {
     // The panel types that are lists of sessions (an output `selected` of type
     // SessionRef), written by C++.
     property var listPanelTypes: []
+    // The ids of the agents that have a chat (the capability `chat`), written
+    // by C++: a slot with a chat panel shows it for their sessions.
+    property var chatAgents: []
     // The lists of sessions are hidden (collapsed, not closed): the state for
     // a button "Hide list" / "Show list"; the command is `layout.toggleLists`.
     readonly property bool listsHidden: layoutView.listsHidden
@@ -386,7 +389,8 @@ ApplicationWindow {
     function focusedPanelType() {
         for (let item = root.activeFocusItem; item !== null; item = item.parent) {
             if (item.objectName === "panelSlot" || item.objectName === "shellPanel") {
-                return item.panelType;
+                // A slot says what it shows (a chat in place of the terminal).
+                return item.shownType ?? item.panelType;
             }
         }
         return "";
@@ -1210,6 +1214,7 @@ ApplicationWindow {
             Layout.minimumHeight: layoutView.minimumHeight + shellArea.reserve
             tree: root.layoutTree
             listTypes: root.listPanelTypes
+            chatAgents: root.chatAgents
             bottomArea: bottomPanelArea
             shellArea: shellArea
             bottomReserve: shellArea.reserve

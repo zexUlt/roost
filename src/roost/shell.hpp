@@ -62,7 +62,17 @@ namespace roost {
 // `splitResized(path, sizes)`. A slot takes `panel`, `error`, `links`,
 // `linkInput`, `linkOutput`. A root with `layoutTree` also takes
 // `listPanelTypes`, the panel types that are lists of sessions (the keyboard
-// command to the list looks for one).
+// command to the list looks for one), and `chatAgents`, the ids of the agents
+// with the capability `chat`.
+//
+// The setting `openInChat` of the plugin chat (its document, key `settings`)
+// decides what the terminal of the default layout, the leaf "terminal" of
+// terminal.view, opens a session in: the TUI of the agent (off, the default) or
+// the panel chat.view. While it is on, the shell makes a second panel for that
+// slot (`chatPanel`) and gives it back when it goes off; the slot shows the
+// chat for a session of an agent in `chatAgents` (PanelSlot.qml). The setting
+// is read when the window connects and follows store.changed; a plugin chat
+// that is not loaded counts as off.
 //
 // A link of a leaf names its input, the leaf it comes from and the output
 // there. It works when both panels exist, the types of the ports match and
@@ -146,6 +156,9 @@ private:
         // view.
         QString Instance;
         QPointer<QQuickItem> Panel;
+        // The chat.view of a terminal that follows the setting of the chat
+        // plugin, while the setting is on; null otherwise.
+        QPointer<QQuickItem> ChatPanel;
         // Why the links of this panel are off, if a declaration is wrong.
         QStringList LinkProblems;
         // What the slot was last told about its links.
@@ -163,6 +176,22 @@ private:
     bool TakesSession(const Slot& slot) const;
     // Tells the root which panel types are lists: `listPanelTypes`.
     void UpdateListTypes();
+    // Tells the root which agents have a chat: `chatAgents`.
+    void UpdateChatAgents();
+    // Reads the setting of the chat plugin (`settings.openInChat` of its
+    // document); a plugin that is not loaded counts as off.
+    void ReadChatSetting();
+    bool ChatIsListed() const;
+    void ApplyChatSetting(const QJsonValue& document);
+    // Makes the chat panel of the slot if the setting is on and it has none.
+    void MakeChat(Slot& slot);
+    // Gives the terminal of the default layout its chat panel while the
+    // setting is on, and takes it away when it is not.
+    void SyncChat();
+    // The slot follows the setting: the leaf "terminal" of terminal.view,
+    // the terminal of the default layout. A leaf that the user made with
+    // "Split with…" keeps its own type.
+    bool FollowsChat(const Slot& slot) const;
     void OnPanelTypesChanged();
     void OnPanelAboutToBeDestroyed(QQuickItem* panel);
     void OnRefused(const rpc::Error& error);
@@ -222,6 +251,16 @@ private:
     // The documents that `undo` took back, the newest last, for `redo`; an
     // edit of the layout clears them.
     LayoutHistory Future_;
+    // `settings.openInChat` of the document of the plugin chat, as last read.
+    bool OpenInChat_ = false;
+    // The setting was read (or the plugin has none): the terminal of the
+    // default layout is not made before.
+    bool ChatKnown_ = false;
+    // Counts the reads of that document; the answer of an older one is dropped.
+    quint64 ChatRead_ = 0;
+    // Whether the plugin chat was in the list at the last read.
+    bool ChatListed_ = false;
+    QStringList ChatAgents_;
     bool LayoutPublished_ = false;
     // The panel types the published tree has collapsed.
     QSet<QString> HiddenPublished_;

@@ -499,9 +499,13 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             Card(),
             QString("Chat is off: the Claude ACP adapter is not downloaded. "
-                    "The terminal works as before."),
+                    "The terminal still works: choose Answer in terminal."),
             TIMEOUT_MS);
         QVERIFY(!Shown(In("chatCardDecline")));
+        // The way to the terminal is on the card.
+        QCOMPARE(In("chatCardAnswer")->property("text").toString(),
+                 QString("Answer in terminal"));
+        QVERIFY(Shown(In("chatCardAnswer")));
         QVERIFY(!Shown(In("chatInput")));
         QCOMPARE(In("chatCardPrimary")->property("text").toString(),
                  QString("Download"));

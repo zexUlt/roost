@@ -44,6 +44,13 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
+    // The person asks for the terminal of the session ("Answer in terminal").
+    // A slot of the window that holds this panel in place of a terminal shows
+    // the terminal of the session on it (roost/PanelSlot.qml); a layout that
+    // has a terminal beside the panel does not listen, and the command of the
+    // list opens the session there.
+    signal terminalRequested
+
     // The least size of the panel (the window reads them, PanelSlot.qml).
     readonly property real minimumWidth: 260
     readonly property real minimumHeight: 200
@@ -85,6 +92,9 @@ FocusScope {
     readonly property bool feedShown: chat !== null && cardKind === ""
     readonly property bool canSend: feedShown && state !== "blocked" && !sending && input.text.trim() !== ""
     readonly property bool canInterrupt: feedShown && state === "working"
+    // The panel shows the session: the window counts it as seen, and says no
+    // desktop notification of it (window.shownSessions, 19-ux.md).
+    readonly property bool showsSession: visible && feedShown && agent !== "" && sessionId !== ""
 
     // The keyboard goes to the input, or to the first button of the card.
     function takeKeyboard() {
@@ -291,10 +301,16 @@ FocusScope {
 
     // The command of the list that opens the session in its terminal.
     function answerInTerminal() {
-        Roost.commands.runByPerson("sessions.open", {
+        // The session first: the slot takes it from this panel when it shows
+        // the terminal, and the panel has none then.
+        const args = {
             "agent": agent,
             "id": sessionId
-        });
+        };
+        // Before the command: the slot has to show the terminal when the list
+        // opens it.
+        terminalRequested();
+        Roost.commands.runByPerson("sessions.open", args);
     }
 
     // One line of plain text: the controls and the line breaks become spaces.
@@ -901,7 +917,7 @@ FocusScope {
                             case "consent":
                                 return "Chat reads the history of a session with the Claude ACP adapter. roost downloads it once from GitHub" + root.sizeText(chat.downloadBytes) + ". The terminal works without it.";
                             case "declined":
-                                return "Chat is off: the Claude ACP adapter is not downloaded. The terminal works as before.";
+                                return "Chat is off: the Claude ACP adapter is not downloaded. The terminal still works: choose Answer in terminal.";
                             case "installing":
                                 return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
                             case "failed":
@@ -943,6 +959,13 @@ FocusScope {
                                     root.setup(true);
                                 }
                             }
+                        }
+
+                        PanelButton {
+                            objectName: "chatCardAnswer"
+                            visible: root.cardKind === "declined"
+                            text: "Answer in terminal"
+                            onClicked: root.answerInTerminal()
                         }
 
                         PanelButton {

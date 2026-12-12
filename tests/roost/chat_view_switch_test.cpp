@@ -1,0 +1,409 @@
+// The setting `openInChat` of the plugin chat (#804): what a session opens in
+// at the terminal of the default layout, the TUI of its agent or the panel
+// chat.view. The real window with the default layout (the sessions list and
+// the terminal), the real roostd, the real built plugins. `fixchat` is an agent
+// with the capability `chat` (a fixture backend answers its chat commands);
+// `claude` behind a fake `claude` has none, so its sessions stay in the
+// terminal. Every warning fails a case.
+
+#include <QDir>
+#include <QFile>
+#include <QJSValue>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlExtensionPlugin>
+#include <QSaveFile>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <optional>
+
+#include "helpers/layout_window.hpp"
+#include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
+
+using namespace roost;
+using namespace roost::testing;
+
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
+
+namespace {
+
+const QString ONE = QStringLiteral("fc-1");
+const QString TWO = QStringLiteral("fc-2");
+const QString TERMINAL_VIEW = QStringLiteral("terminal.view");
+const QString CHAT_VIEW = QStringLiteral("chat.view");
+const QString SLOT = QStringLiteral("terminal");
+
+// A key of the terminal, in keymap.json: it runs a command of the fixture.
+const QByteArray KEYMAP =
+    R"([{"key": "Ctrl+Alt+Y", "command": "fixture.echo",
+         "when": "terminal.view"}])"
+    "\n";
+
+QJsonObject Blocked() {
+    return {{"rev", 1},
+            {"items", QJsonArray{QJsonObject{{"id", "m0"},
+                                             {"seq", 0},
+                                             {"kind", "assistant"},
+                                             {"text", "Shall I go on?"}}}},
+            {"more", false},
+            {"status", QJsonObject{{"state", "blocked"}}},
+            {"runtime", QJsonObject{{"state", "ready"}}}};
+}
+
+}  // namespace
+
+class ChatViewSwitchTest : public LayoutWindow {
+    Q_OBJECT
+
+private:
+    std::optional<ScopedEnv> Home_;
+    std::optional<ScopedEnv> Socket_;
+    std::optional<ScopedEnv> Config_;
+
+    QString PluginDir() const { return Dir_->filePath("plugins/fixchat"); }
+
+    static bool Save(const QString& path, const QJsonObject& json) {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) &&
+               file.write(QJsonDocument(json).toJson()) >= 0 && file.commit();
+    }
+
+    // The plugin of the agent `fixchat` (a chat), two sessions, and the answers
+    // of its chat commands: a session that is blocked, open from the first
+    // call.
+    bool WriteFixchat() const {
+        QDir directory(PluginDir());
+        if (!directory.mkpath(".") ||
+            !QFile::link(QStringLiteral(FIXTURE_BACKEND_PATH),
+                         directory.filePath("backend"))) {
+            return false;
+        }
+        QJsonArray commands{
+            QJsonObject{{"id", "fixture.notify"}, {"title", "fixture.notify"}},
+            QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}}};
+        for (const char* verb :
+             {"open", "close", "history", "send", "interrupt", "setup"}) {
+            commands.append(
+                QJsonObject{{"id", QString("fixchat.chat.") + verb},
+                            {"title", QString("fixchat.chat.") + verb},
+                            {"internal", true}});
+        }
+        const QJsonObject manifest{
+            {"id", "fixchat"},
+            {"version", "1"},
+            {"api", "0"},
+            {"backend", QJsonObject{{"command", QJsonArray{"backend"}}}},
+            {"contributes",
+             QJsonObject{
+                 {"commands", commands},
+                 {"agents", QJsonArray{QJsonObject{
+                                {"id", "fixchat"},
+                                {"capabilities",
+                                 QJsonArray{"chat", "nativeTuiAttach"}}}}}}}};
+        QJsonArray sessions;
+        for (const QString& id : {ONE, TWO}) {
+            sessions.append(QJsonObject{{"id", id},
+                                        {"state", "idle"},
+                                        {"title", "Chat " + id},
+                                        {"cwd", "/"}});
+        }
+        const QJsonObject agent{
+            {"agent.listSessions",
+             QJsonObject{{"fixchat", QJsonObject{{"result", sessions}}}}}};
+        const QJsonObject chat{
+            {"open", QJsonObject{{"result", Blocked()}}},
+            {"close", QJsonObject{{"result", QJsonValue::Null}}}};
+        QFile keymap(Dir_->filePath("config/keymap.json"));
+        return QDir().mkpath(Dir_->filePath("config")) &&
+               Save(directory.filePath("plugin.json"), manifest) &&
+               Save(directory.filePath("agent.json"), agent) &&
+               Save(directory.filePath("chat.json"), chat) &&
+               keymap.open(QIODevice::WriteOnly) &&
+               keymap.write(KEYMAP) == KEYMAP.size();
+    }
+
+    // The calls the backend has had of the chat verb.
+    int Calls(const QString& verb) const {
+        int count = 0;
+        for (const QByteArray& line :
+             ReadFile(PluginDir() + "/chat.calls").split('\n')) {
+            count += QJsonDocument::fromJson(line)
+                         .object()
+                         .value("verb")
+                         .toString() == verb;
+        }
+        return count;
+    }
+
+    void Boot() {
+        FailOnWarnings();
+        SessionsWindow::Boot(6, FAKE_CLAUDE, false,
+                             [this] { return WriteFixchat(); });
+    }
+
+    // The setting, as the page of the plugin writes it.
+    void SetOpenInChat(bool on) {
+        const QFuture<rpc::Result> run = Api_->Store().Patch(
+            "chat", QJsonObject{{"settings", QJsonObject{{"openInChat", on}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        QVERIFY(run.result().has_value());
+    }
+
+    // The list opens the session, as the click of a notification does: the
+    // terminal slot gets it through its link.
+    void Select(const QString& agent, const QString& id) {
+        // The list drops the command while it is replacing its rows.
+        QTRY_VERIFY_WITH_TIMEOUT(RowOfId("list", id) >= 0, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !PanelByInstance("list")->property("resetting").toBool(),
+            TIMEOUT_MS);
+        const QFuture<rpc::Result> run = Api_->Commands().Run(
+            "sessions.open", QJsonObject{{"agent", agent}, {"id", id}});
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        QVERIFY(run.result().has_value());
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedOf("list"), id, TIMEOUT_MS);
+    }
+
+    QQuickItem* TheSlot() { return SlotByInstance(SLOT); }
+    QQuickItem* Chat() {
+        return TheSlot() == nullptr
+                   ? nullptr
+                   : TheSlot()->property("chatPanel").value<QQuickItem*>();
+    }
+    QString ShownType() {
+        return TheSlot() == nullptr
+                   ? QString()
+                   : TheSlot()->property("shownType").toString();
+    }
+    static bool IsShown(const QQuickItem* item) {
+        return item != nullptr && item->isVisible() && item->width() > 0 &&
+               item->height() > 0;
+    }
+    // The id of the session a panel was given; empty without one.
+    static QString SessionOf(const QQuickItem* panel) {
+        QVariant session = panel->property("session");
+        if (session.metaType() == QMetaType::fromType<QJSValue>()) {
+            session = session.value<QJSValue>().toVariant();
+        }
+        return session.toMap().value("id").toString();
+    }
+    // The terminal shows the session; the chat is not there.
+    bool TerminalShows(const QString& id) {
+        return ShownType() == TERMINAL_VIEW && IsShown(PanelByInstance(SLOT)) &&
+               SessionOf(PanelByInstance(SLOT)) == id &&
+               (Chat() == nullptr ||
+                (!IsShown(Chat()) && SessionOf(Chat()).isEmpty()));
+    }
+    // The chat shows the session; the terminal holds none.
+    bool ChatShows(const QString& id) {
+        return ShownType() == CHAT_VIEW && IsShown(Chat()) &&
+               SessionOf(Chat()) == id && !IsShown(PanelByInstance(SLOT)) &&
+               SessionOf(PanelByInstance(SLOT)).isEmpty();
+    }
+    // The sessions the window says it shows (window.shownSessions).
+    QJsonArray ShownSessions() {
+        if (!WindowMethods_) {
+            WindowMethods_ = std::make_unique<WindowMethods>(*Api_, *Window());
+        }
+        const QFuture<rpc::Result> run =
+            Api_->Dispatch().Call("window.shownSessions", {}, Window());
+        if (!QTest::qWaitFor([&] { return run.isFinished(); }, TIMEOUT_MS) ||
+            !run.result()) {
+            return {};
+        }
+        return run.result()->toObject().value("sessions").toArray();
+    }
+    void WaitForTheChatSlot() {
+        QTRY_VERIFY_WITH_TIMEOUT(Chat() != nullptr, TIMEOUT_MS);
+    }
+
+private slots:
+    // The window reads its own config and socket from the environment: the
+    // case's directory, never the user's.
+    void init() {
+        Prepare();
+        QVERIFY(QDir().mkpath(Dir_->filePath("home")));
+        Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
+        Socket_.emplace("ROOST_SOCKET", SocketPath().toUtf8());
+        Config_.emplace("ROOST_CONFIG", Dir_->filePath("config").toUtf8());
+    }
+    void cleanup() {
+        Teardown();
+        Config_.reset();
+        Socket_.reset();
+        Home_.reset();
+    }
+
+    void WithTheSettingOffASessionOpensInTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        // No chat panel is made, and the chat of the session is never opened.
+        QVERIFY(Chat() == nullptr);
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(Calls("open"), 0);
+        QVERIFY(testing::SaveSnapshot(Window(), "off"));
+    }
+
+    void WithTheSettingOnASessionOfAChatAgentOpensInTheChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 1, TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "chat"));
+        // The window counts the session as seen: no desktop notification.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShownSessions(),
+            (QJsonArray{QJsonObject{{"agent", "fixchat"}, {"id", ONE}}}),
+            TIMEOUT_MS);
+    }
+
+    void AnAgentWithoutAChatOpensInTheTerminalWhateverTheSetting() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ALPHA), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(PanelByInstance(SLOT)
+                                      ->findChild<TerminalItem*>("terminal")
+                                      ->status(),
+                                  QString("open"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShownSessions(),
+            (QJsonArray{QJsonObject{{"agent", "claude"}, {"id", ALPHA}}}),
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "terminal"));
+        // And back and forth between the two kinds of agent.
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ALPHA), TIMEOUT_MS);
+    }
+
+    void TheSettingChangesTheViewOfTheOpenSessionAtOnce() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+
+        SetOpenInChat(true);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+
+        // Off: the chat goes, and its session is closed at the backend.
+        SetOpenInChat(false);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat() == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close"), 1, TIMEOUT_MS);
+
+        // On again: a new chat panel opens the session anew.
+        SetOpenInChat(true);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 2, TIMEOUT_MS);
+    }
+
+    void AWindowThatIsOpenedAgainKeepsTheView() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        CloseWindow();
+        OpenWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The setting is read from the document, not carried by the window.
+        WaitForTheChatSlot();
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(TWO), TIMEOUT_MS);
+    }
+
+    void AnswerInTheTerminalShowsTheTerminalUntilAnotherSessionIsChosen() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QQuickItem* answer = Chat()->findChild<QQuickItem*>("chatStateAnswer");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(answer), TIMEOUT_MS);
+        // The keyboard is in the slot, as it is when the person works in it.
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TheSlot()->hasActiveFocus(), TIMEOUT_MS);
+        const QPointF center = answer->mapToScene(
+            QPointF(answer->width() / 2, answer->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        // The keyboard is in the terminal, and the chat of the session is
+        // closed.
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SLOT)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close"), 1, TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "answer"));
+
+        // Another session of the chat agent is the chat again; and the first
+        // one, chosen later, is not the one that was asked for.
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(TWO), TIMEOUT_MS);
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+    }
+
+    void AKeyOfTheTerminalDoesNotRunInTheChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        QSignalSpy started(&Api_->Commands(), &api::CommandService::Started);
+        const auto press = [this] {
+            QTest::keyClick(Window(), Qt::Key_Y, CONTROL_KEY | Qt::AltModifier);
+        };
+
+        // In the terminal of an agent without a chat the key runs.
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ALPHA), TIMEOUT_MS);
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SLOT)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !KeyIsUnbound(Qt::Key_Y, CONTROL_KEY | Qt::AltModifier),
+            TIMEOUT_MS);
+        press();
+        QTRY_COMPARE_WITH_TIMEOUT(started.count(), 1, TIMEOUT_MS);
+
+        // In the chat it does not: the slot is of another type then.
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+        press();
+        WAIT_FOR_EFFECTS();
+        QCOMPARE(started.count(), 1);
+    }
+};
+
+QTEST_MAIN(ChatViewSwitchTest)
+#include "chat_view_switch_test.moc"

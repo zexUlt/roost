@@ -4541,6 +4541,56 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
     }
 
+    // The page of the built plugin chat (#804): one switch, off without a
+    // key, that writes `settings.openInChat` of the plugin's document and
+    // follows it from another window. The plugin is experimental, so the side
+    // list marks the page.
+    void TheChatPageHasTheSwitchThatWritesItsKey() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Chat · experimental"),
+            TIMEOUT_MS);
+        Choose(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("openInChatSwitch") != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* check = window->Find("openInChatSwitch");
+        QCOMPARE(check->property("text").toString(),
+                 QString("Open sessions in the chat"));
+        // No key is the default: the TUI.
+        QVERIFY(!check->property("checked").toBool());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "off"));
+
+        Click(*window, check);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("chat"),
+            (QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "on"));
+        // Another window hears it, and shows it.
+        auto other = OpenWindow();
+        QVERIFY(other);
+        Choose(*other, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(other->Find("openInChatSwitch") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            other->Find("openInChatSwitch")->property("checked").toBool(),
+            TIMEOUT_MS);
+
+        Click(*window, check);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("chat").value("settings").toObject(),
+                                  (QJsonObject{{"openInChat", false}}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !other->Find("openInChatSwitch")->property("checked").toBool(),
+            TIMEOUT_MS);
+    }
+
     // The page of an experimental plugin has the mark in the side list.
     void TheSideListMarksTheSettingsPageOfAnExperimentalPlugin() {
         if (!Daemon_->Stop()) {
