@@ -418,7 +418,26 @@ Warp запускает настоящий `claude` в своём термина
 - `initialize`: 91–92 мс на втором и последующих запусках против 166–168 у npm; 795 мс на первом запуске архива (холодный запуск, повтор не снимался). Адаптер так же пишет `claude auth status failed: ENOENT … /nonexistent/claude` в stderr.
 - Размер: zip 184 510 405 байт, распаковано 404 МБ (`du`): два Mach-O arm64 — `claude-agent-acp` 92,8 МБ (ad-hoc подпись linker-signed, без `TeamIdentifier`, идентификатор `a.out`) и `claude` 313,7 МБ (подпись Developer ID, `TeamIdentifier=Q6L2SF6YDW`, `com.anthropic.claude-code`, в строках версия 2.1.341). `claude` не запускался; используется ли он адаптером по умолчанию, не проверено. Для чтения он не нужен: `claude-agent-acp`, скопированный один в пустой каталог, на 92 МБ отдал те же 6151 обновление и 219 `user_message_chunk` (чтение 672 мс, повтор 267–273 мс), так что после распаковки достаточно хранить 92,8 МБ.
 - Рантайм: в `claude-agent-acp` зашит Bun v1.4.5 (`strings`: `Bun v1.4.5`, `bun-v1.4.5`); версию Node внутри обнаружить не удалось.
-- Не проверено: другие платформы архива (Linux, x64), Gatekeeper при запуске из скачанного через браузер или `Quarantine`-файла (ad-hoc подпись без нотаризации), работа с живым `claude`, отличие содержимого обновлений.
+- Не проверено: другие платформы архива (Linux, x64), Gatekeeper при запуске из скачанного через браузер или `Quarantine`-файла (ad-hoc подпись без нотаризации), работа с живым `claude` (см. ручной прогон ниже), отличие содержимого обновлений.
+
+Ручной прогон с живым `claude` 2.1.346 и тем же адаптером 0.117.1 (#374, шаг 6): `roostd` и бэкенд из trunk в отдельных `ROOST_CONFIG`, `ROOST_SOCKET`, `ROOST_DATA`, одноразовая `claude --bg --model haiku`, управление командами `claude.chat.*`.
+
+- Согласие и установка: первый `claude.chat.open` даёт `runtime {state: consent, downloadBytes: 184510405}`; после `setup {allow: true}` `installing` сменился `ready` за около 36 с. В `ROOST_DATA` лежит только `claude-acp/0.117.1/{claude-agent-acp, installed.json}`, 89 МБ; вложенный `claude` не хранится, `installed.json` — `sha256` архива и версия.
+- Gatekeeper: у бинаря нет `com.apple.quarantine` (только `com.apple.provenance`), подпись ad-hoc; адаптер стартует из каталога данных без вопроса системы. Скачивание через браузер по-прежнему не проверено.
+- Чтение: `open` отдаёт снимок, запись в транскрипт приходит событиями `items` и `status`; `claude.chat.send` вставляет текст в attach PTY, ответ приходит в чат. `claude.chat.interrupt` посреди хода даёт частичный ответ и `notice` `Interrupted` (сырое обновление — `user_message_chunk` `[Request interrupted by user]`).
+- Вопрос: при `AskUserQuestion` листинг даёт `state: blocked, status: waiting, waitingFor: "input needed"`, чат — `status` `blocked` с тем же `detail`; `send` отвечает «session is blocked; continue in the terminal», `interrupt` — «nothing to interrupt». Вызова в этот момент в транскрипте нет, он появляется после ответа. Esc из терминала снимает вопрос: `tool_call` `kind: other` (`_meta.claudeCode.toolName: AskUserQuestion`), `tool_call_update` `failed` и `user_message_chunk` `[Request interrupted by user for tool use]`.
+- `--bg` сессия шла в auto mode: команда `Bash` вне каталога выполнилась без вопроса, так что ожидание разрешения не воспроизведено, а `waitingFor` в этом режиме даёт вопрос. Как выглядит ожидание разрешения, по-прежнему не проверено.
+- `Agent` асинхронный: `tool_call` `kind: think`, `toolName: Agent`, вывод `Async agent launched successfully…`; шагов подагента в `_session/read` нет, после конца подагента главная сессия отвечает обычным `agent_message_chunk`; запись `task-notification` (`type: user`, `origin.kind: task-notification`, XML) адаптер отбрасывает, `user_message_chunk` из неё нет (синтетика `agent_async`).
+- Другие обновления живого потока: `cursor_update` (`before:<uuid>` с `anchor {type: user_message}` и `capabilities {fork}`, в конце `read:v1:…`) и `session_info_update {title}`. У `haiku` блоков `thinking` не было.
+- Расхождение: после Esc на вопросе `claude agents --json` больше 30 с отдавал `state: working` при `status: idle` (сессия у пустого приглашения) до следующего хода; чат показывает `working`, а Interrupt включён впустую. Адаптер roost уточняет `done` при `status: busy` до `working` (`plugins/claude/backend/agents.cpp:28-33`), обратного для `working` при `idle` нет, и чинить его вслепую нельзя: так может выглядеть и фоновый подагент после конца хода главной сессии. Ишью: https://github.com/zexUlt/roost/issues/807
+- Первое чтение большого транскрипта (адаптер напрямую: `initialize` и `_session/read` с начала):
+
+| Транскрипт | Обновлений | `initialize` | `_session/read` | Пик RSS адаптера |
+|---|---|---|---|---|
+| 47 МБ | 5279 | 0,10 с | 0,48 с | 666 МБ |
+| 130 МБ | 10497 | 0,11 с | 1,24 с | 1163 МБ |
+
+- Память адаптера около 9–14 размеров файла: на 130 МБ больше 1 ГБ на время чтения. Время с большим запасом укладывается в таймаут 30 с. Память бэкенда roost не мерилась: большой транскрипт не от `--bg` сессии, через `claude.chat.open` его не открыть. Отдаёт ли адаптер эту память после чтения, не проверено (#808).
 
 ### 6.11 Что сделано правильно
 
