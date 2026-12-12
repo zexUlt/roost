@@ -195,6 +195,12 @@ Item {
                         root.view.focusFed(slot.instanceId);
                     }
 
+                    // The chat of a session ("Answer in terminal") beside a terminal
+                    // slot that shows that chat.
+                    function onTerminalRequested() {
+                        root.view.showTerminalOf(slot.instanceId);
+                    }
+
                     function onRespawned(session) {
                         root.view.reopenFed(slot.instanceId, session);
                     }

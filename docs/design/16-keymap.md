@@ -39,6 +39,7 @@
 | Сдвинуть панель | `⇧⌘⌥←→↑↓` | нет: `⌃⇧⌥стрелки` заняты GNOME | есть на macOS (`layout.moveLeft` и соседние) |
 | Скрыть / показать списки | `⌘B` | нет: `⌃⇧B` оставлена программе (принцип 1); вместо клавиши кнопка-значок (в голове списка, при скрытых списках — в полосе скрытых списков) и палитра | есть на macOS (`layout.toggleLists`) |
 | Новая сессия | `⌘N` | `⌃⇧N` | есть (`sessions.newSession`) |
+| Открыть чат сессии рядом с терминалом | `⇧⌘K` | `⌃⇧K` | есть (`chat.open`, вклад плагина `chat`) |
 | Список сессий: курсор вниз / вверх | `↓` / `↑` | `↓` / `↑` | есть (`sessions.next`, `sessions.previous`; зажатая клавиша повторяется) |
 | Список сессий: поиск | `⌘F` | `⌃⇧F` | есть (`sessions.search`) |
 | Список сессий: свернуть / развернуть категорию под курсором | `←` / `→` | `←` / `→` | есть (`sessions.foldCategory`, `sessions.unfoldCategory`) |
@@ -175,6 +176,7 @@
 | `claude.remove` | `Ctrl+Shift+Delete`, `mac`: `Cmd+Shift+Backspace`, без `when` (вклад плагина `claude`) | `TerminalPanel.qml`: без `args` сигналом `removeRequested` просит связанный список (`askRemove` в `SessionsPanel.qml`, через `LayoutView.askFrom`) открыть окно удаления показанной сессии: фокус на «Cancel», по закрытии клавиатура возвращается в терминал. Остальное — как у `claude.respawn` |
 | `claude.stop` | нет (только палитра) | `TerminalPanel.qml`: без `args` запускает `claude.stop` с `{session}` показанной сессии; остальное — как у `claude.respawn` |
 | `layout.splitRight`, `layout.splitDown` | `Ctrl+Shift+D`, `Ctrl+Shift+E`; `mac`: `Cmd+D`, `Cmd+Shift+D`; без `when` | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
+| `chat.open` | `Ctrl+Shift+K`, `mac`: `Cmd+Shift+K`; без `when` (вклад плагина `chat`) | `LayoutView.qml`: правка `openChat`, чат рядом с терминалом с той же связью; чат с этой связью уже есть — клавиатура в него (06-panels.md, «Чат рядом с терминалом») |
 | `layout.intoTabs`, `layout.outOfTabs` | нет | `LayoutView.qml`: панель в стопку вкладок и обратно |
 | `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | только `mac`: `Cmd+Shift+Alt+` `Left`, `Right`, `Up`, `Down`; без `when`; на Linux нет (`⌃⇧⌥стрелки` заняты GNOME) | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
 | `layout.rotate` | нет | `LayoutView.qml`: сплит над панелью меняет направление, размеры сохраняются |

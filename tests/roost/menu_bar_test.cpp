@@ -526,7 +526,7 @@ private slots:
                               "deleteMenuItem", "selectAllMenuItem"}));
         QCOMPARE(
             layouts.value("View"),
-            QStringList({"shell.palette", "-", "logs.togglePanel",
+            QStringList({"shell.palette", "-", "chat.open", "logs.togglePanel",
                          "layout.toggleLists", "terminal.toggleShell", "-",
                          "terminal.fontBigger", "terminal.fontSmaller",
                          "terminal.fontDefault", "-", "fullScreenMenuItem"}));
