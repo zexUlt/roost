@@ -475,8 +475,10 @@ private slots:
         // The user's file ran, and none of our variables is left in the
         // environment of what the shell starts.
         Send(sh, "echo rc=$USERRC_RAN");
-        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("rc=yes"),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            sh.Client->Screen().contains("rc=yes"),
+            sh.Client->Raw.right(600).toPercentEncoding().constData(),
+            TIMEOUT_MS);
         if (name == "zsh") {
             Send(sh, "echo env=$USERENV_RAN");
             QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("env=yes"),
@@ -585,7 +587,8 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
         const QByteArray screen = sh.Client->Screen();
-        QVERIFY2(screen.contains("hasx=y"), screen.constData());
+        QVERIFY2(screen.contains("hasx=y"),
+                 sh.Client->Raw.right(600).toPercentEncoding().constData());
         QVERIFY2(screen.contains("myvar=x uniq=array-tied-unique-special"),
                  screen.constData());
         QVERIFY2(!screen.contains("trap=y"), screen.constData());
@@ -792,8 +795,10 @@ private slots:
         Shell sh = Spawn(path, {"-l"});
         QVERIFY(sh.Channel);
         Send(sh, "false");
-        QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Raw.contains("\x1b]133;D;1\a"),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            sh.Client->Raw.contains("\x1b]133;D;1\a"),
+            sh.Client->Raw.right(600).toPercentEncoding().constData(),
+            TIMEOUT_MS);
         Send(sh, "");
         Send(sh, "echo barrier=$((40 + 2))");
         QTRY_VERIFY_WITH_TIMEOUT(sh.Client->Screen().contains("barrier=42"),
