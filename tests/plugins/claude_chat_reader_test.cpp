@@ -1,0 +1,1324 @@
+// The reading of the chats of the Claude plugin (design.md §7, "Chat Claude"):
+// the real claude-adapter over stdio with the test as its roostd (the bus, the
+// document of the plugin, session.send), a fake `claude` that prints the
+// listing, and tests/helpers/fake_acp_adapter.cpp as the installed adapter,
+// which plays the streams of tests/fixtures/claude_acp/. Nothing is
+// downloaded, no real adapter and no `claude` run.
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <signal.h>
+#include <stdio.h>
+
+#include <memory>
+
+#include "claude/backend/chat_runtime.hpp"
+
+namespace {
+
+constexpr int TIMEOUT_MS = 15000;
+const QString SID1 = QStringLiteral("11111111-1111-4111-8111-111111111111");
+const QString SID2 = QStringLiteral("22222222-2222-4222-8222-222222222222");
+const QString VERSION = QStringLiteral("9.9.9");
+const QByteArray SHA(64, 'a');
+
+struct BusEvent {
+    QString Name;
+    QJsonObject Payload;
+};
+
+QString Munged(const QString& cwd) {
+    QString result = cwd;
+    for (QChar& c : result) {
+        if (c.unicode() >= 128 || !c.isLetterOrNumber()) {
+            c = u'-';
+        }
+    }
+    return result;
+}
+
+QJsonObject Entry(const QString& id, const QString& state,
+                  const QString& sessionId, const QString& cwd = "/work/p1",
+                  const QString& waitingFor = {}) {
+    QJsonObject entry{{"kind", "background"}, {"id", id},
+                      {"name", id},           {"state", state},
+                      {"cwd", cwd},           {"sessionId", sessionId}};
+    if (!waitingFor.isEmpty()) {
+        entry.insert("waitingFor", waitingFor);
+    }
+    return entry;
+}
+
+// The backend and the test as its roostd.
+class Backend : public QObject {
+public:
+    QJsonObject Document{{"chatAdapter", "allowed"}};
+    QList<BusEvent> Events;
+    // The params of each session.send the backend made.
+    QList<QJsonObject> Sends;
+    // Not empty: the error that roostd answers session.send with.
+    QJsonObject SendError;
+
+    Backend() {
+        connect(&Process_, &QProcess::readyReadStandardOutput, this,
+                [this] { OnOutput(); });
+    }
+    ~Backend() override { Stop(); }
+
+    bool Start(const QString& root, const QStringList& flags = {}) {
+        Root_ = root;
+        QProcessEnvironment environment;
+        environment.insert("ROOST_DATA", root + "/data");
+        environment.insert("ROOST_CLAUDE_ACP_PIN", root + "/pin.json");
+        environment.insert("HOME", root + "/home");
+        environment.insert("PATH", root + "/home/bin:/usr/bin:/bin");
+        environment.insert("CLAUDE_CONFIG_DIR", root + "/config");
+        Process_.setProcessEnvironment(environment);
+        Process_.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        Buffer_.clear();
+        Process_.start(CLAUDE_ADAPTER_PATH,
+                       QStringList{"--acp-lock-poll-ms", "50", "--jobs-dir",
+                                   root + "/home/jobs", "--poll-ms", "100"} +
+                           flags);
+        return Process_.waitForStarted(TIMEOUT_MS);
+    }
+
+    void Stop() {
+        if (Process_.state() == QProcess::NotRunning) {
+            return;
+        }
+        Process_.closeWriteChannel();
+        if (!Process_.waitForFinished(TIMEOUT_MS)) {
+            Process_.kill();
+            Process_.waitForFinished(TIMEOUT_MS);
+        }
+    }
+
+    // commands.run, sent; the id to wait for.
+    qint64 Send(const QString& command, const QJsonValue& args) {
+        const qint64 id = NextId_++;
+        Write({{"jsonrpc", "2.0"},
+               {"id", id},
+               {"method", "commands.run"},
+               {"params", QJsonObject{{"command", command}, {"args", args}}}});
+        return id;
+    }
+    bool Answered(qint64 id) const { return Responses_.contains(id); }
+    QJsonObject Await(qint64 id) {
+        return QTest::qWaitFor([&] { return Responses_.contains(id); },
+                               TIMEOUT_MS)
+                   ? Responses_.take(id)
+                   : QJsonObject{{"timeout", true}};
+    }
+    QJsonObject Run(const QString& command, const QJsonValue& args) {
+        return Await(Send(command, args));
+    }
+    static QJsonObject Session(const QString& session) {
+        return QJsonObject{{"session", session}};
+    }
+    QJsonObject Open(const QString& session = "s1") {
+        return Run("claude.chat.open", Session(session));
+    }
+    QJsonObject Close(const QString& session = "s1") {
+        return Run("claude.chat.close", Session(session));
+    }
+
+    // A notification of the bus to the backend, as roostd sends one.
+    void Event(const QString& name, const QJsonObject& payload) {
+        Write({{"jsonrpc", "2.0"},
+               {"method", "bus.event"},
+               {"params", QJsonObject{{"subscription", "s1"},
+                                      {"name", name},
+                                      {"payload", payload}}}});
+    }
+
+    QList<QJsonObject> Of(const QString& name) const {
+        QList<QJsonObject> found;
+        for (const BusEvent& event : Events) {
+            if (event.Name == name) {
+                found.append(event.Payload);
+            }
+        }
+        return found;
+    }
+    bool WaitFor(const QString& name, qsizetype count) {
+        return QTest::qWaitFor([&] { return Of(name).size() >= count; },
+                               TIMEOUT_MS);
+    }
+    QString Describe() const {
+        QStringList names;
+        for (const BusEvent& event : Events) {
+            names.append(event.Name);
+        }
+        return names.join(' ');
+    }
+
+private:
+    void Write(const QJsonObject& message) {
+        Process_.write(QJsonDocument(message).toJson(QJsonDocument::Compact) +
+                       '\n');
+    }
+
+    void Answer(const QJsonValue& id, const QJsonValue& result) {
+        Write({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}});
+    }
+
+    void OnOutput() {
+        Buffer_.append(Process_.readAllStandardOutput());
+        for (qsizetype end = Buffer_.indexOf('\n'); end >= 0;
+             end = Buffer_.indexOf('\n')) {
+            const QJsonObject message =
+                QJsonDocument::fromJson(Buffer_.first(end)).object();
+            Buffer_.remove(0, end + 1);
+            OnMessage(message);
+        }
+    }
+
+    void OnMessage(const QJsonObject& message) {
+        const QString method = message.value("method").toString();
+        const QJsonValue id = message.value("id");
+        const QJsonObject params = message.value("params").toObject();
+        if (method.isEmpty()) {
+            Responses_.insert(id.toInteger(), message);
+        } else if (method == "bus.subscribe") {
+            Answer(id, QJsonObject{{"subscription", "s1"}});
+        } else if (method == "store.get") {
+            Answer(id, QJsonObject{{"document", Document}});
+        } else if (method == "store.patch") {
+            Answer(id, QJsonValue());
+        } else if (method == "session.send") {
+            Sends.append(params);
+            if (SendError.isEmpty()) {
+                Answer(id, QJsonValue());
+            } else {
+                Write({{"jsonrpc", "2.0"}, {"id", id}, {"error", SendError}});
+            }
+        } else if (method == "bus.publish") {
+            Events.append({params.value("name").toString(),
+                           params.value("payload").toObject()});
+        }
+    }
+
+    QString Root_;
+    QProcess Process_;
+    QByteArray Buffer_;
+    QHash<qint64, QJsonObject> Responses_;
+    qint64 NextId_ = 1;
+};
+
+QList<QJsonObject> ReadLines(const QString& path) {
+    QList<QJsonObject> lines;
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const QByteArray& line : file.readAll().split('\n')) {
+            if (!line.isEmpty()) {
+                lines.append(QJsonDocument::fromJson(line).object());
+            }
+        }
+    }
+    return lines;
+}
+
+QString ItemIds(const QJsonArray& items) {
+    QStringList ids;
+    for (const QJsonValue& item : items) {
+        ids.append(item.toObject().value("id").toString());
+    }
+    return ids.join(',');
+}
+
+}  // namespace
+
+class ClaudeChatReaderTest : public QObject {
+    Q_OBJECT
+
+private:
+    QString Path(const QString& relative) const {
+        return Dir_->filePath(relative);
+    }
+    QString Control(const QString& file) const {
+        return Path("config/fake-acp/" + file);
+    }
+    static QString Transcript(const QString& root, const QString& sid,
+                              const QString& cwd = "/work/p1") {
+        return root + "/config/projects/" + Munged(cwd) + "/" + sid + ".jsonl";
+    }
+
+    void WriteFile(const QString& path, const QByteArray& content) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(content);
+    }
+
+    void Agents(const QList<QJsonObject>& entries) {
+        QJsonArray array;
+        for (const QJsonObject& entry : entries) {
+            array.append(entry);
+        }
+        // Written whole in one rename: the poll never reads half of it.
+        WriteFile(Path("agents.json.tmp"),
+                  QJsonDocument(array).toJson(QJsonDocument::Compact));
+        QVERIFY(QFile::remove(Path("agents.json")) ||
+                !QFileInfo::exists(Path("agents.json")));
+        QVERIFY(QFile::rename(Path("agents.json.tmp"), Path("agents.json")));
+    }
+
+    // The n-th read of the session does steps[min(n, last)].
+    void Script(const QString& sid, const QJsonArray& steps) {
+        WriteFile(Control(sid + ".json"),
+                  QJsonDocument(QJsonObject{{"steps", steps}})
+                      .toJson(QJsonDocument::Compact));
+    }
+    static QJsonObject Play(const QString& file, int group = 0) {
+        return {{"file", file}, {"group", group}};
+    }
+
+    // A transcript that exists (its content is for the adapter, not for us).
+    void Touch(const QString& sid, const QString& content = "{}\n",
+               const QString& cwd = "/work/p1") {
+        const QString path = Transcript(Dir_->path(), sid, cwd);
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(content.toUtf8());
+    }
+
+    QList<QJsonObject> AcpRequests(const QString& method = {}) const {
+        QList<QJsonObject> found;
+        for (const QJsonObject& line : ReadLines(Control("requests.ndjson"))) {
+            if (method.isEmpty() || line.value("method").toString() == method) {
+                found.append(line);
+            }
+        }
+        return found;
+    }
+    qsizetype Reads() const { return AcpRequests("_session/read").size(); }
+    qsizetype ReadsOf(const QString& sid) const {
+        qsizetype count = 0;
+        for (const QJsonObject& request : AcpRequests("_session/read")) {
+            count +=
+                request.value("params").toObject().value("sessionId") == sid;
+        }
+        return count;
+    }
+    QList<QJsonObject> Starts() const {
+        return ReadLines(Control("starts.ndjson"));
+    }
+    bool WaitForReads(qsizetype count) {
+        return QTest::qWaitFor([&] { return Reads() >= count; }, TIMEOUT_MS);
+    }
+    qsizetype AgentsRuns() const {
+        qsizetype runs = 0;
+        QFile log(Path("calls.log"));
+        if (log.open(QIODevice::ReadOnly)) {
+            for (const QByteArray& line : log.readAll().split('\n')) {
+                runs += line.startsWith("agents");
+            }
+        }
+        return runs;
+    }
+
+    bool StartBackend(const QStringList& flags = {}) {
+        return Backend_.Start(Dir_->path(), flags);
+    }
+
+private slots:
+    void init() {
+        Dir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Dir_->isValid());
+        Backend_.Events.clear();
+        Backend_.Sends.clear();
+        Backend_.SendError = {};
+        Backend_.Document = QJsonObject{{"chatAdapter", "allowed"}};
+        QVERIFY(QDir().mkpath(Path("home/bin")));
+        QVERIFY(QDir().mkpath(Path("config/projects")));
+        // The installed adapter of the pinned version: no network.
+        const QString versionDirectory = Path("data/claude-acp/" + VERSION);
+        QVERIFY(QDir().mkpath(versionDirectory));
+        QVERIFY(
+            QFile::copy(FAKE_ACP_PATH, versionDirectory + "/claude-agent-acp"));
+        QVERIFY(QFile::setPermissions(versionDirectory + "/claude-agent-acp",
+                                      QFileDevice::ReadOwner |
+                                          QFileDevice::WriteOwner |
+                                          QFileDevice::ExeOwner));
+        WriteFile(
+            versionDirectory + "/installed.json",
+            QJsonDocument(QJsonObject{{"version", VERSION},
+                                      {"sha256", QString::fromLatin1(SHA)}})
+                .toJson());
+        WriteFile(
+            Path("pin.json"),
+            QJsonDocument(
+                QJsonObject{
+                    {"version", VERSION},
+                    {"archives",
+                     QJsonObject{
+                         {roost::claude::ChatRuntime::PlatformName(),
+                          QJsonObject{{"url", "http://127.0.0.1:1/a"},
+                                      {"sha256", QString::fromLatin1(SHA)},
+                                      {"cmd", "./claude-agent-acp"},
+                                      {"bytes", 1}}}}}})
+                .toJson());
+        // A fake `claude`: logs its arguments, prints agents.json for `agents`,
+        // and waits while agents.hold exists.
+        WriteFile(Path("home/bin/claude"),
+                  QStringLiteral("#!/bin/sh\n"
+                                 "echo \"$@\" >> \"%1/calls.log\"\n"
+                                 "if [ \"$1\" = agents ]; then\n"
+                                 "  while [ -f \"%1/agents.hold\" ]; do sleep "
+                                 "0.05; done\n"
+                                 "  cat \"%1/agents.json\"\n"
+                                 "fi\n")
+                      .arg(Dir_->path())
+                      .toUtf8());
+        QVERIFY(QFile::setPermissions(Path("home/bin/claude"),
+                                      QFileDevice::ReadOwner |
+                                          QFileDevice::WriteOwner |
+                                          QFileDevice::ExeOwner));
+        Agents({Entry("s1", "working", SID1)});
+        Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID1);
+    }
+
+    void cleanup() {
+        Backend_.Stop();
+        Backend_.Events.clear();
+    }
+
+    // open waits for the first listing; a session that the listing lacks is
+    // InvalidParams.
+    void OpenWaitsForTheListing() {
+        WriteFile(Path("agents.hold"), "");
+        QVERIFY(StartBackend());
+        const qint64 id =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // The run of `claude agents` is going and held: nothing can answer.
+        QVERIFY(QTest::qWaitFor([&] { return AgentsRuns() >= 1; }, TIMEOUT_MS));
+        QVERIFY(!Backend_.Answered(id));
+        QVERIFY(QFile::remove(Path("agents.hold")));
+        const QJsonObject opened = Backend_.Await(id);
+        QVERIFY2(opened.contains("result"),
+                 QJsonDocument(opened).toJson().constData());
+        const QJsonObject missing = Backend_.Open("nope");
+        QCOMPARE(missing.value("error").toObject().value("code").toInt(),
+                 -32602);
+        // Not an id the bus can name, and the name of the event of the agent.
+        QCOMPARE(Backend_.Open("runtime")
+                     .value("error")
+                     .toObject()
+                     .value("code")
+                     .toInt(),
+                 -32602);
+        QCOMPARE(Backend_.Open("a.b")
+                     .value("error")
+                     .toObject()
+                     .value("code")
+                     .toInt(),
+                 -32602);
+    }
+
+    void OpenGivesTheSnapshot() {
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        QCOMPARE(result.value("more").toBool(), false);
+        QCOMPARE(result.value("status").toObject().value("state").toString(),
+                 "working");
+        QVERIFY(!result.value("status").toObject().contains("problem"));
+        QCOMPARE(result.value("runtime").toObject().value("state").toString(),
+                 "ready");
+        QVERIFY(result.contains("rev"));
+        // The snapshot is the answer; no event repeats it.
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+        QCOMPARE(Reads(), 1);
+    }
+
+    void AWriteReadsByTheCursor() {
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                Play("tail.updates.ndjson", 1)});
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
+        QCOMPARE(result.value("items")
+                     .toArray()
+                     .at(1)
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "pending");
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.items", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        const QJsonObject event = Backend_.Of("claude.chat.s1.items").first();
+        QCOMPARE(ItemIds(event.value("items").toArray()), "toolu-2,c2");
+        QCOMPARE(event.value("items")
+                     .toArray()
+                     .at(0)
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "completed");
+        QVERIFY(event.value("rev").toInteger() >
+                result.value("rev").toInteger());
+        const QList<QJsonObject> reads = AcpRequests("_session/read");
+        QCOMPARE(reads.size(), 2);
+        const QJsonObject from = reads.at(1)
+                                     .value("params")
+                                     .toObject()
+                                     .value("replayFrom")
+                                     .toObject();
+        QCOMPARE(from.value("type").toString(), "cursor");
+        QCOMPARE(from.value("cursorId").toString(), "cursor-0");
+    }
+
+    // -32002: an empty chat without a problem; the file that comes later gives
+    // items.
+    void AFileThatComesAfterOpen() {
+        QVERIFY(QDir().rmdir(Path("config/projects")) ||
+                QDir(Path("config/projects")).removeRecursively());
+        QVERIFY(QDir().mkpath(Path("config/projects")));
+        Script(
+            SID1,
+            QJsonArray{QJsonObject{{"error", QJsonObject{{"code", -32002},
+                                                         {"message", "none"}}}},
+                       Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(result.value("items").toArray().size(), 0);
+        QVERIFY(!result.value("status").toObject().contains("problem"));
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.items", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(ItemIds(Backend_.Of("claude.chat.s1.items")
+                             .first()
+                             .value("items")
+                             .toArray()),
+                 "c0,c1");
+        QVERIFY(Backend_.Of("claude.chat.s1.status").isEmpty());
+    }
+
+    // A chat that has no file is woken by its own directory only, not by
+    // every write of the sessions that have one.
+    void AChatWithNoFileIgnoresTheFilesOfOthers() {
+        // init() gave s1 a file: it has none here.
+        QVERIFY(QDir(Path("config/projects")).removeRecursively());
+        QVERIFY(QDir().mkpath(Path("config/projects")));
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", SID2, "/work/p2")});
+        Script(SID1, QJsonArray{QJsonObject{
+                         {"error", QJsonObject{{"code", -32002},
+                                               {"message", "none"}}}}});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        // There before the start: its directory is not created under s1.
+        Touch(SID2, "{}\n", "/work/p2");
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QCOMPARE(ReadsOf(SID1), 1);
+        // One write at a time: the read it brings is the barrier that the
+        // watcher has handled it.
+        for (int write = 1; write <= 5; ++write) {
+            Touch(SID2, "{}\n", "/work/p2");
+            QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) >= 1 + write, TIMEOUT_MS);
+        }
+        QCOMPARE(ReadsOf(SID1), 1);
+    }
+
+    void InvalidCursorReadsFromTheStart() {
+        Script(SID1,
+               QJsonArray{Play("plain_turn.updates.ndjson"),
+                          QJsonObject{{"invalidCursor", true},
+                                      {"file", "tool_call.updates.ndjson"}},
+                          Play("tool_call.updates.ndjson")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(ItemIds(Backend_.Of("claude.chat.s1.reset")
+                             .first()
+                             .value("items")
+                             .toArray()),
+                 "toolu-2");
+        const QList<QJsonObject> reads = AcpRequests("_session/read");
+        QCOMPARE(reads.size(), 3);
+        QCOMPARE(reads.at(2)
+                     .value("params")
+                     .toObject()
+                     .value("replayFrom")
+                     .toObject()
+                     .value("type")
+                     .toString(),
+                 "start");
+    }
+
+    // history_read_failed is a problem even with retryable; the next good read
+    // takes it away.
+    void AnUnreadableFileIsAProblem() {
+        Script(
+            SID1,
+            QJsonArray{
+                Play("plain_turn.updates.ndjson"),
+                QJsonObject{
+                    {"error",
+                     QJsonObject{
+                         {"code", -32603},
+                         {"message", "cannot read the transcript"},
+                         {"data", QJsonObject{{"reason", "history_read_failed"},
+                                              {"retryable", true}}}}}},
+                Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.s1.status")
+                     .first()
+                     .value("problem")
+                     .toString(),
+                 "cannot read the transcript");
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 2),
+                 qUtf8Printable(Backend_.Describe()));
+        QVERIFY(
+            !Backend_.Of("claude.chat.s1.status").at(1).contains("problem"));
+    }
+
+    // "History changed during the read" is retryable without a reason: no
+    // problem, the next change reads again.
+    void ARetryableRaceIsNoProblem() {
+        Script(
+            SID1,
+            QJsonArray{
+                Play("plain_turn.updates.ndjson"),
+                QJsonObject{
+                    {"error",
+                     QJsonObject{{"code", -32603},
+                                 {"message",
+                                  "History changed during the "
+                                  "read"},
+                                 {"data", QJsonObject{{"retryable", true}}}}}},
+                Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY(WaitForReads(2));
+        Touch(SID1);
+        QVERIFY(WaitForReads(3));
+        QVERIFY2(Backend_.Of("claude.chat.s1.status").isEmpty(),
+                 qUtf8Printable(Backend_.Describe()));
+        // An error drops the updates of the read, not the cursor.
+        const QList<QJsonObject> reads = AcpRequests("_session/read");
+        QCOMPARE(reads.size(), 3);
+        QCOMPARE(reads.at(2)
+                     .value("params")
+                     .toObject()
+                     .value("replayFrom")
+                     .toObject()
+                     .value("type")
+                     .toString(),
+                 "cursor");
+    }
+
+    // A line over 16 MiB is a problem of the session, not a crash: the reader
+    // goes on after any number of them, and the session is read again once the
+    // file is another one.
+    void AHugeLineIsNoCrash() {
+        const QJsonObject giant{{"giant", true}};
+        Script(SID1, QJsonArray{giant, giant, giant, giant,
+                                Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        for (int i = 0; i < 4; ++i) {
+            const QJsonObject result =
+                Backend_.Open().value("result").toObject();
+            QCOMPARE(
+                result.value("status").toObject().value("problem").toString(),
+                "an update is larger than 16 MiB");
+            QVERIFY(Backend_.Close().contains("result"));
+        }
+        // The fifth open reads for good.
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        for (const QJsonObject& runtime : Backend_.Of("claude.chat.runtime")) {
+            QCOMPARE(runtime.value("state").toString(), "ready");
+        }
+    }
+
+    void AHugeLineBlocksTheSessionUntilTheFileIsReplaced() {
+        Script(SID1, QJsonArray{QJsonObject{{"giant", true}},
+                                Play("plain_turn.updates.ndjson")});
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson"),
+                                Play("tool_call.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(result.value("status").toObject().value("problem").toString(),
+                 "an update is larger than 16 MiB");
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QCOMPARE(Reads(), 2);
+        // The same file written to: not read again. The other session is the
+        // barrier: its read comes after the one this would have been.
+        Touch(SID1);
+        Touch(SID2);
+        QVERIFY(WaitForReads(3));
+        QCOMPARE(Reads(), 3);
+        // Another file in its place.
+        WriteFile(Path("replacement.jsonl"), "{}\n");
+        // rename(2) replaces the file in one step, as an editor does.
+        QCOMPARE(
+            ::rename(
+                QFile::encodeName(Path("replacement.jsonl")).constData(),
+                QFile::encodeName(Transcript(Dir_->path(), SID1)).constData()),
+            0);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(ItemIds(Backend_.Of("claude.chat.s1.reset")
+                             .first()
+                             .value("items")
+                             .toArray()),
+                 "c0,c1");
+    }
+
+    void ASilentAdapterIsKilledAndTheQueueGoesOn() {
+        // On initialize: killed, started again.
+        WriteFile(Control("initialize.json"), "{\"mode\":\"hang\"}");
+        // Long enough for two slow starts of the adapter in a row.
+        QVERIFY(StartBackend({"--acp-timeout-ms", "3000"}));
+        const qint64 id =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // The start has read the mode; starts.ndjson is written before that.
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                for (const QJsonObject& read :
+                     ReadLines(Control("initialize.ndjson"))) {
+                    if (read.value("mode") == "hang") {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TIMEOUT_MS));
+        WriteFile(Control("initialize.json"), "{\"mode\":\"ok\"}");
+        const QJsonObject result =
+            Backend_.Await(id).value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        QVERIFY(Starts().size() >= 2);
+    }
+
+    void ASilentReadIsAProblemAndTheOtherSessionIsRead() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID1, QJsonArray{QJsonObject{{"hang", true}}});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend({"--acp-timeout-ms", "3000"}));
+        const qint64 first =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        const qint64 second =
+            Backend_.Send("claude.chat.open", Backend::Session("s2"));
+        const QJsonObject silent =
+            Backend_.Await(first).value("result").toObject();
+        QCOMPARE(silent.value("status").toObject().value("problem").toString(),
+                 "Claude ACP adapter did not answer in 3 s");
+        const QJsonObject other =
+            Backend_.Await(second).value("result").toObject();
+        QCOMPARE(ItemIds(other.value("items").toArray()), "c0,c1");
+    }
+
+    void ANewSessionIdIsAReset() {
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Agents({Entry("s1", "working", SID2)});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(ItemIds(Backend_.Of("claude.chat.s1.reset")
+                             .first()
+                             .value("items")
+                             .toArray()),
+                 "toolu-2");
+        const QJsonObject read = AcpRequests("_session/read").last();
+        QCOMPARE(read.value("params").toObject().value("sessionId").toString(),
+                 SID2);
+        QCOMPARE(read.value("params")
+                     .toObject()
+                     .value("replayFrom")
+                     .toObject()
+                     .value("type")
+                     .toString(),
+                 "start");
+    }
+
+    // The wait of the listing is one `items` and one `status`, and the adapter
+    // is not read.
+    void AWaitInTheListingIsOneItemsEvent() {
+        Script(SID1, QJsonArray{Play("tool_pending.updates.ndjson")});
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(result.value("items")
+                     .toArray()
+                     .at(1)
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "pending");
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", "permission")});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        const QJsonObject status = Backend_.Of("claude.chat.s1.status").first();
+        QCOMPARE(status.value("state").toString(), "blocked");
+        QCOMPARE(status.value("detail").toString(), "permission");
+        QCOMPARE(Backend_.Of("claude.chat.s1.items").size(), 1);
+        QCOMPARE(Backend_.Of("claude.chat.s1.items")
+                     .first()
+                     .value("items")
+                     .toArray()
+                     .at(0)
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "waiting");
+        QCOMPARE(Reads(), 1);
+        // And back.
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 2),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.s1.items").size(), 2);
+        QCOMPARE(Backend_.Of("claude.chat.s1.items")
+                     .at(1)
+                     .value("items")
+                     .toArray()
+                     .at(0)
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "pending");
+        QCOMPARE(Reads(), 1);
+    }
+
+    // The next read of a session is not sooner than the longer of 100 ms and
+    // the last read, after its end.
+    void TheNextReadWaitsForThePause() {
+        Script(SID1,
+               QJsonArray{Play("plain_turn.updates.ndjson"),
+                          QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"delayMs", 700}},
+                          Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY(WaitForReads(2));
+        // During the read.
+        Touch(SID1);
+        QVERIFY(WaitForReads(3));
+        const QList<QJsonObject> times = ReadLines(Control("times.ndjson"));
+        QVERIFY(times.size() >= 5);
+        // start, end, start, end, start
+        const qint64 end = times.at(3).value("ms").toInteger();
+        const qint64 start = times.at(4).value("ms").toInteger();
+        QVERIFY2(start - end >= 650,
+                 qUtf8Printable(QString::number(start - end)));
+    }
+
+    void CloseCountsOpensAndStopsTheReading() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        // Retry of a panel: close, then open. It does not grow the count.
+        QVERIFY(Backend_.Open().contains("result"));
+        // A close with no open is null and does nothing.
+        QVERIFY(Backend_.Close().value("result").isNull());
+        QVERIFY(Backend_.Close().value("result").isNull());
+        QVERIFY(Backend_.Close().contains("result"));
+        // The adapter that is the last one's goes with the last close.
+        const qint64 pid = Starts().last().value("pid").toInteger();
+        QVERIFY(QTest::qWaitFor(
+            [&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; },
+            TIMEOUT_MS));
+        // Not read after close. The read of the change of another chat that
+        // comes after the change of this one is the barrier.
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        const qsizetype closedReads = ReadsOf(SID1);
+        const qsizetype barrierReads = ReadsOf(SID2);
+        Touch(SID1);
+        Touch(SID2);
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) > barrierReads, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), closedReads);
+    }
+
+    // A close that comes while the open still waits for the first listing
+    // follows it: no chat stays open, no adapter goes on.
+    void ACloseRightAfterAnOpenClosesIt() {
+        WriteFile(Path("agents.hold"), "");
+        QVERIFY(StartBackend());
+        const qint64 open =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        const qint64 close =
+            Backend_.Send("claude.chat.close", Backend::Session("s1"));
+        // The listing is held: neither can have been answered.
+        QVERIFY(QTest::qWaitFor([&] { return AgentsRuns() >= 1; }, TIMEOUT_MS));
+        QVERIFY(!Backend_.Answered(open) && !Backend_.Answered(close));
+        QVERIFY(QFile::remove(Path("agents.hold")));
+        QVERIFY(Backend_.Await(open).contains("result"));
+        QVERIFY(Backend_.Await(close).contains("result"));
+        // An adapter that was started for the open went with the close.
+        for (const QJsonObject& start : Starts()) {
+            const qint64 pid = start.value("pid").toInteger();
+            QVERIFY(QTest::qWaitFor(
+                [&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; },
+                TIMEOUT_MS));
+        }
+    }
+
+    // The first open of two got its empty answer before there was anything to
+    // read; the one that waits gets the list, and the first one the event.
+    void TheFirstReadIsAResetForAnOpenThatWasAnswered() {
+        Agents({Entry("s1", "working", "")});
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        QVERIFY(StartBackend());
+        const QJsonObject answered = Backend_.Open();
+        QVERIFY(answered.value("result")
+                    .toObject()
+                    .value("items")
+                    .toArray()
+                    .isEmpty());
+        // The session gets its transcript; the read starts and stands at the
+        // gate.
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY(WaitForReads(1));
+        const qint64 waiting =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        WriteFile(Control("go"), "");
+        const QJsonObject result =
+            Backend_.Await(waiting).value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+    }
+
+    // A session that loses its sessionId has nothing to wait for.
+    void AnOpenThatWaitsIsAnsweredWhenTheSessionIdGoes() {
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        QVERIFY(StartBackend());
+        const qint64 open =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        QVERIFY(WaitForReads(1));
+        QVERIFY(!Backend_.Answered(open));
+        Agents({Entry("s1", "working", "")});
+        const QJsonObject result =
+            Backend_.Await(open).value("result").toObject();
+        QVERIFY2(result.contains("items"),
+                 QJsonDocument(result).toJson().constData());
+        QVERIFY(result.value("items").toArray().isEmpty());
+        WriteFile(Control("go"), "");
+    }
+
+    void HistoryAndTheLimitsOfAPage() {
+        // 450 items; then the same list whose first one is another.
+        const auto stream = [this](const QString& name, int count,
+                                   const QString& first) {
+            QByteArray text;
+            for (int i = 0; i < count; ++i) {
+                const QString body = i == 0 ? first : QString("m%1").arg(i);
+                text +=
+                    QJsonDocument(
+                        QJsonObject{
+                            {"jsonrpc", "2.0"},
+                            {"method", "session/update"},
+                            {"params",
+                             QJsonObject{
+                                 {"sessionId", SID1},
+                                 {"update",
+                                  QJsonObject{
+                                      {"sessionUpdate", "agent_message_chunk"},
+                                      {"content",
+                                       QJsonObject{{"type", "text"},
+                                                   {"text", body}}}}}}}})
+                        .toJson(QJsonDocument::Compact) +
+                    '\n';
+            }
+            text +=
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"cursorId\":"
+                "\"c\"}}\n";
+            WriteFile(Path(name), text);
+        };
+        stream("first.ndjson", 450, "m0");
+        stream("second.ndjson", 451, "other");
+        Script(SID1, QJsonArray{QJsonObject{{"file", Path("first.ndjson")}},
+                                QJsonObject{{"invalidCursor", true}},
+                                QJsonObject{{"file", Path("second.ndjson")}}});
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        const QJsonArray items = result.value("items").toArray();
+        QCOMPARE(items.size(), 200);
+        QCOMPARE(items.first().toObject().value("seq").toInteger(), 250);
+        QCOMPARE(result.value("more").toBool(), true);
+        // The pages of history.
+        const auto history = [&](qint64 before, const QJsonValue& limit) {
+            QJsonObject args{{"session", "s1"}, {"before", before}};
+            if (!limit.isUndefined()) {
+                args.insert("limit", limit);
+            }
+            return Backend_.Run("claude.chat.history", args);
+        };
+        QJsonObject page = history(250, 100).value("result").toObject();
+        QCOMPARE(page.value("items").toArray().size(), 100);
+        QCOMPARE(page.value("items")
+                     .toArray()
+                     .first()
+                     .toObject()
+                     .value("seq")
+                     .toInteger(),
+                 150);
+        QCOMPARE(page.value("items")
+                     .toArray()
+                     .last()
+                     .toObject()
+                     .value("seq")
+                     .toInteger(),
+                 249);
+        QCOMPARE(page.value("more").toBool(), true);
+        page = history(250, QJsonValue::Undefined).value("result").toObject();
+        QCOMPARE(page.value("items").toArray().size(), 200);
+        QCOMPARE(page.value("more").toBool(), true);
+        page = history(50, QJsonValue::Undefined).value("result").toObject();
+        QCOMPARE(page.value("items").toArray().size(), 50);
+        QCOMPARE(page.value("more").toBool(), false);
+        QCOMPARE(history(50, 0).value("error").toObject().value("code").toInt(),
+                 -32602);
+        QCOMPARE(
+            history(50, 201).value("error").toObject().value("code").toInt(),
+            -32602);
+        // A reset over 200 items is cut, with `more`.
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        const QJsonObject reset = Backend_.Of("claude.chat.s1.reset").first();
+        QCOMPARE(reset.value("items").toArray().size(), 200);
+        QCOMPARE(reset.value("more").toBool(), true);
+    }
+
+    void ABatchOverFourMebibytesIsCut() {
+        // 20 messages of 250 000 characters, read by the cursor.
+        QByteArray text;
+        for (int i = 0; i < 20; ++i) {
+            text +=
+                QJsonDocument(
+                    QJsonObject{
+                        {"jsonrpc", "2.0"},
+                        {"method", "session/update"},
+                        {"params",
+                         QJsonObject{
+                             {"sessionId", SID1},
+                             {"update",
+                              QJsonObject{
+                                  {"sessionUpdate", "agent_message_chunk"},
+                                  {"content",
+                                   QJsonObject{
+                                       {"type", "text"},
+                                       {"text", QString(250'000,
+                                                        QChar('a' + i))}}}}}}}})
+                    .toJson(QJsonDocument::Compact) +
+                '\n';
+        }
+        text +=
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"cursorId\":\"c\"}}\n";
+        WriteFile(Path("huge.ndjson"), text);
+        Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson"),
+                                QJsonObject{{"file", Path("huge.ndjson")}}});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                qsizetype items = 0;
+                for (const QJsonObject& event :
+                     Backend_.Of("claude.chat.s1.items")) {
+                    items += event.value("items").toArray().size();
+                }
+                return items >= 20;
+            },
+            TIMEOUT_MS));
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.items");
+        QVERIFY(events.size() >= 2);
+        qint64 last = 1;
+        for (const QJsonObject& event : events) {
+            QVERIFY(QJsonDocument(event.value("items").toArray())
+                        .toJson(QJsonDocument::Compact)
+                        .size() <= 4 * 1024 * 1024);
+            for (const QJsonValue& item : event.value("items").toArray()) {
+                QCOMPARE(item.toObject().value("seq").toInteger(), last + 1);
+                last = item.toObject().value("seq").toInteger();
+            }
+        }
+    }
+
+    void SendAndInterruptGoThroughSessionSend() {
+        // The second Esc is in the pause whatever the speed of the machine.
+        QVERIFY(StartBackend({"--interrupt-gap-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QJsonObject sent = Backend_.Run(
+            "claude.chat.send",
+            QJsonObject{{"session", "s1"}, {"text", "hello\nworld"}});
+        QVERIFY2(sent.value("result").isNull() && sent.contains("result"),
+                 QJsonDocument(sent).toJson().constData());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QCOMPARE(Backend_.Sends.at(0),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", "hello\nworld"},
+                              {"keys", QJsonArray{"Enter"}}}));
+        const QJsonObject interrupted = Backend_.Run(
+            "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
+        QVERIFY(interrupted.contains("result"));
+        QCOMPARE(Backend_.Sends.size(), 2);
+        QCOMPARE(Backend_.Sends.at(1),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"keys", QJsonArray{"Escape"}}}));
+        // A second one within the pause sends no Esc.
+        const QJsonObject again = Backend_.Run("claude.chat.interrupt",
+                                               QJsonObject{{"session", "s1"}});
+        QVERIFY(again.contains("result") && again.value("result").isNull());
+        QCOMPARE(Backend_.Sends.size(), 2);
+        // The text is checked.
+        for (const QJsonValue& text :
+             {QJsonValue(QString()), QJsonValue(QString("a") + QChar(0) + "b"),
+              QJsonValue(QString(256 * 1024 + 1, u'x')), QJsonValue(5),
+              QJsonValue(QJsonValue::Undefined)}) {
+            QJsonObject args{{"session", "s1"}};
+            if (!text.isUndefined()) {
+                args.insert("text", text);
+            }
+            QCOMPARE(Backend_.Run("claude.chat.send", args)
+                         .value("error")
+                         .toObject()
+                         .value("code")
+                         .toInt(),
+                     -32602);
+        }
+        QCOMPARE(Backend_.Sends.size(), 2);
+    }
+
+    // A session that is blocked now is not sent to, even if the last poll said
+    // otherwise: the state is of a run of `claude agents` of its own.
+    void SendIsRefusedWhileBlocked() {
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const qsizetype runs = AgentsRuns();
+        Agents({Entry("s1", "needs_input", SID1)});
+        const QJsonObject refused = Backend_.Run(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
+        QCOMPARE(refused.value("error").toObject().value("code").toInt(),
+                 -32603);
+        QCOMPARE(refused.value("error").toObject().value("message").toString(),
+                 "session is blocked; continue in the terminal");
+        QVERIFY(Backend_.Sends.isEmpty());
+        QCOMPARE(AgentsRuns(), runs + 1);
+    }
+
+    // `waitingFor` in the listing is a wait as much as `blocked` is.
+    void AWaitingForIsABlockedSession() {
+        Agents({Entry("s1", "working", SID1, "/work/p1", "permission prompt")});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        const QJsonObject status = Backend_.Open()
+                                       .value("result")
+                                       .toObject()
+                                       .value("status")
+                                       .toObject();
+        QCOMPARE(status.value("state").toString(), "blocked");
+        QCOMPARE(status.value("detail").toString(), "permission prompt");
+        const QJsonObject sent = Backend_.Run(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
+        QCOMPARE(sent.value("error").toObject().value("message").toString(),
+                 "session is blocked; continue in the terminal");
+        const QJsonObject interrupted = Backend_.Run(
+            "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
+        QCOMPARE(
+            interrupted.value("error").toObject().value("message").toString(),
+            "nothing to interrupt");
+        QVERIFY(Backend_.Sends.isEmpty());
+    }
+
+    void InterruptNeedsAWorkingSession() {
+        Agents({Entry("s1", "idle", SID1)});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        const QJsonObject refused = Backend_.Run(
+            "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
+        QCOMPARE(refused.value("error").toObject().value("message").toString(),
+                 "nothing to interrupt");
+        QVERIFY(Backend_.Sends.isEmpty());
+    }
+
+    // roostd refuses a cold session: for the panel nothing is there to stop.
+    void AColdSessionHasNothingToInterrupt() {
+        Backend_.SendError = QJsonObject{{"code", -32603},
+                                         {"message", "session is not running"}};
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        const QJsonObject refused = Backend_.Run(
+            "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
+        QCOMPARE(refused.value("error").toObject().value("message").toString(),
+                 "nothing to interrupt");
+        QCOMPARE(Backend_.Sends.size(), 1);
+        // No Esc went, so there is no pause: asked again, it is asked again.
+        const QJsonObject again = Backend_.Run("claude.chat.interrupt",
+                                               QJsonObject{{"session", "s1"}});
+        QCOMPARE(again.value("error").toObject().value("message").toString(),
+                 "nothing to interrupt");
+        QCOMPARE(Backend_.Sends.size(), 2);
+    }
+
+    // The adapter gets what the contract lists and nothing else.
+    void TheAdapterEnvironmentIsStripped() {
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        const QList<QJsonObject> starts = Starts();
+        QCOMPARE(starts.size(), 1);
+        QJsonObject environment = starts.first().value("env").toObject();
+        // Added by the system to every process, not by the backend.
+        environment.remove("__CF_USER_TEXT_ENCODING");
+        QStringList keys = environment.keys();
+        keys.sort();
+        QCOMPARE(keys, (QStringList{"CLAUDE_AGENT_ACP_PROTOCOL",
+                                    "CLAUDE_CODE_EXECUTABLE",
+                                    "CLAUDE_CONFIG_DIR", "HOME", "PATH"}));
+        QCOMPARE(environment.value("PATH").toString(), "/usr/bin:/bin");
+        QCOMPARE(environment.value("CLAUDE_AGENT_ACP_PROTOCOL").toString(),
+                 "v1");
+        QCOMPARE(environment.value("HOME").toString(), Path("home"));
+        QCOMPARE(environment.value("CLAUDE_CONFIG_DIR").toString(),
+                 Path("config"));
+        const QString executable =
+            environment.value("CLAUDE_CODE_EXECUTABLE").toString();
+        QCOMPARE(executable,
+                 Path("data/claude-acp/" + VERSION + "/claude-not-installed"));
+        QVERIFY(!QFileInfo::exists(executable));
+        QVERIFY(starts.first().value("args").toArray().isEmpty());
+        const QJsonObject initialize = AcpRequests("initialize").first();
+        QCOMPARE(
+            initialize.value("params").toObject(),
+            (QJsonObject{
+                {"protocolVersion", 1},
+                {"clientCapabilities",
+                 QJsonObject{
+                     {"session", QJsonObject{{"cursors", QJsonObject{}}}}}}}));
+    }
+
+    void ACrashedAdapterIsStartedAgain() {
+        const QJsonObject crash{{"crash", true}};
+        Script(SID1,
+               QJsonArray{crash, crash, Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        QCOMPARE(Starts().size(), 3);
+    }
+
+    void ThreeCrashesInARowFailTheRuntime() {
+        Script(SID1, QJsonArray{QJsonObject{{"crash", true}}});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         const auto runtimes =
+                             Backend_.Of("claude.chat.runtime");
+                         return !runtimes.isEmpty() &&
+                                runtimes.last().value("state").toString() ==
+                                    "failed";
+                     },
+                     TIMEOUT_MS),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.runtime")
+                     .last()
+                     .value("problem")
+                     .toString(),
+                 "fake adapter crashed");
+        QCOMPARE(Starts().size(), 3);
+    }
+
+    void AnAdapterThatCannotReadSessionsFailsTheRuntime_data() {
+        QTest::addColumn<QString>("control");
+        QTest::addColumn<QString>("problem");
+        QTest::newRow("exit")
+            << QStringLiteral(R"({"mode":"exit","stderr":"cannot start"})")
+            << QStringLiteral("cannot start");
+        QTest::newRow("unsupported")
+            << QStringLiteral(R"({"mode":"unsupported"})")
+            << QStringLiteral("Claude ACP adapter 9.9.9 cannot read sessions");
+    }
+    void AnAdapterThatCannotReadSessionsFailsTheRuntime() {
+        QFETCH(QString, control);
+        QFETCH(QString, problem);
+        WriteFile(Control("initialize.json"), control.toUtf8());
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         const auto runtimes =
+                             Backend_.Of("claude.chat.runtime");
+                         return !runtimes.isEmpty() &&
+                                runtimes.last().value("state").toString() ==
+                                    "failed";
+                     },
+                     TIMEOUT_MS),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.runtime")
+                     .last()
+                     .value("problem")
+                     .toString(),
+                 problem);
+    }
+
+    // While the reading is not ready open answers at once with no items, and
+    // the reset comes with the readiness; send does not depend on it.
+    void OpenBeforeTheConsent() {
+        Backend_.Document = QJsonObject{};
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(result.value("items").toArray().size(), 0);
+        QCOMPARE(result.value("runtime").toObject().value("state").toString(),
+                 "consent");
+        QVERIFY(!QFileInfo::exists(Control("starts.ndjson")));
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        Backend_.Event("store.changed",
+                       {{"plugin", "claude"},
+                        {"document", QJsonObject{{"chatAdapter", "allowed"}}}});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(ItemIds(Backend_.Of("claude.chat.s1.reset")
+                             .first()
+                             .value("items")
+                             .toArray()),
+                 "c0,c1");
+    }
+
+private:
+    std::unique_ptr<QTemporaryDir> Dir_;
+    Backend Backend_;
+};
+
+QTEST_MAIN(ClaudeChatReaderTest)
+#include "claude_chat_reader_test.moc"

@@ -1,0 +1,285 @@
+// A stand-in for claude-agent-acp (design.md §7, "Chat Claude"): ACP v1 over
+// stdio, one JSON message per line. It answers `initialize` and plays
+// `_session/read` from the streams in tests/fixtures/claude_acp/, steered by
+// files in <CLAUDE_CONFIG_DIR>/fake-acp/ that the test writes:
+//
+//   initialize.json  {mode: "ok" (default) | "hang" | "exit" | "unsupported",
+//                     stderr?}           what `initialize` does; "exit" prints
+//                                        `stderr` and exits with 3
+//   <sessionId>.json {steps: [step...]}  the n-th read of the session (over
+//                                        all runs of the adapter) does
+//                                        steps[min(n, last)]:
+//       {file, group?}   the updates of group `group` (0) of that file of the
+//                        fixtures, with the session id replaced, then the
+//                        response with a cursor `cursor-<n>`
+//       {empty: true}    the response `{}`: no cursor
+//       {error: {code, message, data?}}
+//       {invalidCursor: true}  invalid_cursor if the read goes by a cursor
+//       {hang: true}     no answer, ever
+//       {crash: true}    prints a line to stderr and exits with 3
+//       {giant: true}    a line of 16 MiB and one byte, no end of line
+//       {delayMs: n}     (any step) waits n ms before it acts
+//       {gate: name}     (any step) waits until the file `name` is in this
+//                        directory; a gate the test opens, not a time
+//
+// It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
+// (each request, as it came) into the same directory.
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcessEnvironment>
+#include <QThread>
+
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+const QString FIXTURE_SESSION =
+    QStringLiteral("00000000-0000-4000-8000-000000000001");
+
+QString ControlDirectory() {
+    return qEnvironmentVariable("CLAUDE_CONFIG_DIR") +
+           QStringLiteral("/fake-acp");
+}
+
+QJsonObject ReadJson(const QString& name) {
+    QFile file(ControlDirectory() + u'/' + name);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+void Append(const QString& name, const QByteArray& line) {
+    QFile file(ControlDirectory() + u'/' + name);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        file.write(line + '\n');
+    }
+}
+
+void Out(const QByteArray& line) {
+    std::fwrite(line.constData(), 1, static_cast<std::size_t>(line.size()),
+                stdout);
+    std::fputc('\n', stdout);
+    std::fflush(stdout);
+}
+
+void Reply(const QJsonValue& id, const QJsonObject& body) {
+    QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}};
+    for (auto it = body.begin(); it != body.end(); ++it) {
+        message.insert(it.key(), it.value());
+    }
+    Out(QJsonDocument(message).toJson(QJsonDocument::Compact));
+}
+
+[[noreturn]] void Die(const QString& message) {
+    std::fprintf(stderr, "%s\n", qUtf8Printable(message));
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
+[[noreturn]] void Hang() {
+    for (;;) {
+        QThread::sleep(1);
+    }
+}
+
+// The lines of the n-th group of a stream: each group ends with a response.
+QList<QByteArray> Group(const QString& file, int group) {
+    QFile stream(file.startsWith(u'/')
+                     ? file
+                     : QStringLiteral(FIXTURES_DIR "/claude_acp/") + file);
+    QList<QByteArray> lines;
+    if (!stream.open(QIODevice::ReadOnly)) {
+        return lines;
+    }
+    int current = 0;
+    for (const QByteArray& line : stream.readAll().split('\n')) {
+        if (line.isEmpty()) {
+            continue;
+        }
+        const QJsonObject message = QJsonDocument::fromJson(line).object();
+        const bool response =
+            !message.contains("method") && message.contains("id");
+        if (current == group && !response) {
+            lines.append(line);
+        }
+        if (response && ++current > group) {
+            break;
+        }
+    }
+    return lines;
+}
+
+void Initialize(const QJsonValue& id) {
+    const QJsonObject control = ReadJson("initialize.json");
+    const QString mode = control.value("mode").toString("ok");
+    // Tells a test which mode this start read: starts.ndjson comes before it.
+    Append("initialize.ndjson", QJsonDocument(QJsonObject{{"mode", mode}})
+                                    .toJson(QJsonDocument::Compact));
+    if (mode == "hang") {
+        Hang();
+    }
+    if (mode == "exit") {
+        Die(control.value("stderr").toString("exited"));
+    }
+    if (mode == "unsupported") {
+        Reply(id, {{"result", QJsonObject{{"protocolVersion", 1}}}});
+        return;
+    }
+    Reply(id,
+          {{"result",
+            QJsonObject{
+                {"protocolVersion", 1},
+                {"_meta", QJsonObject{{"sessionRead",
+                                       QJsonObject{{"supported", true}}}}}}}});
+}
+
+void ReadSession(const QJsonValue& id, const QJsonObject& params) {
+    const QString session = params.value("sessionId").toString();
+    // The count of the reads survives a restart of the adapter.
+    const QString counterName = session + QStringLiteral(".count");
+    int n = 0;
+    {
+        QFile counter(ControlDirectory() + u'/' + counterName);
+        if (counter.open(QIODevice::ReadOnly)) {
+            n = counter.readAll().trimmed().toInt();
+        }
+    }
+    {
+        QFile counter(ControlDirectory() + u'/' + counterName);
+        if (counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            counter.write(QByteArray::number(n + 1));
+        }
+    }
+    const QJsonArray steps =
+        ReadJson(session + QStringLiteral(".json")).value("steps").toArray();
+    if (steps.isEmpty()) {
+        Reply(id, {{"error", QJsonObject{{"code", -32002},
+                                         {"message", "Resource not found"}}}});
+        return;
+    }
+    const QJsonObject step = steps.at(qMin(n, steps.size() - 1)).toObject();
+    if (step.contains("delayMs")) {
+        QThread::msleep(
+            static_cast<unsigned long>(step.value("delayMs").toInt()));
+    }
+    if (step.contains("gate")) {
+        const QString gate =
+            ControlDirectory() + u'/' + step.value("gate").toString();
+        while (!QFile::exists(gate)) {
+            QThread::msleep(10);
+        }
+    }
+    if (step.value("hang").toBool()) {
+        Hang();
+    }
+    if (step.value("crash").toBool()) {
+        Die("fake adapter crashed");
+    }
+    if (step.value("giant").toBool()) {
+        const QByteArray pad(16 * 1024 * 1024 + 1, 'x');
+        std::fwrite(pad.constData(), 1, static_cast<std::size_t>(pad.size()),
+                    stdout);
+        std::fflush(stdout);
+        Hang();
+    }
+    const bool byCursor =
+        params.value("replayFrom").toObject().value("type").toString() ==
+        QStringLiteral("cursor");
+    if (step.value("invalidCursor").toBool() && byCursor) {
+        Reply(id, {{"error",
+                    QJsonObject{
+                        {"code", -32602},
+                        {"message", "Invalid cursor"},
+                        {"data", QJsonObject{{"reason", "invalid_cursor"}}}}}});
+        return;
+    }
+    if (step.contains("error")) {
+        Reply(id, {{"error", step.value("error")}});
+        return;
+    }
+    if (step.value("empty").toBool()) {
+        Reply(id, {{"result", QJsonObject{}}});
+        return;
+    }
+    for (QByteArray line :
+         Group(step.value("file").toString(), step.value("group").toInt())) {
+        line.replace(FIXTURE_SESSION.toUtf8(), session.toUtf8());
+        Out(line);
+    }
+    Reply(id, {{"result", QJsonObject{{"cursorId",
+                                       QStringLiteral("cursor-%1").arg(n)}}}});
+}
+
+// The start and the end of a read, with the time, for the tests of the pause.
+void Read(const QJsonValue& id, const QJsonObject& params) {
+    const auto mark = [](const char* what) {
+        Append("times.ndjson",
+               QJsonDocument(
+                   QJsonObject{{"event", what},
+                               {"ms", QDateTime::currentMSecsSinceEpoch()}})
+                   .toJson(QJsonDocument::Compact));
+    };
+    mark("start");
+    ReadSession(id, params);
+    mark("end");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    QDir().mkpath(ControlDirectory());
+    QJsonObject environment;
+    const QProcessEnvironment current =
+        QProcessEnvironment::systemEnvironment();
+    for (const QString& key : current.keys()) {
+        environment.insert(key, current.value(key));
+    }
+    QJsonArray args;
+    for (int i = 1; i < argc; ++i) {
+        args.append(QString::fromLocal8Bit(argv[i]));
+    }
+    Append("starts.ndjson",
+           QJsonDocument(QJsonObject{{"pid", static_cast<qint64>(::getpid())},
+                                     {"env", environment},
+                                     {"args", args}})
+               .toJson(QJsonDocument::Compact));
+
+    QFile input;
+    if (!input.open(stdin, QIODevice::ReadOnly)) {
+        return 2;
+    }
+    while (true) {
+        const QByteArray line = input.readLine();
+        if (line.isEmpty()) {
+            if (input.atEnd()) {
+                return 0;
+            }
+            continue;
+        }
+        Append("requests.ndjson", line.trimmed());
+        const QJsonObject message = QJsonDocument::fromJson(line).object();
+        const QString method = message.value("method").toString();
+        if (method == "initialize") {
+            Initialize(message.value("id"));
+        } else if (method == "_session/read") {
+            Read(message.value("id"), message.value("params").toObject());
+        } else if (message.contains("id") && !message.contains("method")) {
+            // The answer of the client to a request of ours: none is made.
+        } else if (message.contains("id")) {
+            Reply(message.value("id"),
+                  {{"error", QJsonObject{{"code", -32601},
+                                         {"message", "Method not found"}}}});
+        }
+    }
+}
