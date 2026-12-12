@@ -23,6 +23,8 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "roost/layout_commands.hpp"
+#include "roost/layout_model.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -177,11 +179,54 @@ private:
 
     // `claude` declares the capability `chat` now; the cases take it away to
     // have an agent that has no chat.
-    void Boot(bool claudeWithoutChat = true) {
+    void Boot(bool claudeWithoutChat = true, bool twoLists = false) {
         FailOnWarnings();
         ClaudeWithoutChat_ = claudeWithoutChat;
-        SessionsWindow::Boot(6, FAKE_CLAUDE, false,
-                             [this] { return WriteFixchat(); });
+        SessionsWindow::Boot(6, FAKE_CLAUDE, false, [this, twoLists] {
+            return WriteFixchat() && (!twoLists || SeedTwoLists());
+        });
+    }
+
+    // Two lists, each with the terminal it feeds, in a layout document written
+    // before roostd starts.
+    bool SeedTwoLists() const {
+        const auto terminal = [](const QString& instance, const QString& list) {
+            LayoutNode node;
+            node.Instance = instance;
+            node.Panel = TERMINAL_VIEW;
+            node.Links = {
+                {"session",
+                 {.From = list, .Output = "selected", .Problem = {}}}};
+            return node;
+        };
+        const auto listLeaf = [](const QString& instance) {
+            LayoutNode node;
+            node.Instance = instance;
+            node.Panel = "sessions.list";
+            return node;
+        };
+        LayoutNode root;
+        root.Kind = ELayoutNodeKind::Split;
+        root.Horizontal = true;
+        root.Children = {listLeaf("list"), terminal(SLOT, "list"),
+                         listLeaf("list-2"), terminal("terminal-2", "list-2")};
+        root.Sizes = {LayoutSize::Px(200), LayoutSize::Rest(),
+                      LayoutSize::Px(200), LayoutSize::Rest()};
+        QSaveFile file(Dir_->filePath("config/layout.json"));
+        return file.open(QIODevice::WriteOnly) &&
+               file.write(QJsonDocument(LayoutToJson(Layout{.Root = root}))
+                              .toJson()) >= 0 &&
+               file.commit();
+    }
+
+    // The panel has the keyboard in its slot.
+    bool HasKeyboard(const QString& instance) {
+        return SlotByInstance(instance) != nullptr &&
+               SlotByInstance(instance)->hasActiveFocus();
+    }
+
+    const LayoutNode* LeafOf(const QString& instance) {
+        return FindLeaf(Shell_->CurrentLayout().Root, instance);
     }
 
     // The setting, as the page of the plugin writes it.
@@ -533,6 +578,317 @@ private slots:
         TheSlot()->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
         QCOMPARE(RunError("sessions.archive"), QString());
+    }
+
+    // The chat panels of the layout, by instance id.
+    QStringList ChatLeaves() {
+        QStringList chats;
+        std::vector<const LayoutNode*> pending{&Shell_->CurrentLayout().Root};
+        while (!pending.empty()) {
+            const LayoutNode* node = pending.back();
+            pending.pop_back();
+            if (node->Kind == ELayoutNodeKind::Leaf) {
+                if (node->Panel == CHAT_VIEW) {
+                    chats << node->Instance;
+                }
+            }
+            for (const LayoutNode& child : node->Children) {
+                pending.push_back(&child);
+            }
+        }
+        chats.sort();
+        return chats;
+    }
+
+    void FocusSlot(const QString& instance) {
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(instance) != nullptr,
+                                 TIMEOUT_MS);
+        SlotByInstance(instance)->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(instance)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    // The terminal and the chat at `chat` show the session.
+    bool BothShow(const QString& chat, const QString& id) {
+        QQuickItem* panel = PanelByInstance(chat);
+        return panel != nullptr && SessionOf(panel) == id &&
+               SessionOf(PanelByInstance(SLOT)) == id && IsShown(panel);
+    }
+
+    // "Split with… Chat" of the menu of the terminal (the command with the
+    // panel type, as the menu runs it): the chat is fed by the list as the
+    // terminal is.
+    void SplitWithChatIsLinkedToTheSelectionOfTheList() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FocusSlot(SLOT);
+        Api_->Commands().Run("layout.splitRight",
+                             QJsonObject{{"panel", CHAT_VIEW}});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        // The selection of the list moves both.
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", TWO), TIMEOUT_MS);
+    }
+
+    void TheCommandOpensTheChatBesideTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        // The keyboard is in the list, which shows no session itself: the
+        // chat is opened beside the terminal all the same.
+        FocusSlot("list");
+        const Layout before = Shell_->CurrentLayout();
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(ChatLeaves(), QStringList{"chat.view-2"},
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        // The chat has the keyboard, the terminal keeps its session.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance("chat.view-2")->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(Shell_->CurrentLayout() != before);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", TWO), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "open"));
+    }
+
+    void TheKeyOpensTheChatAndASecondPressDoesNotMakeAnother() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot(SLOT);
+        // The key of the platform: Cmd+Shift+K on macOS, Ctrl+Shift+K.
+        Press(Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(ChatLeaves(), QStringList{"chat.view-2"},
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+
+        // The keyboard goes back to the terminal; the key finds the chat that
+        // is there and takes the keyboard to it, with no second panel.
+        FocusSlot(SLOT);
+        const Layout opened = Shell_->CurrentLayout();
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance("chat.view-2")->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), opened);
+        QCOMPARE(SlotCount(), 3);
+    }
+
+    void TheLayoutWithTheChatSurvivesARestartOfTheWindow() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(ChatLeaves(), QStringList{"chat.view-2"},
+                                  TIMEOUT_MS);
+        const Layout before = Shell_->CurrentLayout();
+        QTRY_COMPARE_WITH_TIMEOUT(StoredLayout(), LayoutToJson(before),
+                                  TIMEOUT_MS);
+        CloseWindow();
+        StopDaemon();
+        QVERIFY(StartDaemon());
+        OpenWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout(), before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", TWO), TIMEOUT_MS);
+    }
+
+    // The setting is off: "Answer in terminal" of the chat beside the terminal
+    // hands the keyboard to the terminal of the session, not back to the chat.
+    void AnswerInTerminalOfTheSideChatGivesTheKeyboardToTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot("list");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+        QMetaObject::invokeMethod(PanelByInstance("chat.view-2"),
+                                  "answerInTerminal");
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(SLOT), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(HasKeyboard(SLOT));
+        QVERIFY(!HasKeyboard("chat.view-2"));
+    }
+
+    // The chat between the list and the terminal (it is made by "Split with…
+    // Chat" of the list), the window restarted: opening a session still gives
+    // the keyboard to the terminal.
+    void OpeningASessionGivesTheKeyboardToTheTerminalWithAChatBetween() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        FocusSlot("list");
+        Api_->Commands().Run("layout.splitRight",
+                             QJsonObject{{"panel", CHAT_VIEW}});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
+        CloseWindow();
+        StopDaemon();
+        QVERIFY(StartDaemon());
+        OpenWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(SLOT), TIMEOUT_MS);
+        QVERIFY(!HasKeyboard("chat.view-2"));
+    }
+
+    // The setting is on, so the terminal slot shows the chat; the chat beside
+    // it asks for the terminal: the slot shows it, and has the keyboard.
+    void AnswerInTerminalOfTheSideChatShowsTheTerminalOfTheSlot() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        FocusSlot("list");
+        Api_->Commands().Run("layout.splitRight",
+                             QJsonObject{{"panel", CHAT_VIEW}});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        // The split hands the keyboard back to the list; it has landed before
+        // the session is opened.
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("list"), TIMEOUT_MS);
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SessionOf(PanelByInstance("chat.view-2")),
+                                  ONE, TIMEOUT_MS);
+        // The keyboard is in the side chat, so the move to the slot is the
+        // answer's own.
+        FocusSlot("chat.view-2");
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+        QMetaObject::invokeMethod(PanelByInstance("chat.view-2"),
+                                  "answerInTerminal");
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(SLOT), TIMEOUT_MS);
+    }
+
+    // The chat of the session lies on a tab that is not shown: the command
+    // brings it up and the keyboard goes to it.
+    void TheCommandShowsTheChatThatLiesOnAHiddenTab() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        // The terminal and the chat in a stack, the terminal shown.
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("layout.intoTabs"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(PanelByInstance("chat.view-2")),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(PanelByInstance(SLOT)), TIMEOUT_MS);
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(PanelByInstance("chat.view-2")),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+        QCOMPARE(ChatLeaves(), QStringList{"chat.view-2"});
+    }
+
+    // The setting is on: the terminal slot shows the chat of the session, and
+    // the command gives the keyboard to it instead of opening a second one.
+    void WithTheSettingOnTheCommandMakesNoSecondChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        for (const QString& from : {QString("list"), SLOT}) {
+            FocusSlot(from);
+            const Layout before = Shell_->CurrentLayout();
+            QCOMPARE(RunError("chat.open"), QString());
+            QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+            // The barrier: the command has run, the keyboard moved.
+            QCOMPARE(Shell_->CurrentLayout(), before);
+            QCOMPARE(ChatLeaves(), QStringList());
+            QCOMPARE(SlotCount(), 2);
+        }
+    }
+
+    // The keyboard in a list that feeds nothing: the command takes the first
+    // panel that shows a session, as OpenChat does, and with the setting on
+    // that is the slot that shows the chat already.
+    void WithTheSettingOnAListThatFeedsNothingMakesNoSecondChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        FocusSlot(SLOT);
+        Api_->Commands().Run("layout.splitRight",
+                             QJsonObject{{"panel", "sessions.list"}});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("sessions.list-2") != nullptr,
+                                 TIMEOUT_MS);
+        FocusSlot("sessions.list-2");
+        const Layout before = Shell_->CurrentLayout();
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(Shell_->CurrentLayout(), before);
+        QCOMPARE(ChatLeaves(), QStringList());
+    }
+
+    // Two lists, each with the terminal it feeds: the keyboard in the second
+    // list opens the chat beside the terminal of that list.
+    void TheChatOfAListWithTheKeyboardIsBesideTheTerminalItFeeds() {
+        Boot(true, true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal-2") != nullptr,
+                                 TIMEOUT_MS);
+        FocusSlot("list-2");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(ChatLeaves(), QStringList{"chat.view-2"},
+                                  TIMEOUT_MS);
+        const LayoutNode* chat = LeafOf("chat.view-2");
+        QVERIFY(chat != nullptr);
+        QCOMPARE(chat->Links.value("session").From, QString("list-2"));
+        QStringList order;
+        for (const LayoutNode& child : Shell_->CurrentLayout().Root.Children) {
+            order << child.Instance;
+        }
+        QCOMPARE(order, (QStringList{"list", "terminal", "list-2", "terminal-2",
+                                     "chat.view-2"}));
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
     }
 };
 

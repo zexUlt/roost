@@ -49,14 +49,28 @@ int CountLeaves(const LayoutNode& node);
 QString NewInstanceId(const Layout& layout, const QString& base);
 
 // Splits the leaf: the new half, after the source, is a new instance of
-// `panel` (the type of the source if empty) with no links: a new panel that
-// took the links of the source would take the session from it. `horizontal`:
-// side by side, else one under the other. The source panel keeps its instance
-// id, so its state and links. Refused for a leaf with no panel type and no
-// `panel` to take.
+// `panel` (the type of the source if empty). A new panel of the type of the
+// source has no links: it would take the session from the source. A chat
+// (chat.view) is fed as the source is (its link, or the source itself if it
+// is a list): "Split with… Chat" shows the session of the terminal. Any other
+// panel of another type is left unfed too, though it takes a SessionRef.
+// `horizontal`: side by side, else one under the other. The source panel keeps
+// its instance id, so its state and links. Refused for a leaf with no panel
+// type and no `panel` to take.
 LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
                       bool horizontal, const QString& panel,
                       const LayoutKnownPanels& known);
+
+// Opens the chat (chat.view) of the session that a panel shows: the panel with
+// the keyboard if it takes a SessionRef from a link; for a list with the
+// keyboard, the panel that it feeds (a terminal before a chat); else the first
+// panel that takes one. The chat is split off to its right, fed by the same
+// link, so a change of the selection in the list changes both. When a chat
+// with that link is there already, it is shown (a tab that was hidden comes
+// up) and takes the keyboard; a new chat takes the keyboard too. Refused when
+// there is no chat.view or no panel with a session.
+LayoutEdit OpenChat(const Layout& layout, const QString& instance,
+                    const LayoutKnownPanels& known);
 
 // Merges the leaf with its next sibling in the split (the previous one if it
 // is the last) into a stack of tabs, or adds it to the stack that sibling is;
