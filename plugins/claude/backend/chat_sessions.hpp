@@ -81,6 +81,8 @@ public:
 
     // Tells whether the session has a chat open.
     bool IsOpen(const QString& id) const;
+    // The first listing has come.
+    bool Listed() const { return Listed_; }
 
 private:
     struct Chat;
@@ -108,8 +110,6 @@ private:
     void PublishEvent(Chat& chat, const QString& kind, QJsonObject payload);
     void PublishItems(Chat& chat, const std::vector<QJsonObject>& items);
     void PublishReset(Chat& chat);
-    bool IsWaiting(const Chat& chat) const;
-    void Remove(Chat& chat);
 
     ChatRuntime& Runtime_;
     ChatHost Host_;

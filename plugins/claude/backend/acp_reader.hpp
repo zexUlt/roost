@@ -16,6 +16,7 @@
 #include <optional>
 #include <vector>
 
+#include "claude/backend/chat_items.hpp"
 #include "common/child_lifeline.hpp"
 
 // The process of claude-agent-acp and `_session/read` over its stdio
@@ -38,7 +39,7 @@ struct AcpStart {
 // bottom).
 struct AcpRead {
     enum class EKind {
-        // The updates of the read, in the order they came.
+        // The items (List) or the updates (Updates) of the read.
         Updates,
         // -32002: the file is not there yet.
         NoFile,
@@ -53,7 +54,13 @@ struct AcpRead {
         Timeout
     };
     EKind Kind = EKind::Updates;
+    // A read by a cursor: its updates in the order they came; a read is the
+    // changes since the last one, and is held whole.
     std::vector<QJsonObject> Updates;
+    // A read from the start: the list built as the updates came, cut by the
+    // limits of an item and of the list. The raw updates of a transcript of
+    // 92 MB are never held.
+    std::unique_ptr<ChatList> List;
     // Updates: the read began at the start of the transcript (the first one,
     // one after `{}`, or the fallback after invalid_cursor).
     bool FromStart = true;
@@ -142,8 +149,10 @@ private:
     qint64 InitializeId_ = 0;
     qint64 ReadId_ = 0;
     std::deque<Entry> Queue_;
-    // The entry that is sent: the front of the queue while Reading.
+    // Of the entry that is sent (the front of the queue while Reading): the
+    // updates of a read by a cursor, or the list of a read from the start.
     std::vector<QJsonObject> Updates_;
+    std::unique_ptr<ChatList> List_;
     QHash<QString, QString> Cursors_;
     int Failures_ = 0;
     // Lines of the adapter that are no JSON are logged once.

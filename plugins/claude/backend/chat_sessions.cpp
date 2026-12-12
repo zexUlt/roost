@@ -51,6 +51,11 @@ jsonrpc::Result FromResponse(const QJsonObject& response) {
     return std::unexpected(std::move(result));
 }
 
+// The session waits for a human: `waitingFor` of the listing, or `blocked`.
+bool Waits(const QString& state, const QString& waitingFor) {
+    return !waitingFor.isEmpty() || state == Key("blocked");
+}
+
 std::size_t JsonSize(const QJsonObject& item) {
     return static_cast<std::size_t>(
         QJsonDocument(item).toJson(QJsonDocument::Compact).size());
@@ -237,13 +242,11 @@ void ChatSessions::OnRuntime(const QJsonObject& runtime) {
     }
 }
 
-bool ChatSessions::IsWaiting(const Chat& chat) const {
-    return !chat.WaitingFor.isEmpty() || chat.State == Key("blocked");
-}
-
 QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
-    QJsonObject status{
-        {Key("state"), chat.Present ? chat.State : Key("removed")}};
+    const QString state = !chat.Present                        ? Key("removed")
+                          : Waits(chat.State, chat.WaitingFor) ? Key("blocked")
+                                                               : chat.State;
+    QJsonObject status{{Key("state"), state}};
     if (chat.Present && !chat.WaitingFor.isEmpty()) {
         status.insert(Key("detail"), chat.WaitingFor);
     }
@@ -523,11 +526,10 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         PublishItems(chat, chat.List->TakeChanged());
         return;
     }
-    auto next = std::make_unique<ChatList>();
-    for (const QJsonObject& update : read.Updates) {
-        next->Apply(update);
-    }
-    next->SetWaiting(IsWaiting(chat));
+    // No list: the file is not there yet, an empty chat.
+    std::unique_ptr<ChatList> next =
+        read.List ? std::move(read.List) : std::make_unique<ChatList>();
+    next->SetWaiting(Waits(chat.State, chat.WaitingFor));
     next->TakeChanged();
     log(*next);
     const ItemsDiff diff = DiffItems(chat.List->Items(), next->Items());
@@ -535,8 +537,9 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     const bool first = !std::exchange(chat.Loaded, true);
     const bool forced = std::exchange(chat.ForceReset, false);
     if (first) {
-        // An open that waits is answered with the list itself.
-        if (chat.Waiters.empty()) {
+        // An open that waits is answered with the list itself; one that has
+        // got its empty answer already needs the event.
+        if (static_cast<int>(chat.Waiters.size()) < chat.Opens) {
             PublishReset(chat);
         }
     } else if (forced || diff.Reset) {
@@ -577,10 +580,14 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     if (chat.Loaded && !changed) {
         // The change of what the session waits for: the one `tool`, and no
         // read.
-        chat.List->SetWaiting(IsWaiting(chat));
+        chat.List->SetWaiting(Waits(chat.State, chat.WaitingFor));
         PublishItems(chat, chat.List->TakeChanged());
     }
     PublishStatus(chat);
+    if (!IsTranscriptId(chat.TranscriptId)) {
+        // Nothing to read, so nothing to wait for.
+        AnswerWaiters(chat);
+    }
     FindTranscript(chat);
     const bool replaced = ReplacedFile(chat);
     if (changed || replaced || chat.NoFile || (!chat.Loaded && !chat.Reading)) {
@@ -706,7 +713,7 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                 QStringLiteral("session %1 is not in the listing").arg(id)));
             return;
         }
-        if (session->State == Key("blocked")) {
+        if (Waits(session->State, session->WaitingFor)) {
             reply(Failed(QStringLiteral(
                 "session is blocked; continue in the terminal")));
             return;
@@ -724,7 +731,8 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
 
 void ChatSessions::Interrupt(const QString& id, Reply reply) {
     const Session* session = Find(Listing_, id);
-    if (session == nullptr || session->State != Key("working")) {
+    if (session == nullptr || session->State != Key("working") ||
+        Waits(session->State, session->WaitingFor)) {
         reply(Failed(QStringLiteral("nothing to interrupt")));
         return;
     }

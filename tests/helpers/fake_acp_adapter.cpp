@@ -19,6 +19,8 @@
 //       {crash: true}    prints a line to stderr and exits with 3
 //       {giant: true}    a line of 16 MiB and one byte, no end of line
 //       {delayMs: n}     (any step) waits n ms before it acts
+//       {gate: name}     (any step) waits until the file `name` is in this
+//                        directory; a gate the test opens, not a time
 //
 // It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
 // (each request, as it came) into the same directory.
@@ -166,6 +168,13 @@ void ReadSession(const QJsonValue& id, const QJsonObject& params) {
     if (step.contains("delayMs")) {
         QThread::msleep(
             static_cast<unsigned long>(step.value("delayMs").toInt()));
+    }
+    if (step.contains("gate")) {
+        const QString gate =
+            ControlDirectory() + u'/' + step.value("gate").toString();
+        while (!QFile::exists(gate)) {
+            QThread::msleep(10);
+        }
     }
     if (step.value("hang").toBool()) {
         Hang();

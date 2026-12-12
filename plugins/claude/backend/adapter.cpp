@@ -431,7 +431,9 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
             AfterDocument([=, this] {
                 runtimeOpened(session);
                 AfterPolled([=, this] {
-                    if (!*Last_) {
+                    // A failed poll after a good one leaves the sessions as
+                    // they were: only the first listing is the open's.
+                    if (!Sessions_.Listed()) {
                         runtimeClosed(session);
                         reply(Failed(Last_->error()));
                         return;
@@ -447,11 +449,17 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
         });
     }
     if (id == CHAT_CLOSE) {
-        return WhenDocumentRead([=, this] {
-            if (Sessions_.Close(session)) {
-                runtimeClosed(session);
-            }
-            return jsonrpc::Result(QJsonValue());
+        // The same line as the open it follows, which may wait for the first
+        // listing.
+        return Async([=, this](ChatSessions::Reply reply) {
+            AfterDocument([=, this] {
+                AfterPolled([=, this] {
+                    if (Sessions_.Close(session)) {
+                        runtimeClosed(session);
+                    }
+                    reply(QJsonValue());
+                });
+            });
         });
     }
     if (id == CHAT_HISTORY) {

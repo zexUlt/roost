@@ -77,8 +77,11 @@ void AcpReader::Kill() {
     if (Process_) {
         Process_->disconnect(this);
         plugin::StopRun(*Process_);
-        Process_.reset();
+        // Kill may run from a signal of this very process.
+        Process_.release()->deleteLater();
     }
+    Updates_.clear();
+    List_.reset();
     Lifeline_.reset();
 }
 
@@ -155,6 +158,10 @@ void AcpReader::StartProcess() {
     State_ = EState::Starting;
     Timer_.start(Options_.Timeout);
     Process_->start();
+    // A start that failed has run OnExited, which stopped the reader.
+    if (State_ != EState::Starting) {
+        return;
+    }
     InitializeId_ = NextId_++;
     Write(QJsonObject{
         {Key("jsonrpc"), Key("2.0")},
@@ -180,6 +187,7 @@ void AcpReader::SendRead() {
     }
     ReadId_ = NextId_++;
     Updates_.clear();
+    List_ = entry.FromStart ? std::make_unique<ChatList>() : nullptr;
     State_ = EState::Reading;
     Timer_.start(Options_.Timeout);
     Write(QJsonObject{
@@ -231,7 +239,11 @@ void AcpReader::OnLine(const QByteArray& line) {
         case Line::EKind::Update:
             if (State_ == EState::Reading &&
                 parsed.SessionId == Queue_.front().SessionId) {
-                Updates_.push_back(parsed.Update);
+                if (List_) {
+                    List_->Apply(parsed.Update);
+                } else {
+                    Updates_.push_back(parsed.Update);
+                }
             }
             return;
         case Line::EKind::Response: {
@@ -297,6 +309,7 @@ void AcpReader::OnReadResponse(const QJsonObject& response) {
         result.FromStart = entry.FromStart;
         result.Updates = std::move(Updates_);
         Updates_.clear();
+        result.List = std::move(List_);
         const QString cursor = response.value(Key("result"))
                                    .toObject()
                                    .value(Key("cursorId"))
@@ -313,6 +326,7 @@ void AcpReader::OnReadResponse(const QJsonObject& response) {
         return;
     }
     Updates_.clear();
+    List_.reset();
     const int code = error.value(Key("code")).toInt();
     const QJsonObject data = error.value(Key("data")).toObject();
     const QString reason = data.value(Key("reason")).toString();

@@ -302,6 +302,14 @@ private:
         return found;
     }
     qsizetype Reads() const { return AcpRequests("_session/read").size(); }
+    qsizetype ReadsOf(const QString& sid) const {
+        qsizetype count = 0;
+        for (const QJsonObject& request : AcpRequests("_session/read")) {
+            count +=
+                request.value("params").toObject().value("sessionId") == sid;
+        }
+        return count;
+    }
     QList<QJsonObject> Starts() const {
         return ReadLines(Control("starts.ndjson"));
     }
@@ -646,7 +654,8 @@ private slots:
     void ASilentAdapterIsKilledAndTheQueueGoesOn() {
         // On initialize: killed, started again.
         WriteFile(Control("initialize.json"), "{\"mode\":\"hang\"}");
-        QVERIFY(StartBackend({"--acp-timeout-ms", "400"}));
+        // Long enough for two slow starts of the adapter in a row.
+        QVERIFY(StartBackend({"--acp-timeout-ms", "3000"}));
         const qint64 id =
             Backend_.Send("claude.chat.open", Backend::Session("s1"));
         QVERIFY(
@@ -663,7 +672,7 @@ private slots:
         Script(SID1, QJsonArray{QJsonObject{{"hang", true}}});
         Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
         Touch(SID2);
-        QVERIFY(StartBackend({"--acp-timeout-ms", "400"}));
+        QVERIFY(StartBackend({"--acp-timeout-ms", "3000"}));
         const qint64 first =
             Backend_.Send("claude.chat.open", Backend::Session("s1"));
         const qint64 second =
@@ -671,7 +680,7 @@ private slots:
         const QJsonObject silent =
             Backend_.Await(first).value("result").toObject();
         QCOMPARE(silent.value("status").toObject().value("problem").toString(),
-                 "Claude ACP adapter did not answer in 400 ms");
+                 "Claude ACP adapter did not answer in 3 s");
         const QJsonObject other =
             Backend_.Await(second).value("result").toObject();
         QCOMPARE(ItemIds(other.value("items").toArray()), "c0,c1");
@@ -773,6 +782,9 @@ private slots:
     }
 
     void CloseCountsOpensAndStopsTheReading() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
         QVERIFY(Backend_.Close().contains("result"));
@@ -787,11 +799,88 @@ private slots:
         QVERIFY(QTest::qWaitFor(
             [&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; },
             TIMEOUT_MS));
-        // Not read after close: the answer to the next request is the barrier.
-        const qsizetype reads = Reads();
+        // Not read after close. The read of the change of another chat that
+        // comes after the change of this one is the barrier.
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        const qsizetype closedReads = ReadsOf(SID1);
+        const qsizetype barrierReads = ReadsOf(SID2);
         Touch(SID1);
-        QVERIFY(Backend_.Close().contains("result"));
-        QCOMPARE(Reads(), reads);
+        Touch(SID2);
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) > barrierReads, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), closedReads);
+    }
+
+    // A close that comes while the open still waits for the first listing
+    // follows it: no chat stays open, no adapter goes on.
+    void ACloseRightAfterAnOpenClosesIt() {
+        WriteFile(Path("agents.hold"), "");
+        QVERIFY(StartBackend());
+        const qint64 open =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        const qint64 close =
+            Backend_.Send("claude.chat.close", Backend::Session("s1"));
+        // The listing is held: neither can have been answered.
+        QVERIFY(QTest::qWaitFor([&] { return AgentsRuns() >= 1; }, TIMEOUT_MS));
+        QVERIFY(!Backend_.Answered(open) && !Backend_.Answered(close));
+        QVERIFY(QFile::remove(Path("agents.hold")));
+        QVERIFY(Backend_.Await(open).contains("result"));
+        QVERIFY(Backend_.Await(close).contains("result"));
+        // An adapter that was started for the open went with the close.
+        for (const QJsonObject& start : Starts()) {
+            const qint64 pid = start.value("pid").toInteger();
+            QVERIFY(QTest::qWaitFor(
+                [&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; },
+                TIMEOUT_MS));
+        }
+    }
+
+    // The first open of two got its empty answer before there was anything to
+    // read; the one that waits gets the list, and the first one the event.
+    void TheFirstReadIsAResetForAnOpenThatWasAnswered() {
+        Agents({Entry("s1", "working", "")});
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        QVERIFY(StartBackend());
+        const QJsonObject answered = Backend_.Open();
+        QVERIFY(answered.value("result")
+                    .toObject()
+                    .value("items")
+                    .toArray()
+                    .isEmpty());
+        // The session gets its transcript; the read starts and stands at the
+        // gate.
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY(WaitForReads(1));
+        const qint64 waiting =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        WriteFile(Control("go"), "");
+        const QJsonObject result =
+            Backend_.Await(waiting).value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.reset", 1),
+                 qUtf8Printable(Backend_.Describe()));
+    }
+
+    // A session that loses its sessionId has nothing to wait for.
+    void AnOpenThatWaitsIsAnsweredWhenTheSessionIdGoes() {
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        QVERIFY(StartBackend());
+        const qint64 open =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        QVERIFY(WaitForReads(1));
+        QVERIFY(!Backend_.Answered(open));
+        Agents({Entry("s1", "working", "")});
+        const QJsonObject result =
+            Backend_.Await(open).value("result").toObject();
+        QVERIFY2(result.contains("items"),
+                 QJsonDocument(result).toJson().constData());
+        QVERIFY(result.value("items").toArray().isEmpty());
+        WriteFile(Control("go"), "");
     }
 
     void HistoryAndTheLimitsOfAPage() {
@@ -935,7 +1024,8 @@ private slots:
     }
 
     void SendAndInterruptGoThroughSessionSend() {
-        QVERIFY(StartBackend());
+        // The second Esc is in the pause whatever the speed of the machine.
+        QVERIFY(StartBackend({"--interrupt-gap-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         const QJsonObject sent = Backend_.Run(
             "claude.chat.send",
@@ -956,7 +1046,7 @@ private slots:
                  (QJsonObject{{"agent", "claude"},
                               {"session", "s1"},
                               {"keys", QJsonArray{"Escape"}}}));
-        // A second one within a second sends no Esc.
+        // A second one within the pause sends no Esc.
         const QJsonObject again = Backend_.Run("claude.chat.interrupt",
                                                QJsonObject{{"session", "s1"}});
         QVERIFY(again.contains("result") && again.value("result").isNull());
@@ -995,6 +1085,29 @@ private slots:
                  "session is blocked; continue in the terminal");
         QVERIFY(Backend_.Sends.isEmpty());
         QCOMPARE(AgentsRuns(), runs + 1);
+    }
+
+    // `waitingFor` in the listing is a wait as much as `blocked` is.
+    void AWaitingForIsABlockedSession() {
+        Agents({Entry("s1", "working", SID1, "/work/p1", "permission prompt")});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        const QJsonObject status = Backend_.Open()
+                                       .value("result")
+                                       .toObject()
+                                       .value("status")
+                                       .toObject();
+        QCOMPARE(status.value("state").toString(), "blocked");
+        QCOMPARE(status.value("detail").toString(), "permission prompt");
+        const QJsonObject sent = Backend_.Run(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
+        QCOMPARE(sent.value("error").toObject().value("message").toString(),
+                 "session is blocked; continue in the terminal");
+        const QJsonObject interrupted = Backend_.Run(
+            "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
+        QCOMPARE(
+            interrupted.value("error").toObject().value("message").toString(),
+            "nothing to interrupt");
+        QVERIFY(Backend_.Sends.isEmpty());
     }
 
     void InterruptNeedsAWorkingSession() {

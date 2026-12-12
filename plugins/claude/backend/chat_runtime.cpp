@@ -211,6 +211,9 @@ void ChatRuntime::Open(const QString& session) {
     ++Opens_[session];
     if (!Checked_ || (again && State_ == EState::Failed)) {
         Checked_ = true;
+        if (again) {
+            Reinstalled_ = false;
+        }
         Ensure();
     }
 }
@@ -276,10 +279,10 @@ void ChatRuntime::ReportFailure(const QString& problem) {
 }
 
 bool ChatRuntime::Reinstall() {
-    if (!Fresh_ || State_ != EState::Ready || !Pin_) {
+    if (!Fresh_ || Reinstalled_ || State_ != EState::Ready || !Pin_) {
         return false;
     }
-    Fresh_ = false;
+    Reinstalled_ = true;
     QDir(VersionDirectory()).removeRecursively();
     Ensure();
     return true;

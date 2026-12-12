@@ -133,11 +133,14 @@ public:
     // (a close, then an open) checks the install again.
     void ReportFailure(const QString& problem);
     // The adapter that was installed by this process exited before it
-    // answered: its directory is removed and installed again. True once per
-    // install; false for an adapter that was there before, or once the
-    // adapter has answered (AdapterAnswered).
+    // answered: its directory is removed and installed again. True once, until
+    // the adapter has answered (AdapterAnswered) or the Retry of a `failed`;
+    // false for an adapter that was there before.
     bool Reinstall();
-    void AdapterAnswered() { Fresh_ = false; }
+    void AdapterAnswered() {
+        Fresh_ = false;
+        Reinstalled_ = false;
+    }
 
 signals:
     // The runtime changed; this is the payload of the event.
@@ -170,6 +173,8 @@ private:
     bool Checked_ = false;
     // Installed by this process and not yet heard from.
     bool Fresh_ = false;
+    // The adapter was installed again after it died before it answered.
+    bool Reinstalled_ = false;
     // Opens per session; a session closed to zero stays with 0.
     QHash<QString, int> Opens_;
     // Saves the store has not answered yet: its changes are not trusted.
