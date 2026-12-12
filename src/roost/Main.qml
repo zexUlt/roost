@@ -367,7 +367,7 @@ ApplicationWindow {
         if (holder === null && layoutView.lastFocused !== "") {
             holder = layoutView.slotOf(layoutView.lastFocused);
         }
-        let ref = holder !== null && holder.panel !== null ? (holder.panel.session ?? holder.panel.selected ?? null) : null;
+        let ref = holder !== null && holder.shownPanel !== null ? (holder.shownPanel.session ?? holder.shownPanel.selected ?? null) : null;
         if (!ref) {
             const list = layoutView.listOfKeyboard();
             ref = list !== null && list.panel !== null ? (list.panel.selected ?? null) : null;

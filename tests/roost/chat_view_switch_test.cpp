@@ -403,6 +403,52 @@ private slots:
         WAIT_FOR_EFFECTS();
         QCOMPARE(started.count(), 1);
     }
+
+    // The error of a command, empty when it ran.
+    QString RunError(const QString& command) {
+        const QFuture<rpc::Result> run = Api_->Commands().Run(command, {});
+        if (!QTest::qWaitFor([&] { return run.isFinished(); }, TIMEOUT_MS)) {
+            return "timeout";
+        }
+        return run.result() ? QString() : run.result().error().Message;
+    }
+
+    // A layout that is published again makes new slots; the terminal that was
+    // asked for stays.
+    void AnswerInTheTerminalSurvivesANewLayout() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QQuickItem* answer = Chat()->findChild<QQuickItem*>("chatStateAnswer");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(answer), TIMEOUT_MS);
+        QMetaObject::invokeMethod(Chat(), "answerInTerminal");
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QQuickItem* before = TheSlot();
+        QCOMPARE(RunError("layout.toggleLists"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TheSlot() != before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+    }
+
+    // A command of the Session menu acts on the session of the panel that has
+    // the keyboard, a chat too.
+    void ASessionCommandRunsWithTheKeyboardInTheChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(RunError("sessions.archive"), QString());
+    }
 };
 
 QTEST_MAIN(ChatViewSwitchTest)

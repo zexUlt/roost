@@ -97,7 +97,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: "Off: every session opens in the terminal of its agent. On: a session of an agent with a chat opens in the chat panel instead; \"Answer in terminal\" there shows the terminal until you choose another session. Terminals you added with \"Split with…\" and sessions of other agents stay as they are."
+            text: "Claude sessions open in the native chat instead of the terminal. Other agents, and terminals added with \"Split with…\", stay in the terminal."
             font: Roost.theme.metaFont
             color: Roost.theme.textSecondary
             wrapMode: Text.Wrap

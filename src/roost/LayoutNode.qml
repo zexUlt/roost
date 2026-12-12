@@ -123,6 +123,7 @@ Item {
                 instanceId: root.node.instance
                 panelType: root.node.panel
                 chatAgents: root.view.chatAgents
+                askedStore: root.view.terminalAsked
                 resolveSource: instance => root.view.slotOf(instance)
 
                 Binding {

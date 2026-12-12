@@ -65,7 +65,17 @@ FocusScope {
     // The session that the person asked to see in the terminal, {agent, id},
     // or null. It holds while the links bring that session, and goes with the
     // first other: the state of the window, not stored.
-    property var terminalFor: null
+    // The layout view keeps it by instance id (`askedStore`), so a new slot
+    // of the same instance (the layout is published again) takes it over.
+    property var askedStore: ({})
+    property var terminalFor: root.askedStore[root.instanceId] ?? null
+    onTerminalForChanged: {
+        if (root.terminalFor === null) {
+            delete root.askedStore[root.instanceId];
+        } else {
+            root.askedStore[root.instanceId] = root.terminalFor;
+        }
+    }
     readonly property bool terminalAsked: root.terminalFor !== null && root.sameSession(root.terminalFor, root.linkedSession)
     // Whether the chat is what the slot shows.
     readonly property bool chatShown: root.chatPanel !== null && !root.terminalAsked && root.linkedSession !== null && root.chatAgents.includes(root.linkedSession.agent)
@@ -145,7 +155,8 @@ FocusScope {
     }
 
     onLinkedSessionChanged: {
-        if (!root.sameSession(root.terminalFor, root.linkedSession)) {
+        // No session (the source is being rebuilt) is no other session.
+        if (root.linkedSession !== null && !root.sameSession(root.terminalFor, root.linkedSession)) {
             root.terminalFor = null;
         }
     }
