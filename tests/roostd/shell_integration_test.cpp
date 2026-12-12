@@ -650,9 +650,14 @@ private slots:
         Channels_->Pool().SetShellIntegration(true);
         Shell sh = Spawn(path, {"-l"});
         QVERIFY(sh.Channel);
-        Send(sh, dirs.isEmpty()
-                     ? "env | grep -c '^XDG_DATA_DIRS=' | sed s/^/n=/"
-                     : "env | grep '^XDG_DATA_DIRS=' | sed s/^/got=/");
+        // A system snippet (snapd's vendor_conf.d on Ubuntu) may add its own
+        // directories after ours: count only the ones that are not usual.
+        Send(sh,
+             dirs.isEmpty()
+                 ? "string split : -- $XDG_DATA_DIRS | string match -rv -- "
+                   "'^(/var/lib/snapd/desktop|/usr/local/share|/usr/share)$'"
+                   " | count | sed s/^/n=/"
+                 : "env | grep '^XDG_DATA_DIRS=' | sed s/^/got=/");
         QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains(expected),
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
     }
@@ -687,7 +692,10 @@ private slots:
         Channels_->Pool().SetShellIntegration(true);
         Shell sh = Spawn(path, {"-l"});
         QVERIFY(sh.Channel);
-        Send(sh, "printf 'got=%s;\\n' (string join : -- $XDG_DATA_DIRS)");
+        // Without snapd's directory, which a system snippet appends on Ubuntu.
+        Send(sh,
+             "printf 'got=%s;\\n' (string split : -- $XDG_DATA_DIRS"
+             " | string match -v -- /var/lib/snapd/desktop | string join :)");
         QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains(expected),
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
     }

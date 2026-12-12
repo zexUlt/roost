@@ -238,6 +238,9 @@ private:
         const QString licenses =
             QString(IS_MACOS ? "roost.app/Contents/Resources/licenses"
                              : "share/licenses/roost");
+        const QString shellIntegration =
+            QString(IS_MACOS ? "roost.app/Contents/Resources/shell-integration"
+                             : "share/roost/shell-integration");
         QSet<QString> files{
             plugins + "/claude/plugin.json",
             plugins + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
@@ -270,6 +273,11 @@ private:
             plugins + "/shell/plugin.json",
             plugins + "/terminal/plugin.json",
             plugins + "/terminal/qml/TerminalPanel.qml",
+            shellIntegration + "/bash/roost.bash",
+            shellIntegration +
+                "/fish-xdg/fish/vendor_conf.d/roost-shell-integration.fish",
+            shellIntegration + "/zsh/.zshenv",
+            shellIntegration + "/zsh/roost-integration.zsh",
             licenses + "/LICENSE",
             licenses + "/NOTICE",
             licenses + "/THIRD_PARTY_LICENSES",
