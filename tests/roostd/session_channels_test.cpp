@@ -367,6 +367,119 @@ private:
         return keys;
     }
 
+    // A second plugin, with the agent "foreign" whose session s1 attaches to
+    // fake_tui; before Start.
+    bool WriteForeignPlugin() {
+        const QDir directory(PluginsPath() + "/two");
+        if (!directory.mkpath(".") ||
+            !QFile::link(FIXTURE_BACKEND_PATH, directory.filePath("backend"))) {
+            return false;
+        }
+        const QJsonObject manifest{
+            {"id", "two"},
+            {"version", "1"},
+            {"api", PLUGIN_API},
+            {"backend", QJsonObject{{"command", QJsonArray{"backend"}}}},
+            {"contributes",
+             QJsonObject{{"agents", QJsonArray{QJsonObject{
+                                        {"id", "foreign"},
+                                        {"capabilities",
+                                         QJsonArray{"nativeTuiAttach"}}}}}}},
+        };
+        QFile file(directory.filePath("plugin.json"));
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(QJsonDocument(manifest).toJson());
+        file.close();
+        QFile agents(directory.filePath("agent.json"));
+        if (!agents.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        agents.write(
+            QJsonDocument(
+                QJsonObject{{"agent.attachCommand",
+                             QJsonObject{{"foreign/s1",
+                                          Result(QJsonObject{
+                                              {"program", FAKE_TUI_PATH}})}}}})
+                .toJson());
+        return true;
+    }
+
+    // What the screen of the daemon's session shows, for QTRY.
+    bool DaemonShows(const QString& session, const QByteArray& text) {
+        return DaemonDump(*Channels_, session).contains(text);
+    }
+
+    // A warm session s1 of fake_tui with bracketed paste on, as an agent's
+    // TUI has once it is ready: p turns it on and starts line 9.
+    bool OpenReadyForPaste(Window* window, const QString& session = "s1") {
+        const std::uint32_t channel = window->Open(session);
+        if (channel == 0 || !window->WaitDump(channel, "answers da1=1 cpr=1")) {
+            return false;
+        }
+        window->Rpc.SendInput(channel, "p");
+        return QTest::qWaitFor([&] { return DaemonShows(session, "raw "); },
+                               TIMEOUT_MS);
+    }
+
+    static QJsonObject SendParams(const QString& session,
+                                  const QJsonValue& paste,
+                                  const QJsonValue& keys = QJsonValue()) {
+        QJsonObject params{{"agent", "fake"}, {"session", session}};
+        if (!paste.isUndefined() && !paste.isNull()) {
+            params.insert("paste", paste);
+        }
+        if (!keys.isUndefined() && !keys.isNull()) {
+            params.insert("keys", keys);
+        }
+        return params;
+    }
+
+    // What the backend of plugin one got for a request of its own, once roostd
+    // has answered; empty if it never does.
+    QJsonObject BackendAnswerTo(int id) {
+        QJsonObject answer;
+        const bool found = QTest::qWaitFor(
+            [&] {
+                const rpc::Result received = RunInBackend("fixture.received");
+                for (const QJsonValue& message :
+                     received ? received->toArray() : QJsonArray()) {
+                    if (message.toObject().value("id").toInt(-1) == id &&
+                        !message.toObject().contains("method")) {
+                        answer = message.toObject();
+                    }
+                }
+                return !answer.isEmpty();
+            },
+            TIMEOUT_MS);
+        return found ? answer : QJsonObject();
+    }
+
+    rpc::Result RunInBackend(const QString& command,
+                             const QJsonValue& args = QJsonValue::Undefined,
+                             const QString& plugin = "one") {
+        QJsonObject params{{"command", command}};
+        if (!args.isUndefined()) {
+            params.insert("args", args);
+        }
+        const QFuture<rpc::Result> future =
+            Host_->BackendOf(plugin)->Request("commands.run", params);
+        if (!WaitFor(future)) {
+            return std::unexpected(rpc::Error{.Message = "timed out"});
+        }
+        return future.result();
+    }
+
+    // The backend of plugin one asks roostd for session.send under this id.
+    rpc::Result BackendSends(int id, const QJsonObject& params) {
+        return RunInBackend("fixture.notify",
+                            QJsonArray{QJsonObject{{"jsonrpc", "2.0"},
+                                                   {"id", id},
+                                                   {"method", "session.send"},
+                                                   {"params", params}}});
+    }
+
     QString PasswdShell_;
     std::unique_ptr<QTemporaryDir> Dir_;
     std::unique_ptr<Server> Server_;
@@ -1645,6 +1758,340 @@ private slots:
         QVERIFY(!missing);
         QCOMPARE(missing.error().Code, INTERNAL_ERROR);
         QCOMPARE(ShellIds(*window), QStringList());
+    }
+
+    void APasteWaitsForBracketedPasteAndGoesInMarkersBeforeTheKeys() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel);
+        QVERIFY(window->WaitDump(channel, "answers da1=1 cpr=1"));
+
+        const QFuture<rpc::Result> sent = window->Rpc.Request(
+            "session.send", SendParams("s1", "hello", QJsonArray{"Enter"}));
+        // The next request is answered after the send was taken: the send is
+        // waiting, and nothing has been typed.
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!sent.isFinished());
+        QVERIFY(!DaemonShows("s1", "input "));
+
+        // The program is ready; the paste follows, then Enter.
+        window->Rpc.SendInput(channel, "p");
+        QVERIFY(WaitFor(sent));
+        QVERIFY2(sent.result(), qPrintable(Why(sent.result())));
+        QVERIFY(sent.result()->isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~hello\\x1b[201~\\x0d"),
+            TIMEOUT_MS);
+    }
+
+    void AnEscapeInsideAPasteDoesNotEndIt() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window && OpenReadyForPaste(window));
+        const rpc::Result sent =
+            window->Call("session.send",
+                         SendParams("s1", "a\x1b[201~\r", QJsonArray{"Enter"}));
+        QVERIFY2(sent, qPrintable(Why(sent)));
+        // The ESC is a space, the CR stays; the only ESC[201~ is ours.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~a [201~\\x0d\\x1b[201~\\x0d"),
+            TIMEOUT_MS);
+    }
+
+    void ANewlineInAPasteStaysANewlineInsideTheMarkers() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window && OpenReadyForPaste(window));
+        QVERIFY(window->Call("session.send", SendParams("s1", "one\ntwo")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~one\\x0atwo\\x1b[201~"),
+            TIMEOUT_MS);
+    }
+
+    void EscapeIsEncodedByTheModesOfTheTerminal() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        // The Kitty flags first: from p on the program takes all as raw.
+        window->Rpc.SendInput(channel, "k");
+        QVERIFY(window->WaitDump(channel, "kitty 7"));
+        QVERIFY(QTest::qWaitFor([&] { return DaemonShows("s1", "kitty 7"); },
+                                TIMEOUT_MS));
+        window->Rpc.SendInput(channel, "p");
+        QVERIFY(QTest::qWaitFor([&] { return DaemonShows("s1", "raw "); },
+                                TIMEOUT_MS));
+        QVERIFY(window->Call("session.send", SendParams("s1", QJsonValue(),
+                                                        QJsonArray{"Escape"})));
+        QTRY_VERIFY_WITH_TIMEOUT(DaemonShows("s1", "raw \\x1b[27u"),
+                                 TIMEOUT_MS);
+    }
+
+    void PlainEscapeIsOneByteAndKeysAloneDoNotWaitForTheMode() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        // No paste, so no wait for mode 2004, which is off here: it answers.
+        QVERIFY(window->Call("session.send", SendParams("s1", QJsonValue(),
+                                                        QJsonArray{"Escape"})));
+        QVERIFY(window->Call("session.send", SendParams("s1", QJsonValue(),
+                                                        QJsonArray{"Enter"})));
+        // Not an answer: line 5 shows the last input and its running total.
+        QTRY_VERIFY_WITH_TIMEOUT(DaemonShows("s1", "input \\x1b\\x0d total=2"),
+                                 TIMEOUT_MS);
+    }
+
+    void ASendIsAViewOfAWarmSession() {
+        QVERIFY(Start({.Capacity = 2, .Pty = {}}));
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t first = window->Open("s1");
+        const std::uint32_t second = window->Open("s2");
+        QVERIFY(first && second);
+        QCOMPARE(WarmList(*window), (QStringList{"fake/s2", "fake/s1"}));
+
+        QVERIFY(window->Call("session.send", SendParams("s1", QJsonValue(),
+                                                        QJsonArray{"Escape"})));
+        QCOMPARE(WarmList(*window), (QStringList{"fake/s1", "fake/s2"}));
+
+        // s2 was viewed the longest ago.
+        QVERIFY(window->Open("s3"));
+        QTRY_COMPARE_WITH_TIMEOUT(window->Closed.size(), 1, TIMEOUT_MS);
+        QCOMPARE(window->Closed.at(0).value("reason"), QJsonValue("evicted"));
+        QVERIFY(Channels_->Pool().Find(Key("s1")));
+        QCOMPARE(Channels_->Pool().Find(Key("s2")), nullptr);
+    }
+
+    void AColdSessionWithAPasteIsAttachedAndWaitsForTheMode() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QFuture<rpc::Result> sent = window->Rpc.Request(
+            "session.send", SendParams("s2", "cold", QJsonArray{"Enter"}));
+        QTRY_VERIFY_WITH_TIMEOUT(Channels_->Pool().Find(Key("s2")) != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(!sent.isFinished());
+        QTRY_VERIFY_WITH_TIMEOUT(DaemonShows("s2", "answers da1=1 cpr=1"),
+                                 TIMEOUT_MS);
+        Channels_->Pool().Find(Key("s2"))->Write("p");
+        QVERIFY(WaitFor(sent));
+        QVERIFY2(sent.result(), qPrintable(Why(sent.result())));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s2", "raw \\x1b[200~cold\\x1b[201~\\x0d"), TIMEOUT_MS);
+        // The session started at the default size.
+        QCOMPARE(Channels_->Pool().Find(Key("s2"))->Size().Columns,
+                 quint16(80));
+    }
+
+    void KeysAloneNeverStartAColdSession() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const rpc::Result sent =
+            window->Call("session.send",
+                         SendParams("s1", QJsonValue(), QJsonArray{"Escape"}));
+        QVERIFY(!sent);
+        QCOMPARE(sent.error().Code, INTERNAL_ERROR);
+        QCOMPARE(sent.error().Message, QString("session is not running"));
+        QCOMPARE(Channels_->Pool().Count(), 0);
+    }
+
+    void AProgramThatNeverTurnsTheModeOnGetsNothingAndAnError() {
+        QVERIFY(Start());
+        // The limit under test: 10 s in the daemon, short here.
+        Channels_->SetPasteReadyTimeout(200ms);
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const rpc::Result sent = window->Call(
+            "session.send", SendParams("s1", "hello", QJsonArray{"Enter"}));
+        QVERIFY(!sent);
+        QCOMPARE(sent.error().Code, INTERNAL_ERROR);
+        QCOMPARE(sent.error().Message,
+                 QString("session is not ready for input"));
+        // q is answered after all that came before it was read: nothing else
+        // was typed.
+        window->Rpc.SendInput(channel, "q");
+        QVERIFY(window->WaitDump(channel, "answers da1=2 cpr=2"));
+        QVERIFY(!window->Dump(channel).contains("input "));
+    }
+
+    void ASessionThatEndsWhileTheSendWaitsIsAnError() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const QFuture<rpc::Result> sent =
+            window->Rpc.Request("session.send", SendParams("s1", "hello"));
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!sent.isFinished());
+        window->Rpc.SendInput(channel, "e");
+        QVERIFY(WaitFor(sent));
+        QVERIFY(!sent.result());
+        QCOMPARE(sent.result().error().Code, INTERNAL_ERROR);
+    }
+
+    void KeysBehindAWaitingPasteGoAfterIt() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const QFuture<rpc::Result> paste =
+            window->Rpc.Request("session.send", SendParams("s1", "A"));
+        // Taken by the daemon before the keys, which come on the same socket.
+        QVERIFY(window->Call("sessions.warm"));
+        const QFuture<rpc::Result> enter = window->Rpc.Request(
+            "session.send",
+            SendParams("s1", QJsonValue(), QJsonArray{"Enter"}));
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!paste.isFinished() && !enter.isFinished());
+
+        window->Rpc.SendInput(channel, "p");
+        QVERIFY(WaitFor(paste) && WaitFor(enter));
+        QVERIFY2(paste.result(), qPrintable(Why(paste.result())));
+        QVERIFY2(enter.result(), qPrintable(Why(enter.result())));
+        // The Enter is after the paste, not before the mode was on.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~A\\x1b[201~\\x0d"), TIMEOUT_MS);
+    }
+
+    void ASessionThatEndsAnswersEverySendInItsQueue() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const QFuture<rpc::Result> paste =
+            window->Rpc.Request("session.send", SendParams("s1", "A"));
+        QVERIFY(window->Call("sessions.warm"));
+        const QFuture<rpc::Result> enter = window->Rpc.Request(
+            "session.send",
+            SendParams("s1", QJsonValue(), QJsonArray{"Enter"}));
+        const QFuture<rpc::Result> second =
+            window->Rpc.Request("session.send", SendParams("s1", "B"));
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!enter.isFinished());
+
+        window->Rpc.SendInput(channel, "e");
+        QVERIFY(WaitFor(paste) && WaitFor(enter) && WaitFor(second));
+        for (const QFuture<rpc::Result>& sent : {paste, enter, second}) {
+            QVERIFY(!sent.result());
+            QCOMPARE(sent.result().error().Code, INTERNAL_ERROR);
+        }
+    }
+
+    void ASendToAShellIsInvalidParams() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString id = SpawnShell(*window, {"/bin/sh"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QJsonObject params = SendParams(id, QJsonValue(), QJsonArray{"Enter"});
+        params.insert("agent", "shell");
+        const rpc::Result sent = window->Call("session.send", params);
+        QVERIFY(!sent);
+        QCOMPARE(sent.error().Code, INVALID_PARAMS);
+    }
+
+    void BadSendParamsAreInvalidParams() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString nul = QString("a") + QChar(0) + "b";
+        for (const QJsonObject& params : {
+                 QJsonObject{{"agent", "fake"}, {"session", "s1"}},
+                 QJsonObject{{"agent", "fake"}, {"session", 1}, {"paste", "x"}},
+                 QJsonObject{{"session", "s1"}, {"paste", "x"}},
+                 QJsonObject{
+                     {"agent", "fake"}, {"session", "s1"}, {"paste", 1}},
+                 SendParams("s1", nul),
+                 SendParams("s1", QString(256 * 1024 + 1, 'x')),
+                 SendParams("s1", QJsonValue(), QJsonArray{"Tab"}),
+                 SendParams("s1", QJsonValue(), QJsonArray{1}),
+                 SendParams("s1", QJsonValue(), QJsonArray()),
+                 QJsonObject{
+                     {"agent", "fake"}, {"session", "s1"}, {"keys", "Enter"}},
+                 QJsonObject{{"agent", "shell"},
+                             {"session", "shell-1"},
+                             {"paste", "x"}},
+             }) {
+            const rpc::Result sent = window->Call("session.send", params);
+            QVERIFY2(!sent, qPrintable(QJsonDocument(params).toJson()));
+            QCOMPARE(sent.error().Code, INVALID_PARAMS);
+        }
+        QCOMPARE(Channels_->Pool().Count(), 0);
+    }
+
+    void AnAdapterThatCannotAttachFailsTheSendLikeAnOpen() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const auto sendTo = [&](const QString& agent, const QString& session) {
+            QJsonObject params = SendParams(session, "x");
+            params.insert("agent", agent);
+            return window->Call("session.send", params);
+        };
+        const rpc::Result none = sendTo("fake", "null");
+        QVERIFY(!none);
+        QCOMPARE(none.error().Code, INVALID_PARAMS);
+        const rpc::Result broken = sendTo("fake", "broken");
+        QVERIFY(!broken);
+        QCOMPARE(broken.error().Code, 5);
+        const rpc::Result missing = sendTo("fake", "missing");
+        QVERIFY(!missing);
+        QCOMPARE(missing.error().Code, INTERNAL_ERROR);
+        const rpc::Result unknown = sendTo("nobody", "s1");
+        QVERIFY(!unknown);
+        QCOMPARE(unknown.error().Code, INVALID_PARAMS);
+        QCOMPARE(Channels_->Pool().Count(), 0);
+    }
+
+    void ABackendSendsToItsOwnAgentsOnly() {
+        QVERIFY(WritePlugin() && WriteForeignPlugin());
+        Server_ = std::make_unique<Server>();
+        QVERIFY(Server_->Listen(SocketPath()));
+        Host_ = std::make_unique<PluginHost>(
+            *Server_, BackendOptions{.FirstRestartDelay = 10ms,
+                                     .MaxRestartDelay = 10ms,
+                                     .MaxRestarts = 5,
+                                     .StableRun = 60s,
+                                     .StopTimeout = 1s});
+        Host_->Load({PluginsPath()});
+        Channels_ = std::make_unique<SessionChannels>(*Server_, *Host_);
+        Window* window = Connect();
+        QVERIFY(window && OpenReadyForPaste(window));
+
+        QVERIFY(BackendSends(1, SendParams("s1", "mine", QJsonArray{"Enter"})));
+        const QJsonObject own = BackendAnswerTo(1);
+        QVERIFY2(own.contains("result") && own.value("result").isNull(),
+                 qPrintable(QJsonDocument(own).toJson()));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~mine\\x1b[201~\\x0d"), TIMEOUT_MS);
+
+        // An agent of the other plugin, an unknown one and a shell are refused
+        // and nothing starts.
+        QJsonObject foreign = SendParams("s1", "x");
+        foreign.insert("agent", "foreign");
+        QJsonObject shell = SendParams("shell-1", "x");
+        shell.insert("agent", "shell");
+        QJsonObject nobody = SendParams("s1", "x");
+        nobody.insert("agent", "nobody");
+        int id = 1;
+        for (const QJsonObject& params : {foreign, shell, nobody}) {
+            QVERIFY(BackendSends(++id, params));
+            const QJsonObject refused = BackendAnswerTo(id);
+            QCOMPARE(refused.value("error").toObject().value("code").toInt(),
+                     INVALID_PARAMS);
+        }
+        QCOMPARE(Channels_->Pool().Count(), 1);
     }
 
     void WithoutTheChannelsTheMethodsFail() {
