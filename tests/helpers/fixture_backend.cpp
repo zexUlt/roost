@@ -36,6 +36,14 @@
 //                    (bus.event), in order, since this process started
 //   <agent>.newSession  adds {agent, args} as a line to newSession.runs in the
 //                    working directory, answers a session {id, agent, title}
+//   fixchat.chat.<verb>  the chat commands of an agent `fixchat` (07-agent-
+//                    adapters.md, "Chat"): adds {verb, args} as a line to
+//                    chat.calls in the working directory and answers what
+//                    chat.json says, read anew for each request:
+//                    {"<verb>": {"result": ...} | {"error": {...}}}; for
+//                    `history` the key "history:<before>" comes first. A verb
+//                    that chat.json lacks answers null. The events of the chat
+//                    are published by fixture.notify (bus.publish).
 // An agent method such as agent.listSessions {agent, ...} is answered as
 // agent.json in the working directory says, read anew for each request:
 //   {"<method>": {"<agent>": {"result": ...} | {"error": {...}} | "crash" |
@@ -158,9 +166,44 @@ QJsonArray& Received() {
     return received;
 }
 
+// fixchat.chat.<verb>: recorded in chat.calls, answered from chat.json.
+void AnswerChat(const QJsonValue& id, const QString& verb,
+                const QJsonValue& args) {
+    QFile calls("chat.calls");
+    if (calls.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        calls.write(QJsonDocument(QJsonObject{{"verb", verb}, {"args", args}})
+                        .toJson(QJsonDocument::Compact) +
+                    '\n');
+        // Closed (flushed) before the answer: a test reads the lines as soon
+        // as it has the answer.
+        calls.close();
+    }
+    QFile file("chat.json");
+    const QJsonObject answers =
+        file.open(QIODevice::ReadOnly)
+            ? QJsonDocument::fromJson(file.readAll()).object()
+            : QJsonObject{};
+    const QString specific =
+        verb + u':' + QString::number(args.toObject().value("before").toInt());
+    const QJsonObject answer =
+        answers
+            .value(verb == "history" && answers.contains(specific) ? specific
+                                                                   : verb)
+            .toObject();
+    if (answer.contains("error")) {
+        Send(
+            {{"jsonrpc", "2.0"}, {"id", id}, {"error", answer.value("error")}});
+    } else {
+        Answer(id, answer.contains("result") ? answer.value("result")
+                                             : QJsonValue());
+    }
+}
+
 void Run(const QJsonValue& id, const QString& command, const QJsonValue& args,
          QJsonValue& lastWord) {
-    if (command == "fixture.echo") {
+    if (command.startsWith("fixchat.chat.")) {
+        AnswerChat(id, command.sliced(QString("fixchat.chat.").size()), args);
+    } else if (command == "fixture.echo") {
         // Absent args come back as null: a result cannot be absent.
         Answer(id, args.isUndefined() ? QJsonValue() : args);
     } else if (command == "fixture.pid") {

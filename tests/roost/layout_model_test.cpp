@@ -517,6 +517,16 @@ private slots:
                  QString("list"));
     }
 
+    void DefaultDoesNotTakeTheChatPanelForTheTerminal() {
+        LayoutKnownPanels known = Known();
+        known.insert("chat.view",
+                     {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}});
+        const DefaultLayoutResult result = DefaultLayoutFor(
+            {"chat.view", "sessions.list", "terminal.view"}, known);
+        QCOMPARE(result.Tree, DefaultLayout());
+        QVERIFY(result.Problems.isEmpty());
+    }
+
     void DefaultWithSeveralTerminalsTakesTheFirstAndNamesTheOthers() {
         LayoutKnownPanels known = Known();
         known.insert("a.screen",
