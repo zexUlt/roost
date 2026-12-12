@@ -48,10 +48,8 @@ FocusScope {
     readonly property real minimumWidth: 260
     readonly property real minimumHeight: 200
 
-    readonly property string agent: session ? String(session.agent) : ""
-    readonly property string sessionId: session ? String(session.id) : ""
     // The panel reads the session while it is shown, with a session, connected.
-    readonly property bool wanted: visible && agent !== "" && sessionId !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
+    readonly property bool wanted: visible && session !== null && session !== undefined && String(session.agent) !== "" && String(session.id) !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
 
     // The ChatModel of the opened session, or null.
     property var chat: null
@@ -61,8 +59,15 @@ FocusScope {
     property var staleRef: null
     // Why `open` failed, if it did.
     property string openError: ""
+    // The agent has no chat: its plugin has no command `<agent>.chat.open`.
+    property bool noChat: false
     // Why the last `send` or `interrupt` failed.
     property string actionError: ""
+    onActionErrorChanged: {
+        if (actionError !== "") {
+            Accessible.announce(actionError, Accessible.Assertive);
+        }
+    }
     property bool sending: false
     // Ids of the subscriptions of the opened session.
     property var subscriptions: []
@@ -76,7 +81,7 @@ FocusScope {
     // The card instead of the feed: one of consent, declined, installing,
     // failed (the runtime, or an open that failed), else "".
     readonly property string cardKind: {
-        if (openError !== "") {
+        if (openError !== "" || noChat) {
             return "failed";
         }
         const runtime = runtimeState;
@@ -105,13 +110,21 @@ FocusScope {
     }
 
     // Opens or closes the session so that it matches what is wanted now.
+    // The pair is taken from `session` whole, never from two bindings that
+    // change one after the other.
     function sync() {
         const want = wanted ? {
-            "agent": agent,
-            "id": sessionId
+            "agent": String(session.agent),
+            "id": String(session.id)
         } : null;
         if (openedRef !== null && !sameRef(openedRef, want)) {
             closeSession();
+        }
+        if (staleRef !== null && Roost.connected && Roost.commands !== null) {
+            // The backend may still count the opens of this window from
+            // before the reconnect, shown or not.
+            runClose(staleRef);
+            staleRef = null;
         }
         if (want !== null && openedRef === null) {
             openSession(want);
@@ -119,8 +132,14 @@ FocusScope {
     }
 
     onWantedChanged: sync()
-    onAgentChanged: sync()
-    onSessionIdChanged: sync()
+    onSessionChanged: sync()
+
+    // `close` whose failure nobody needs: the session is gone either way.
+    function runClose(ref) {
+        Roost.commands.run(ref.agent + ".chat.close", {
+            "session": ref.id
+        }, () => {});
+    }
 
     // Closes and opens again: Retry, an adapter that started anew.
     function restart() {
@@ -138,6 +157,7 @@ FocusScope {
         chat = model;
         openedRef = ref;
         openError = "";
+        noChat = false;
         actionError = "";
         sending = false;
         following = true;
@@ -165,14 +185,6 @@ FocusScope {
             return;
         }
         model.awaitSnapshot();
-        if (staleRef !== null) {
-            // The backend may still count the opens of this window from before
-            // the reconnect.
-            Roost.commands.run(staleRef.agent + ".chat.close", {
-                "session": staleRef.id
-            });
-            staleRef = null;
-        }
         Roost.commands.run(prefix + "open", {
             "session": ref.id
         }, (error, result) => {
@@ -180,6 +192,8 @@ FocusScope {
                 return;
             }
             if (error) {
+                // Not a failure of the chat: the agent has none.
+                noChat = /^no plugin has command .*\.chat\.open$/.test(errorText(error));
                 openError = errorText(error);
             } else {
                 model.applySnapshot(result);
@@ -198,6 +212,7 @@ FocusScope {
         openedRef = null;
         chat = null;
         openError = "";
+        noChat = false;
         actionError = "";
         sending = false;
         if (model !== null) {
@@ -207,9 +222,7 @@ FocusScope {
             return;
         }
         if (Roost.connected && Roost.commands !== null) {
-            Roost.commands.run(ref.agent + ".chat.close", {
-                "session": ref.id
-            });
+            runClose(ref);
         } else {
             staleRef = ref;
         }
@@ -243,8 +256,9 @@ FocusScope {
         sending = true;
         actionError = "";
         const model = chat;
-        Roost.commands.run(agent + ".chat.send", {
-            "session": sessionId,
+        const ref = openedRef;
+        Roost.commands.run(ref.agent + ".chat.send", {
+            "session": ref.id,
             "text": text
         }, error => {
             if (chat !== model) {
@@ -268,8 +282,9 @@ FocusScope {
         input.forceActiveFocus();
         actionError = "";
         const model = chat;
-        Roost.commands.run(agent + ".chat.interrupt", {
-            "session": sessionId
+        const ref = openedRef;
+        Roost.commands.run(ref.agent + ".chat.interrupt", {
+            "session": ref.id
         }, error => {
             if (chat === model && error) {
                 actionError = "Not interrupted: " + errorText(error);
@@ -280,7 +295,11 @@ FocusScope {
     // The answer of the person to the question of the download. The runtime
     // event that follows changes the card of every open panel.
     function setup(allow) {
-        Roost.commands.run(agent + ".chat.setup", {
+        if (openedRef === null) {
+            return;
+        }
+        actionError = "";
+        Roost.commands.run(openedRef.agent + ".chat.setup", {
             "allow": allow
         }, error => {
             if (error) {
@@ -292,8 +311,8 @@ FocusScope {
     // The command of the list that opens the session in its terminal.
     function answerInTerminal() {
         Roost.commands.runByPerson("sessions.open", {
-            "agent": agent,
-            "id": sessionId
+            "agent": session.agent,
+            "id": session.id
         });
     }
 
@@ -306,31 +325,39 @@ FocusScope {
     // megabytes would cost the GUI thread a layout of all of it for a card
     // that shows a few lines.
     readonly property int shownCharacters: 4000
-    function clip(text) {
+    // The text of a person or of the agent is read whole, up to this.
+    readonly property int shownTextCharacters: 65536
+    function clip(text, limit = shownCharacters) {
         const whole = String(text);
-        return whole.length > shownCharacters ? whole.slice(0, shownCharacters) + "…" : whole;
+        return whole.length > limit ? whole.slice(0, limit) + "…" : whole;
     }
 
     // The markdown of the assistant as the feed shows it: no pictures, as a
     // remote one would be fetched by the window for text that an agent wrote.
     function safeMarkdown(text) {
-        return clip(text).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<img\b[^>]*>/gi, "");
+        // Every `![` is escaped: the inline form, `![a][r]` and `![r]` all
+        // make a picture, and the address of a definition `[r]: url` is
+        // fetched by the window.
+        return clip(text, shownTextCharacters).replace(/!\[/g, "!\\[").replace(/<img\b[^>]*>/gi, "");
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
     // add, del or context, at most `diffRowLimit` of them, and how many were
     // left out.
     readonly property int diffRowLimit: 60
-    function diffRows(diffs) {
+    function diffRows(diffs, title) {
         const rows = [];
         let left = 0;
+        // The path is the title of the card when there is one diff of it.
+        const single = (diffs ?? []).length === 1;
         for (const diff of diffs ?? []) {
-            const fresh = [
-                {
+            const fresh = [];
+            if (diff.truncated || !single || oneLine(diff.path) !== oneLine(title)) {
+                fresh.push({
                     "kind": "header",
                     "text": oneLine(diff.path) + (diff.truncated ? " (too large to show)" : "")
-                }
-            ];
+                });
+            }
             for (const hunk of diff.hunks ?? []) {
                 if (hunk.header) {
                     fresh.push({
@@ -367,7 +394,7 @@ FocusScope {
     }
 
     function sizeText(bytes) {
-        return bytes > 0 ? " (" + (bytes / 1048576).toFixed(1) + " MB)" : "";
+        return bytes > 0 ? " (" + (bytes / 1048576).toFixed(1) + "\u00a0MB)" : "";
     }
 
     // The text of the state line; empty when there is nothing to say.
@@ -410,6 +437,10 @@ FocusScope {
             // left stale) when the connection went.
             if (Roost.connected && root.openedRef !== null) {
                 root.restart();
+            } else {
+                // Hidden or without a session at the return: the close that
+                // could not be sent still goes.
+                root.sync();
             }
         }
     }
@@ -646,7 +677,7 @@ FocusScope {
                                 x: 8
                                 y: 8
                                 width: parent.width - 16
-                                text: root.clip(userRow.text)
+                                text: root.clip(userRow.text, root.shownTextCharacters)
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 font: Roost.theme.rowFont
@@ -731,7 +762,7 @@ FocusScope {
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: (noticeRow.level === "error" ? "Error: " : "") + root.clip(noticeRow.text)
+                                text: (noticeRow.level === "error" ? "Error: " : "") + root.clip(noticeRow.text, root.shownTextCharacters)
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 font: Roost.theme.metaFont
@@ -754,7 +785,7 @@ FocusScope {
                             required property var diffs
                             required property bool truncated
 
-                            readonly property var rows: root.diffRows(diffs)
+                            readonly property var rows: root.diffRows(diffs, title)
                             readonly property string statusWord: status === "pending" ? "running" : status === "completed" ? "" : status
 
                             width: ListView.view.width
@@ -780,14 +811,17 @@ FocusScope {
                                         id: toolName
 
                                         objectName: "chatToolName"
+                                        width: Math.min(implicitWidth, toolColumn.width / 2)
                                         text: toolRow.name
                                         textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
                                         font: Roost.theme.groupFont
                                         color: Roost.theme.text
                                     }
 
                                     Text {
-                                        width: parent.width - toolName.width - toolStatus.width - 2 * parent.spacing
+                                        width: Math.max(0, parent.width - toolName.width - toolStatus.width - 2 * parent.spacing)
                                         text: root.oneLine(toolRow.title)
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
@@ -816,6 +850,7 @@ FocusScope {
                                         Text {
                                             required property var modelData
 
+                                            objectName: "chatDiffRow"
                                             width: toolColumn.width
                                             text: modelData.text
                                             textFormat: Text.PlainText
@@ -832,13 +867,22 @@ FocusScope {
                                     objectName: "chatToolOutput"
                                     width: parent.width
                                     visible: !!toolRow.output
-                                    text: root.clip(toolRow.output ?? "") + (toolRow.truncated ? "\n(output cut)" : "")
+                                    text: root.clip(toolRow.output ?? "")
                                     textFormat: Text.PlainText
                                     wrapMode: Text.WrapAnywhere
                                     maximumLineCount: 12
                                     elide: Text.ElideRight
                                     font: Roost.theme.terminalFont
                                     color: Roost.theme.text
+                                }
+
+                                Text {
+                                    objectName: "chatToolCut"
+                                    width: parent.width
+                                    visible: !!toolRow.output && toolRow.truncated
+                                    text: "(output cut)"
+                                    font: Roost.theme.metaFont
+                                    color: Roost.theme.textMuted
                                 }
 
                                 PanelButton {
@@ -905,7 +949,10 @@ FocusScope {
                             case "installing":
                                 return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
                             case "failed":
-                                return "Chat could not start: " + root.oneLine(root.openError !== "" ? root.openError : chat.runtimeProblem);
+                                if (root.noChat) {
+                                    return "This agent has no chat.";
+                                }
+                                return "Chat could not start: " + root.oneLine(root.openError !== "" ? root.openError : (chat ? chat.runtimeProblem : ""));
                             default:
                                 return "";
                             }
@@ -919,6 +966,7 @@ FocusScope {
                             id: cardPrimary
 
                             objectName: "chatCardPrimary"
+                            visible: !root.noChat
                             primary: true
                             focus: true
                             text: {
@@ -984,7 +1032,7 @@ FocusScope {
         Text {
             objectName: "chatActionError"
             Layout.fillWidth: true
-            visible: root.feedShown && root.actionError !== ""
+            visible: root.actionError !== ""
             text: root.actionError
             wrapMode: Text.Wrap
             font: Roost.theme.metaFont
@@ -1061,7 +1109,27 @@ FocusScope {
                     }
                 }
 
+                // The width of the column is that of the widest label the two
+                // buttons ever have, so it does not change with the text
+                // ("Send", "Sending…") or with what the field holds.
+                TextMetrics {
+                    id: sendLabel
+
+                    font: Roost.theme.rowFont
+                    text: "Sending…"
+                }
+
+                TextMetrics {
+                    id: interruptLabel
+
+                    font: Roost.theme.rowFont
+                    text: "Interrupt"
+                }
+
                 ColumnLayout {
+                    Layout.preferredWidth: Math.max(64, Math.ceil(Math.max(sendLabel.advanceWidth, interruptLabel.advanceWidth)) + 24)
+                    Layout.minimumWidth: Layout.preferredWidth
+                    Layout.maximumWidth: Layout.preferredWidth
                     spacing: Roost.theme.rowGap
 
                     PanelButton {
