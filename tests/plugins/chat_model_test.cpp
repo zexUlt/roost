@@ -121,6 +121,7 @@ private slots:
     void AFailedHistoryAllowsAnotherAsk();
     void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
     void AFailureOfAnOldAskKeepsTheNewOneOpen();
+    void TheImagePathIsOfAUserItemOnly();
     void UnknownValuesOfAToolFallBackToTheDefaults();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
@@ -386,6 +387,29 @@ void ChatModelTest::AFailureOfAnOldAskKeepsTheNewOneOpen() {
     QVERIFY(!model.loadOlder());
     model.historyFailed(800);
     QVERIFY(!model.loadingHistory());
+}
+
+void ChatModelTest::TheImagePathIsOfAUserItemOnly() {
+    QVariantMap user{{"id", "c0"},
+                     {"seq", 0},
+                     {"kind", "user"},
+                     {"text", "[image]"},
+                     {"imagePath", "/tmp/a.png"}};
+    QVariantMap assistant{{"id", "c1"},
+                          {"seq", 1},
+                          {"kind", "assistant"},
+                          {"text", "x"},
+                          {"imagePath", "/tmp/a.png"}};
+    QVariantMap wrong{{"id", "c2"},
+                      {"seq", 2},
+                      {"kind", "user"},
+                      {"text", "y"},
+                      {"imagePath", 5}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {user, assistant, wrong}));
+    QCOMPARE(Field(model, 0, "imagePath").toString(), "/tmp/a.png");
+    QVERIFY(!Field(model, 1, "imagePath").isValid());
+    QVERIFY(!Field(model, 2, "imagePath").isValid());
 }
 
 void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {

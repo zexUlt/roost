@@ -1188,6 +1188,57 @@ private slots:
         QCOMPARE(Backend_.Sends.at(0).value("paste").toString(), "hi");
     }
 
+    // Pictures with no text: each is pasted as a path, then only Enter.
+    void PicturesAloneEndWithEnterAndNoPaste() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        // An absent, a null and an empty text are the same: no text.
+        const QList<QJsonObject> alike{
+            {{"session", "s1"}},
+            {{"session", "s1"}, {"text", QJsonValue::Null}},
+            {{"session", "s1"}, {"text", ""}}};
+        for (QJsonObject args : alike) {
+            Backend_.Sends.clear();
+            args.insert("images", QJsonArray{Image("a"), Image("b")});
+            const QJsonObject sent = Backend_.Run("claude.chat.send", args);
+            QVERIFY2(sent.contains("result") && !sent.contains("error"),
+                     QJsonDocument(sent).toJson().constData());
+            QCOMPARE(Backend_.Sends.size(), 3);
+            for (int i = 0; i < 2; ++i) {
+                QVERIFY(Backend_.Sends.at(i).contains("paste"));
+                QVERIFY(!Backend_.Sends.at(i).contains("keys"));
+            }
+            QCOMPARE(Backend_.Sends.at(2),
+                     (QJsonObject{{"agent", "claude"},
+                                  {"session", "s1"},
+                                  {"keys", QJsonArray{"Enter"}}}));
+        }
+    }
+
+    // Nothing to send: no text and no pictures, or text that is not text.
+    void NothingToSendIsRefused() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QList<QJsonObject> bad{
+            {{"session", "s1"}},
+            {{"session", "s1"}, {"text", ""}},
+            {{"session", "s1"}, {"text", ""}, {"images", QJsonArray{}}},
+            {{"session", "s1"}, {"text", QJsonValue::Null}},
+            {{"session", "s1"},
+             {"text", 5},
+             {"images", QJsonArray{Image("a")}}}};
+        for (const QJsonObject& args : bad) {
+            const QJsonObject refused = Backend_.Run("claude.chat.send", args);
+            QVERIFY2(refused.value("error").toObject().value("code").toInt() ==
+                         -32602,
+                     qUtf8Printable(QJsonDocument(args).toJson()));
+        }
+        QVERIFY(Backend_.Sends.isEmpty());
+        QVERIFY(!QFileInfo::exists(images));
+    }
+
     void AnImageThatIsNotAcceptedLeavesNoFileAndNoPaste() {
         const QString images = Path("pics");
         QVERIFY(StartBackend({"--images-dir", images}));

@@ -110,7 +110,7 @@ FocusScope {
         return runtime === "consent" || runtime === "declined" || runtime === "installing" || runtime === "failed" ? runtime : "";
     }
     readonly property bool feedShown: chat !== null && cardKind === ""
-    readonly property bool canSend: feedShown && state !== "blocked" && !sending && input.text.trim() !== ""
+    readonly property bool canSend: feedShown && state !== "blocked" && !sending && (input.text.trim() !== "" || images.length > 0)
     readonly property bool canInterrupt: feedShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
     // desktop notification of it (window.shownSessions, 19-ux.md).
@@ -289,9 +289,12 @@ FocusScope {
         const ref = openedRef;
         const sentImages = images;
         const args = {
-            "session": ref.id,
-            "text": text
+            "session": ref.id
         };
+        // Pictures alone are a message: the backend sends only Enter after them.
+        if (text.trim() !== "") {
+            args.text = text;
+        }
         if (sentImages.length > 0) {
             args.images = sentImages.map(image => ({
                         "mime": image.mime,
@@ -742,16 +745,41 @@ FocusScope {
                             id: userRow
 
                             required property string text
+                            // The local file of the picture of the message;
+                            // missing when the backend has no path.
+                            required property var imagePath
+
+                            readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
 
                             width: ListView.view.width
-                            implicitHeight: userText.implicitHeight + 16
+                            implicitHeight: (hasImage ? userImage.height + 8 : userText.implicitHeight) + 16
                             radius: Roost.theme.radiusControl
                             color: Roost.theme.selectedBackground
+
+                            Image {
+                                id: userImage
+
+                                objectName: "chatRowImage"
+                                visible: userRow.hasImage
+                                x: 8
+                                y: 8
+                                // A box of its own size, so the row does not
+                                // change its height when the file is read.
+                                width: 160
+                                height: 160
+                                fillMode: Image.PreserveAspectFit
+                                horizontalAlignment: Image.AlignLeft
+                                sourceSize.width: 320
+                                sourceSize.height: 320
+                                source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
+                                Accessible.name: "Image in the message"
+                            }
 
                             Text {
                                 id: userText
 
                                 objectName: "chatRowText"
+                                visible: !userRow.hasImage
                                 x: 8
                                 y: 8
                                 width: parent.width - 16

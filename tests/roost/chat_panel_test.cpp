@@ -23,6 +23,7 @@
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTcpServer>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
@@ -794,8 +795,6 @@ private slots:
         QVERIFY(Shown(Thumbnails().first()));
         QVERIFY(In("chatInput")->property("text").toString().isEmpty());
         QVERIFY(!Shown(In("chatActionError")));
-        // The picture alone is not a message.
-        QVERIFY(!Enabled("chatSend"));
         Type("look");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         Click(In("chatSend"));
@@ -812,6 +811,81 @@ private slots:
         QCOMPARE(sent.pixelColor(3, 3), QColor(Qt::red));
         // Sent: the thumbnail goes with the text.
         QTRY_VERIFY_WITH_TIMEOUT(Thumbnails().isEmpty(), TIMEOUT_MS);
+    }
+
+    // The picture alone is a message: Send is on, and `text` is not in the
+    // call. With nothing in the field and no picture it stays off.
+    void APictureWithNoTextIsAMessage() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!Enabled("chatSend"));
+        QImage green(8, 8, QImage::Format_RGB32);
+        green.fill(Qt::green);
+        QGuiApplication::clipboard()->setImage(green);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        const QJsonObject args = Calls("send").first().value("args").toObject();
+        QVERIFY(!args.contains("text"));
+        QCOMPARE(args.value("images").toArray().size(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(Thumbnails().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Enabled("chatSend"), TIMEOUT_MS);
+    }
+
+    // A user item with the path of its picture shows it in the feed; one with
+    // no path shows the text.
+    void TheFeedShowsThePictureOfAUserMessage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("a b#.png");
+        QImage red(40, 20, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QVERIFY(red.save(path, "PNG"));
+        QJsonObject withPath = Message(0, "user", "[image]");
+        withPath.insert("imagePath", path);
+        Boot({{"open", Result(Snapshot(
+                           QJsonArray{withPath, Message(1, "user", "[image]"),
+                                      Message(2, "assistant", "ok")},
+                           "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRowImage").size(), 2,
+                                  TIMEOUT_MS);
+        const auto visible = [this](const char* name) {
+            QList<QQuickItem*> found;
+            for (QQuickItem* item : ItemsNamed(name)) {
+                if (item->isVisible()) {
+                    found.append(item);
+                }
+            }
+            return found;
+        };
+        QCOMPARE(visible("chatRowImage").size(), 1);
+        QQuickItem* shown = visible("chatRowImage").first();
+        // Image.Ready; the 2:1 file fills the width of the box.
+        QTRY_COMPARE_WITH_TIMEOUT(shown->property("status").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(shown->property("paintedWidth").toDouble(), shown->width());
+        QCOMPARE(shown->property("paintedHeight").toDouble(),
+                 shown->height() / 2);
+        QVERIFY(Shown(shown));
+        // The row with no path keeps its text; the one with a path has none.
+        QStringList texts;
+        for (QQuickItem* text : visible("chatRowText")) {
+            texts.append(text->property("text").toString());
+        }
+        QCOMPARE(texts.count("[image]"), 1);
     }
 
     void AThumbnailIsRemovedByItsButton() {

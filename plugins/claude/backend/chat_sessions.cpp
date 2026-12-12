@@ -843,17 +843,21 @@ jsonrpc::Result ChatSessions::History(const QJsonObject& args) {
 
 void ChatSessions::Send(const QString& id, const QJsonValue& text,
                         const QJsonValue& images, Reply reply) {
-    if (!text.isString() || text.toString().isEmpty() ||
-        text.toString().contains(QChar(0)) ||
-        static_cast<std::size_t>(text.toString().toUtf8().size()) >
-            MAX_SEND_BYTES) {
-        reply(InvalidParams(QStringLiteral(
-            "text is a non-empty string without NUL, up to 256 KiB")));
-        return;
-    }
     auto pictures = DecodeImages(images);
     if (!pictures) {
         reply(InvalidParams(pictures.error()));
+        return;
+    }
+    // Pictures alone are a message: the text is absent, null or empty then.
+    const bool noText = text.isUndefined() || text.isNull() ||
+                        (text.isString() && text.toString().isEmpty());
+    if (noText ? pictures->empty()
+               : (!text.isString() || text.toString().contains(QChar(0)) ||
+                  static_cast<std::size_t>(text.toString().toUtf8().size()) >
+                      MAX_SEND_BYTES)) {
+        reply(InvalidParams(QStringLiteral(
+            "text is a non-empty string without NUL, up to 256 KiB (it may "
+            "be absent when there are images)")));
         return;
     }
     if (!pictures->empty() &&
@@ -917,12 +921,14 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                                     {Key("paste"), *escaped}});
             }
         }
-        requests.push_back(
-            {{Key("agent"), Key("claude")},
-             {Key("session"), id},
-             {Key("paste"),
-              pictures.empty() ? text : QStringLiteral(" ") + text},
-             {Key("keys"), QJsonArray{Key("Enter")}}});
+        QJsonObject last{{Key("agent"), Key("claude")},
+                         {Key("session"), id},
+                         {Key("keys"), QJsonArray{Key("Enter")}}};
+        if (!text.isEmpty()) {
+            last.insert(Key("paste"),
+                        pictures.empty() ? text : QStringLiteral(" ") + text);
+        }
+        requests.push_back(std::move(last));
         SendInTurn(std::move(requests), 0, std::move(reply));
     });
 }

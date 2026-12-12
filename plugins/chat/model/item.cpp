@@ -105,6 +105,11 @@ std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     }
     if (!isTool) {
         item.insert("text", StringOf(raw, "text").value_or(QString()));
+        if (kind == QStringLiteral("user")) {
+            if (const auto path = StringOf(raw, "imagePath")) {
+                item.insert("imagePath", *path);
+            }
+        }
         if (kind == QStringLiteral("notice")) {
             item.insert("level",
                         StringOf(raw, "level") == QStringLiteral("error")

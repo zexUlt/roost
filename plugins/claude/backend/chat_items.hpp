@@ -102,6 +102,10 @@ private:
     QStringList Warnings_;
     QSet<QString> UnknownKinds_;
     bool Waiting_ = false;
+    // `seq` and `messageId` of the image item just before, which the next
+    // chunk of its message may give a path; -1 when there is none.
+    std::int64_t ImageSeq_ = -1;
+    QString ImageMessage_;
 };
 
 // What changes between the list a read gave before and the one a read from the
