@@ -650,13 +650,16 @@ private slots:
         Channels_->Pool().SetShellIntegration(true);
         Shell sh = Spawn(path, {"-l"});
         QVERIFY(sh.Channel);
-        // A system snippet (snapd's vendor_conf.d on Ubuntu) may add its own
-        // directories after ours: count only the ones that are not usual.
+        // snapd's vendor_conf.d on Ubuntu sets the variable after ours, its
+        // own directory and the XDG defaults: those are dropped only when
+        // snapd's directory is there, so elsewhere a leaked default counts.
         Send(sh,
              dirs.isEmpty()
-                 ? "string split : -- $XDG_DATA_DIRS | string match -rv -- "
-                   "'^(/var/lib/snapd/desktop|/usr/local/share|/usr/share)$'"
-                   " | count | sed s/^/n=/"
+                 ? "set -l d (string split : -- $XDG_DATA_DIRS); "
+                   "if contains /var/lib/snapd/desktop $d; "
+                   "set d (string match -rv -- "
+                   "'^(/var/lib/snapd/desktop|/usr/local/share|/usr/share)$' "
+                   "$d); end; count $d | sed s/^/n=/"
                  : "env | grep '^XDG_DATA_DIRS=' | sed s/^/got=/");
         QTRY_VERIFY2_WITH_TIMEOUT(sh.Client->Screen().contains(expected),
                                   sh.Client->Tail().constData(), TIMEOUT_MS);
