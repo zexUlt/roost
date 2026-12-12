@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QQmlExtensionPlugin>
 #include <QSaveFile>
 #include <QSignalSpy>
@@ -55,6 +56,41 @@ QJsonObject Blocked() {
 }
 
 }  // namespace
+
+// Watches the terminal panel that the chat has taken the place of: the sessions
+// it was given, and the states its terminal went through.
+class TerminalWatch : public QObject {
+    Q_OBJECT
+
+public:
+    explicit TerminalWatch(QQuickItem* panel) : Panel_(panel) {
+        connect(panel, SIGNAL(sessionChanged()), this, SLOT(OnSession()));
+        connect(panel->findChild<QQuickItem*>("terminal"),
+                SIGNAL(statusChanged()), this, SLOT(OnStatus()));
+    }
+    QStringList Sessions;  // ids it was given, never empty ones
+    QStringList Statuses;
+
+private slots:
+    void OnSession() {
+        QVariant session = Panel_->property("session");
+        if (session.metaType() == QMetaType::fromType<QJSValue>()) {
+            session = session.value<QJSValue>().toVariant();
+        }
+        const QString id = session.toMap().value("id").toString();
+        if (!id.isEmpty()) {
+            Sessions << id;
+        }
+    }
+    void OnStatus() {
+        Statuses << Panel_->findChild<QQuickItem*>("terminal")
+                        ->property("status")
+                        .toString();
+    }
+
+private:
+    QQuickItem* Panel_;
+};
 
 class ChatViewSwitchTest : public LayoutWindow {
     Q_OBJECT
@@ -141,9 +177,9 @@ private:
 
     // `claude` declares the capability `chat` now; the cases take it away to
     // have an agent that has no chat.
-    void Boot() {
+    void Boot(bool claudeWithoutChat = true) {
         FailOnWarnings();
-        ClaudeWithoutChat_ = true;
+        ClaudeWithoutChat_ = claudeWithoutChat;
         SessionsWindow::Boot(6, FAKE_CLAUDE, false,
                              [this] { return WriteFixchat(); });
     }
@@ -431,10 +467,56 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(IsShown(answer), TIMEOUT_MS);
         QMetaObject::invokeMethod(Chat(), "answerInTerminal");
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
-        QQuickItem* before = TheSlot();
+        QPointer<QQuickItem> before = TheSlot();
         QCOMPARE(RunError("layout.toggleLists"), QString());
-        QTRY_VERIFY_WITH_TIMEOUT(TheSlot() != before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+    }
+
+    // The layout is published again with the chat shown: the terminal that is
+    // hidden gets no session of the chat, not even for a moment (its terminal
+    // would open the TUI and warm a channel), and the chat is not closed and
+    // opened again for each new slot.
+    void ANewLayoutWithTheChatShownLeavesTheTerminalAndTheChatAlone() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        TerminalWatch watch(PanelByInstance(SLOT));
+        for (int i = 0; i < 4; ++i) {
+            QPointer<QQuickItem> before = TheSlot();
+            QCOMPARE(RunError("layout.toggleLists"), QString());
+            QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Chat()->parentItem() == TheSlot(),
+                                     TIMEOUT_MS);
+        }
+        // The barrier: another session opens after everything above, in the
+        // order of the backend's calls.
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(TWO), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 2, TIMEOUT_MS);
+        QCOMPARE(Calls("close"), 1);
+        QCOMPARE(watch.Sessions, QStringList());
+        QCOMPARE(watch.Statuses, QStringList());
+    }
+
+    // The agents that have a chat come from the manifests: the real one of
+    // claude declares it.
+    void ClaudeIsAChatAgentWithItsOwnManifest() {
+        Boot(false);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TheSlot()->property("chatAgents").toStringList().contains("claude"),
+            TIMEOUT_MS);
     }
 
     // A command of the Session menu acts on the session of the panel that has

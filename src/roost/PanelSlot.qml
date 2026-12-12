@@ -85,6 +85,14 @@ FocusScope {
     // The panel that is shown, or null.
     readonly property Item shownPanel: root.chatShown ? root.chatPanel : root.panel
 
+    function forTerminal(s) {
+        return s !== null && root.chatPanel !== null && root.chatAgents.includes(s.agent) && !root.sameSession(root.terminalFor, s) ? null : s;
+    }
+
+    function forChat(s) {
+        return s !== null && root.chatPanel !== null && root.chatAgents.includes(s.agent) && !root.sameSession(root.terminalFor, s) ? s : null;
+    }
+
     function sameSession(a, b) {
         return a !== null && b !== null && a !== undefined && b !== undefined && a.agent === b.agent && a.id === b.id;
     }
@@ -161,6 +169,12 @@ FocusScope {
         }
     }
 
+    // A slot that a new one has displaced (the layout is published again)
+    // no longer owns its panels: they are in the new slot, and the old one
+    // must not write to them (`parent === root` in `when`).
+    // `delayed`: the value is written when the event loop is idle, after the
+    // `when` of the slot that a new one displaced has gone false. Written at
+    // once, a source that is gone gives a null to the panel of the new slot.
     // One binding per link and per panel: the output of the source panel to the
     // input of the panel that is shown, null to the other one. Off while a
     // panel is missing; an output that is undefined (an uninitialised
@@ -174,8 +188,10 @@ FocusScope {
 
             target: root.panel
             property: modelData.input
-            value: root.chatShown || !source || !source.panel ? null : (source.panel[modelData.output] ?? null)
-            when: root.panel !== null && source !== null && source.panel !== null
+            delayed: true
+            restoreMode: Binding.RestoreNone
+            value: !source || !source.panel ? null : root.forTerminal(source.panel[modelData.output] ?? null)
+            when: root.panel !== null && root.panel.parent === root && source !== null && source.panel !== null
         }
     }
 
@@ -188,8 +204,10 @@ FocusScope {
 
             target: root.chatPanel
             property: modelData.input
-            value: !root.chatShown || !source || !source.panel ? null : (source.panel[modelData.output] ?? null)
-            when: root.chatPanel !== null && source !== null && source.panel !== null
+            delayed: true
+            restoreMode: Binding.RestoreNone
+            value: !source || !source.panel ? null : root.forChat(source.panel[modelData.output] ?? null)
+            when: root.chatPanel !== null && root.chatPanel.parent === root && source !== null && source.panel !== null
         }
     }
 

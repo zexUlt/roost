@@ -1024,7 +1024,7 @@ FocusScope {
 
                         PanelButton {
                             objectName: "chatCardAnswer"
-                            visible: root.cardKind === "declined"
+                            visible: root.cardKind === "declined" || root.cardKind === "failed"
                             text: "Answer in terminal"
                             onClicked: root.answerInTerminal()
                         }
