@@ -1,0 +1,1245 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQml.Models
+import Roost.Api
+import RoostChat
+
+// The panel chat.view (design.md §5, 07-agent-adapters.md "Chat", ADR 015): the
+// chat of the session in its input `session`, a SessionRef {agent, id}. The
+// data is the commands and events of the agent's backend under
+// `<agent>.chat.`; the ChatModel of module RoostChat holds the rules of `rev`
+// and `seq`, and this file only hands it what the bus and the commands bring:
+// it subscribes, calls awaitSnapshot(), runs `open` and applies the answer.
+//
+// The panel opens the session while it is in the layout and the window is
+// connected, and closes it when it is closed (the loader sets `unloading`) or
+// `session` changes; hiding it keeps the chat. After a reconnect and
+// after `session.adapterStarted` of the agent's plugin it runs `close`, then
+// `open`, so that the count of opens of the backend does not grow. Each opened
+// session gets a new model: the items of the previous one are never shown.
+//
+// What is on screen:
+//  - the runtime of the agent's reader (`consent`, `declined`, `installing`,
+//    `failed`) stands in for the feed and the input, as a card with buttons,
+//    inline and not modal, and it does not take the keyboard;
+//  - otherwise the feed: markdown of the assistant, the cards of tools with
+//    their output and diffs, notices; the line of the state (working, waiting
+//    for the person); the input with Send and Interrupt;
+//  - "Answer in terminal" (on a tool that waits and on the state line `blocked`)
+//    runs the command sessions.open of the list, which opens nothing while the
+//    list shows a question, the help or a refill. There are no approve or deny
+//    buttons: the keys that answer a prompt are not verified (ADR 015).
+//
+// Keyboard: the panel is a focus scope that holds the input (or the first
+// button of the card), so that the focus commands of the layout land there.
+// Enter sends, Shift+Enter is a new line, PageUp and PageDown in the input
+// scroll the feed; Tab goes on to the feed, which scrolls by Up, Down, PageUp,
+// PageDown, Home and End and has the focus ring, and to the buttons.
+FocusScope {
+    id: root
+
+    objectName: "chatPanel"
+    focus: true
+
+    // A SessionRef, {agent, id}, or null; the input of the panel.
+    property var session: null
+
+    // The least size of the panel (the window reads them, PanelSlot.qml).
+    readonly property real minimumWidth: 260
+    readonly property real minimumHeight: 200
+
+    // Set by the loader before it destroys the panel (the owner is still
+    // alive then): the session is closed while its commands have an owner.
+    property bool unloading: false
+
+    // The panel reads the session while it is in the layout, with a session,
+    // connected. Hiding it (another tab) keeps the chat and its place.
+    readonly property bool wanted: !unloading && session !== null && session !== undefined && String(session.agent) !== "" && String(session.id) !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
+
+    // The ChatModel of the opened session, or null.
+    property var chat: null
+    // {agent, id} that is open at the backend, or null.
+    property var openedRef: null
+    // An open whose close could not be sent (the window was not connected).
+    property var staleRef: null
+    // Why `open` failed, if it did.
+    property string openError: ""
+    // The agent has no chat: its plugin has no command `<agent>.chat.open`.
+    property bool noChat: false
+    // Why the last `send` or `interrupt` failed.
+    property string actionError: ""
+    onActionErrorChanged: {
+        if (actionError !== "") {
+            Accessible.announce(actionError, Accessible.Assertive);
+        }
+    }
+    property bool sending: false
+    // Ids of the subscriptions of the opened session.
+    property var subscriptions: []
+    // Counts opens: an answer of an earlier one is dropped.
+    property int epoch: 0
+    // The feed is at its end and stays there when items come.
+    property bool following: true
+
+    readonly property string state: chat ? chat.state : ""
+    readonly property string runtimeState: chat ? chat.runtimeState : ""
+    // The card instead of the feed: one of consent, declined, installing,
+    // failed (the runtime, or an open that failed), else "".
+    readonly property string cardKind: {
+        if (openError !== "" || noChat) {
+            return "failed";
+        }
+        const runtime = runtimeState;
+        return runtime === "consent" || runtime === "declined" || runtime === "installing" || runtime === "failed" ? runtime : "";
+    }
+    readonly property bool feedShown: chat !== null && cardKind === ""
+    readonly property bool canSend: feedShown && state !== "blocked" && !sending && input.text.trim() !== ""
+    readonly property bool canInterrupt: feedShown && state === "working"
+
+    // The keyboard goes to the input, or to the first button of the card.
+    function takeKeyboard() {
+        forceActiveFocus();
+        if (feedShown) {
+            input.forceActiveFocus();
+        } else {
+            if (!noChat) {
+                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+    }
+
+    function errorText(error) {
+        return error && error.message ? String(error.message) : "failed";
+    }
+
+    function sameRef(a, b) {
+        return a !== null && b !== null && a.agent === b.agent && a.id === b.id;
+    }
+
+    // Opens or closes the session so that it matches what is wanted now.
+    // The pair is taken from `session` whole, never from two bindings that
+    // change one after the other.
+    function sync() {
+        const want = wanted ? {
+            "agent": String(session.agent),
+            "id": String(session.id)
+        } : null;
+        if (openedRef !== null && !sameRef(openedRef, want)) {
+            closeSession();
+        }
+        if (staleRef !== null && Roost.connected && Roost.commands !== null) {
+            // The backend may still count the opens of this window from
+            // before the reconnect, shown or not.
+            runClose(staleRef);
+            staleRef = null;
+        }
+        if (want !== null && openedRef === null) {
+            openSession(want);
+        }
+    }
+
+    onWantedChanged: sync()
+    onSessionChanged: sync()
+
+    // `close` whose failure nobody needs: the session is gone either way.
+    function runClose(ref) {
+        Roost.commands.run(ref.agent + ".chat.close", {
+            "session": ref.id
+        }, () => {});
+    }
+
+    // Closes and opens again: Retry, an adapter that started anew.
+    function restart() {
+        closeSession();
+        sync();
+    }
+
+    function subscribe(pattern, handler) {
+        subscriptions.push(Roost.bus.subscribe(pattern, root, handler));
+    }
+
+    function openSession(ref) {
+        const mine = ++epoch;
+        const model = chatComponent.createObject(root);
+        chat = model;
+        openedRef = ref;
+        openError = "";
+        noChat = false;
+        actionError = "";
+        sending = false;
+        following = true;
+        model.historyRequested.connect(before => requestHistory(model, ref, before));
+        const prefix = ref.agent + ".chat.";
+        try {
+            // Subscribed before `open`: what comes before the snapshot is kept.
+            subscribe(prefix + ref.id + ".*", (name, payload) => {
+                if (chat === model) {
+                    model.applyEvent(name.slice(prefix.length + ref.id.length + 1), payload);
+                }
+            });
+            subscribe(prefix + "runtime", (name, payload) => {
+                if (chat === model) {
+                    model.applyRuntime(payload);
+                }
+            });
+            subscribe("session.adapterStarted", (name, payload) => {
+                if (chat === model && (payload?.agents ?? []).indexOf(ref.agent) >= 0) {
+                    restart();
+                }
+            });
+        } catch (error) {
+            openError = String(error);
+            return;
+        }
+        model.awaitSnapshot();
+        Roost.commands.run(prefix + "open", {
+            "session": ref.id
+        }, (error, result) => {
+            if (mine !== epoch) {
+                return;
+            }
+            if (error) {
+                // Not a failure of the chat: the agent has none.
+                noChat = /^no plugin has command .*\.chat\.open$/.test(errorText(error));
+                openError = errorText(error);
+                Accessible.announce(noChat ? "This agent has no chat." : "Chat could not start: " + openError, Accessible.Assertive);
+            } else {
+                model.applySnapshot(result);
+            }
+        });
+    }
+
+    function closeSession() {
+        const ref = openedRef;
+        const model = chat;
+        epoch++;
+        for (const id of subscriptions) {
+            Roost.bus.unsubscribe(id);
+        }
+        subscriptions = [];
+        openedRef = null;
+        chat = null;
+        openError = "";
+        noChat = false;
+        actionError = "";
+        sending = false;
+        if (model !== null) {
+            model.destroy();
+        }
+        if (ref === null) {
+            return;
+        }
+        if (Roost.connected && Roost.commands !== null) {
+            runClose(ref);
+        } else {
+            staleRef = ref;
+        }
+    }
+
+    // The page of history before `before`; the answer or the failure goes to
+    // the model that asked.
+    function requestHistory(model, ref, before) {
+        feed.captureAnchor();
+        Roost.commands.run(ref.agent + ".chat.history", {
+            "session": ref.id,
+            "before": before,
+            "limit": 200
+        }, (error, result) => {
+            if (chat !== model) {
+                return;
+            }
+            if (error) {
+                model.historyFailed(before);
+            } else {
+                model.applyHistory(before, result);
+            }
+        });
+    }
+
+    function send() {
+        const text = input.text;
+        if (!canSend) {
+            return;
+        }
+        sending = true;
+        actionError = "";
+        const model = chat;
+        const ref = openedRef;
+        Roost.commands.run(ref.agent + ".chat.send", {
+            "session": ref.id,
+            "text": text
+        }, error => {
+            if (chat !== model) {
+                return;
+            }
+            sending = false;
+            if (error) {
+                actionError = "Not sent: " + errorText(error);
+            } else if (input.text === text) {
+                input.clear();
+            }
+        });
+    }
+
+    function interrupt() {
+        if (!canInterrupt) {
+            return;
+        }
+        // The button turns off when the session stops working: the keyboard
+        // goes back to the input first.
+        input.forceActiveFocus();
+        actionError = "";
+        const model = chat;
+        const ref = openedRef;
+        Roost.commands.run(ref.agent + ".chat.interrupt", {
+            "session": ref.id
+        }, error => {
+            if (chat === model && error) {
+                actionError = "Not interrupted: " + errorText(error);
+            }
+        });
+    }
+
+    // The answer of the person to the question of the download. The runtime
+    // event that follows changes the card of every open panel.
+    function setup(allow) {
+        if (openedRef === null) {
+            return;
+        }
+        actionError = "";
+        const model = chat;
+        Roost.commands.run(openedRef.agent + ".chat.setup", {
+            "allow": allow
+        }, error => {
+            if (chat !== model) {
+                return;
+            }
+            if (error) {
+                actionError = "Could not set up the chat: " + errorText(error);
+            }
+        });
+    }
+
+    // The command of the list that opens the session in its terminal.
+    function answerInTerminal() {
+        Roost.commands.runByPerson("sessions.open", {
+            "agent": session.agent,
+            "id": session.id
+        });
+    }
+
+    // One line of plain text: the controls and the line breaks become spaces.
+    function oneLine(text) {
+        return String(text).replace(/[\u0000-\u001f\u007f-\u009f\s]/g, " ");
+    }
+
+    // The most characters of a text that a delegate lays out: a result of
+    // megabytes would cost the GUI thread a layout of all of it for a card
+    // that shows a few lines.
+    readonly property int shownCharacters: 4000
+    // The text of a person or of the agent is read whole, up to this.
+    readonly property int shownTextCharacters: 65536
+    function clip(text, limit = shownCharacters) {
+        const whole = String(text);
+        return whole.length > limit ? whole.slice(0, limit) + "…" : whole;
+    }
+
+    // The markdown of the assistant as the feed shows it: raw HTML is off in
+    // the parser and the pictures are cut out, as a remote one would be
+    // fetched by the window for text that an agent wrote.
+    function safeMarkdown(text) {
+        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont);
+    }
+
+    // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
+    // add, del or context, at most `diffRowLimit` of them, and how many were
+    // left out.
+    readonly property int diffRowLimit: 60
+    function diffRows(diffs, title) {
+        const rows = [];
+        let left = 0;
+        // The path is the title of the card when there is one diff of it.
+        const single = (diffs ?? []).length === 1;
+        for (const diff of diffs ?? []) {
+            const fresh = [];
+            if (diff.truncated || !single || oneLine(diff.path) !== oneLine(title)) {
+                fresh.push({
+                    "kind": "header",
+                    "text": oneLine(diff.path) + (diff.truncated ? " (too large to show)" : "")
+                });
+            }
+            for (const hunk of diff.hunks ?? []) {
+                if (hunk.header) {
+                    fresh.push({
+                        "kind": "header",
+                        "text": oneLine(hunk.header)
+                    });
+                }
+                for (const line of hunk.lines ?? []) {
+                    fresh.push({
+                        "kind": line.kind,
+                        "text": (line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ") + oneLine(line.text)
+                    });
+                }
+            }
+            for (const row of fresh) {
+                if (rows.length < diffRowLimit) {
+                    rows.push(row);
+                } else {
+                    ++left;
+                }
+            }
+        }
+        if (left > 0) {
+            rows.push({
+                "kind": "header",
+                "text": "… " + left + " more lines"
+            });
+        }
+        return rows;
+    }
+
+    function diffColor(kind) {
+        return kind === "add" ? Roost.theme.stateWorking : kind === "del" ? Roost.theme.error : Roost.theme.textSecondary;
+    }
+
+    function sizeText(bytes) {
+        return bytes > 0 ? " (" + (bytes / 1048576).toFixed(1) + "\u00a0MB)" : "";
+    }
+
+    // The text of the state line; empty when there is nothing to say.
+    readonly property string stateText: {
+        switch (state) {
+        case "working":
+            return "Working…";
+        case "blocked":
+            return "Waiting for you" + (chat && chat.detail ? ": " + oneLine(chat.detail) : "");
+        case "done":
+            return "Done";
+        case "failed":
+            return "The session failed";
+        case "removed":
+            return "The session is gone";
+        default:
+            return "";
+        }
+    }
+
+    Component {
+        id: chatComponent
+
+        ChatModel {}
+    }
+
+    Component.onDestruction: {
+        if (openedRef !== null) {
+            closeSession();
+        }
+    }
+
+    Component.onCompleted: sync()
+
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            // A window that comes back opens anew: the session was closed (or
+            // left stale) when the connection went.
+            if (Roost.connected && root.openedRef !== null) {
+                root.restart();
+            } else {
+                // Hidden or without a session at the return: the close that
+                // could not be sent still goes.
+                root.sync();
+            }
+        }
+    }
+
+    // The runtime or the state changed under the keyboard: it stays in the
+    // panel, on what is there now.
+    onFeedShownChanged: {
+        if (activeFocus || cardScope.activeFocus || inputScope.activeFocus) {
+            Qt.callLater(takeKeyboard);
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Roost.theme.panelPadding
+        spacing: Roost.theme.panelGap
+
+        // Why the session is not read, from `status.problem`.
+        Rectangle {
+            objectName: "chatProblem"
+            Layout.fillWidth: true
+            visible: root.feedShown && root.chat.problem !== ""
+            implicitHeight: problemText.implicitHeight + 16
+            radius: Roost.theme.radiusControl
+            color: Roost.theme.problemsBackground
+
+            Text {
+                id: problemText
+
+                anchors.fill: parent
+                anchors.margins: 8
+                text: root.chat ? "This session cannot be read: " + root.oneLine(root.chat.problem) : ""
+                wrapMode: Text.Wrap
+                font: Roost.theme.metaFont
+                color: Roost.theme.problemsText
+            }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ListView {
+                id: feed
+
+                objectName: "chatFeed"
+                anchors.fill: parent
+                visible: root.feedShown
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                reuseItems: true
+                spacing: Roost.theme.rowGap
+                model: root.chat
+                activeFocusOnTab: true
+                keyNavigationEnabled: false
+                Accessible.role: Accessible.List
+                Accessible.name: "Chat"
+
+                // The place of the first visible item before a page of history
+                // comes in above it: row, and how far the view is below its top.
+                property int anchorRow: -1
+                property real anchorOffset: 0
+                property bool pinQueued: false
+
+                function isAtEnd() {
+                    return contentHeight <= height || contentY + height >= contentHeight + originY - 1;
+                }
+
+                function scrollBy(dy) {
+                    contentY = Math.max(originY, Math.min(Math.max(originY, originY + contentHeight - height), contentY + dy));
+                    root.following = isAtEnd();
+                    maybeLoadOlder();
+                }
+
+                function queuePin() {
+                    if (!pinQueued) {
+                        pinQueued = true;
+                        Qt.callLater(pin);
+                    }
+                }
+
+                function pin() {
+                    pinQueued = false;
+                    if (root.following && !moving && !ScrollBar.vertical.pressed) {
+                        positionViewAtEnd();
+                    }
+                }
+
+                property int restoreRow: -1
+
+                function restoreAnchor() {
+                    if (restoreRow < 0) {
+                        return;
+                    }
+                    const row = restoreRow;
+                    restoreRow = -1;
+                    forceLayout();
+                    positionViewAtIndex(row, ListView.Beginning);
+                    contentY += anchorOffset;
+                    maybeLoadOlder();
+                }
+
+                function captureAnchor() {
+                    anchorRow = indexAt(0, contentY + 1);
+                    const item = anchorRow >= 0 ? itemAtIndex(anchorRow) : null;
+                    anchorOffset = item ? contentY - item.y : 0;
+                }
+
+                // Asks for the page before the first item when the view is near
+                // its top, or when everything fits and there is more.
+                function maybeLoadOlder() {
+                    if (root.chat && root.chat.loaded && root.chat.more && !root.chat.loadingHistory && (contentHeight <= height || (!root.following && contentY - originY < height / 2))) {
+                        root.chat.loadOlder();
+                    }
+                }
+
+                Keys.onPressed: event => {
+                    if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) {
+                        return;
+                    }
+                    switch (event.key) {
+                    case Qt.Key_Up:
+                        scrollBy(-metrics.lineSpacing);
+                        break;
+                    case Qt.Key_Down:
+                        scrollBy(metrics.lineSpacing);
+                        break;
+                    case Qt.Key_PageUp:
+                        scrollBy(-height);
+                        break;
+                    case Qt.Key_PageDown:
+                        scrollBy(height);
+                        break;
+                    case Qt.Key_Home:
+                        scrollBy(-contentHeight);
+                        break;
+                    case Qt.Key_End:
+                        scrollBy(contentHeight);
+                        break;
+                    default:
+                        return;
+                    }
+                    event.accepted = true;
+                }
+
+                onMovementEnded: {
+                    root.following = isAtEnd();
+                    maybeLoadOlder();
+                }
+                // The view comes near its top by a drag, a key, or by the
+                // delegates replacing their estimated heights.
+                onContentYChanged: {
+                    if (!root.following || moving) {
+                        maybeLoadOlder();
+                    }
+                }
+                onContentHeightChanged: {
+                    if (root.following) {
+                        queuePin();
+                    }
+                }
+                onHeightChanged: {
+                    if (root.following) {
+                        queuePin();
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar {
+                    onPressedChanged: {
+                        if (!pressed) {
+                            root.following = feed.isAtEnd();
+                            feed.maybeLoadOlder();
+                        }
+                    }
+                }
+
+                FontMetrics {
+                    id: metrics
+
+                    font: Roost.theme.rowFont
+                }
+
+                Connections {
+                    target: root.chat
+
+                    // A snapshot or a reset: the newest items.
+                    function onModelReset() {
+                        root.following = true;
+                        feed.queuePin();
+                        feed.maybeLoadOlder();
+                    }
+
+                    function onRowsInserted(parent, first, last) {
+                        if (first === 0 && feed.anchorRow >= 0 && root.chat.loaded) {
+                            // A page of history: what the person looked at stays
+                            // where it was.
+                            feed.restoreRow = feed.anchorRow + (last - first + 1);
+                            feed.anchorRow = -1;
+                            // The view shifts itself for rows above the first
+                            // visible one, and when: not here. The place is set
+                            // outright once it has, which is right whether it
+                            // shifted or not.
+                            Qt.callLater(feed.restoreAnchor);
+                        } else if (root.following) {
+                            feed.queuePin();
+                        }
+                    }
+
+                    function onLoadedChanged() {
+                        feed.maybeLoadOlder();
+                    }
+                }
+
+                delegate: DelegateChooser {
+                    role: "kind"
+
+                    DelegateChoice {
+                        roleValue: "user"
+
+                        Rectangle {
+                            id: userRow
+
+                            required property string text
+
+                            width: ListView.view.width
+                            implicitHeight: userText.implicitHeight + 16
+                            radius: Roost.theme.radiusControl
+                            color: Roost.theme.selectedBackground
+
+                            Text {
+                                id: userText
+
+                                objectName: "chatRowText"
+                                x: 8
+                                y: 8
+                                width: parent.width - 16
+                                text: root.clip(userRow.text, root.shownTextCharacters)
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.rowFont
+                                color: Roost.theme.text
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "assistant"
+
+                        Item {
+                            id: assistantRow
+
+                            required property string text
+
+                            width: ListView.view.width
+                            implicitHeight: assistantText.implicitHeight + 8
+
+                            Text {
+                                id: assistantText
+
+                                objectName: "chatRowText"
+                                x: 8
+                                y: 4
+                                width: parent.width - 16
+                                text: root.safeMarkdown(assistantRow.text)
+                                textFormat: Text.RichText
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.rowFont
+                                color: Roost.theme.text
+                                linkColor: Roost.theme.accent
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "thinking"
+
+                        Item {
+                            id: thinkingRow
+
+                            required property string text
+
+                            width: ListView.view.width
+                            implicitHeight: thinkingText.implicitHeight + 8
+
+                            Text {
+                                id: thinkingText
+
+                                objectName: "chatRowText"
+                                x: 8
+                                y: 4
+                                width: parent.width - 16
+                                text: thinkingRow.text !== "" ? root.clip(thinkingRow.text) : "Thinking…"
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 4
+                                elide: Text.ElideRight
+                                font: Roost.theme.metaFont
+                                color: Roost.theme.textMuted
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "notice"
+
+                        Item {
+                            id: noticeRow
+
+                            required property string text
+                            required property string level
+
+                            width: ListView.view.width
+                            implicitHeight: noticeText.implicitHeight + 8
+
+                            Text {
+                                id: noticeText
+
+                                objectName: "chatRowText"
+                                x: 8
+                                y: 4
+                                width: parent.width - 16
+                                text: (noticeRow.level === "error" ? "Error: " : "") + root.clip(noticeRow.text, root.shownTextCharacters)
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.metaFont
+                                color: noticeRow.level === "error" ? Roost.theme.error : Roost.theme.textSecondary
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "tool"
+
+                        Rectangle {
+                            id: toolRow
+
+                            required property string name
+                            required property string title
+                            required property string status
+                            // Missing until the tool has a result.
+                            required property var output
+                            required property var diffs
+                            required property bool truncated
+
+                            readonly property var rows: root.diffRows(diffs, title)
+                            readonly property string statusWord: status === "pending" ? "running" : status === "completed" ? "" : status
+
+                            width: ListView.view.width
+                            implicitHeight: toolColumn.implicitHeight + 16
+                            radius: Roost.theme.radiusControl
+                            color: Roost.theme.surface
+                            border.width: 1
+                            border.color: toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.line
+
+                            Column {
+                                id: toolColumn
+
+                                x: 8
+                                y: 8
+                                width: parent.width - 16
+                                spacing: 4
+
+                                Row {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Text {
+                                        id: toolName
+
+                                        objectName: "chatToolName"
+                                        width: Math.min(implicitWidth, toolColumn.width / 2)
+                                        text: toolRow.name
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                        font: Roost.theme.groupFont
+                                        color: Roost.theme.text
+                                    }
+
+                                    Text {
+                                        width: Math.max(0, parent.width - toolName.width - toolStatus.width - 2 * parent.spacing)
+                                        text: root.oneLine(toolRow.title)
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                        font: Roost.theme.terminalFont
+                                        color: Roost.theme.textSecondary
+                                    }
+
+                                    // A word, as the colour is not the only carrier.
+                                    Text {
+                                        id: toolStatus
+
+                                        text: toolRow.statusWord
+                                        font: Roost.theme.metaFont
+                                        color: toolRow.status === "failed" ? Roost.theme.error : toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.textMuted
+                                    }
+                                }
+
+                                Column {
+                                    width: parent.width
+                                    visible: toolRow.rows.length > 0
+
+                                    Repeater {
+                                        model: toolRow.rows
+
+                                        Text {
+                                            required property var modelData
+
+                                            objectName: "chatDiffRow"
+                                            width: toolColumn.width
+                                            text: modelData.text
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.WrapAnywhere
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                            font: Roost.theme.terminalFont
+                                            color: modelData.kind === "header" ? Roost.theme.textSecondary : root.diffColor(modelData.kind)
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    objectName: "chatToolOutput"
+                                    width: parent.width
+                                    visible: !!toolRow.output
+                                    text: root.clip(toolRow.output ?? "")
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.WrapAnywhere
+                                    maximumLineCount: 12
+                                    elide: Text.ElideRight
+                                    font: Roost.theme.terminalFont
+                                    color: Roost.theme.text
+                                }
+
+                                Text {
+                                    objectName: "chatToolCut"
+                                    width: parent.width
+                                    visible: !!toolRow.output && toolRow.truncated
+                                    text: "(output cut)"
+                                    font: Roost.theme.metaFont
+                                    color: Roost.theme.textMuted
+                                }
+
+                                PanelButton {
+                                    objectName: "chatToolAnswer"
+                                    visible: toolRow.status === "waiting"
+                                    text: "Answer in terminal"
+                                    onClicked: root.answerInTerminal()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The ring of the feed that has the keyboard, inside its edge.
+            Rectangle {
+                objectName: "chatFeedRing"
+                anchors.fill: feed
+                visible: feed.visible && feed.activeFocus
+                radius: Roost.theme.radiusControl
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
+
+            Label {
+                objectName: "chatLoading"
+                anchors.centerIn: parent
+                visible: root.feedShown && (!root.chat.loaded || feed.count === 0)
+                text: root.chat && root.chat.loaded ? "No messages yet." : "Loading chat…"
+                font: Roost.theme.metaFont
+                color: Roost.theme.textMuted
+            }
+
+            // The runtime instead of the feed. Not modal: the keyboard is the
+            // person's, the buttons are on the way of Tab.
+            FocusScope {
+                id: cardScope
+
+                objectName: "chatCard"
+                anchors.fill: parent
+                visible: root.cardKind !== ""
+                focus: !root.feedShown
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Roost.theme.panelGap
+
+                    Text {
+                        objectName: "chatCardText"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font: Roost.theme.rowFont
+                        color: root.noChat ? Roost.theme.textSecondary : root.cardKind === "failed" ? Roost.theme.error : Roost.theme.text
+                        text: {
+                            const chat = root.chat;
+                            switch (root.cardKind) {
+                            case "consent":
+                                return "Chat reads the history of a session with the Claude ACP adapter. roost downloads it once from GitHub" + root.sizeText(chat.downloadBytes) + ". The terminal works without it.";
+                            case "declined":
+                                return "Chat is off: the Claude ACP adapter is not downloaded. The terminal works as before.";
+                            case "installing":
+                                return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
+                            case "failed":
+                                if (root.noChat) {
+                                    return "This agent has no chat.";
+                                }
+                                return "Chat could not start: " + root.oneLine(root.openError !== "" ? root.openError : (chat ? chat.runtimeProblem : ""));
+                            default:
+                                return "";
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        spacing: Roost.theme.panelGap
+
+                        PanelButton {
+                            id: cardPrimary
+
+                            objectName: "chatCardPrimary"
+                            visible: !root.noChat
+                            primary: true
+                            focus: !root.noChat
+                            text: {
+                                switch (root.cardKind) {
+                                case "installing":
+                                    return "Cancel";
+                                case "failed":
+                                    return "Retry";
+                                default:
+                                    return "Download";
+                                }
+                            }
+                            onClicked: {
+                                switch (root.cardKind) {
+                                case "installing":
+                                    root.setup(false);
+                                    break;
+                                case "failed":
+                                    root.restart();
+                                    break;
+                                default:
+                                    root.setup(true);
+                                }
+                            }
+                        }
+
+                        PanelButton {
+                            objectName: "chatCardDecline"
+                            visible: root.cardKind === "consent"
+                            text: "Don't Download"
+                            onClicked: {
+                                // The button goes with the answer: the keyboard
+                                // goes to the one that stays.
+                                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
+                                root.setup(false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The state of the session, and the way to answer it in the terminal.
+        RowLayout {
+            objectName: "chatStateLine"
+            Layout.fillWidth: true
+            visible: root.feedShown && root.stateText !== ""
+            spacing: Roost.theme.panelGap
+
+            Text {
+                objectName: "chatStateText"
+                Layout.fillWidth: true
+                text: root.stateText
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                font: Roost.theme.metaFont
+                color: root.state === "blocked" ? Roost.theme.attention : root.state === "failed" ? Roost.theme.error : Roost.theme.textSecondary
+            }
+
+            PanelButton {
+                objectName: "chatStateAnswer"
+                visible: root.state === "blocked"
+                text: "Answer in terminal"
+                onClicked: root.answerInTerminal()
+            }
+        }
+
+        Text {
+            objectName: "chatActionError"
+            Layout.fillWidth: true
+            visible: root.actionError !== ""
+            text: root.actionError
+            wrapMode: Text.Wrap
+            font: Roost.theme.metaFont
+            color: Roost.theme.error
+        }
+
+        FocusScope {
+            id: inputScope
+
+            Layout.fillWidth: true
+            Layout.preferredHeight: inputRow.implicitHeight
+            visible: root.feedShown
+            focus: root.feedShown
+
+            RowLayout {
+                id: inputRow
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: Roost.theme.panelGap
+
+                ScrollView {
+                    focus: true
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(input.implicitHeight, 120)
+
+                    TextArea {
+                        id: input
+
+                        objectName: "chatInput"
+                        focus: true
+                        wrapMode: TextEdit.Wrap
+                        placeholderText: root.state === "blocked" ? "The session waits for you in the terminal" : "Message"
+                        leftPadding: 12
+                        rightPadding: 12
+                        topPadding: 6
+                        bottomPadding: 6
+                        font: Roost.theme.uiFont
+                        color: Roost.theme.text
+                        placeholderTextColor: Roost.theme.textMuted
+                        selectionColor: Roost.theme.selection
+                        selectedTextColor: Roost.theme.textStrong
+                        Accessible.name: "Message"
+
+                        background: Rectangle {
+                            radius: Roost.theme.radiusControl
+                            color: Roost.theme.inputBackground
+                            border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
+                            border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.line
+                        }
+
+                        // Tab leaves the field (a TextArea would type a tab).
+                        Keys.onTabPressed: event => {
+                            nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+                            event.accepted = true;
+                        }
+                        Keys.onBacktabPressed: event => {
+                            nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason);
+                            event.accepted = true;
+                        }
+
+                        Keys.onPressed: event => {
+                            if (input.inputMethodComposing) {
+                                return;
+                            }
+                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                                root.send();
+                                event.accepted = true;
+                            } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
+                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.height : feed.height);
+                                event.accepted = true;
+                            }
+                        }
+                    }
+                }
+
+                // The width of the column is that of the widest label the two
+                // buttons ever have, so it does not change with the text
+                // ("Send", "Sending…") or with what the field holds.
+                TextMetrics {
+                    id: sendLabel
+
+                    font: Roost.theme.rowFont
+                    text: "Sending…"
+                }
+
+                TextMetrics {
+                    id: interruptLabel
+
+                    font: Roost.theme.rowFont
+                    text: "Interrupt"
+                }
+
+                ColumnLayout {
+                    Layout.preferredWidth: Math.max(64, Math.ceil(Math.max(sendLabel.advanceWidth, interruptLabel.advanceWidth)) + 24)
+                    Layout.minimumWidth: Layout.preferredWidth
+                    Layout.maximumWidth: Layout.preferredWidth
+                    spacing: Roost.theme.rowGap
+
+                    PanelButton {
+                        id: sendButton
+
+                        objectName: "chatSend"
+                        Layout.fillWidth: true
+                        primary: true
+                        text: root.sending ? "Sending…" : "Send"
+                        enabled: root.canSend
+                        onClicked: root.send()
+                        // Qt takes the keyboard from a button that turns off
+                        // under it (the text was sent, the state changed): it
+                        // goes back to the input, not to nowhere.
+                        onActiveFocusChanged: {
+                            if (!activeFocus && !enabled) {
+                                Qt.callLater(() => input.forceActiveFocus());
+                            }
+                        }
+                    }
+
+                    PanelButton {
+                        id: interruptButton
+
+                        objectName: "chatInterrupt"
+                        Layout.fillWidth: true
+                        text: "Interrupt"
+                        enabled: root.canInterrupt
+                        onClicked: root.interrupt()
+                        // Qt takes the keyboard from a button that turns off
+                        // under it (the text was sent, the state changed): it
+                        // goes back to the input, not to nowhere.
+                        onActiveFocusChanged: {
+                            if (!activeFocus && !enabled) {
+                                Qt.callLater(() => input.forceActiveFocus());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The controls of the panel, in the light style (design.md §18). The plugin
+    // does not import them from the shell: they follow the same tokens as
+    // FormButton of the shell and PanelButton of the sessions list.
+    component PanelButton: Button {
+        id: control
+
+        // The main button: the accepting one.
+        property bool primary: false
+
+        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
+        leftPadding: 12
+        rightPadding: 12
+        font: Roost.theme.rowFont
+
+        Keys.onReturnPressed: {
+            if (control.enabled && control.visible) {
+                control.clicked();
+            }
+        }
+        Keys.onEnterPressed: {
+            if (control.enabled && control.visible) {
+                control.clicked();
+            }
+        }
+
+        contentItem: Text {
+            text: control.text
+            font: control.font
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: !control.enabled ? Roost.theme.textMuted : control.primary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        }
+
+        background: Rectangle {
+            implicitWidth: 64
+            radius: Roost.theme.radiusControl
+            color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.surface)
+            border.width: 1
+            border.color: control.primary && control.enabled ? color : Roost.theme.line
+
+            // The ring of the focus, outside with a gap of 2 px.
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                visible: control.visualFocus
+                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
+        }
+    }
+}

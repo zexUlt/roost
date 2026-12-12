@@ -4,5 +4,15 @@
   "version": "0.1.0",
   "api": "0",
   "experimental": true,
-  "native": { "qt": "6.8", "qmlImportPath": "qml" }
+  "native": { "qt": "6.8", "qmlImportPath": "qml" },
+  "contributes": {
+    "panels": [
+      {
+        "id": "view",
+        "qml": "qml/ChatPanel.qml",
+        "inputs": { "session": "SessionRef" },
+        "outputs": {}
+      }
+    ]
+  }
 }

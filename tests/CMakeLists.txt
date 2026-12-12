@@ -1584,6 +1584,24 @@ add_dependencies(native_plugin_test roostd
     sdk_host_fixture_static_init sdk_host_fixture_init_fails
     sdk_host_fixture_closing)
 
+# The panel chat.view of the plugin chat: the real built plugin and the real
+# window with the sessions list beside it, against the real roostd and a
+# fixture backend that plays the agent `fixchat` (chat commands and events).
+roost_add_qt_test(chat_panel_test roost/chat_panel_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(chat_panel_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+# The window loads every built plugin, so each one is built: a module or a
+# backend that is not there is a warning, and a warning fails a case.
+add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
+    codex-adapter sessions_qml chat_qml logs_qml notifications-backend
+    pulls-backend keepawake-backend)
+
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
 # The window is the unmodified build.
