@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 
@@ -55,11 +56,13 @@ class PluginHost;
 //     is not warm is attached to first, as session.open does, only if there is
 //     a paste; the answer waits for the program to turn bracketed paste on,
 //     PasteReadyTimeout at most. keys, from Enter and Escape, are written
-//     after the paste, each in a write of its own. InvalidParams for bad
-//     params, the agent "shell" or an agent of another plugin; InternalError
-//     "session is not running" for keys alone to a cold session and "session
-//     is not ready for input" when the program did not turn the mode on, with
-//     nothing written.
+//     after the paste. Requests for one session are answered and written in
+//     the order they came: one that waits holds back those after it, and a
+//     session that closes answers all of them with an error. InvalidParams for
+//     bad params, the agent "shell" or an agent of another plugin;
+//     InternalError "session is not running" for keys alone to a cold session
+//     and "session is not ready for input" when the program did not turn the
+//     mode on, with nothing written.
 //
 // and, as notification session.closed {channel, reason}, tells the client of
 // a channel that its session has closed: the program exited, or the pool
@@ -156,10 +159,16 @@ private:
     // session.send; `plugin` is the id of the backend that asks, null for the
     // socket.
     QFuture<rpc::Result> Send(const QJsonValue& params, const QString* plugin);
+    // Starts the request at the head of its session's queue.
+    void StartSend(const std::shared_ptr<PendingSend>& send);
+    // Answers the head of the queue and starts the next; with failQueue,
+    // answers all that wait behind it the same.
+    void FinishSend(const std::shared_ptr<PendingSend>& send,
+                    rpc::Result result, bool failQueue = false);
     // Waits for mode 2004 if there is a paste, then writes.
     void Deliver(const std::shared_ptr<PendingSend>& send,
                  WarmSession* session);
-    // The paste, then each key in a write of its own; counts as a view.
+    // The paste, then the keys; counts as a view.
     rpc::Result WriteSend(const SendRequest& request, WarmSession* session);
 
     // The warm session of the key, or the shell if the agent is "shell".
@@ -192,6 +201,8 @@ private:
     WarmPool Pool_;
     QHash<Server::ConnectionId, ConnectionChannels> Connections_;
     QHash<QString, Shell> Shells_;
+    // The session.send requests that wait, per session; the first is in work.
+    QHash<WarmSessionKey, std::deque<std::shared_ptr<PendingSend>>> SendQueues_;
     quint64 LastShell_ = 0;
     // The missing scripts are logged once, not at every shell.
     bool LoggedNoScripts_ = false;

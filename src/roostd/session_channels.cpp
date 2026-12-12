@@ -383,20 +383,35 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
     send->Request = std::move(request);
     send->Promise.start();
     QFuture<rpc::Result> answer = send->Promise.future();
+    // One at a time per session, in the order they came: a request that has
+    // to wait (for mode 2004, for an attach) holds back those after it.
+    auto& queue = SendQueues_[send->Request.Key];
+    queue.push_back(send);
+    if (queue.size() == 1) {
+        StartSend(send);
+    }
+    return answer;
+}
+
+void SessionChannels::StartSend(const std::shared_ptr<PendingSend>& send) {
     const WarmSessionKey& key = send->Request.Key;
     if (WarmSession* warm = Pool_.Find(key)) {
         Deliver(send, warm);
-        return answer;
+        return;
     }
     // Keys alone would resume a stopped session with an Escape.
     if (!send->Request.Paste) {
-        return rpc::Ready(std::unexpected(
-            InternalError(QStringLiteral("session is not running"))));
+        FinishSend(send, std::unexpected(InternalError(
+                             QStringLiteral("session is not running"))));
+        return;
     }
     AdapterBridge* bridge = Plugins_.BridgeOf(key.Agent);
     if (bridge == nullptr) {
-        return rpc::Ready(InvalidParams(
-            QStringLiteral("no plugin serves agent %1").arg(key.Agent)));
+        FinishSend(
+            send,
+            InvalidParams(
+                QStringLiteral("no plugin serves agent %1").arg(key.Agent)));
+        return;
     }
     // From the event loop, as in Open: the adapter may answer at once.
     bridge->AttachCommand(key.Session)
@@ -411,14 +426,17 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
                       [self, send, attach] {
                           const WarmSessionKey& key = send->Request.Key;
                           if (!attach) {
-                              send->Settle(std::unexpected(attach.error()));
+                              self->FinishSend(send,
+                                               std::unexpected(attach.error()));
                               return;
                           }
                           if (!attach->has_value()) {
-                              send->Settle(InvalidParams(
-                                  QStringLiteral("session %1 of agent %2 "
-                                                 "cannot be attached to")
-                                      .arg(key.Session, key.Agent)));
+                              self->FinishSend(
+                                  send,
+                                  InvalidParams(
+                                      QStringLiteral("session %1 of agent %2 "
+                                                     "cannot be attached to")
+                                          .arg(key.Session, key.Agent)));
                               return;
                           }
                           // Warm by now if another request attached first.
@@ -427,8 +445,9 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
                               auto opened =
                                   self->Pool_.Open(key, **attach, DEFAULT_SIZE);
                               if (!opened) {
-                                  send->Settle(std::unexpected(
-                                      InternalError(opened.error())));
+                                  self->FinishSend(
+                                      send, std::unexpected(
+                                                InternalError(opened.error())));
                                   return;
                               }
                               session = *opened;
@@ -437,13 +456,38 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
                       },
                       Qt::QueuedConnection);
               });
-    return answer;
+}
+
+void SessionChannels::FinishSend(const std::shared_ptr<PendingSend>& send,
+                                 rpc::Result result, bool failQueue) {
+    if (send->Done) {
+        return;
+    }
+    send->Settle(result);
+    const auto it = SendQueues_.find(send->Request.Key);
+    if (it == SendQueues_.end()) {
+        return;
+    }
+    it->pop_front();
+    if (failQueue) {
+        for (const auto& waiting : *it) {
+            waiting->Settle(result);
+        }
+        it->clear();
+    }
+    if (it->empty()) {
+        SendQueues_.erase(it);
+        return;
+    }
+    // May settle the next one at once and come back here.
+    const auto next = it->front();
+    StartSend(next);
 }
 
 void SessionChannels::Deliver(const std::shared_ptr<PendingSend>& send,
                               WarmSession* session) {
     if (!send->Request.Paste || session->BracketedPaste()) {
-        send->Settle(WriteSend(send->Request, session));
+        FinishSend(send, WriteSend(send->Request, session));
         return;
     }
     // Checked after each chunk of output, not by the clock; the timer is only
@@ -451,9 +495,10 @@ void SessionChannels::Deliver(const std::shared_ptr<PendingSend>& send,
     auto* waiter = new QObject(this);
     auto* timer = new QTimer(waiter);
     timer->setSingleShot(true);
-    const auto settle = [send, waiter](rpc::Result result) {
-        send->Settle(std::move(result));
+    const auto settle = [this, send, waiter](rpc::Result result,
+                                             bool failQueue = false) {
         waiter->deleteLater();
+        FinishSend(send, std::move(result), failQueue);
     };
     connect(session, &WarmSession::Output, waiter,
             [this, send, session, settle] {
@@ -463,7 +508,8 @@ void SessionChannels::Deliver(const std::shared_ptr<PendingSend>& send,
             });
     connect(session, &WarmSession::Closed, waiter, [settle] {
         settle(std::unexpected(
-            InternalError(QStringLiteral("the session is closed"))));
+                   InternalError(QStringLiteral("the session is closed"))),
+               true);
     });
     connect(timer, &QTimer::timeout, waiter, [settle] {
         settle(std::unexpected(

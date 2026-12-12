@@ -1832,6 +1832,69 @@ private slots:
         QCOMPARE(sent.result().error().Code, INTERNAL_ERROR);
     }
 
+    void KeysBehindAWaitingPasteGoAfterIt() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const QFuture<rpc::Result> paste =
+            window->Rpc.Request("session.send", SendParams("s1", "A"));
+        // Taken by the daemon before the keys, which come on the same socket.
+        QVERIFY(window->Call("sessions.warm"));
+        const QFuture<rpc::Result> enter = window->Rpc.Request(
+            "session.send",
+            SendParams("s1", QJsonValue(), QJsonArray{"Enter"}));
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!paste.isFinished() && !enter.isFinished());
+
+        window->Rpc.SendInput(channel, "p");
+        QVERIFY(WaitFor(paste) && WaitFor(enter));
+        QVERIFY2(paste.result(), qPrintable(Why(paste.result())));
+        QVERIFY2(enter.result(), qPrintable(Why(enter.result())));
+        // The Enter is after the paste, not before the mode was on.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "raw \\x1b[200~A\\x1b[201~\\x0d"), TIMEOUT_MS);
+    }
+
+    void ASessionThatEndsAnswersEverySendInItsQueue() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        const QFuture<rpc::Result> paste =
+            window->Rpc.Request("session.send", SendParams("s1", "A"));
+        QVERIFY(window->Call("sessions.warm"));
+        const QFuture<rpc::Result> enter = window->Rpc.Request(
+            "session.send",
+            SendParams("s1", QJsonValue(), QJsonArray{"Enter"}));
+        const QFuture<rpc::Result> second =
+            window->Rpc.Request("session.send", SendParams("s1", "B"));
+        QVERIFY(window->Call("sessions.warm"));
+        QVERIFY(!enter.isFinished());
+
+        window->Rpc.SendInput(channel, "e");
+        QVERIFY(WaitFor(paste) && WaitFor(enter) && WaitFor(second));
+        for (const QFuture<rpc::Result>& sent : {paste, enter, second}) {
+            QVERIFY(!sent.result());
+            QCOMPARE(sent.result().error().Code, INTERNAL_ERROR);
+        }
+    }
+
+    void ASendToAShellIsInvalidParams() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const QString id = SpawnShell(*window, {"/bin/sh"});
+        QVERIFY2(id.startsWith("shell-"), qPrintable(id));
+        QJsonObject params = SendParams(id, QJsonValue(), QJsonArray{"Enter"});
+        params.insert("agent", "shell");
+        const rpc::Result sent = window->Call("session.send", params);
+        QVERIFY(!sent);
+        QCOMPARE(sent.error().Code, INVALID_PARAMS);
+    }
+
     void BadSendParamsAreInvalidParams() {
         QVERIFY(Start());
         Window* window = Connect();
