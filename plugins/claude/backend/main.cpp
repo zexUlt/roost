@@ -64,9 +64,14 @@ int main(int argc, char** argv) {
     const QCommandLineOption acpTar(
         "acp-tar", "The tar that extracts the chat adapter (for tests).",
         "path");
-    parser.addOptions({pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
-                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
-                       acpTar, acpTimeoutMs, interruptGapMs});
+    const QCommandLineOption imagesDir(
+        "images-dir",
+        "Where the pictures of the chat are kept (default <data dir>/"
+        "claude-chat-images).",
+        "dir");
+    parser.addOptions({imagesDir, pollMs, timeoutMs, commandTimeoutMs,
+                       newSessionTimeoutMs, jobsDir, acpStallMs, acpLockPollMs,
+                       acpLockWaitMs, acpTar, acpTimeoutMs, interruptGapMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -102,6 +107,13 @@ int main(int argc, char** argv) {
             : QStandardPaths::writableLocation(
                   QStandardPaths::GenericDataLocation) +
                   QStringLiteral("/roost");
+    if (!options.Chat.DataDir.isEmpty()) {
+        options.Reading.ImagesDir =
+            options.Chat.DataDir + QStringLiteral("/claude-chat-images");
+    }
+    if (parser.isSet(imagesDir)) {
+        options.Reading.ImagesDir = parser.value(imagesDir);
+    }
     options.Chat.PinPath =
         qEnvironmentVariableIsSet("ROOST_CLAUDE_ACP_PIN")
             ? qEnvironmentVariable("ROOST_CLAUDE_ACP_PIN")

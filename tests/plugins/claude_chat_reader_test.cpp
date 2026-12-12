@@ -1118,6 +1118,151 @@ private slots:
         QCOMPARE(Backend_.Sends.size(), 2);
     }
 
+    // The bytes of a PNG are of no matter to the backend: a name for each.
+    static QJsonObject Image(const QByteArray& bytes) {
+        return {{"mime", "image/png"},
+                {"data", QString::fromLatin1(bytes.toBase64())}};
+    }
+
+    QList<QFileInfo> Pictures(const QString& directory) const {
+        return QDir(directory).entryInfoList(QDir::Files);
+    }
+
+    // The pictures are files first, each pasted alone as an escaped path, and
+    // the text comes after them with its Enter.
+    void PicturesAreFilesPastedAsPathsThenTheText() {
+        const QString images = Path("pic dir (1)&x");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QByteArray first = QByteArray("\x89PNG-one");
+        const QByteArray second = QByteArray("\x89PNG-two");
+        const QJsonObject sent = Backend_.Run(
+            "claude.chat.send",
+            QJsonObject{{"session", "s1"},
+                        {"text", "What color?"},
+                        {"images", QJsonArray{Image(first), Image(second)}}});
+        QVERIFY2(sent.value("result").isNull() && sent.contains("result"),
+                 QJsonDocument(sent).toJson().constData());
+        QCOMPARE(Backend_.Sends.size(), 3);
+        const QString escapedDirectory =
+            Dir_->path() + "/pic\\ dir\\ \\(1\\)\\&x/s1/";
+        QStringList contents;
+        for (int i = 0; i < 2; ++i) {
+            const QJsonObject paste = Backend_.Sends.at(i);
+            QCOMPARE(paste.keys(), (QStringList{"agent", "paste", "session"}));
+            const QString text = paste.value("paste").toString();
+            QVERIFY2(text.startsWith(escapedDirectory) && text.endsWith(".png"),
+                     qUtf8Printable(text));
+            QString path = text;
+            path.remove('\\');
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            contents.append(QString::fromLatin1(file.readAll()));
+            QCOMPARE(file.permissions(),
+                     QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                         QFileDevice::ReadUser | QFileDevice::WriteUser);
+        }
+        QCOMPARE(contents, (QStringList{QString::fromLatin1(first),
+                                        QString::fromLatin1(second)}));
+        QCOMPARE(Backend_.Sends.at(2),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", " What color?"},
+                              {"keys", QJsonArray{"Enter"}}}));
+        const auto directory = [](const QString& path) {
+            return QFileInfo(path).permissions();
+        };
+        const QFileDevice::Permissions owner =
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+            QFileDevice::ExeOwner | QFileDevice::ReadUser |
+            QFileDevice::WriteUser | QFileDevice::ExeUser;
+        QCOMPARE(directory(images), owner);
+        QCOMPARE(directory(images + "/s1"), owner);
+        // A send without pictures is the one paste of the text.
+        Backend_.Sends.clear();
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QCOMPARE(Backend_.Sends.at(0).value("paste").toString(), "hi");
+    }
+
+    void AnImageThatIsNotAcceptedLeavesNoFileAndNoPaste() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QByteArray big(5 * 1024 * 1024 + 1, 'x');
+        const QByteArray four(3584 * 1024, 'x');
+        QJsonArray tooMany;
+        for (int i = 0; i < 9; ++i) {
+            tooMany.append(Image("x"));
+        }
+        const QList<QJsonValue> bad{
+            QJsonArray{Image(big)},
+            // Each is within the limit, all of them are not.
+            QJsonArray{Image(four), Image(four), Image(four)},
+            QJsonArray{QJsonObject{{"mime", "image/png"}, {"data", "!!!"}}},
+            QJsonArray{QJsonObject{{"mime", "image/png"}, {"data", ""}}},
+            QJsonArray{QJsonObject{{"mime", "image/png"}, {"data", 5}}},
+            QJsonArray{QJsonObject{{"mime", "text/html"}, {"data", "eA=="}}},
+            QJsonArray{"eA=="}, tooMany, QJsonValue("eA==")};
+        for (const QJsonValue& given : bad) {
+            const QJsonObject refused = Backend_.Run(
+                "claude.chat.send",
+                QJsonObject{
+                    {"session", "s1"}, {"text", "hi"}, {"images", given}});
+            QVERIFY2(refused.value("error").toObject().value("code").toInt() ==
+                         -32602,
+                     qUtf8Printable(QString::number(bad.indexOf(given))));
+        }
+        QVERIFY(Backend_.Sends.isEmpty());
+        QVERIFY(!QFileInfo::exists(images));
+    }
+
+    // A backslash does not make a control character safe: a path with one is
+    // not pasted, nor anything after it.
+    void APathWithAControlCharacterSendsNothing() {
+        const QString images = Path("pics\nx");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QJsonObject refused = Backend_.Run(
+            "claude.chat.send",
+            QJsonObject{{"session", "s1"},
+                        {"text", "hi"},
+                        {"images", QJsonArray{Image("a"), Image("b")}}});
+        QVERIFY(refused.contains("error"));
+        QVERIFY(Backend_.Sends.isEmpty());
+        QVERIFY(Pictures(images + "/s1").isEmpty());
+    }
+
+    // The files of a session go when the listing no longer has it, and those
+    // of a session that went while the backend was off go at its first listing.
+    void PicturesGoWithTheirSession() {
+        const QString images = Path("pics");
+        Agents({Entry("s1", "working", SID1), Entry("s2", "idle", SID2)});
+        QVERIFY(QDir().mkpath(images + "/gone"));
+        WriteFile(images + "/gone/old.png", "x");
+        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(images + "/gone"),
+                                 TIMEOUT_MS);
+        for (const QString session : {"s1", "s2"}) {
+            QVERIFY(Backend_
+                        .Run("claude.chat.send",
+                             QJsonObject{{"session", session},
+                                         {"text", "hi"},
+                                         {"images", QJsonArray{Image("a")}}})
+                        .contains("result"));
+        }
+        QCOMPARE(Pictures(images + "/s1").size(), 1);
+        QCOMPARE(Pictures(images + "/s2").size(), 1);
+        Agents({Entry("s2", "idle", SID2)});
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(images + "/s1"),
+                                 TIMEOUT_MS);
+        QCOMPARE(Pictures(images + "/s2").size(), 1);
+    }
+
     // A session that is blocked now is not sent to, even if the last poll said
     // otherwise: the state is of a run of `claude agents` of its own.
     void SendIsRefusedWhileBlocked() {

@@ -7,10 +7,15 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUuid>
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -118,6 +123,111 @@ unsigned long long InodeOf(const QString& path) {
     return ::stat(QFile::encodeName(path).constData(), &info) == 0
                ? static_cast<unsigned long long>(info.st_ino)
                : 0;
+}
+
+// The pictures of a send, decoded; the error is the text of InvalidParams.
+std::expected<std::vector<QByteArray>, QString> DecodeImages(
+    const QJsonValue& images) {
+    if (images.isUndefined() || images.isNull()) {
+        return std::vector<QByteArray>{};
+    }
+    const QString shape =
+        QStringLiteral(
+            "images is up to %1 of {mime: \"image/png\", data: base64}")
+            .arg(MAX_IMAGES);
+    if (!images.isArray() || images.toArray().size() > MAX_IMAGES) {
+        return std::unexpected(shape);
+    }
+    std::vector<QByteArray> decoded;
+    std::size_t total = 0;
+    for (const QJsonValue& one : images.toArray()) {
+        const QJsonObject object = one.toObject();
+        if (object.value(Key("mime")).toString() != Key("image/png") ||
+            !object.value(Key("data")).isString()) {
+            return std::unexpected(shape);
+        }
+        const auto result = QByteArray::fromBase64Encoding(
+            object.value(Key("data")).toString().toLatin1(),
+            QByteArray::Base64Encoding |
+                QByteArray::AbortOnBase64DecodingErrors);
+        if (!result || result.decoded.isEmpty()) {
+            return std::unexpected(
+                QStringLiteral("an image is not valid base64"));
+        }
+        const auto size = static_cast<std::size_t>(result.decoded.size());
+        total += size;
+        if (size > MAX_IMAGE_BYTES || total > MAX_IMAGES_BYTES) {
+            return std::unexpected(
+                QStringLiteral("an image is up to %1 MiB, all of them up to "
+                               "%2 MiB")
+                    .arg(MAX_IMAGE_BYTES >> 20)
+                    .arg(MAX_IMAGES_BYTES >> 20));
+        }
+        decoded.push_back(result.decoded);
+    }
+    return decoded;
+}
+
+// A path as the terminal pastes a file (03-terminal.md, "Paste"): a backslash
+// before what the shell treats specially. A control character in it, which a
+// backslash does not make safe, gives no path.
+std::optional<QString> EscapedPath(const QString& path) {
+    static const QString SPECIAL = QStringLiteral("\\ ()[]{}<>\"'`!#$&;|*?");
+    QString escaped;
+    for (const QChar c : path) {
+        if (c.unicode() < 0x20 || c.unicode() == 0x7f) {
+            return std::nullopt;
+        }
+        if (SPECIAL.contains(c)) {
+            escaped.append(u'\\');
+        }
+        escaped.append(c);
+    }
+    return escaped;
+}
+
+// The directory of the pictures of a session, owner only; its name is the id
+// of a session, so nothing of a request is in the path.
+std::expected<QString, QString> PictureDirectory(const QString& root,
+                                                 const QString& id) {
+    const QString directory = root + QLatin1Char('/') + id;
+    if (!QDir().mkpath(directory)) {
+        return std::unexpected(
+            QStringLiteral("cannot create %1").arg(directory));
+    }
+    constexpr auto ownerOnly = QFileDevice::ReadOwner |
+                               QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    if (!QFile::setPermissions(root, ownerOnly) ||
+        !QFile::setPermissions(directory, ownerOnly)) {
+        return std::unexpected(
+            QStringLiteral("cannot restrict %1 to its owner").arg(directory));
+    }
+    return directory;
+}
+
+// A new file of `directory`, 0600, under a name of our own.
+std::expected<QString, QString> WritePicture(const QString& directory,
+                                             const QByteArray& bytes) {
+    const QString path = directory + QLatin1Char('/') +
+                         QUuid::createUuid().toString(QUuid::WithoutBraces) +
+                         QStringLiteral(".png");
+    const int fd = ::open(QFile::encodeName(path).constData(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return std::unexpected(
+            QStringLiteral("cannot write %1: %2")
+                .arg(path, QString::fromUtf8(std::strerror(errno))));
+    }
+    QFile file;
+    if (!file.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle) ||
+        file.write(bytes) != bytes.size() || !file.flush()) {
+        const QString why = file.errorString();
+        file.close();
+        QFile::remove(path);
+        return std::unexpected(
+            QStringLiteral("cannot write %1: %2").arg(path, why));
+    }
+    return path;
 }
 
 const Session* Find(const std::vector<Session>& sessions, const QString& id) {
@@ -629,6 +739,22 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions) {
         ApplyListing(*chat, Find(Listing_, id));
     }
     SyncWatcher();
+    RemoveGoneImages();
+}
+
+void ChatSessions::RemoveGoneImages() {
+    if (Options_.ImagesDir.isEmpty()) {
+        return;
+    }
+    // At the first listing too: the sessions that went while the backend was
+    // not running.
+    const QDir root(Options_.ImagesDir);
+    for (const QString& name :
+         root.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+        if (Find(Listing_, name) == nullptr) {
+            QDir(root.filePath(name)).removeRecursively();
+        }
+    }
 }
 
 void ChatSessions::Open(const QString& id, Reply reply) {
@@ -716,7 +842,7 @@ jsonrpc::Result ChatSessions::History(const QJsonObject& args) {
 }
 
 void ChatSessions::Send(const QString& id, const QJsonValue& text,
-                        Reply reply) {
+                        const QJsonValue& images, Reply reply) {
     if (!text.isString() || text.toString().isEmpty() ||
         text.toString().contains(QChar(0)) ||
         static_cast<std::size_t>(text.toString().toUtf8().size()) >
@@ -725,9 +851,20 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
             "text is a non-empty string without NUL, up to 256 KiB")));
         return;
     }
+    auto pictures = DecodeImages(images);
+    if (!pictures) {
+        reply(InvalidParams(pictures.error()));
+        return;
+    }
+    if (!pictures->empty() &&
+        (Options_.ImagesDir.isEmpty() || !IsTranscriptId(id))) {
+        reply(Failed(QStringLiteral("images cannot be kept for this session")));
+        return;
+    }
     // The state is that of a run of `claude agents` that starts now, not of
     // the last poll.
     Host_.RunListing([this, id, text = text.toString(),
+                      pictures = *std::move(pictures),
                       reply = std::move(reply)](
                          std::expected<std::vector<Session>, QString> run) {
         if (!run) {
@@ -745,15 +882,64 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                 "session is blocked; continue in the terminal")));
             return;
         }
-        Host_.Request(Key("session.send"),
-                      {{Key("agent"), Key("claude")},
-                       {Key("session"), id},
-                       {Key("paste"), text},
-                       {Key("keys"), QJsonArray{Key("Enter")}}},
-                      [reply](const QJsonObject& response) {
-                          reply(FromResponse(response));
-                      });
+        // One paste for each picture, alone: with text in the same paste the
+        // TUI of Claude Code does not make an attachment of the path. The
+        // text follows with a space, and Enter.
+        std::vector<QJsonObject> requests;
+        if (!pictures.empty()) {
+            const auto directory = PictureDirectory(Options_.ImagesDir, id);
+            if (!directory) {
+                reply(Failed(directory.error()));
+                return;
+            }
+            QStringList written;
+            for (const QByteArray& bytes : pictures) {
+                const auto path = WritePicture(*directory, bytes);
+                const auto escaped =
+                    path ? EscapedPath(*path) : std::optional<QString>();
+                if (!path || !escaped) {
+                    // A path with a control character is not pasted at all.
+                    reply(Failed(
+                        path ? QStringLiteral("the path of an image has a "
+                                              "control character")
+                             : path.error()));
+                    if (path) {
+                        written.append(*path);
+                    }
+                    for (const QString& file : std::as_const(written)) {
+                        QFile::remove(file);
+                    }
+                    return;
+                }
+                written.append(*path);
+                requests.push_back({{Key("agent"), Key("claude")},
+                                    {Key("session"), id},
+                                    {Key("paste"), *escaped}});
+            }
+        }
+        requests.push_back(
+            {{Key("agent"), Key("claude")},
+             {Key("session"), id},
+             {Key("paste"),
+              pictures.empty() ? text : QStringLiteral(" ") + text},
+             {Key("keys"), QJsonArray{Key("Enter")}}});
+        SendInTurn(std::move(requests), 0, std::move(reply));
     });
+}
+
+void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
+                              Reply reply) {
+    const QJsonObject request = requests[at];
+    Host_.Request(Key("session.send"), request,
+                  [this, requests = std::move(requests), at,
+                   reply = std::move(reply)](const QJsonObject& response) {
+                      jsonrpc::Result result = FromResponse(response);
+                      if (!result || at + 1 == requests.size()) {
+                          reply(std::move(result));
+                          return;
+                      }
+                      SendInTurn(requests, at + 1, reply);
+                  });
 }
 
 void ChatSessions::Interrupt(const QString& id, Reply reply) {

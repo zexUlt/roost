@@ -82,6 +82,15 @@ FocusScope {
         }
     }
     property bool sending: false
+    // The pictures pasted into the input and not sent yet: {mime, data
+    // (base64), bytes}. The window keeps them in memory; the backend writes the
+    // files.
+    property var images: []
+    // What one message carries (the backend refuses more): the frame of the
+    // protocol is 16 MiB, and base64 is a third larger.
+    readonly property int maxImages: 8
+    readonly property int maxImageBytes: 5 * 1024 * 1024
+    readonly property int maxImagesBytes: 10 * 1024 * 1024
     // Ids of the subscriptions of the opened session.
     property var subscriptions: []
     // Counts opens: an answer of an earlier one is dropped.
@@ -278,10 +287,18 @@ FocusScope {
         actionError = "";
         const model = chat;
         const ref = openedRef;
-        Roost.commands.run(ref.agent + ".chat.send", {
+        const sentImages = images;
+        const args = {
             "session": ref.id,
             "text": text
-        }, error => {
+        };
+        if (sentImages.length > 0) {
+            args.images = sentImages.map(image => ({
+                        "mime": image.mime,
+                        "data": image.data
+                    }));
+        }
+        Roost.commands.run(ref.agent + ".chat.send", args, error => {
             if (chat !== model) {
                 return;
             }
@@ -290,8 +307,40 @@ FocusScope {
                 actionError = "Not sent: " + errorText(error);
             } else if (input.text === text) {
                 input.clear();
+                if (images === sentImages) {
+                    images = [];
+                }
             }
         });
+    }
+
+    function mebibytes(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(1) + " MiB";
+    }
+
+    // Cmd+V or Ctrl+V with a picture on the clipboard: a thumbnail over the
+    // input. A picture over a limit is not added, and the line above the input
+    // says which limit.
+    function pasteImage() {
+        const image = ChatClipboard.takeImage();
+        if (!image.data) {
+            actionError = "Could not read the image from the clipboard.";
+            return;
+        }
+        const total = images.reduce((sum, one) => sum + one.bytes, 0);
+        if (image.bytes > maxImageBytes) {
+            actionError = "Image not added: it is " + mebibytes(image.bytes) + ", and one image can be up to " + mebibytes(maxImageBytes) + ". Copy a smaller one.";
+        } else if (images.length >= maxImages || total + image.bytes > maxImagesBytes) {
+            actionError = "Image not added: a message takes up to " + maxImages + " images and " + mebibytes(maxImagesBytes) + " together. Remove one or send first.";
+        } else {
+            actionError = "";
+            images = images.concat([image]);
+        }
+    }
+
+    function removeImage(index) {
+        images = images.filter((image, at) => at !== index);
+        input.forceActiveFocus();
     }
 
     function interrupt() {
@@ -1080,6 +1129,52 @@ FocusScope {
             color: Roost.theme.error
         }
 
+        Flow {
+            objectName: "chatImages"
+            Layout.fillWidth: true
+            visible: root.feedShown && root.images.length > 0
+            spacing: Roost.theme.rowGap
+
+            Repeater {
+                model: root.images
+
+                delegate: Item {
+                    id: thumb
+
+                    required property var modelData
+                    required property int index
+
+                    objectName: "chatImage"
+                    width: 64
+                    height: 64
+
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        fillMode: Image.PreserveAspectFit
+                        sourceSize.width: 128
+                        sourceSize.height: 128
+                        source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
+                        Accessible.name: "Pasted image"
+                    }
+
+                    PanelButton {
+                        objectName: "chatImageRemove"
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        width: 22
+                        height: 22
+                        implicitHeight: 22
+                        leftPadding: 0
+                        rightPadding: 0
+                        text: "×"
+                        Accessible.name: "Remove image"
+                        onClicked: root.removeImage(thumb.index)
+                    }
+                }
+            }
+        }
+
         FocusScope {
             id: inputScope
 
@@ -1141,6 +1236,9 @@ FocusScope {
                             }
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                                 root.send();
+                                event.accepted = true;
+                            } else if (event.matches(StandardKey.Paste) && ChatClipboard.hasImage()) {
+                                root.pasteImage();
                                 event.accepted = true;
                             } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
                                 feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.height : feed.height);
