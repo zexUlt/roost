@@ -21,6 +21,7 @@ add_library(roostd_lib STATIC
     plugins.cpp
     server.cpp
     session_channels.cpp
+    shell_integration.cpp
     store_service.cpp
     terminal_colors_service.cpp
     warm_pool.cpp
@@ -39,3 +40,20 @@ set_target_properties(roostd PROPERTIES
     INSTALL_RPATH_USE_LINK_PATH ${ROOST_INSTALL_RPATH_TO_QT}
 )
 install(TARGETS roostd RUNTIME DESTINATION ${ROOST_INSTALL_BINDIR} COMPONENT roost)
+
+# The scripts that make a shell report its directory and prompt marks
+# (shell_integration.hpp): next to bin/ in the build tree, where
+# ShellIntegrationDirectory looks, and in the install layout.
+file(GLOB_RECURSE _roost_shell_scripts
+    RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/shell-integration
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/shell-integration/*
+    ${CMAKE_CURRENT_SOURCE_DIR}/shell-integration/.zshenv)
+list(REMOVE_DUPLICATES _roost_shell_scripts)
+foreach(_script ${_roost_shell_scripts})
+    configure_file(shell-integration/${_script}
+        ${PROJECT_BINARY_DIR}/shell-integration/${_script} COPYONLY)
+endforeach()
+install(DIRECTORY shell-integration/
+    DESTINATION ${ROOST_INSTALL_SHELL_INTEGRATION_DIR} COMPONENT roost
+    USE_SOURCE_PERMISSIONS)

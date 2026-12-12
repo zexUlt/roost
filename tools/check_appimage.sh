@@ -211,6 +211,15 @@ else
     fail "usr/lib/libQt6DBus.so.6 is missing (the desktop notifications)"
 fi
 
+# --- shell integration -----------------------------------------------------
+# The scripts roostd injects into the shells of the window; without the file a
+# shell starts from, nothing is injected (src/roostd/shell_integration.cpp).
+for file in zsh/.zshenv zsh/roost-integration.zsh bash/roost.bash \
+    fish-xdg/fish/vendor_conf.d/roost-shell-integration.fish; do
+    [ -s "$appdir/usr/share/roost/shell-integration/$file" ] ||
+        fail "usr/share/roost/shell-integration/$file is missing or empty"
+done
+
 # --- licences --------------------------------------------------------------
 licenses=$appdir/usr/share/licenses/roost
 for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt ICU-LICENSE.txt; do
