@@ -1031,12 +1031,13 @@ void PluginLoader::DestroyInstance(Instance& instance) {
     if (instance.Item) {
         emit PanelAboutToBeDestroyed(instance.Item);
     }
-    // Hidden while the owner is alive: a panel that closes what it opened when
-    // it is hidden (chat.view) can still run its commands, which are matched
-    // to the owner. The owner goes first, so by `Component.onDestruction` it
-    // is too late.
-    if (instance.Item) {
-        instance.Item->setVisible(false);
+    // `unloading` is set while the owner is alive: a panel that closes what it
+    // opened (chat.view) can still run its commands, which are matched to the
+    // owner. The owner goes first, so by `Component.onDestruction` it is too
+    // late. A panel with no such property is left as it is.
+    if (instance.Item &&
+        instance.Item->metaObject()->indexOfProperty("unloading") >= 0) {
+        instance.Item->setProperty("unloading", true);
     }
     delete instance.Owner.data();
     delete instance.Item.data();

@@ -34,10 +34,13 @@ qt_add_qml_module(chat_qml
     SOURCES
         module/chat_model_foreign.cpp
         module/chat_model_foreign.hpp
+        qml_types/chat_markdown.cpp
+        qml_types/chat_markdown.hpp
     NO_CACHEGEN
 )
-target_include_directories(chat_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module)
-target_link_libraries(chat_qml PRIVATE chat_model_lib Qt6::Qml)
+target_include_directories(chat_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module
+    ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
+target_link_libraries(chat_qml PRIVATE chat_model_lib Qt6::Qml Qt6::Gui)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
 # manifest, the panel, qmldir and qmltypes of the module, and its library.

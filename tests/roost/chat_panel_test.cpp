@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTest>
 
 #include <optional>
@@ -540,6 +541,38 @@ private slots:
                  (QJsonObject{{"allow", true}}));
     }
 
+    void AnAnswerOnTheCardLeavesTheKeyboardOnAVisibleButton() {
+        Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("Claude ACP adapter"),
+                                 TIMEOUT_MS);
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardPrimary")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardDecline")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
+        // The answer comes as the runtime event, and the button goes.
+        Publish("runtime", {{"state", "declined"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatCardDecline")), TIMEOUT_MS);
+        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
+        QVERIFY(focused != nullptr);
+        QVERIFY(Shown(focused));
+        // Enter does not repeat the refusal that is gone from the screen.
+        QTest::keyClick(Window(), Qt::Key_Return);
+        Barrier();
+        int refusals = 0;
+        for (const QJsonObject& call : Calls("setup")) {
+            refusals += call.value("args").toObject().value("allow") == false;
+        }
+        QCOMPARE(refusals, 1);
+    }
+
     void AfterTheRefusalTheCardOffersToDownload() {
         Boot({{"open", Result(Snapshot({}, "idle", "declined"))}});
         if (QTest::currentTestFailed()) {
@@ -890,6 +923,57 @@ private slots:
                  (QJsonObject{{"session", ONE}}));
     }
 
+    void HidingThePanelKeepsTheChatOpen() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QObject* model = Model();
+        Panel()->setVisible(false);
+        NextFrame();
+        Panel()->setVisible(true);
+        NextFrame();
+        // The barrier goes behind any close or open the panel would have sent.
+        Barrier();
+        QCOMPARE(Verbs(), (QStringList{"open"}));
+        QCOMPARE(Model(), model);
+    }
+
+    void ThePicturesOfAnAnswerAreNeverFetched() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url =
+            QString("http://127.0.0.1:%1/x.png").arg(server.serverPort());
+        const QString text =
+            QString(
+                "<span style=\"background-image: url(%1)\">styled</span>\n\n"
+                "<table background=\"%1\"><tr><td>cell</td></tr></table>\n\n"
+                "<img src=\"%1\"> <im<img src=\"%1\">g src=\"%1\">\n\n"
+                "![a](%1) ![b][r] ![r]\n\n[r]: %1\n\n"
+                "Use `code span` here\n\n```\nfenced block\n```\n\nENDMARK")
+                .arg(url);
+        Boot({{"open", Result(Snapshot({Message(0, "assistant", text)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        // The barrier is the delegate that has laid out the whole answer.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Texts().size() == 1 && Texts().first().contains("ENDMARK"),
+            TIMEOUT_MS);
+        const QString html = Texts().first();
+        QVERIFY2(!html.contains("127.0.0.1"), qPrintable(html));
+        QVERIFY(html.contains("code span"));
+        QVERIFY(html.contains("fenced block"));
+        NextFrame();
+        Barrier();
+        // Let the window run the fetches it has queued, if any.
+        QTest::qWait(0);
+        QVERIFY(!server.hasPendingConnections());
+        QVERIFY(testing::SaveSnapshot(Window(), "markdown"));
+    }
+
     void PicturesByReferenceAreNotShown() {
         const QString text =
             "![b][r] and ![r] and ![a](file:///nonexistent/a.png) and "
@@ -956,6 +1040,9 @@ private slots:
         QVERIFY(!Shown(In("chatCardPrimary")));
         QVERIFY(!Shown(In("chatCardDecline")));
         QVERIFY(!Shown(In("chatInput")));
+        // The keyboard is not on the Retry that is not there.
+        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
+        QVERIFY(focused == nullptr || Shown(focused));
         QVERIFY(testing::SaveSnapshot(Window(), "nochat"));
     }
 
@@ -1089,7 +1176,7 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "tools"));
     }
 
-    void AReconnectOpensAgainAndAHiddenPanelStillClosesTheStaleOne() {
+    void AReconnectClosesTheStaleOneAndOpensAgain() {
         Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -1101,15 +1188,10 @@ private slots:
                                   QString("disconnected"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!Panel()->property("wanted").toBool(),
                                  TIMEOUT_MS);
-        // Hidden while the window is away: nothing opens after the return.
-        Panel()->setVisible(false);
         QVERIFY(StartDaemon());
         QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
                                   QString("connected"), 30000);
-        // The close that could not be sent goes at the return.
-        QTRY_COMPARE_WITH_TIMEOUT(Verbs(), (QStringList{"open", "close"}),
-                                  TIMEOUT_MS);
-        Panel()->setVisible(true);
+        // The close that could not be sent goes at the return, then the open.
         QTRY_COMPARE_WITH_TIMEOUT(
             Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(

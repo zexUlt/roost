@@ -12,8 +12,9 @@ import RoostChat
 // and `seq`, and this file only hands it what the bus and the commands bring:
 // it subscribes, calls awaitSnapshot(), runs `open` and applies the answer.
 //
-// The panel opens the session while it is shown and the window is connected,
-// and closes it when it is hidden or `session` changes. After a reconnect and
+// The panel opens the session while it is in the layout and the window is
+// connected, and closes it when it is closed (the loader sets `unloading`) or
+// `session` changes; hiding it keeps the chat. After a reconnect and
 // after `session.adapterStarted` of the agent's plugin it runs `close`, then
 // `open`, so that the count of opens of the backend does not grow. Each opened
 // session gets a new model: the items of the previous one are never shown.
@@ -48,8 +49,13 @@ FocusScope {
     readonly property real minimumWidth: 260
     readonly property real minimumHeight: 200
 
-    // The panel reads the session while it is shown, with a session, connected.
-    readonly property bool wanted: visible && session !== null && session !== undefined && String(session.agent) !== "" && String(session.id) !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
+    // Set by the loader before it destroys the panel (the owner is still
+    // alive then): the session is closed while its commands have an owner.
+    property bool unloading: false
+
+    // The panel reads the session while it is in the layout, with a session,
+    // connected. Hiding it (another tab) keeps the chat and its place.
+    readonly property bool wanted: !unloading && session !== null && session !== undefined && String(session.agent) !== "" && String(session.id) !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
 
     // The ChatModel of the opened session, or null.
     property var chat: null
@@ -195,6 +201,7 @@ FocusScope {
                 // Not a failure of the chat: the agent has none.
                 noChat = /^no plugin has command .*\.chat\.open$/.test(errorText(error));
                 openError = errorText(error);
+                Accessible.announce(noChat ? "This agent has no chat." : "Chat could not start: " + openError, Accessible.Assertive);
             } else {
                 model.applySnapshot(result);
             }
@@ -299,9 +306,13 @@ FocusScope {
             return;
         }
         actionError = "";
+        const model = chat;
         Roost.commands.run(openedRef.agent + ".chat.setup", {
             "allow": allow
         }, error => {
+            if (chat !== model) {
+                return;
+            }
             if (error) {
                 actionError = "Could not set up the chat: " + errorText(error);
             }
@@ -332,13 +343,11 @@ FocusScope {
         return whole.length > limit ? whole.slice(0, limit) + "…" : whole;
     }
 
-    // The markdown of the assistant as the feed shows it: no pictures, as a
-    // remote one would be fetched by the window for text that an agent wrote.
+    // The markdown of the assistant as the feed shows it: raw HTML is off in
+    // the parser and the pictures are cut out, as a remote one would be
+    // fetched by the window for text that an agent wrote.
     function safeMarkdown(text) {
-        // Every `![` is escaped: the inline form, `![a][r]` and `![r]` all
-        // make a picture, and the address of a definition `[r]: url` is
-        // fetched by the window.
-        return clip(text, shownTextCharacters).replace(/!\[/g, "!\\[").replace(/<img\b[^>]*>/gi, "");
+        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont);
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
@@ -705,7 +714,7 @@ FocusScope {
                                 y: 4
                                 width: parent.width - 16
                                 text: root.safeMarkdown(assistantRow.text)
-                                textFormat: Text.MarkdownText
+                                textFormat: Text.RichText
                                 wrapMode: Text.Wrap
                                 font: Roost.theme.rowFont
                                 color: Roost.theme.text
@@ -938,7 +947,7 @@ FocusScope {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         font: Roost.theme.rowFont
-                        color: root.cardKind === "failed" ? Roost.theme.error : Roost.theme.text
+                        color: root.noChat ? Roost.theme.textSecondary : root.cardKind === "failed" ? Roost.theme.error : Roost.theme.text
                         text: {
                             const chat = root.chat;
                             switch (root.cardKind) {
@@ -997,7 +1006,12 @@ FocusScope {
                             objectName: "chatCardDecline"
                             visible: root.cardKind === "consent"
                             text: "Don't Download"
-                            onClicked: root.setup(false)
+                            onClicked: {
+                                // The button goes with the answer: the keyboard
+                                // goes to the one that stays.
+                                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
+                                root.setup(false);
+                            }
                         }
                     }
                 }
@@ -1188,12 +1202,12 @@ FocusScope {
         font: Roost.theme.rowFont
 
         Keys.onReturnPressed: {
-            if (control.enabled) {
+            if (control.enabled && control.visible) {
                 control.clicked();
             }
         }
         Keys.onEnterPressed: {
-            if (control.enabled) {
+            if (control.enabled && control.visible) {
                 control.clicked();
             }
         }
