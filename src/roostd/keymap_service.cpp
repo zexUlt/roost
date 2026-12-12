@@ -146,6 +146,12 @@ std::expected<std::variant<Entry, OtherPlatform>, QString> ParseEntry(
                 QStringLiteral("no plugin has the command %1")
                     .arg(*entry.Command));
         }
+        if (plugins.IsInternalCommand(*entry.Command)) {
+            return std::unexpected(
+                QStringLiteral(
+                    "the command %1 is internal: a key cannot run it")
+                    .arg(*entry.Command));
+        }
     } else if (!command.isNull()) {
         return std::unexpected(
             QStringLiteral("\"command\" is neither a string nor null"));
@@ -886,6 +892,11 @@ rpc::Result KeymapService::SetCommand(const QJsonObject& params) {
     if (Plugins_.CommandOwner(target->Command) == nullptr) {
         return InvalidParams(QStringLiteral("no plugin has the command %1")
                                  .arg(target->Command));
+    }
+    if (Plugins_.IsInternalCommand(target->Command)) {
+        return InvalidParams(
+            QStringLiteral("the command %1 is internal: a key cannot run it")
+                .arg(target->Command));
     }
     // The keys asked for, as entries of the file; each one is checked as the
     // file's own are, for both platforms: the file is shared.

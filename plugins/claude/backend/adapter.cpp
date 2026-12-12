@@ -58,6 +58,9 @@ struct CommandSpec {
 };
 
 constexpr QLatin1StringView NEW_SESSION{"claude.newSession"};
+constexpr QLatin1StringView CHAT_SETUP{"claude.chat.setup"};
+constexpr QLatin1StringView CHAT_OPEN{"claude.chat.open"};
+constexpr QLatin1StringView CHAT_CLOSE{"claude.chat.close"};
 
 constexpr std::array<CommandSpec, 4> COMMANDS{{
     {QLatin1StringView("claude.stop"), QLatin1StringView("stop"), true,
@@ -169,7 +172,31 @@ QJsonObject FailureData(const RunOutput& output) {
 }  // namespace
 
 Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
-    : QObject(parent), Options_(std::move(options)), Send_(std::move(send)) {
+    : QObject(parent),
+      Options_(std::move(options)),
+      Send_(std::move(send)),
+      Chat_(Options_.Chat, [this](const QString& value) {
+          SendRequest(QStringLiteral("store.patch"),
+                      QJsonObject{{QStringLiteral("patch"),
+                                   QJsonObject{{QStringLiteral("chatAdapter"),
+                                                value}}}},
+                      [](const QJsonObject& response) {
+                          if (response.contains(QStringLiteral("error"))) {
+                              qWarning(
+                                  "cannot store the answer about the chat "
+                                  "adapter: %s",
+                                  qUtf8Printable(QJsonDocument(response).toJson(
+                                      QJsonDocument::Compact)));
+                          }
+                      });
+      }) {
+    connect(&Chat_, &ChatRuntime::Changed, this,
+            [this](const QJsonObject& runtime) {
+                Notify(QStringLiteral("bus.publish"),
+                       {{QStringLiteral("name"),
+                         QStringLiteral("claude.chat.runtime")},
+                        {QStringLiteral("payload"), runtime}});
+            });
     PollTimer_.setSingleShot(true);
     connect(&PollTimer_, &QTimer::timeout, this, &Adapter::Poll);
     TimeoutTimer_.setSingleShot(true);
@@ -227,12 +254,155 @@ Adapter::~Adapter() {
                Failed(QStringLiteral("the adapter stopped before claude "
                                      "agents answered")));
     }
+    for (Waiting& waiting : WaitingForDocument_) {
+        Settle(waiting.Promise,
+               Failed(QStringLiteral("the adapter stopped before its document "
+                                     "was read")));
+    }
 }
 
 void Adapter::Start() { Poll(); }
 
 QFuture<QByteArray> Adapter::Handle(QByteArrayView message) {
+    // The answers to the requests of this backend and the events it asked for
+    // come on the stream of the requests of roostd.
+    const QJsonObject object =
+        QJsonDocument::fromJson(message.toByteArray()).object();
+    const bool hasId = object.contains(QStringLiteral("id"));
+    const QJsonValue method = object.value(QStringLiteral("method"));
+    if (!method.isString() && hasId) {
+        OnResponse(object);
+        return QtFuture::makeReadyValueFuture(QByteArray());
+    }
+    if (!hasId && method.toString() == QStringLiteral("bus.event")) {
+        OnBusEvent(object.value(QStringLiteral("params")).toObject());
+        return QtFuture::makeReadyValueFuture(QByteArray());
+    }
     return Dispatcher_.Handle(message);
+}
+
+void Adapter::SendRequest(const QString& method, const QJsonValue& params,
+                          ResponseHandler answer) {
+    const qint64 id = NextRequest_++;
+    Requests_.emplace(id, std::move(answer));
+    Send_(QJsonDocument(QJsonObject{
+                            {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                            {QStringLiteral("id"), id},
+                            {QStringLiteral("method"), method},
+                            {QStringLiteral("params"), params},
+                        })
+              .toJson(QJsonDocument::Compact));
+}
+
+void Adapter::OnResponse(const QJsonObject& response) {
+    const auto id = jsonrpc::ToInteger(response.value(QStringLiteral("id")));
+    if (!id) {
+        return;
+    }
+    const auto request = Requests_.find(*id);
+    if (request == Requests_.end()) {
+        return;
+    }
+    const ResponseHandler answer = std::move(request->second);
+    Requests_.erase(request);
+    answer(response);
+}
+
+void Adapter::OnBusEvent(const QJsonObject& params) {
+    const QJsonObject payload =
+        params.value(QStringLiteral("payload")).toObject();
+    if (params.value(QStringLiteral("name")).toString() ==
+            QStringLiteral("store.changed") &&
+        payload.value(QStringLiteral("plugin")).toString() ==
+            QStringLiteral("claude")) {
+        OnDocument(payload.value(QStringLiteral("document")).toObject());
+    }
+}
+
+void Adapter::OnDocument(const QJsonObject& document) {
+    Chat_.ApplyDocument(document);
+    if (DocumentRead_) {
+        return;
+    }
+    DocumentRead_ = true;
+    for (Waiting& waiting : std::exchange(WaitingForDocument_, {})) {
+        Settle(waiting.Promise, waiting.Answer());
+    }
+}
+
+QFuture<jsonrpc::Result> Adapter::WhenDocumentRead(
+    std::function<jsonrpc::Result()> answer) {
+    if (!DocumentRequested_) {
+        DocumentRequested_ = true;
+        // Subscribed before the document is read: a change between the two is
+        // seen as an event, and the later of the two wins.
+        SendRequest(
+            QStringLiteral("bus.subscribe"),
+            QJsonObject{
+                {QStringLiteral("pattern"), QStringLiteral("store.changed")}},
+            [](const QJsonObject& response) {
+                if (response.contains(QStringLiteral("error"))) {
+                    qWarning("cannot subscribe to store.changed: %s",
+                             qUtf8Printable(QJsonDocument(response).toJson(
+                                 QJsonDocument::Compact)));
+                }
+            });
+        SendRequest(QStringLiteral("store.get"), QJsonObject{},
+                    [this](const QJsonObject& response) {
+                        const QJsonValue document =
+                            response.value(QStringLiteral("result"))
+                                .toObject()
+                                .value(QStringLiteral("document"));
+                        if (!document.isObject()) {
+                            qWarning(
+                                "cannot read the document of the plugin: "
+                                "%s",
+                                qUtf8Printable(QJsonDocument(response).toJson(
+                                    QJsonDocument::Compact)));
+                        }
+                        OnDocument(document.toObject());
+                    });
+    }
+    if (DocumentRead_) {
+        return jsonrpc::Ready(answer());
+    }
+    QPromise<jsonrpc::Result> promise;
+    QFuture<jsonrpc::Result> future = promise.future();
+    promise.start();
+    WaitingForDocument_.push_back({std::move(answer), std::move(promise)});
+    return future;
+}
+
+QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
+                                                 const QJsonValue& args) {
+    const QJsonObject object = args.toObject();
+    if (id == CHAT_SETUP) {
+        const QJsonValue allow = object.value(QStringLiteral("allow"));
+        if (!args.isObject() || !allow.isBool()) {
+            return jsonrpc::Ready(InvalidParams(QStringLiteral(
+                "claude.chat.setup takes {allow}: true or false")));
+        }
+        return WhenDocumentRead([this, allow = allow.toBool()] {
+            Chat_.Setup(allow);
+            return jsonrpc::Result(QJsonValue());
+        });
+    }
+    if (!args.isObject() ||
+        !IsSessionId(object.value(QStringLiteral("session")).toString())) {
+        return jsonrpc::Ready(InvalidParams(
+            QStringLiteral("%1 takes {session}: a session id").arg(id)));
+    }
+    if (id == CHAT_OPEN) {
+        return WhenDocumentRead([this] {
+            Chat_.Open();
+            return jsonrpc::Result(
+                QJsonObject{{QStringLiteral("runtime"), Chat_.Runtime()}});
+        });
+    }
+    return WhenDocumentRead([this] {
+        Chat_.Close();
+        return jsonrpc::Result(QJsonValue());
+    });
 }
 
 void Adapter::Poll() {
@@ -322,6 +492,9 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     const QString id = params.value(QStringLiteral("command")).toString();
     if (id == NEW_SESSION) {
         return StartSession(params.value(QStringLiteral("args")));
+    }
+    if (id == CHAT_SETUP || id == CHAT_OPEN || id == CHAT_CLOSE) {
+        return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(
         COMMANDS, id, [](const CommandSpec& c) { return QString(c.Id); });

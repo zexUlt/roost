@@ -1240,7 +1240,8 @@ private slots:
         }
         QCOMPARE(ids, (QSet<QString>{"claude.newSession", "claude.stop",
                                      "claude.remove", "claude.respawn",
-                                     "claude.respawnAll"}));
+                                     "claude.respawnAll", "claude.chat.setup",
+                                     "claude.chat.open", "claude.chat.close"}));
 
         QCOMPARE(::kill(static_cast<pid_t>(daemon.processId()), SIGTERM), 0);
         QVERIFY(daemon.waitForFinished(TIMEOUT_MS));

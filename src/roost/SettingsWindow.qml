@@ -850,7 +850,7 @@ ApplicationWindow {
         }
         for (const plugin of pluginList) {
             for (const item of plugin.contributes?.commands ?? []) {
-                if (typeof item.id === "string" && !(item.id in commands) && !hiddenCommands.includes(item.id)) {
+                if (typeof item.id === "string" && item.internal !== true && !(item.id in commands) && !hiddenCommands.includes(item.id)) {
                     let rows = null;
                     if (plugin.id === shellPluginId) {
                         const own = shellCategories.find(c => item.id.startsWith(c.prefix));
