@@ -56,9 +56,17 @@ int main(int argc, char** argv) {
         "interrupt-gap-ms",
         "Milliseconds in which a second interrupt of a chat sends no Esc.",
         "ms");
+    const QCommandLineOption acpLockWaitMs(
+        "acp-lock-wait-ms",
+        "Milliseconds to wait for the lock of the chat adapter install that "
+        "another process holds.",
+        "ms");
+    const QCommandLineOption acpTar(
+        "acp-tar", "The tar that extracts the chat adapter (for tests).",
+        "path");
     parser.addOptions({pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
-                       jobsDir, acpStallMs, acpLockPollMs, acpTimeoutMs,
-                       interruptGapMs});
+                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
+                       acpTar, acpTimeoutMs, interruptGapMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -98,6 +106,14 @@ int main(int argc, char** argv) {
         qEnvironmentVariableIsSet("ROOST_CLAUDE_ACP_PIN")
             ? qEnvironmentVariable("ROOST_CLAUDE_ACP_PIN")
             : QDir::currentPath() + QStringLiteral("/backend/claude-acp.json");
+    // The record of a test may point at a local http server; the shipped one
+    // is https only.
+    options.Chat.AllowHttp = qEnvironmentVariableIsSet("ROOST_CLAUDE_ACP_PIN");
+    options.Chat.LockWait = roost::plugin::Milliseconds(
+        parser.value(acpLockWaitMs), options.Chat.LockWait);
+    if (parser.isSet(acpTar)) {
+        options.Chat.TarProgram = parser.value(acpTar);
+    }
     options.Chat.StallTimeout = roost::plugin::Milliseconds(
         parser.value(acpStallMs), options.Chat.StallTimeout);
     options.Chat.LockPoll = roost::plugin::Milliseconds(

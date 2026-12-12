@@ -68,6 +68,15 @@ bool MakePrivateDirectory(const QString& path) {
     return QFile::setPermissions(path, OWNER_ONLY);
 }
 
+// A fixed environment for tar: GNU tar finds gzip by PATH, which the backend's
+// is not to be trusted for, and "Not found in archive" is matched in English.
+QProcessEnvironment TarEnvironment() {
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin"));
+    environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    return environment;
+}
+
 QString LastLine(const QByteArray& text) {
     const QStringList lines = QString::fromUtf8(text).split(u'\n');
     for (auto line = lines.crbegin(); line != lines.crend(); ++line) {
@@ -81,7 +90,8 @@ QString LastLine(const QByteArray& text) {
 }  // namespace
 
 std::expected<AcpPin, QString> ReadAcpPin(const QString& path,
-                                          const QString& platform) {
+                                          const QString& platform,
+                                          bool allowHttp) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return std::unexpected(
@@ -118,7 +128,7 @@ std::expected<AcpPin, QString> ReadAcpPin(const QString& path,
     static const QRegularExpression HEX(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
     if (!pin.Url.isValid() ||
         (pin.Url.scheme() != QStringLiteral("https") &&
-         pin.Url.scheme() != QStringLiteral("http")) ||
+         !(allowHttp && pin.Url.scheme() == QStringLiteral("http"))) ||
         !HEX.match(QString::fromLatin1(pin.Sha256)).hasMatch() ||
         pin.Bytes <= 0 || !member) {
         return std::unexpected(
@@ -177,6 +187,10 @@ QString ChatRuntime::VersionDirectory() const {
 }
 
 void ChatRuntime::ApplyDocument(const QJsonObject& document) {
+    // The change may be of an older save of ours than the answer in Consent_.
+    if (PendingSaves_ > 0) {
+        return;
+    }
     const QString value = document.value(CONSENT_KEY).toString();
     const EConsent consent = value == ALLOWED    ? EConsent::Allowed
                              : value == DECLINED ? EConsent::Declined
@@ -190,21 +204,32 @@ void ChatRuntime::ApplyDocument(const QJsonObject& document) {
     }
 }
 
-void ChatRuntime::Open() {
-    const bool first = Opens_++ == 0;
-    if (!Checked_ || (first && State_ == EState::Failed)) {
+void ChatRuntime::Open(const QString& session) {
+    // A session that was open and is closed to zero: the Retry of its panel.
+    const auto known = Opens_.find(session);
+    const bool again = known != Opens_.end() && known.value() == 0;
+    ++Opens_[session];
+    if (!Checked_ || (again && State_ == EState::Failed)) {
         Checked_ = true;
         Ensure();
     }
 }
 
-void ChatRuntime::Close() {
-    if (Opens_ > 0) {
-        --Opens_;
+void ChatRuntime::Close(const QString& session) {
+    const auto known = Opens_.find(session);
+    if (known != Opens_.end() && known.value() > 0) {
+        --known.value();
+    }
+}
+
+void ChatRuntime::ConsentSaved() {
+    if (PendingSaves_ > 0) {
+        --PendingSaves_;
     }
 }
 
 void ChatRuntime::Setup(bool allow) {
+    ++PendingSaves_;
     Save_(allow ? ALLOWED : DECLINED);
     Consent_ = allow ? EConsent::Allowed : EConsent::Declined;
     Checked_ = true;
@@ -272,9 +297,14 @@ void ChatRuntime::SetState(EState state, const QString& problem) {
 }
 
 void ChatRuntime::Ensure() {
+    // One install for whoever asks. Before the record is read again: the
+    // install in flight keeps using the one it started with.
+    if (Consent_ == EConsent::Allowed && State_ == EState::Installing) {
+        return;
+    }
     const QString platform =
         Options_.Platform.isEmpty() ? PlatformName() : Options_.Platform;
-    if (auto pin = ReadAcpPin(Options_.PinPath, platform)) {
+    if (auto pin = ReadAcpPin(Options_.PinPath, platform, Options_.AllowHttp)) {
         Pin_ = std::move(*pin);
         PinError_.clear();
     } else {
@@ -285,10 +315,6 @@ void ChatRuntime::Ensure() {
         StopInstall();
         SetState(Consent_ == EConsent::Declined ? EState::Declined
                                                 : EState::Consent);
-        return;
-    }
-    // One install for whoever asks.
-    if (State_ == EState::Installing) {
         return;
     }
     if (!Pin_) {
@@ -316,6 +342,7 @@ void ChatRuntime::BeginInstall() {
     // Stale by the PID of the owner, not by age: an install takes more than
     // the 30 s that is the default.
     Lock_->setStaleLockTime(0);
+    LockSince_.start();
     SetState(EState::Installing);
     TryLock();
 }
@@ -323,6 +350,15 @@ void ChatRuntime::BeginInstall() {
 void ChatRuntime::TryLock() {
     if (!Lock_->tryLock(0)) {
         if (Lock_->error() == QLockFile::LockFailedError) {
+            if (LockSince_.hasExpired(Options_.LockWait.count())) {
+                Fail(QStringLiteral(
+                         "another install has held %1 for over %2 s; if no "
+                         "other Roost is installing, delete that file and "
+                         "try again")
+                         .arg(AdapterRoot() + QStringLiteral("/.lock"))
+                         .arg(Options_.LockWait.count() / 1000.0));
+                return;
+            }
             // Another roostd installs: try again later, never block.
             LockTimer_.start();
             return;
@@ -460,7 +496,9 @@ void ChatRuntime::Extract() {
                        .Args = {QStringLiteral("-xf"), Archive_->fileName(),
                                 QStringLiteral("-C"), Temporary_, Pin_->Member},
                        .WorkingDirectory = Temporary_,
-                       .Timeout = TAR_TIMEOUT},
+                       .Timeout = TAR_TIMEOUT,
+                       .Name = QStringLiteral("tar"),
+                       .Environment = TarEnvironment()},
                       this);
     Tar_ = run;
     run->Start().then(this, [this, generation](const RunResult& result) {

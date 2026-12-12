@@ -4,6 +4,7 @@
 #include <QFuture>
 #include <QObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QPromise>
 #include <QString>
 #include <QStringList>
@@ -11,6 +12,7 @@
 
 #include <chrono>
 #include <expected>
+#include <optional>
 
 #include "common/child_lifeline.hpp"
 
@@ -24,6 +26,10 @@ struct RunRequest {
     QString WorkingDirectory;
     // A run that takes longer is killed and counts as failed.
     std::chrono::milliseconds Timeout{60'000};
+    // What the errors call the program ("cannot run <Name> <first argument>").
+    QString Name = QStringLiteral("claude");
+    // The whole environment of the run; none: that of this process.
+    std::optional<QProcessEnvironment> Environment;
 };
 
 // What a run that ended on its own printed. A non-zero ExitCode is not an

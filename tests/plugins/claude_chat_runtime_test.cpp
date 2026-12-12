@@ -171,6 +171,8 @@ public:
     QJsonObject Document;
     // The payloads of claude.chat.runtime, in order.
     QList<QJsonObject> Runtimes;
+    // The store keeps its patches unanswered until ReleasePatches.
+    bool HoldPatches = false;
 
     ~Backend() override { Stop(); }
 
@@ -242,6 +244,14 @@ public:
         return Run("claude.chat.setup", QJsonObject{{"allow", allow}});
     }
 
+    // Each held patch is announced and answered, in order.
+    void ReleasePatches() {
+        for (const auto& [id, document] : std::exchange(HeldPatches_, {})) {
+            Changed(document);
+            Answer(id, QJsonValue());
+        }
+    }
+
     // A notification of the bus to the backend, as roostd sends one.
     void Event(const QString& name, const QJsonObject& payload) {
         Write({{"jsonrpc", "2.0"},
@@ -266,6 +276,11 @@ public:
     }
 
 private:
+    void Changed(const QJsonObject& document) {
+        Event("store.changed",
+              QJsonObject{{"plugin", "claude"}, {"document", document}});
+    }
+
     void Write(const QJsonObject& message) {
         Process_.write(QJsonDocument(message).toJson(QJsonDocument::Compact) +
                        '\n');
@@ -305,7 +320,13 @@ private:
                     Document.insert(it.key(), it.value());
                 }
             }
-            Answer(id, QJsonValue());
+            if (HoldPatches) {
+                HeldPatches_.append({id, Document});
+            } else {
+                // As roostd: the change of the document, then the answer.
+                Changed(Document);
+                Answer(id, QJsonValue());
+            }
         } else if (method == "bus.publish") {
             const QJsonObject params = message.value("params").toObject();
             if (params.value("name").toString() == "claude.chat.runtime") {
@@ -317,6 +338,7 @@ private:
     QProcess Process_;
     QByteArray Buffer_;
     QHash<qint64, QJsonObject> Responses_;
+    QList<QPair<QJsonValue, QJsonObject>> HeldPatches_;
     qint64 NextId_ = 1;
 };
 
@@ -618,6 +640,9 @@ private slots:
     }
 
     void AZipIsExtractedAsWell() {
+#ifndef Q_OS_MACOS
+        QSKIP("GNU tar does not read zip; the registry has only tar.gz here");
+#endif
         if (QStandardPaths::findExecutable("zip").isEmpty()) {
             QSKIP("no zip to make the archive with");
         }
@@ -941,12 +966,179 @@ private slots:
                      .toString(),
                  QString("failed"));
         QCOMPARE(Server_->Requests(), 1);
-        // The Retry of the panel: close, then open, with no panel left open.
+        // The Retry of one panel: close, then open of its session, while the
+        // other panel stays open.
         backend.Close("bg-1");
-        backend.Close("bg-2");
         backend.Open("bg-1");
         QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
         QCOMPARE(Server_->Requests(), 2);
+    }
+
+    void AnOpenOfASessionStillOpenDoesNotRepeatAFailure() {
+        Server_->SetMode(TestServer::EMode::NotFound);
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        backend.Open("bg-1");
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        Server_->SetMode(TestServer::EMode::Serve);
+        // Two opens without a close between are the same panel twice (a
+        // reconnect), not a Retry.
+        backend.Open("bg-1");
+        backend.Close("bg-1");
+        QCOMPARE(Server_->Requests(), 1);
+        QCOMPARE(backend.State(), QString("failed"));
+    }
+
+    // --- Review findings ---
+
+    void TarGetsAFixedEnvironment() {
+        // A tar of the test that says what it was given, then tars.
+        const QString script = Path("fake-tar.sh");
+        QFile out(script);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write("#!/bin/sh\nprintf '%s\\n%s\\n' \"$PATH\" \"$LC_ALL\" > '" +
+                  Path("tar-env.txt").toUtf8() +
+                  "'\nexec /usr/bin/tar \"$@\"\n");
+        out.close();
+        QVERIFY(QFile::setPermissions(script, QFileDevice::ReadOwner |
+                                                  QFileDevice::WriteOwner |
+                                                  QFileDevice::ExeOwner));
+        Backend backend;
+        QVERIFY(StartBackend(backend, {}, {"--acp-tar", script}));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
+        QFile seen(Path("tar-env.txt"));
+        QVERIFY(seen.open(QIODevice::ReadOnly));
+        // Not the PATH of the backend, which is home/empty here.
+        QCOMPARE(seen.readAll(), QByteArray("/usr/bin:/bin\nC\n"));
+    }
+
+    void AFailedTarIsNamedTar() {
+        Backend backend;
+        QVERIFY(
+            StartBackend(backend, {}, {"--acp-tar", Path("no-such-dir/tar")}));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        const QString problem =
+            backend.Runtimes.last().value("problem").toString();
+        QVERIFY2(problem.startsWith("cannot run tar -xf: "),
+                 qPrintable(problem));
+        QVERIFY(!problem.contains("claude"));
+        QVERIFY(!HasTemporary());
+    }
+
+    void AMemberThatIsALinkIsRefused() {
+        const QString stage = Path("stage-link");
+        QVERIFY(QDir().mkpath(stage));
+        QFile target(stage + "/target");
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        target.write("#!/bin/sh\n");
+        target.close();
+        QVERIFY(QFile::link(stage + "/target", stage + "/" + MEMBER));
+        const QString archive = Path("link.tar.gz");
+        QProcess pack;
+        pack.start("/usr/bin/tar",
+                   {"-czf", archive, "-C", stage, MEMBER, "target"});
+        QVERIFY2(pack.waitForFinished(TIMEOUT_MS) && pack.exitCode() == 0,
+                 pack.readAllStandardError().constData());
+        QFile file(archive);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        Pin(file.readAll());
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        QCOMPARE(backend.Runtimes.last().value("problem").toString(),
+                 QString("archive has no claude-agent-acp"));
+        QVERIFY(!QFileInfo::exists(Root() + "/1.0.0"));
+        QVERIFY(!HasTemporary());
+    }
+
+    void AnHttpRecordIsRefusedUnlessATestAllowsIt() {
+        WritePin(Path("http.json"), "1.0.0", "http://example.com/a",
+                 Sha256Of("x"), 10);
+        const QString platform = ChatRuntime::PlatformName();
+        const auto refused =
+            roost::claude::ReadAcpPin(Path("http.json"), platform);
+        QVERIFY(!refused);
+        QVERIFY(roost::claude::ReadAcpPin(Path("http.json"), platform, true));
+        WritePin(Path("https.json"), "1.0.0", "https://example.com/a",
+                 Sha256Of("x"), 10);
+        QVERIFY(roost::claude::ReadAcpPin(Path("https.json"), platform));
+    }
+
+    void ASecondSetupDuringTheDownloadLeavesTheRecordOfTheInstallAlone() {
+        Server_->SetMode(TestServer::EMode::Gate);
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        backend.Open("bg-1");
+        backend.Setup(true);
+        QVERIFY(QTest::qWaitFor([&] { return Server_->Requests() == 1; },
+                                TIMEOUT_MS));
+        // The record is replaced by one without this platform, as an update
+        // of the plugin would.
+        WritePin(Path("pin.json"), "9.0.0", Server_->Url("/archive").toString(),
+                 Sha256Of(Archive_), Archive_.size(), "./claude-agent-acp",
+                 "plan9-mips");
+        // A second answer of the person reads the record again; the install
+        // in flight must not lose its own.
+        backend.Setup(true);
+        const QJsonObject second = backend.Open("bg-2");
+        const QJsonObject runtime =
+            second.value("result").toObject().value("runtime").toObject();
+        QCOMPARE(runtime.value("state").toString(), QString("installing"));
+        QCOMPARE(runtime.value("adapterVersion").toString(), QString("1.0.0"));
+        Server_->Release();
+        QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 1);
+        QVERIFY(QFileInfo(Root() + "/1.0.0/claude-agent-acp").isExecutable());
+    }
+
+    void ALockThatNeverGoesIsGivenUpAfterTheWait() {
+        QVERIFY(QDir().mkpath(Root()));
+        QLockFile lock(Root() + "/.lock");
+        lock.setStaleLockTime(0);
+        QVERIFY(lock.tryLock(0));
+        Backend backend;
+        QVERIFY(StartBackend(backend, {}, {"--acp-lock-wait-ms", "300"}));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        const QString problem =
+            backend.Runtimes.last().value("problem").toString();
+        // What happened, which file, what to do.
+        QVERIFY2(problem.contains(".lock") && problem.contains("delete"),
+                 qPrintable(problem));
+        QCOMPARE(Server_->Requests(), 0);
+    }
+
+    void ALateChangeOfAnOlderSaveDoesNotRestartTheInstall() {
+        Server_->SetMode(TestServer::EMode::Gate);
+        Backend backend;
+        backend.HoldPatches = true;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY(QTest::qWaitFor([&] { return Server_->Requests() == 1; },
+                                TIMEOUT_MS));
+        // Cancel; the store has answered neither save yet.
+        backend.Setup(false);
+        QVERIFY2(backend.WaitForState("declined"),
+                 qPrintable(backend.Describe()));
+        // Changed(allowed), answer, changed(declined), answer. The close is a
+        // barrier for the events before it.
+        backend.ReleasePatches();
+        backend.Close();
+        QCOMPARE(backend.State(), QString("declined"));
+        QCOMPARE(Server_->Requests(), 1);
     }
 
     void ACloseWithNoOpenDoesNothing() {

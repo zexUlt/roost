@@ -185,7 +185,8 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                     QJsonObject{
                         {QStringLiteral("patch"),
                          QJsonObject{{QStringLiteral("chatAdapter"), value}}}},
-                    [](const QJsonObject& response) {
+                    [this](const QJsonObject& response) {
+                        Chat_.ConsentSaved();
                         if (response.contains(QStringLiteral("error"))) {
                             qWarning(
                                 "cannot store the answer about the chat "
@@ -417,13 +418,13 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
         return jsonrpc::Ready(InvalidParams(
             QStringLiteral("%1 takes {session}: a session id").arg(id)));
     }
-    // The two calls of the counter of the runtime are these two functions: a
-    // chat is opened or closed for the session.
-    const auto runtimeOpened = [this](const QString& /*session*/) {
-        Chat_.Open();
+    // The count of the runtime is per session: the Retry of a panel is the
+    // open of a session that was closed to zero.
+    const auto runtimeOpened = [this](const QString& opened) {
+        Chat_.Open(opened);
     };
-    const auto runtimeClosed = [this](const QString& /*session*/) {
-        Chat_.Close();
+    const auto runtimeClosed = [this](const QString& closed) {
+        Chat_.Close(closed);
     };
     if (id == CHAT_OPEN) {
         return Async([=, this](ChatSessions::Reply reply) {
@@ -635,7 +636,9 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
 
     return Launch({.Program = Options_.Program,
                    .Args = argv,
-                   .Timeout = Options_.Timeouts.*(spec->Timeout)},
+                   .Timeout = Options_.Timeouts.*(spec->Timeout),
+                   .Name = QStringLiteral("claude"),
+                   .Environment = std::nullopt},
                   QString(spec->Verb), [](const RunOutput&) -> jsonrpc::Result {
                       return QJsonValue();
                   });
@@ -678,7 +681,9 @@ QFuture<jsonrpc::Result> Adapter::StartSession(const QJsonValue& args) {
         {.Program = Options_.Program,
          .Args = argv,
          .WorkingDirectory = directory,
-         .Timeout = Options_.Timeouts.NewSession},
+         .Timeout = Options_.Timeouts.NewSession,
+         .Name = QStringLiteral("claude"),
+         .Environment = std::nullopt},
         QStringLiteral("--bg"),
         [](const RunOutput& output) -> jsonrpc::Result {
             const std::optional<Backgrounded> started =

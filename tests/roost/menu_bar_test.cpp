@@ -160,6 +160,10 @@ private:
                                                .value("commands")
                                                .toArray()) {
                 const QJsonObject command = value.toObject();
+                // Run by commands.run only: the window shows none (#800).
+                if (command.value("internal").toBool()) {
+                    continue;
+                }
                 const QString id = command.value("id").toString();
                 QString title = FixedTitle(id);
                 if (title.isEmpty()) {
