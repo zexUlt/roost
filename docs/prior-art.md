@@ -433,7 +433,8 @@ Warp запускает настоящий `claude` в своём термина
   - После Esc на вопросе строка 500 с держалась `working` и `idle`, в `~/.claude/jobs/<id>/state.json` было `tempo: idle` и `inFlight.tasks: 0`.
   - Ход кончился, а фоновый подагент (`Agent` с `ping -c 90`) ещё работал. Все 100 с строка была `working` и `busy`, в `state.json` было `inFlight.kinds: [local_agent]`. После конца подагента — `done` и `idle`.
   - Вывод: подагент не даёт `working` и `idle`. Поэтому адаптер roost читает `working` при `idle` как `idle` (`plugins/claude/backend/agents.cpp`).
-  - Не замерялись другие фоновые задачи после конца хода: `Bash` в фоне, `Monitor`.
+  - Фоновый `Bash` (`run_in_background`, `ping -c 90`) после конца хода: строка `done` + `busy`, а адаптер уже читает эту пару как `working`. В `state.json` было `inFlight.kinds: [local_bash]`. После конца задачи строка стала `done` + `idle`.
+  - `Monitor` не замерялся.
 - Первое чтение большого транскрипта (адаптер напрямую: `initialize` и `_session/read` с начала):
 
 | Транскрипт | Обновлений | `initialize` | `_session/read` | Пик RSS адаптера |
