@@ -21,6 +21,7 @@
 #include <QTcpServer>
 #include <QTest>
 
+#include <algorithm>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -425,21 +426,28 @@ private slots:
                                              {"oldText", "one\ntwo\n"},
                                              {"newText", "one\nthree\n"}}}}});
         items.append(Message(5, "assistant", "A **bold** word and `code`."));
+        const int count = static_cast<int>(items.size());
         Boot({{"open", Result(Snapshot(items))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        QTRY_VERIFY2_WITH_TIMEOUT(Rows() == 6, qPrintable(Described()),
+        QTRY_VERIFY2_WITH_TIMEOUT(Rows() == count, qPrintable(Described()),
                                   TIMEOUT_MS);
         // The open went once, for the session.
         QCOMPARE(Calls("open").size(), 1);
         QCOMPARE(Calls("open").first().value("args").toObject(),
                  (QJsonObject{{"session", ONE}}));
         // The feed shows the end of the list, the way a chat does.
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count - 1)), TIMEOUT_MS);
+        // The markdown is laid out: bold and code are not left as marks.
         QTRY_VERIFY_WITH_TIMEOUT(
-            Texts().contains("A **bold** word and `code`."), TIMEOUT_MS);
+            std::any_of(Texts().begin(), Texts().end(),
+                        [](const QString& text) {
+                            return text.contains("bold") &&
+                                   !text.contains("**bold**");
+                        }),
+            TIMEOUT_MS);
         QVERIFY(ItemsNamed("chatToolName").size() >= 1);
         QVERIFY(Shown(In("chatInput")));
         QVERIFY(!Shown(In("chatCard")));
@@ -450,9 +458,14 @@ private slots:
                 {{"rev", 2},
                  {"items",
                   QJsonArray{Message(6, "assistant", "A later answer.")}}});
-        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 7, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(6)), TIMEOUT_MS);
-        QVERIFY(Texts().contains("A later answer."));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), count + 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::any_of(Texts().begin(), Texts().end(),
+                        [](const QString& text) {
+                            return text.contains("A later answer.");
+                        }),
+            TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
@@ -963,8 +976,15 @@ private slots:
             Texts().size() == 1 && Texts().first().contains("ENDMARK"),
             TIMEOUT_MS);
         const QString html = Texts().first();
-        QVERIFY2(!html.contains("127.0.0.1"), qPrintable(html));
+        // Raw HTML is text, never a tag.
+        QVERIFY2(!html.contains("<img") && !html.contains("<table") &&
+                     !html.contains("<span style=\"background"),
+                 qPrintable(html));
         QVERIFY(html.contains("code span"));
+        // Code is laid out in a font of its own, not the one of the text.
+        QVERIFY2(html.contains(QRegularExpression(
+                     "<span style=\" font-family:[^>]*>code span")),
+                 qPrintable(html));
         QVERIFY(html.contains("fenced block"));
         NextFrame();
         Barrier();
@@ -1074,7 +1094,7 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Texts().size() == 2 &&
-                                     Texts().at(0).endsWith(" end") &&
+                                     Texts().at(0).contains(" end</p>") &&
                                      Texts().at(1).endsWith(" end"),
                                  TIMEOUT_MS);
     }

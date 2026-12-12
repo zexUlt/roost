@@ -103,7 +103,9 @@ FocusScope {
         if (feedShown) {
             input.forceActiveFocus();
         } else {
-            cardPrimary.forceActiveFocus(Qt.TabFocusReason);
+            if (!noChat) {
+                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
+            }
         }
     }
 
@@ -347,7 +349,7 @@ FocusScope {
     // the parser and the pictures are cut out, as a remote one would be
     // fetched by the window for text that an agent wrote.
     function safeMarkdown(text) {
-        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont);
+        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont);
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
@@ -977,7 +979,7 @@ FocusScope {
                             objectName: "chatCardPrimary"
                             visible: !root.noChat
                             primary: true
-                            focus: true
+                            focus: !root.noChat
                             text: {
                                 switch (root.cardKind) {
                                 case "installing":

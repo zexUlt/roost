@@ -19,8 +19,9 @@ class ChatMarkdown : public QObject {
 public:
     explicit ChatMarkdown(QObject* parent = nullptr) : QObject(parent) {}
 
-    // `font` is the font of the text; code is laid out in the fixed one.
-    Q_INVOKABLE QString html(const QString& markdown, const QFont& font) const;
+    // `font` is the font of the text, `codeFont` that of code.
+    Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
+                             const QFont& codeFont) const;
 };
 
 }  // namespace roost::chat

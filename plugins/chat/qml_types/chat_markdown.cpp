@@ -1,5 +1,6 @@
 #include "chat/qml_types/chat_markdown.hpp"
 
+#include <QFontInfo>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -10,7 +11,8 @@
 
 namespace roost::chat {
 
-QString ChatMarkdown::html(const QString& markdown, const QFont& font) const {
+QString ChatMarkdown::html(const QString& markdown, const QFont& font,
+                           const QFont& codeFont) const {
     QTextDocument document;
     document.setDefaultFont(font);
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
@@ -18,16 +20,31 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font) const {
                                        QTextDocument::MarkdownNoHTML);
     // Back to front, so that a cut does not move the ones before it.
     std::vector<std::pair<int, int>> images;
+    std::vector<std::pair<int, int>> codes;
+    // The markdown names the family `monospace`, which a system may not have:
+    // the code font of the caller is put in its place.
+    QTextCursor cursor(&document);
     for (QTextBlock block = document.begin(); block.isValid();
          block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
-            if (fragment.charFormat().isImageFormat()) {
+            const QTextCharFormat format = fragment.charFormat();
+            if (format.isImageFormat()) {
                 images.emplace_back(fragment.position(), fragment.length());
+            } else if (format.fontFamilies().toStringList().contains(
+                           "monospace")) {
+                codes.emplace_back(fragment.position(), fragment.length());
             }
         }
     }
-    QTextCursor cursor(&document);
+    // The family that the font matches, as its own `family` may be a hint.
+    QTextCharFormat code;
+    code.setFontFamilies({QFontInfo(codeFont).family()});
+    for (const auto& [position, length] : codes) {
+        cursor.setPosition(position);
+        cursor.setPosition(position + length, QTextCursor::KeepAnchor);
+        cursor.mergeCharFormat(code);
+    }
     for (auto it = images.rbegin(); it != images.rend(); ++it) {
         cursor.setPosition(it->first);
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);
