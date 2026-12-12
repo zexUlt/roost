@@ -1,0 +1,39 @@
+#pragma once
+
+#include <QString>
+#include <QVariantMap>
+
+#include <optional>
+
+namespace roost::chat {
+
+// A whole number as the JSON of the bus gives it: an integer or a double with
+// no fraction. A string or a bool is not one.
+std::optional<qlonglong> WholeNumber(const QVariant& value);
+
+// The string at `key`, nothing when it is missing or not a string.
+std::optional<QString> StringOf(const QVariantMap& map, const char* key);
+
+// True only for a bool `true` at `key`.
+bool IsTrue(const QVariantMap& map, const char* key);
+
+// An item of the list of a chat as the backend sends it (07-agent-adapters.md
+// §7 "Chat", "Element"), checked and cut to what the model knows, or nothing
+// when it cannot be one: no `id` or `seq`, a `seq` that is not a whole number
+// from 0, or a `kind` this model does not know (an item of a newer backend is
+// skipped, not shown wrong). Fields it does not know are dropped, a field of
+// the wrong type is dropped as if it were not there.
+//
+// The result has `seq`, `id`, `kind`, `truncated` always, `at` and `parentId`
+// when given, and by kind:
+//  - user, assistant, thinking, notice: `text` ("" when missing); notice also
+//    `level`, "info" unless "error";
+//  - tool: `name`, `toolKind` (one of ACP, else "other"), `title`, `input` (a
+//    map, {} when missing), `status` (pending, waiting, completed or failed,
+//    else "pending"), `output` when given, `diffs`.
+// `diffs` is a list of {path, truncated, hunks}: `hunks` come from `patch`
+// (ParseUnifiedDiff) or else from `oldText` and `newText` (DiffOfTexts), and
+// are empty when the backend cut the diff, so that only its path is shown.
+std::optional<QVariantMap> ParseItem(const QVariantMap& raw);
+
+}  // namespace roost::chat

@@ -1,0 +1,137 @@
+#include "chat/model/item.hpp"
+
+#include <QMetaType>
+#include <QSet>
+#include <QString>
+#include <QVariantList>
+
+#include <cmath>
+
+#include "chat/model/diff.hpp"
+
+namespace roost::chat {
+
+std::optional<qlonglong> WholeNumber(const QVariant& value) {
+    switch (value.typeId()) {
+        case QMetaType::Int:
+        case QMetaType::UInt:
+        case QMetaType::LongLong:
+        case QMetaType::ULongLong:
+            return value.toLongLong();
+        case QMetaType::Double: {
+            const double number = value.toDouble();
+            if (std::isfinite(number) && number == std::floor(number) &&
+                std::abs(number) < 9e15) {
+                return static_cast<qlonglong>(number);
+            }
+            return std::nullopt;
+        }
+        default:
+            return std::nullopt;
+    }
+}
+
+std::optional<QString> StringOf(const QVariantMap& map, const char* key) {
+    const QVariant value = map.value(QString::fromLatin1(key));
+    if (value.typeId() != QMetaType::QString) {
+        return std::nullopt;
+    }
+    return value.toString();
+}
+
+bool IsTrue(const QVariantMap& map, const char* key) {
+    const QVariant value = map.value(QString::fromLatin1(key));
+    return value.typeId() == QMetaType::Bool && value.toBool();
+}
+
+namespace {
+
+QVariantList ParseDiffs(const QVariant& raw) {
+    QVariantList out;
+    if (raw.typeId() != QMetaType::QVariantList) {
+        return out;
+    }
+    for (const QVariant& entry : raw.toList()) {
+        const QVariantMap diff = entry.toMap();
+        const QString path = StringOf(diff, "path").value_or(QString());
+        if (path.isEmpty()) {
+            continue;
+        }
+        const bool truncated = IsTrue(diff, "truncated");
+        QVariantList hunks;
+        if (!truncated) {
+            const QString patch = StringOf(diff, "patch").value_or(QString());
+            hunks =
+                patch.isEmpty()
+                    ? DiffOfTexts(StringOf(diff, "oldText").value_or(QString()),
+                                  StringOf(diff, "newText").value_or(QString()))
+                    : ParseUnifiedDiff(patch);
+        }
+        out.append(QVariantMap{
+            {"path", path}, {"truncated", truncated}, {"hunks", hunks}});
+    }
+    return out;
+}
+
+QString OneOf(const QString& value, const QSet<QString>& known,
+              const QString& otherwise) {
+    return known.contains(value) ? value : otherwise;
+}
+
+}  // namespace
+
+std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
+    const std::optional<qlonglong> seq = WholeNumber(raw.value("seq"));
+    const QString id = StringOf(raw, "id").value_or(QString());
+    const QString kind = StringOf(raw, "kind").value_or(QString());
+    if (!seq || *seq < 0 || id.isEmpty()) {
+        return std::nullopt;
+    }
+    static const QSet<QString> TEXT_KINDS = {"user", "assistant", "thinking",
+                                             "notice"};
+    const bool isTool = kind == QStringLiteral("tool");
+    if (!isTool && !TEXT_KINDS.contains(kind)) {
+        return std::nullopt;
+    }
+    QVariantMap item{{"seq", *seq},
+                     {"id", id},
+                     {"kind", kind},
+                     {"truncated", IsTrue(raw, "truncated")}};
+    if (const auto at = WholeNumber(raw.value("at"))) {
+        item.insert("at", *at);
+    }
+    if (const auto parent = StringOf(raw, "parentId")) {
+        item.insert("parentId", *parent);
+    }
+    if (!isTool) {
+        item.insert("text", StringOf(raw, "text").value_or(QString()));
+        if (kind == QStringLiteral("notice")) {
+            item.insert("level",
+                        StringOf(raw, "level") == QStringLiteral("error")
+                            ? QStringLiteral("error")
+                            : QStringLiteral("info"));
+        }
+        return item;
+    }
+    static const QSet<QString> TOOL_KINDS = {"read",  "edit",   "delete",
+                                             "move",  "search", "execute",
+                                             "think", "fetch"};
+    static const QSet<QString> STATUSES = {"pending", "waiting", "completed",
+                                           "failed"};
+    item.insert("name", StringOf(raw, "name").value_or(QString()));
+    item.insert("toolKind", OneOf(StringOf(raw, "toolKind").value_or(QString()),
+                                  TOOL_KINDS, QStringLiteral("other")));
+    item.insert("title", StringOf(raw, "title").value_or(QString()));
+    item.insert("input", raw.value("input").typeId() == QMetaType::QVariantMap
+                             ? raw.value("input")
+                             : QVariant(QVariantMap()));
+    item.insert("status", OneOf(StringOf(raw, "status").value_or(QString()),
+                                STATUSES, QStringLiteral("pending")));
+    if (const auto output = StringOf(raw, "output")) {
+        item.insert("output", *output);
+    }
+    item.insert("diffs", ParseDiffs(raw.value("diffs")));
+    return item;
+}
+
+}  // namespace roost::chat
