@@ -28,6 +28,10 @@ constexpr const char* TERMINAL_PANEL = "terminal.view";
 constexpr const char* LIST_INSTANCE = "list";
 constexpr const char* TERMINAL_INSTANCE = "terminal";
 constexpr const char* SESSION_REF = "SessionRef";
+constexpr const char* CHAT_PANEL = "chat.view";
+// The plugin that holds the setting, and the agent capability of a chat.
+constexpr const char* CHAT_PLUGIN = "chat";
+constexpr const char* CHAT_CAPABILITY = "chat";
 
 // The name of the one entry of `declared` that has the type, or empty with the
 // reason in `problem` if there is none or several.
@@ -232,6 +236,7 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
                            .Type = item->property("panelType").toString(),
                            .Instance = {},
                            .Panel = {},
+                           .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
                            .LinkInput = {},
@@ -254,7 +259,14 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
     connect(&Api_, &api::Api::Connected, this, [this] {
         SetConnection(QStringLiteral("connected"), {});
         ReadLayout();
+        ReadChatSetting();
     });
+    connect(&Api_.Store(), &api::StoreService::Changed, this,
+            [this](const QString& plugin, const QJsonObject& document) {
+                if (plugin == QLatin1String(CHAT_PLUGIN)) {
+                    ApplyChatSetting(document);
+                }
+            });
     connect(&Api_, &api::Api::Disconnected, this, [this](const QString& why) {
         // A refusal is followed by a Disconnected; the refusal is what the
         // window shows until Retry or a connection.
@@ -300,11 +312,13 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
         // The loader may have loaded the plugins before this shell connected
         // to it: nobody told the window the panel types then.
         UpdateListTypes();
+        UpdateChatAgents();
         PublishPanelTypes();
         // The default layout until the stored one is known: the slots wait.
         ApplyLayout(DefaultLayout());
         ReadLayout();
     }
+    ReadChatSetting();
     Refill();
     UpdateProblems();
 }
@@ -312,6 +326,11 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
 Shell::~Shell() {
     disconnect(&Loader_, nullptr, this, nullptr);
     for (Slot& slot : Slots_) {
+        if (QQuickItem* chat = slot.ChatPanel.data()) {
+            Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));
+            slot.ChatPanel.clear();
+            Loader_.DestroyPanel(chat);
+        }
         QQuickItem* panel = slot.Panel.data();
         if (panel == nullptr) {
             continue;
@@ -463,8 +482,133 @@ void Shell::UpdateListTypes() {
     }
 }
 
+void Shell::UpdateChatAgents() {
+    QStringList agents;
+    const auto plugins = Api_.Plugins().Plugins().value("plugins").toArray();
+    for (const QJsonValue& plugin : plugins) {
+        const auto declared = plugin.toObject()
+                                  .value("contributes")
+                                  .toObject()
+                                  .value("agents")
+                                  .toArray();
+        for (const QJsonValue& entry : declared) {
+            const QJsonObject agent = entry.toObject();
+            const QString id = agent.value("id").toString();
+            if (!id.isEmpty() && !agents.contains(id) &&
+                agent.value("capabilities")
+                    .toArray()
+                    .contains(QLatin1String(CHAT_CAPABILITY))) {
+                agents.append(id);
+            }
+        }
+    }
+    if (agents == ChatAgents_) {
+        return;
+    }
+    ChatAgents_ = agents;
+    for (const Slot& slot : Slots_) {
+        Write(slot, "chatAgents", agents);
+    }
+    if (LayoutMode_) {
+        Root_.setProperty("chatAgents", agents);
+    }
+}
+
+bool Shell::ChatIsListed() const {
+    const auto plugins = Api_.Plugins().Plugins().value("plugins").toArray();
+    return std::ranges::any_of(plugins, [](const QJsonValue& plugin) {
+        return plugin.toObject().value("id").toString() ==
+               QLatin1String(CHAT_PLUGIN);
+    });
+}
+
+void Shell::ReadChatSetting() {
+    // Not before the list of plugins: until then it is not known whether the
+    // plugin has a document to read.
+    if (!Api_.Plugins().IsLoaded()) {
+        return;
+    }
+    ChatListed_ = ChatIsListed();
+    const quint64 read = ++ChatRead_;
+    if (!ChatListed_) {
+        ApplyChatSetting({});
+        return;
+    }
+    if (!Api_.IsConnected()) {
+        return;
+    }
+    Api_.Store()
+        .Get(QStringLiteral("chat"))
+        .then(this, [this, read](rpc::Result answer) {
+            if (read != ChatRead_) {
+                return;
+            }
+            ApplyChatSetting(answer ? answer->toObject().value("document")
+                                    : QJsonValue());
+        });
+}
+
+void Shell::ApplyChatSetting(const QJsonValue& document) {
+    const bool on = document.toObject()
+                        .value("settings")
+                        .toObject()
+                        .value("openInChat")
+                        .toBool(false);
+    const bool wasKnown = std::exchange(ChatKnown_, true);
+    if (on == OpenInChat_ && wasKnown) {
+        return;
+    }
+    OpenInChat_ = on;
+    // The terminal of the default layout waits for the setting: it would open
+    // the session in the TUI and let go of it a moment later.
+    if (wasKnown) {
+        SyncChat();
+    } else {
+        Refill();
+    }
+}
+
+bool Shell::FollowsChat(const Slot& slot) const {
+    return LayoutMode_ && slot.Type == QLatin1String(TERMINAL_PANEL) &&
+           slot.Instance == QLatin1String(TERMINAL_INSTANCE);
+}
+
+void Shell::MakeChat(Slot& slot) {
+    if (!OpenInChat_ || !FollowsChat(slot) || !slot.ChatPanel.isNull()) {
+        return;
+    }
+    QQuickItem* chat = Loader_.CreatePanel(
+        QLatin1String(CHAT_PANEL), slot.Instance + QStringLiteral(".chat"));
+    if (chat != nullptr) {
+        slot.ChatPanel = chat;
+        Write(slot, "chatAgents", ChatAgents_);
+        Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(chat));
+    }
+}
+
+void Shell::SyncChat() {
+    for (Slot& slot : Slots_) {
+        if (!FollowsChat(slot)) {
+            continue;
+        }
+        if (OpenInChat_ && slot.Panel) {
+            MakeChat(slot);
+        } else if (!OpenInChat_ && slot.ChatPanel) {
+            // PanelAboutToBeDestroyed tells the slot; the chat closes its
+            // session when it goes.
+            Loader_.DestroyPanel(slot.ChatPanel.data());
+        }
+    }
+}
+
 void Shell::OnPanelTypesChanged() {
     UpdateListTypes();
+    UpdateChatAgents();
+    // The document of the plugin chat can be read once the plugin is loaded,
+    // and is no more once it is not.
+    if (!ChatKnown_ || ChatIsListed() != ChatListed_) {
+        ReadChatSetting();
+    }
     // The panels that count as lists changed: so did what is hidden.
     if (LayoutPublished_ &&
         HiddenTypes(Layout_, KnownPanels()) != HiddenPublished_) {
@@ -479,6 +623,11 @@ void Shell::OnPanelTypesChanged() {
 
 void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
     for (Slot& slot : Slots_) {
+        if (slot.ChatPanel == panel) {
+            Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));
+            slot.ChatPanel.clear();
+            continue;
+        }
         if (slot.Panel != panel) {
             continue;
         }
@@ -519,6 +668,7 @@ void Shell::Refill() {
         }
     } while (FillAgain_);
     Filling_ = false;
+    SyncChat();
     UpdateLinks();
 }
 
@@ -526,7 +676,8 @@ void Shell::Fill(Slot& slot) {
     const auto info = Loader_.Info(slot.Type);
     // No panel before the layout is known: a leaf of the stored layout may not
     // be one of the default.
-    const bool known = !LayoutMode_ || LayoutSettled_;
+    const bool known =
+        (!LayoutMode_ || LayoutSettled_) && (!FollowsChat(slot) || ChatKnown_);
     QString instance = slot.Instance;
     if (instance.isEmpty()) {
         instance = QLatin1String(slot.Type == QLatin1String(LIST_PANEL)
@@ -540,6 +691,8 @@ void Shell::Fill(Slot& slot) {
         return;
     }
     slot.Panel = panel;
+    // Before the panel: the slot must know the chat when the link comes.
+    MakeChat(slot);
     if (slot.Instance.isEmpty()) {
         SetLegacyLink(slot, *info);
     }
@@ -692,11 +845,14 @@ void Shell::OnSlotCreated(const QVariant& value) {
     // A slot of an earlier tree is left as it is: it is deleted, and writing
     // to it would let go of the links of the panel that moves to the new one.
     slot->Item = item;
+    Write(*slot, "chatAgents", ChatAgents_);
     slot->Links.clear();
     slot->LinkInput.clear();
     slot->LinkOutput.clear();
     if (slot->Panel) {
         Write(*slot, "error", QString());
+        Write(*slot, "chatPanel",
+              QVariant::fromValue<QQuickItem*>(slot->ChatPanel));
         Write(*slot, "panel", QVariant::fromValue<QQuickItem*>(slot->Panel));
     } else {
         Write(*slot, "error", ErrorFor(slot->Type));
@@ -830,6 +986,9 @@ void Shell::ApplyLayout(Layout layout) {
         if (found != wanted.cend() && found.value() == slot.Type) {
             continue;
         }
+        if (QQuickItem* chat = slot.ChatPanel.data()) {
+            Loader_.DestroyPanel(chat);
+        }
         if (QQuickItem* panel = slot.Panel.data()) {
             Loader_.DestroyPanel(panel);
         }
@@ -858,6 +1017,7 @@ void Shell::ApplyLayout(Layout layout) {
                            .Type = type,
                            .Instance = instance,
                            .Panel = {},
+                           .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
                            .LinkInput = {},

@@ -22,6 +22,12 @@ Item {
     readonly property bool listsHidden: view.tree !== null && view.tree.listsHidden === true
     // The panel types that are lists of sessions, as Shell works them out.
     property var listTypes: []
+    // The ids of the agents that have a chat; written by the window.
+    property var chatAgents: []
+    // Instance id -> the session that the person asked to see in the terminal
+    // of the slot ("Answer in terminal"); written by the slots, and it outlives
+    // them: a layout that is published again makes new slots.
+    readonly property var terminalAsked: ({})
     // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
     // of the layout where the lists were (the end when the first hidden list
     // comes after the first shown panel in the document), the gap of the
@@ -806,7 +812,7 @@ Item {
         const holder = view.slotWithKeyboard();
         let session;
         if (holder !== null && holder !== list) {
-            const shown = holder.panel === null ? null : holder.panel.session;
+            const shown = holder.shownPanel === null ? null : holder.shownPanel.session;
             session = shown ? {
                 "agent": shown.agent,
                 "id": shown.id

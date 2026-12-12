@@ -185,6 +185,24 @@ bool SessionsWindow::LinkPlugins() const {
         contributes.insert("commands", kept);
         manifest.insert("contributes", contributes);
     }
+    if (ClaudeWithoutChat_) {
+        QJsonObject contributes = manifest.value("contributes").toObject();
+        QJsonArray agents;
+        for (const QJsonValue& entry : contributes.value("agents").toArray()) {
+            QJsonObject agent = entry.toObject();
+            QJsonArray capabilities;
+            for (const QJsonValue& capability :
+                 agent.value("capabilities").toArray()) {
+                if (capability.toString() != QStringLiteral("chat")) {
+                    capabilities.append(capability);
+                }
+            }
+            agent.insert("capabilities", capabilities);
+            agents.append(agent);
+        }
+        contributes.insert("agents", agents);
+        manifest.insert("contributes", contributes);
+    }
     const QByteArray manifestJson = QJsonDocument(manifest).toJson();
     QString adapterCommand =
         QStringLiteral("'%1' --poll-ms %2").arg(adapter).arg(POLL_MS);

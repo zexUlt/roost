@@ -323,6 +323,18 @@ private:
                           center.toPoint());
     }
 
+    // The primary button and "Answer in terminal" of the card side by side.
+    // The row is laid out a frame after the text comes: until then the two lie
+    // on each other, and a click goes to the one on top.
+    bool CardButtonsApart() {
+        QQuickItem* primary = In("chatCardPrimary");
+        QQuickItem* answer = In("chatCardAnswer");
+        return primary != nullptr && answer != nullptr && Shown(primary) &&
+               Shown(answer) &&
+               primary->mapToScene(QPointF(0, 0)).x() + primary->width() <=
+                   answer->mapToScene(QPointF(0, 0)).x();
+    }
+
     void Type(const char* text) {
         for (const char* letter = text; *letter != '\0'; ++letter) {
             QTest::keyClick(Window(), *letter);
@@ -522,7 +534,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Select(ONE);
+        // The chat has the session and its snapshot before the event comes.
+        Open();
         // The list had the keyboard back, as when the person is in it.
         QQuickItem* view = ListViewOf("list");
         QVERIFY(view != nullptr);
@@ -598,13 +611,18 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             Card(),
             QString("Chat is off: the Claude ACP adapter is not downloaded. "
-                    "The terminal works as before."),
+                    "The terminal still works: choose Answer in terminal."),
             TIMEOUT_MS);
         QVERIFY(!Shown(In("chatCardDecline")));
+        // The way to the terminal is on the card.
+        QCOMPARE(In("chatCardAnswer")->property("text").toString(),
+                 QString("Answer in terminal"));
+        QVERIFY(Shown(In("chatCardAnswer")));
         QVERIFY(!Shown(In("chatInput")));
         QCOMPARE(In("chatCardPrimary")->property("text").toString(),
                  QString("Download"));
         QVERIFY(testing::SaveSnapshot(Window(), "declined"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardButtonsApart(), TIMEOUT_MS);
         Click(In("chatCardPrimary"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
         QCOMPARE(Calls("setup").first().value("args").toObject(),
@@ -654,6 +672,10 @@ private slots:
                  QString("Retry"));
         QVERIFY(testing::SaveSnapshot(Window(), "failed"));
         QCOMPARE(Verbs(), (QStringList{"open"}));
+        // The way to the terminal is on this card too.
+        QCOMPARE(In("chatCardAnswer")->property("text").toString(),
+                 QString("Answer in terminal"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardButtonsApart(), TIMEOUT_MS);
         Click(In("chatCardPrimary"));
         // The count of opens does not grow: close, then open.
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -1063,6 +1085,8 @@ private slots:
         QVERIFY(!Shown(In("chatCardPrimary")));
         QVERIFY(!Shown(In("chatCardDecline")));
         QVERIFY(!Shown(In("chatInput")));
+        // The terminal is the way left.
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatCardAnswer")), TIMEOUT_MS);
         // The keyboard is not on the Retry that is not there.
         auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
         QVERIFY(focused == nullptr || Shown(focused));

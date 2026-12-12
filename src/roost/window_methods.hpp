@@ -34,11 +34,12 @@ void WithActivationToken(const QString& token, const std::function<void()>& fn);
 // either changes; a connection that comes back is said after the listeners of
 // the bus are subscribed again, as Api::Connected is.
 //
-// shownSessions: the sessions of the visible terminals of the window, in the
-// order of the item tree, each once. A terminal that is not visible, or whose
-// parent is not, shows nothing; nor does any terminal while the window itself
-// is hidden or minimized. A window that another one covers, or that is on
-// another desktop, still shows its sessions: Qt does not say that.
+// shownSessions: the sessions of the visible terminals and of the visible
+// chats (chat.view with its feed) of the window, in the order of the item tree,
+// each once. A terminal or chat that is not visible, or whose parent is not,
+// shows nothing; nor does any while the window itself is hidden or minimized. A
+// window that another one covers, or that is on another desktop, still shows
+// its sessions: Qt does not say that.
 //
 // raise: raise() and requestActivate() on the main window. A non-empty
 // `activationToken` is XDG_ACTIVATION_TOKEN for that requestActivate only

@@ -391,6 +391,9 @@ protected:
     // `claude.newSession` without the id of the session.
     QStringList AdapterArgs_;
     QStringList WithoutCommands_;
+    // The manifest of `claude` without the capability `chat`, for a case that
+    // needs an agent that has none.
+    bool ClaudeWithoutChat_ = false;
     bool AnswerWithoutSessionId_ = false;
     // OpenWindow makes the loader and the shell only after roostd has told
     // the plugins, as a window does whose QML took long to load.

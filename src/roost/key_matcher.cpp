@@ -149,7 +149,11 @@ QString KeyMatcher::PanelTypeOf(const QQuickItem* focus) {
          item = item->parentItem()) {
         if (item->objectName() == PANEL_SLOT ||
             item->objectName() == SHELL_PANEL) {
-            return item->property("panelType").toString();
+            // A slot says what it shows: a chat in place of the terminal has
+            // the type of the chat, so the keys of the terminal do not act.
+            const QString shown = item->property("shownType").toString();
+            return shown.isEmpty() ? item->property("panelType").toString()
+                                   : shown;
         }
     }
     return {};

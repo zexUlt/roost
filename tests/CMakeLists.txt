@@ -1602,6 +1602,21 @@ add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
     codex-adapter sessions_qml chat_qml logs_qml notifications-backend
     pulls-backend keepawake-backend)
 
+# The setting openInChat of the plugin chat: what a session opens in at the
+# terminal of the default layout, its TUI or the panel chat.view. The real
+# window and roostd, a fixture backend that plays an agent with a chat.
+roost_add_qt_test(chat_view_switch_test roost/chat_view_switch_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(chat_view_switch_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(chat_view_switch_test roostd fake_tui fixture_backend
+    claude-adapter codex-adapter sessions_qml chat_qml logs_qml
+    notifications-backend pulls-backend keepawake-backend)
+
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
 # The window is the unmodified build.
@@ -1898,7 +1913,7 @@ roost_add_qt_test(settings_window_test roost/settings_window_test.cpp
 target_compile_definitions(settings_window_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
-add_dependencies(settings_window_test roostd claude-adapter sessions_qml)
+add_dependencies(settings_window_test roostd claude-adapter sessions_qml chat_qml)
 
 # The status bar at the bottom of the window and `contributes.statusItems`:
 # fixture plugins in the plugins directory of the real roostd, the real window.

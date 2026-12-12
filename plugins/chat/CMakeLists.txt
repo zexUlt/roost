@@ -2,12 +2,14 @@
 # roost-plugins/chat holds plugin.json and the QML module RoostChat in
 # qml/RoostChat/ (qmldir, the library, the types), which the manifest key
 # native.qmlImportPath makes the window put on the import path. qml/ holds the
-# panel chat.view (ChatPanel.qml) that the manifest contributes, over the model.
+# panel chat.view (ChatPanel.qml) that the manifest contributes, over the model,
+# and the settings page (ChatSettings.qml).
 set(ROOST_CHAT_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/chat)
 
 configure_file(plugin.json ${ROOST_CHAT_PLUGIN_DIR}/plugin.json COPYONLY)
-configure_file(qml/ChatPanel.qml
-    ${ROOST_CHAT_PLUGIN_DIR}/qml/ChatPanel.qml COPYONLY)
+foreach(file ChatPanel.qml ChatSettings.qml)
+    configure_file(qml/${file} ${ROOST_CHAT_PLUGIN_DIR}/qml/${file} COPYONLY)
+endforeach()
 
 # The model of the chat over Qt Core, so that tests drive the real thing
 # without a QML engine. Position independent: the QML module links it.
@@ -46,7 +48,7 @@ target_link_libraries(chat_qml PRIVATE chat_model_lib Qt6::Qml Qt6::Gui)
 # manifest, the panel, qmldir and qmltypes of the module, and its library.
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat
     COMPONENT roost)
-install(FILES qml/ChatPanel.qml
+install(FILES qml/ChatPanel.qml qml/ChatSettings.qml
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat/qml COMPONENT roost)
 install(FILES
     ${ROOST_CHAT_PLUGIN_DIR}/qml/RoostChat/qmldir

@@ -1,12 +1,15 @@
 #include "roost/window_methods.hpp"
 
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQuickItem>
 #include <QScopeGuard>
 #include <QSet>
 #include <QStringList>
+#include <QVariant>
+#include <QVariantMap>
 #include <QtLogging>
 
 #include <expected>
@@ -19,24 +22,37 @@ namespace roost {
 namespace {
 
 constexpr const char* ACTIVATION_TOKEN_VARIABLE = "XDG_ACTIVATION_TOKEN";
+// The object name of the root of the panel chat.view (plugins/chat).
+constexpr const char* CHAT_PANEL = "chatPanel";
 
 rpc::Result InvalidParams(const QString& message) {
     return std::unexpected(
         rpc::Error::FromCode(rpc::EErrorCode::InvalidParams, message));
 }
 
-// The sessions that the visible terminals at or below `item` show, in the
-// order of the tree. The terminal is the one the shell reads the session of
-// its panel from (roost/shell.cpp, OpeningOf): its `session` is the SessionRef
-// the panel is linked to; an item that is not visible shows nothing, and
-// neither do its children.
+// The sessions that the visible terminals and chats at or below `item` show,
+// in the order of the tree. The terminal is the one the shell reads the session
+// of its panel from (roost/shell.cpp, OpeningOf): its `session` is the
+// SessionRef the panel is linked to. The chat is the panel chat.view that
+// says `showsSession` (its feed is there, not a card of the runtime). An item
+// that is not visible shows nothing, and neither do its children.
 void CollectSessions(const QQuickItem& item, QJsonArray& sessions,
                      QSet<QString>& seen) {
     if (!item.isVisible()) {
         return;
     }
+    QVariant session;
     if (const auto* terminal = qobject_cast<const TerminalItem*>(&item)) {
-        const QVariantMap ref = terminal->sessionRef().toMap();
+        session = terminal->sessionRef();
+    } else if (item.objectName() == CHAT_PANEL &&
+               item.property("showsSession").toBool()) {
+        session = item.property("session");
+    }
+    if (session.isValid()) {
+        if (session.metaType() == QMetaType::fromType<QJSValue>()) {
+            session = session.value<QJSValue>().toVariant();
+        }
+        const QVariantMap ref = session.toMap();
         const QString agent = ref.value(QStringLiteral("agent")).toString();
         const QString id = ref.value(QStringLiteral("id")).toString();
         if (!agent.isEmpty() && !id.isEmpty() &&
