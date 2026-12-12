@@ -105,7 +105,7 @@ FocusScope {
     readonly property bool canInterrupt: feedShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
     // desktop notification of it (window.shownSessions, 19-ux.md).
-    readonly property bool showsSession: visible && feedShown && agent !== "" && sessionId !== ""
+    readonly property bool showsSession: visible && feedShown && session !== null && session !== undefined
 
     // The keyboard goes to the input, or to the first button of the card.
     function takeKeyboard() {
@@ -336,8 +336,8 @@ FocusScope {
         // The session first: the slot takes it from this panel when it shows
         // the terminal, and the panel has none then.
         const args = {
-            "agent": agent,
-            "id": sessionId
+            "agent": session.agent,
+            "id": session.id
         };
         // Before the command: the slot has to show the terminal when the list
         // opens it.
