@@ -8,7 +8,7 @@
   "contributes": {
     "settings": { "qml": "qml/ChatSettings.qml", "title": "Chat" },
     "commands": [
-      { "id": "chat.open", "title": "Open the chat of the session beside it", "menu": "View", "menuGroup": "panels", "menuTitle": "Open Chat" }
+      { "id": "chat.open", "title": "Open Chat", "menu": "View", "menuGroup": "panels", "menuTitle": "Open Chat" }
     ],
     "keybindings": [
       { "command": "chat.open", "key": "Ctrl+Shift+K", "mac": "Cmd+Shift+K" }

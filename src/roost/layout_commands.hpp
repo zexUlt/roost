@@ -62,11 +62,13 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
                       const LayoutKnownPanels& known);
 
 // Opens the chat (chat.view) of the session that a panel shows: the panel with
-// the keyboard if it takes a SessionRef from a link, else the first panel that
-// does. The chat is split off to its right, fed by the same link, so a change
-// of the selection in the list changes both. When a chat with that link is
-// there already nothing changes and the keyboard goes to it; a new chat takes
-// the keyboard. Refused when there is no chat.view or no panel with a session.
+// the keyboard if it takes a SessionRef from a link; for a list with the
+// keyboard, the panel that it feeds (a terminal before a chat); else the first
+// panel that takes one. The chat is split off to its right, fed by the same
+// link, so a change of the selection in the list changes both. When a chat
+// with that link is there already, it is shown (a tab that was hidden comes
+// up) and takes the keyboard; a new chat takes the keyboard too. Refused when
+// there is no chat.view or no panel with a session.
 LayoutEdit OpenChat(const Layout& layout, const QString& instance,
                     const LayoutKnownPanels& known);
 

@@ -356,8 +356,20 @@ Item {
                 return;
             }
         }
+        if (target === "") {
+            target = view.targetInstance();
+        }
+        // The slot of the terminal already shows the chat of the session (the
+        // setting `openInChat`): the keyboard goes there, no second chat.
+        if (action === "openChat") {
+            const shown = view.chatShownInTerminalSlot(target);
+            if (shown !== null) {
+                shown.forceActiveFocus();
+                return;
+            }
+        }
         view.layoutEdit(action, Object.assign({}, args, {
-            instance: target !== "" ? target : view.targetInstance()
+            instance: target
         }));
     }
 
@@ -469,12 +481,48 @@ Item {
         return fed;
     }
 
-    // The keyboard goes to the panel fed by the list `instance`, if it has one.
+    // The keyboard goes to the panel fed by the list `instance`, if it has one:
+    // the one that shows a terminal first (a chat beside it, or the chat that
+    // the terminal slot shows, is where the keyboard must not land when the
+    // person opens a session), then the slot of a terminal, then any.
     function focusFed(instance) {
-        for (const slot of fedBy(instance)) {
-            if (slot.panel !== null) {
-                slot.forceActiveFocus();
-                return;
+        const fed = fedBy(instance).filter(slot => slot.panel !== null);
+        const slot = fed.find(candidate => candidate.shownType !== "chat.view") ?? fed.find(candidate => candidate.panelType !== "chat.view") ?? fed[0];
+        if (slot !== undefined) {
+            slot.forceActiveFocus();
+        }
+    }
+
+    // The terminal slot that shows the chat of the session of the panel
+    // `instance` (the setting `openInChat` is on), or null. The panel is the
+    // one with the keyboard if it takes a session, else the one that a list
+    // with the keyboard feeds: the choice of OpenChat (layout_commands.cpp).
+    function chatShownInTerminalSlot(instance) {
+        const own = view.slotOf(instance);
+        if (own === null) {
+            return null;
+        }
+        const takesSession = slot => slot.links.some(link => link.input === "session");
+        const fed = fedBy(instance).filter(slot => takesSession(slot) && slot.panelType !== "chat.view");
+        const target = takesSession(own) ? own : (fed[0] ?? null);
+        return target !== null && target.panelType !== "chat.view" && target.shownType === "chat.view" ? target : null;
+    }
+
+    // "Answer in terminal" of the chat panel `instance`: the terminal slots
+    // that show the chat of its session show the terminal instead.
+    function showTerminalOf(instance) {
+        const chat = view.slotOf(instance);
+        const session = chat !== null && chat.panel !== null ? (chat.panel.session ?? null) : null;
+        if (session === null) {
+            return;
+        }
+        for (const id of Object.keys(view.slots)) {
+            const slot = view.slots[id];
+            if (slot !== chat && slot.panelType !== "chat.view" && slot.shownType === "chat.view" && slot.sameSession(slot.linkedSession, session)) {
+                slot.terminalFor = {
+                    "agent": session.agent,
+                    "id": session.id
+                };
             }
         }
     }

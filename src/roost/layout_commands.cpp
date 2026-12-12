@@ -478,12 +478,26 @@ LayoutEdit OpenChat(const Layout& layout, const QString& instance,
                                              "the plugin chat disabled?")
                                   .arg(QLatin1String(CHAT_PANEL)));
     }
-    // The panel the chat opens beside: the one that has the keyboard if it
-    // shows a session, else the first that does.
     std::vector<const LayoutNode*> leaves;
     CollectLeaves(layout.Root, leaves);
+    // The panel the chat opens beside: the one that has the keyboard if it
+    // shows a session; the one that a list with the keyboard feeds (a terminal
+    // before a chat); else the first that shows a session.
     const LayoutNode* target = FindLeaf(layout.Root, instance);
-    if (target == nullptr || SessionLinkOf(*target, known) == nullptr) {
+    if (target != nullptr && SessionLinkOf(*target, known) == nullptr) {
+        const auto fedByIt = [&](const LayoutNode* leaf) {
+            const LayoutLink* link = SessionLinkOf(*leaf, known);
+            return link != nullptr && link->From == instance;
+        };
+        const auto fed = std::ranges::find_if(leaves, [&](const LayoutNode* l) {
+            return fedByIt(l) && l->Panel != QLatin1String(CHAT_PANEL);
+        });
+        const auto any = std::ranges::find_if(leaves, fedByIt);
+        target = fed != leaves.end()   ? *fed
+                 : any != leaves.end() ? *any
+                                       : nullptr;
+    }
+    if (target == nullptr) {
         const auto shows =
             std::ranges::find_if(leaves, [&known](const LayoutNode* leaf) {
                 return SessionLinkOf(*leaf, known) != nullptr;
@@ -495,21 +509,32 @@ LayoutEdit OpenChat(const Layout& layout, const QString& instance,
         }
         target = *shows;
     }
-    // A chat of the same session is there already: the keyboard goes to it.
+    // A chat of the same session is there already: it is shown (it may lie on
+    // a tab that is not) and the keyboard goes to it.
     const LayoutLink& link = *SessionLinkOf(*target, known);
     for (const LayoutNode* leaf : leaves) {
         const LayoutLink* other = SessionLinkOf(*leaf, known);
+        Path path;
         if (leaf->Panel == QLatin1String(CHAT_PANEL) && other != nullptr &&
-            other->From == link.From && other->Output == link.Output) {
-            return Done(layout, layout, leaf->Instance);
+            other->From == link.From && other->Output == link.Output &&
+            PathTo(layout.Root, leaf->Instance, path)) {
+            Layout tree = layout;
+            ShowAlong(tree.Root, path);
+            return Done(std::move(tree), layout, leaf->Instance);
         }
     }
     LayoutEdit edit = SplitPanel(layout, target->Instance, true,
                                  QLatin1String(CHAT_PANEL), known);
     if (edit.Refused.isEmpty()) {
-        // The keyboard goes to the chat that was made, under the id that
-        // SplitPanel gave it.
-        edit.Focus = NewInstanceId(layout, QLatin1String(CHAT_PANEL));
+        // The keyboard goes to the chat that was made: the leaf the split
+        // added.
+        std::vector<const LayoutNode*> after;
+        CollectLeaves(edit.Tree.Root, after);
+        for (const LayoutNode* leaf : after) {
+            if (FindLeaf(layout.Root, leaf->Instance) == nullptr) {
+                edit.Focus = leaf->Instance;
+            }
+        }
     }
     return edit;
 }
