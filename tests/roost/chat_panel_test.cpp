@@ -15,10 +15,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTest>
 
+#include <algorithm>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -36,6 +39,8 @@ namespace {
 const QString CHAT = QStringLiteral("chat.view");
 const QString ONE = QStringLiteral("fc-1");
 const QString TWO = QStringLiteral("fc-2");
+const QString FB = QStringLiteral("fb-1");
+const QString FP = QStringLiteral("fp-1");
 const QString PREFIX = QStringLiteral("fixchat.chat.");
 
 QJsonArray ItemsOf(const QString& file) {
@@ -110,28 +115,40 @@ private:
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
 
-    QString PluginDir() const { return Dir_->filePath("plugins/fixchat"); }
+    QString PluginDir(const QString& agent = "fixchat") const {
+        return Dir_->filePath("plugins/" + agent);
+    }
 
     // The plugin of the agent fixchat: the fixture backend, the chat commands
-    // (internal, as the real ones), the sessions it lists.
-    bool WriteFixchat() const {
-        QDir directory(PluginDir());
+    // (internal, as the real ones), the sessions it lists. Another agent has
+    // the chat commands of its own, or none (`chat` false), and only the
+    // sessions; the commands fixture.* are the first one's.
+    bool WriteAgent(const QString& agent, const QStringList& ids,
+                    bool chat = true) const {
+        QDir directory(PluginDir(agent));
         if (!directory.mkpath(".") ||
             !QFile::link(QStringLiteral(FIXTURE_BACKEND_PATH),
                          directory.filePath("backend"))) {
             return false;
         }
-        QJsonArray commands{
-            QJsonObject{{"id", "fixture.notify"}, {"title", "fixture.notify"}},
-            QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}}};
+        QJsonArray commands;
+        if (agent == "fixchat") {
+            commands = {
+                QJsonObject{{"id", "fixture.notify"},
+                            {"title", "fixture.notify"}},
+                QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}}};
+        }
         for (const char* verb :
              {"open", "close", "history", "send", "interrupt", "setup"}) {
-            commands.append(QJsonObject{{"id", PREFIX + verb},
-                                        {"title", PREFIX + verb},
-                                        {"internal", true}});
+            if (!chat) {
+                break;
+            }
+            const QString id = agent + ".chat." + verb;
+            commands.append(
+                QJsonObject{{"id", id}, {"title", id}, {"internal", true}});
         }
         const QJsonObject manifest{
-            {"id", "fixchat"},
+            {"id", agent},
             {"version", "1"},
             {"api", "0"},
             {"backend", QJsonObject{{"command", QJsonArray{"backend"}}}},
@@ -139,22 +156,23 @@ private:
              QJsonObject{
                  {"commands", commands},
                  {"agents", QJsonArray{QJsonObject{
-                                {"id", "fixchat"},
+                                {"id", agent},
                                 {"capabilities",
-                                 QJsonArray{"chat", "nativeTuiAttach"}}}}}}}};
+                                 chat ? QJsonArray{"chat", "nativeTuiAttach"}
+                                      : QJsonArray{"nativeTuiAttach"}}}}}}}};
         QJsonArray sessions;
-        for (const QString& id : {ONE, TWO}) {
+        for (const QString& id : ids) {
             sessions.append(QJsonObject{{"id", id},
                                         {"state", "idle"},
                                         {"title", "Chat " + id},
                                         {"cwd", "/"}});
         }
-        const QJsonObject agent{
+        const QJsonObject listing{
             {"agent.listSessions",
-             QJsonObject{{"fixchat", QJsonObject{{"result", sessions}}}}}};
+             QJsonObject{{agent, QJsonObject{{"result", sessions}}}}}};
         for (const auto& [name, json] :
              {std::pair{QString("plugin.json"), manifest},
-              std::pair{QString("agent.json"), agent}}) {
+              std::pair{QString("agent.json"), listing}}) {
             QSaveFile file(directory.filePath(name));
             if (!file.open(QIODevice::WriteOnly) ||
                 file.write(QJsonDocument(json).toJson()) < 0 ||
@@ -166,8 +184,8 @@ private:
     }
 
     // What the backend answers to the chat commands from now on.
-    void Answers(const QJsonObject& answers) {
-        QSaveFile file(PluginDir() + "/chat.json");
+    void Answers(const QJsonObject& answers, const QString& agent = "fixchat") {
+        QSaveFile file(PluginDir(agent) + "/chat.json");
         QVERIFY(file.open(QIODevice::WriteOnly));
         QVERIFY(file.write(QJsonDocument(answers).toJson()) >= 0);
         QVERIFY(file.commit());
@@ -175,10 +193,11 @@ private:
 
     // The calls the backend has had, {verb, args}, oldest first, those of
     // `verb` when it is given.
-    QList<QJsonObject> Calls(const QString& verb = {}) const {
+    QList<QJsonObject> Calls(const QString& verb = {},
+                             const QString& agent = "fixchat") const {
         QList<QJsonObject> calls;
         for (const QByteArray& line :
-             ReadFile(PluginDir() + "/chat.calls").split('\n')) {
+             ReadFile(PluginDir(agent) + "/chat.calls").split('\n')) {
             const QJsonObject call = QJsonDocument::fromJson(line).object();
             if (!call.isEmpty() &&
                 (verb.isEmpty() || call.value("verb").toString() == verb)) {
@@ -188,9 +207,9 @@ private:
         return calls;
     }
 
-    QStringList Verbs() const {
+    QStringList Verbs(const QString& agent = "fixchat") const {
         QStringList verbs;
-        for (const QJsonObject& call : Calls()) {
+        for (const QJsonObject& call : Calls({}, agent)) {
             verbs.append(call.value("verb").toString());
         }
         return verbs;
@@ -234,6 +253,25 @@ private:
         return model == nullptr ? -1 : model->rowCount();
     }
 
+    // The rows of the model as "seq:kind", for the message of a failure.
+    QString Described() {
+        auto* model = qobject_cast<QAbstractListModel*>(Model());
+        if (model == nullptr) {
+            return QStringLiteral("no model");
+        }
+        QStringList rows;
+        const QHash<int, QByteArray> roles = model->roleNames();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            QStringList fields;
+            for (const char* name : {"seq", "kind", "id"}) {
+                fields.append(
+                    model->data(model->index(row), roles.key(name)).toString());
+            }
+            rows.append(fields.join(':'));
+        }
+        return rows.join(' ');
+    }
+
     // The delegate of the row, null when the list has not made it.
     QQuickItem* RowItem(int row) {
         QQuickItem* item = nullptr;
@@ -250,6 +288,13 @@ private:
             texts.append(item->property("text").toString());
         }
         return texts;
+    }
+
+    // Whether the text of a row that the feed has made satisfies `test`.
+    template <typename TTest>
+    bool AnyText(TTest test) {
+        const QStringList texts = Texts();
+        return std::any_of(texts.begin(), texts.end(), test);
     }
 
     // Whether the item is on screen: visible, with a size, inside the panel.
@@ -285,11 +330,16 @@ private:
     }
 
     // The window with the list and the panel linked to it; the sessions of
-    // the fixture are listed. `answers` is what the backend answers.
-    void Boot(const QJsonObject& answers) {
+    // the fixture are listed. `answers` is what the backend answers; `others`
+    // adds the agent fixchat2 (chat, session FB) and fixplain (no chat, FP).
+    void Boot(const QJsonObject& answers, bool others = false) {
         FailOnWarnings();
-        SessionsWindow::Boot(6, FAKE_CLAUDE, false,
-                             [this] { return WriteFixchat(); });
+        SessionsWindow::Boot(
+            others ? 8 : 6, FAKE_CLAUDE, false, [this, others] {
+                return WriteAgent("fixchat", {ONE, TWO}) &&
+                       (!others || (WriteAgent("fixchat2", {FB}) &&
+                                    WriteAgent("fixplain", {FP}, false)));
+            });
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -317,9 +367,9 @@ private:
 
     // The list opens the session, as the click of a notification does: the
     // panel gets it through its link.
-    void Select(const QString& id) {
+    void Select(const QString& id, const QString& agent = "fixchat") {
         const QFuture<rpc::Result> run = Api_->Commands().Run(
-            "sessions.open", QJsonObject{{"agent", "fixchat"}, {"id", id}});
+            "sessions.open", QJsonObject{{"agent", agent}, {"id", id}});
         QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
         QVERIFY(run.result().has_value());
         QTRY_COMPARE_WITH_TIMEOUT(SelectedOf("list"), id, TIMEOUT_MS);
@@ -338,6 +388,13 @@ private:
         return text == nullptr || !Shown(text)
                    ? QString()
                    : text->property("text").toString();
+    }
+
+    // The frame after the change, in which the layout has settled.
+    void NextFrame() {
+        QSignalSpy swapped(Window(), SIGNAL(frameSwapped()));
+        Window()->update();
+        QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
     }
 
 private slots:
@@ -376,20 +433,26 @@ private slots:
                                              {"oldText", "one\ntwo\n"},
                                              {"newText", "one\nthree\n"}}}}});
         items.append(Message(5, "assistant", "A **bold** word and `code`."));
+        const int count = static_cast<int>(items.size());
         Boot({{"open", Result(Snapshot(items))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 6, TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(Rows() == count, qPrintable(Described()),
+                                  TIMEOUT_MS);
         // The open went once, for the session.
         QCOMPARE(Calls("open").size(), 1);
         QCOMPARE(Calls("open").first().value("args").toObject(),
                  (QJsonObject{{"session", ONE}}));
         // The feed shows the end of the list, the way a chat does.
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Texts().contains("A **bold** word and `code`."), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count - 1)), TIMEOUT_MS);
+        // The markdown is laid out: bold and code are not left as marks.
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("bold") &&
+                                            !text.contains("**bold**");
+                                 }),
+                                 TIMEOUT_MS);
         QVERIFY(ItemsNamed("chatToolName").size() >= 1);
         QVERIFY(Shown(In("chatInput")));
         QVERIFY(!Shown(In("chatCard")));
@@ -400,9 +463,12 @@ private slots:
                 {{"rev", 2},
                  {"items",
                   QJsonArray{Message(6, "assistant", "A later answer.")}}});
-        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 7, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(6)), TIMEOUT_MS);
-        QVERIFY(Texts().contains("A later answer."));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), count + 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.contains("A later answer.");
+                                 }),
+                                 TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
@@ -466,7 +532,8 @@ private slots:
         Publish("runtime", {{"state", "consent"},
                             {"adapterVersion", "1.2.3"},
                             {"downloadBytes", 52428800}});
-        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("50.0 MB"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Card().contains(QString::fromUtf8("50.0\u00a0MB")), TIMEOUT_MS);
         QVERIFY(Card().contains("Claude ACP adapter"));
         QVERIFY(Card().contains("terminal works without it"));
         // Not modal, and the keyboard did not move to the panel.
@@ -488,6 +555,38 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 2, TIMEOUT_MS);
         QCOMPARE(Calls("setup").last().value("args").toObject(),
                  (QJsonObject{{"allow", true}}));
+    }
+
+    void AnAnswerOnTheCardLeavesTheKeyboardOnAVisibleButton() {
+        Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("Claude ACP adapter"),
+                                 TIMEOUT_MS);
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardPrimary")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardDecline")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
+        // The answer comes as the runtime event, and the button goes.
+        Publish("runtime", {{"state", "declined"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatCardDecline")), TIMEOUT_MS);
+        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
+        QVERIFY(focused != nullptr);
+        QVERIFY(Shown(focused));
+        // Enter does not repeat the refusal that is gone from the screen.
+        QTest::keyClick(Window(), Qt::Key_Return);
+        Barrier();
+        int refusals = 0;
+        for (const QJsonObject& call : Calls("setup")) {
+            refusals += call.value("args").toObject().value("allow") == false;
+        }
+        QCOMPARE(refusals, 1);
     }
 
     void AfterTheRefusalTheCardOffersToDownload() {
@@ -821,6 +920,310 @@ private slots:
             {{"rev", 2}, {"items", QJsonArray{Message(13, "user", "new")}}});
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 4, TIMEOUT_MS);
         QVERIFY(!Texts().contains("old"));
+    }
+
+    void AClosedPanelSendsClose() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QCOMPARE(Verbs(), (QStringList{"open"}));
+        // The panel leaves the layout: the loader destroys it, and it closes
+        // what it opened while its commands still have an owner.
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout only;
+        only.Root = std::move(list);
+        Shell_->SetLayout(only);
+        QTRY_COMPARE_WITH_TIMEOUT(Verbs(), (QStringList{"open", "close"}),
+                                  TIMEOUT_MS);
+        QCOMPARE(Calls("close").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
+    }
+
+    void HidingThePanelKeepsTheChatOpen() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QObject* model = Model();
+        Panel()->setVisible(false);
+        NextFrame();
+        Panel()->setVisible(true);
+        NextFrame();
+        // The barrier goes behind any close or open the panel would have sent.
+        Barrier();
+        QCOMPARE(Verbs(), (QStringList{"open"}));
+        QCOMPARE(Model(), model);
+    }
+
+    void ThePicturesOfAnAnswerAreNeverFetched() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url =
+            QString("http://127.0.0.1:%1/x.png").arg(server.serverPort());
+        const QString text =
+            QString(
+                "<span style=\"background-image: url(%1)\">styled</span>\n\n"
+                "<table background=\"%1\"><tr><td>cell</td></tr></table>\n\n"
+                "<img src=\"%1\"> <im<img src=\"%1\">g src=\"%1\">\n\n"
+                "![a](%1) ![b][r] ![r]\n\n[r]: %1\n\n"
+                "Use `code span` here\n\n```\nfenced block\n```\n\nENDMARK")
+                .arg(url);
+        Boot({{"open", Result(Snapshot({Message(0, "assistant", text)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        // The barrier is the delegate that has laid out the whole answer.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Texts().size() == 1 && Texts().first().contains("ENDMARK"),
+            TIMEOUT_MS);
+        NextFrame();
+        Barrier();
+        // Let the window run the fetches it has queued, if any.
+        QCoreApplication::processEvents();
+        QVERIFY(!server.hasPendingConnections());
+        const QString html = Texts().first();
+        // Raw HTML is text, never a tag.
+        QVERIFY2(!html.contains("<img") && !html.contains("<table") &&
+                     !html.contains("<span style=\"background"),
+                 qPrintable(html));
+        QVERIFY(html.contains("code span"));
+        // Code is laid out in a font of its own, not the one of the text.
+        QVERIFY2(html.contains(QRegularExpression(
+                     "<span style=\" font-family:[^>]*>code span")),
+                 qPrintable(html));
+        QVERIFY(html.contains("fenced block"));
+        QVERIFY(testing::SaveSnapshot(Window(), "markdown"));
+    }
+
+    void PicturesByReferenceAreNotShown() {
+        const QString text =
+            "![b][r] and ![r] and ![a](file:///nonexistent/a.png) and "
+            "<img src=\"file:///nonexistent/i.png\">\n\n"
+            "[r]: file:///nonexistent/p.png";
+        Boot({{"open", Result(Snapshot({Message(0, "assistant", text)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Texts().size() == 1 && Texts().first().contains(" and "),
+            TIMEOUT_MS);
+        // No `![` that the markdown would take for a picture, and so no
+        // fetch of the address by the window (a warning would fail the case).
+        const QRegularExpression picture(R"((^|[^\\])!\[)");
+        QVERIFY2(!picture.match(Texts().first()).hasMatch(),
+                 qPrintable(Texts().first()));
+        QVERIFY(!Texts().first().contains("<img"));
+        QVERIFY(testing::SaveSnapshot(Window(), "pictures"));
+    }
+
+    void ASessionOfAnotherAgentNeverMakesAForeignPair() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}}, true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Answers({{"open", Result(Snapshot(Messages(10, 3)))}}, "fixchat2");
+        Open(ONE);
+        Select(FB, "fixchat2");
+        QTRY_COMPARE_WITH_TIMEOUT(Verbs("fixchat2"), (QStringList{"open"}),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Verbs(), (QStringList{"open", "close"}),
+                                  TIMEOUT_MS);
+        Select(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(Verbs("fixchat2"),
+                                  (QStringList{"open", "close"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
+        Barrier();
+        // Each backend got its own sessions only, and nothing more.
+        QCOMPARE(Verbs("fixchat2"), (QStringList{"open", "close"}));
+        QCOMPARE(Verbs(), (QStringList{"open", "close", "open"}));
+        for (const QJsonObject& call : Calls({}, "fixchat2")) {
+            QCOMPARE(call.value("args").toObject().value("session").toString(),
+                     FB);
+        }
+        QCOMPARE(Calls("open").at(0).value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
+        QCOMPARE(Calls("close").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
+        QCOMPARE(Calls("open").at(1).value("args").toObject(),
+                 (QJsonObject{{"session", TWO}}));
+    }
+
+    void AnAgentWithoutAChatSaysSoWithoutRetry() {
+        Boot({}, true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select(FP, "fixplain");
+        QTRY_COMPARE_WITH_TIMEOUT(Card(), QString("This agent has no chat."),
+                                  TIMEOUT_MS);
+        QVERIFY(!Shown(In("chatCardPrimary")));
+        QVERIFY(!Shown(In("chatCardDecline")));
+        QVERIFY(!Shown(In("chatInput")));
+        // The keyboard is not on the Retry that is not there.
+        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
+        QVERIFY(focused == nullptr || Shown(focused));
+        QVERIFY(testing::SaveSnapshot(Window(), "nochat"));
+    }
+
+    void ASetupThatFailsIsShownOnTheCard() {
+        Boot({{"open", Result(Snapshot({}, "idle", "consent"))},
+              {"setup", Failure("disk full")}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("Claude ACP adapter"),
+                                 TIMEOUT_MS);
+        Click(In("chatCardPrimary"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Shown(In("chatActionError")) && In("chatActionError")
+                                                ->property("text")
+                                                .toString()
+                                                .contains("disk full"),
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "setup_failed"));
+    }
+
+    void LongAnswersAreNotCutAtFourThousand() {
+        const QString text = QString(20000, 'a') + " end";
+        Boot({{"open", Result(Snapshot({Message(0, "assistant", text),
+                                        Message(1, "user", text)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Texts().size() == 2 &&
+                                     Texts().at(0).contains(" end</p>") &&
+                                     Texts().at(1).endsWith(" end"),
+                                 TIMEOUT_MS);
+    }
+
+    void TheInputKeepsItsWidthAndTheButtonsShareOne() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSend")), TIMEOUT_MS);
+        NextFrame();
+        const qreal input = In("chatInput")->width();
+        const qreal button = In("chatSend")->width();
+        QVERIFY(input > 100);
+        QCOMPARE(In("chatInterrupt")->width(), button);
+        QVERIFY(testing::SaveSnapshot(Window(), "width_idle"));
+
+        // Typing, a long line, the sending of it, a working session: the
+        // field and the buttons stay as they were.
+        In("chatInput")->forceActiveFocus();
+        Type("a rather long line of text that grows the field");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatSend")->width(), button);
+        QVERIFY(Panel()->setProperty("sending", true));
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("text").toString(),
+                                  QString("Sending…"), TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatSend")->width(), button);
+        QCOMPARE(In("chatInterrupt")->width(), button);
+        QVERIFY(testing::SaveSnapshot(Window(), "width_sending"));
+        QVERIFY(Panel()->setProperty("sending", false));
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatInterrupt"), TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatInterrupt")->width(), button);
+        QCOMPARE(In("chatSend")->width(), button);
+        QVERIFY(testing::SaveSnapshot(Window(), "width_working"));
+    }
+
+    void ToolCardsKeepTheirDetailsInTheCard() {
+        const QString longName =
+            "mcp__some_server__a_tool_with_a_name_that_cannot_fit_a_card";
+        QJsonObject edit = Tool(1, "completed");
+        edit["name"] = "Edit";
+        edit["title"] = "a.txt";
+        edit["diffs"] = QJsonArray{QJsonObject{{"path", "a.txt"},
+                                               {"oldText", "one\ntwo\n"},
+                                               {"newText", "one\nthree\n"}}};
+        QJsonObject cut = Tool(2, "completed");
+        cut["name"] = longName;
+        cut["title"] = "a title that is long as well";
+        cut["output"] = "line one\nline two";
+        cut["truncated"] = true;
+        Boot({{"open",
+               Result(Snapshot({Message(0, "user", "go"), edit, cut}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(RowItem(2) != nullptr && RowItem(1) != nullptr,
+                                 TIMEOUT_MS);
+        QStringList rows;
+        for (QQuickItem* item : ItemsNamed("chatDiffRow")) {
+            rows.append(item->property("text").toString());
+        }
+        // The path is the title of the card: not the first line of the diff.
+        QVERIFY2(!rows.contains("a.txt"), qPrintable(rows.join('|')));
+        QVERIFY2(rows.contains("+three"), qPrintable(rows.join('|')));
+        // The name of a tool stays in the card.
+        for (QQuickItem* name : ItemsNamed("chatToolName")) {
+            QQuickItem* card =
+                RowItem(name->property("text").toString() == longName ? 2 : 1);
+            if (card != nullptr) {
+                QVERIFY(name->mapRectToItem(card, QRectF(0, 0, name->width(),
+                                                         name->height()))
+                            .right() <= card->width());
+            }
+        }
+        QVERIFY(testing::SaveSnapshot(Window(), "tools"));
+        // The mark of a cut output is a line of its own, shown.
+        // Only the card with a cut output shows the mark.
+        const auto shownCut = [this] {
+            QList<QQuickItem*> shown;
+            for (QQuickItem* item : ItemsNamed("chatToolCut")) {
+                if (Shown(item)) {
+                    shown.append(item);
+                }
+            }
+            return shown;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(shownCut().size(), 1, TIMEOUT_MS);
+        QCOMPARE(shownCut().first()->property("text").toString(),
+                 QString("(output cut)"));
+        QVERIFY(testing::SaveSnapshot(Window(), "tools"));
+    }
+
+    void AReconnectClosesTheStaleOneAndOpensAgain() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QCOMPARE(Verbs(), (QStringList{"open"}));
+        StopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("disconnected"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Panel()->property("wanted").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(StartDaemon());
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("connected"), 30000);
+        // The close that could not be sent goes at the return, then the open.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Model() != nullptr && Model()->property("loaded").toBool(),
+            TIMEOUT_MS);
     }
 
     void ThousandsOfItemsKeepTheDelegatesFew() {

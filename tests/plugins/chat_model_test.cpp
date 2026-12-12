@@ -149,13 +149,11 @@ void ChatModelTest::TheSnapshotOfAPlainTurnGivesItsRows() {
     QCOMPARE(loaded.count(), 1);
     QVERIFY(model.loaded());
     QCOMPARE(model.rev(), 3);
-    QCOMPARE(Seqs(model), Range(0, 2));
+    QCOMPARE(Seqs(model), Range(0, 1));
     QCOMPARE(Field(model, 0, "kind").toString(), "user");
     QCOMPARE(Field(model, 0, "text").toString(), "Neutral sample prompt.");
-    QCOMPARE(Field(model, 1, "kind").toString(), "thinking");
-    QCOMPARE(Field(model, 1, "text").toString(), "");
-    QCOMPARE(Field(model, 2, "kind").toString(), "assistant");
-    QCOMPARE(Field(model, 2, "id").toString(), "c2");
+    QCOMPARE(Field(model, 1, "kind").toString(), "assistant");
+    QCOMPARE(Field(model, 1, "id").toString(), "c1");
     QCOMPARE(model.state(), "idle");
     QCOMPARE(model.runtimeState(), "ready");
     QVERIFY(!model.more());

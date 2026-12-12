@@ -7,10 +7,12 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QPromise>
+#include <QTimer>
 
 #include <limits>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "core/frame.hpp"
 #include "core/login_shell.hpp"
@@ -110,7 +112,30 @@ QString SizeHint() {
         .arg(VtTerminal::MAX_SIZE);
 }
 
+// The most a paste may be, in UTF-8.
+constexpr qsizetype MAX_PASTE_BYTES = 256 * 1024;
+
 }  // namespace
+
+struct SessionChannels::SendRequest {
+    WarmSessionKey Key;
+    std::optional<QString> Paste;
+    std::vector<EKey> Keys;
+};
+
+struct SessionChannels::PendingSend {
+    QPromise<rpc::Result> Promise;
+    SendRequest Request;
+    // Set by whatever settles the promise first; the others stop.
+    bool Done = false;
+
+    void Settle(rpc::Result result) {
+        if (!std::exchange(Done, true)) {
+            Promise.addResult(std::move(result));
+            Promise.finish();
+        }
+    }
+};
 
 struct SessionChannels::PendingOpen {
     QPromise<rpc::Result> Promise;
@@ -153,6 +178,28 @@ SessionChannels::SessionChannels(Server& server, PluginHost& plugins,
     add(QStringLiteral("shell.spawn"), &SessionChannels::SpawnShell);
     add(QStringLiteral("shell.kill"), &SessionChannels::KillShell);
     add(QStringLiteral("shells.list"), &SessionChannels::ListShells);
+
+    const bool serving =
+        Server_.Register(QStringLiteral("session.send"),
+                         [self](const rpc::Call& call) -> QFuture<rpc::Result> {
+                             if (!self) {
+                                 return rpc::Ready(Gone());
+                             }
+                             return self->Send(call.Params, nullptr);
+                         });
+    const bool servingBackends = Plugins_.ServeBackendsAsync(
+        QStringLiteral("session.send"),
+        [self](const QString& pluginId,
+               const QJsonValue& params) -> QFuture<rpc::Result> {
+            if (!self) {
+                return rpc::Ready(Gone());
+            }
+            return self->Send(params, &pluginId);
+        });
+    Q_ASSERT(serving);
+    Q_ASSERT(servingBackends);
+    Q_UNUSED(serving);
+    Q_UNUSED(servingBackends);
 
     connect(&Server_, &Server::InputReceived, this, &SessionChannels::OnInput);
     connect(&Server_, &Server::ConnectionDrained, this,
@@ -264,6 +311,231 @@ QFuture<rpc::Result> SessionChannels::Open(const rpc::Call& call) {
                   complete();
               });
     return answer;
+}
+
+QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
+                                           const QString* plugin) {
+    const QJsonObject object = params.toObject();
+    const QJsonValue agent = object.value(QStringLiteral("agent"));
+    const QJsonValue session = object.value(QStringLiteral("session"));
+    const QJsonValue paste = object.value(QStringLiteral("paste"));
+    const QJsonValue keys = object.value(QStringLiteral("keys"));
+    SendRequest request;
+    bool valid = agent.isString() && session.isString() &&
+                 (paste.isUndefined() || paste.isString()) &&
+                 (keys.isUndefined() || keys.isArray());
+    if (valid) {
+        request.Key = WarmSessionKey{.Agent = agent.toString(),
+                                     .Session = session.toString()};
+        if (paste.isString()) {
+            request.Paste = paste.toString();
+            valid = !request.Paste->contains(QChar(0)) &&
+                    request.Paste->toUtf8().size() <= MAX_PASTE_BYTES;
+        }
+        for (const QJsonValue& key : keys.toArray()) {
+            if (key == QJsonValue(QStringLiteral("Enter"))) {
+                request.Keys.push_back(EKey::Enter);
+            } else if (key == QJsonValue(QStringLiteral("Escape"))) {
+                request.Keys.push_back(EKey::Escape);
+            } else {
+                valid = false;
+            }
+        }
+        valid = valid && (request.Paste || !request.Keys.empty());
+    }
+    if (!valid) {
+        return rpc::Ready(InvalidParams(
+            QStringLiteral("session.send takes {agent, session, paste?, "
+                           "keys?}: the agent and the session are strings, "
+                           "paste is a string without NUL of at most %1 bytes, "
+                           "keys an array of Enter and Escape, and there is a "
+                           "paste or a key")
+                .arg(MAX_PASTE_BYTES)));
+    }
+    if (request.Key.Agent == SHELL_AGENT) {
+        return rpc::Ready(
+            InvalidParams(QStringLiteral("session.send does not take shells")));
+    }
+    if (plugin != nullptr) {
+        const PluginManifest* owner =
+            Plugins_.Registry().AgentOwner(request.Key.Agent);
+        if (owner == nullptr || owner->Id != *plugin) {
+            return rpc::Ready(InvalidParams(
+                QStringLiteral("agent %1 is not an agent of plugin %2")
+                    .arg(request.Key.Agent, *plugin)));
+        }
+    }
+
+    auto send = std::make_shared<PendingSend>();
+    send->Request = std::move(request);
+    send->Promise.start();
+    QFuture<rpc::Result> answer = send->Promise.future();
+    // One at a time per session, in the order they came: a request that has
+    // to wait (for mode 2004, for an attach) holds back those after it.
+    auto& queue = SendQueues_[send->Request.Key];
+    queue.push_back(send);
+    if (queue.size() == 1) {
+        StartSend(send);
+    }
+    return answer;
+}
+
+void SessionChannels::StartSend(const std::shared_ptr<PendingSend>& send) {
+    const WarmSessionKey& key = send->Request.Key;
+    if (WarmSession* warm = Pool_.Find(key)) {
+        Deliver(send, warm);
+        return;
+    }
+    // Keys alone would resume a stopped session with an Escape.
+    if (!send->Request.Paste) {
+        FinishSend(send, std::unexpected(InternalError(
+                             QStringLiteral("session is not running"))));
+        return;
+    }
+    AdapterBridge* bridge = Plugins_.BridgeOf(key.Agent);
+    if (bridge == nullptr) {
+        FinishSend(
+            send,
+            InvalidParams(
+                QStringLiteral("no plugin serves agent %1").arg(key.Agent)));
+        return;
+    }
+    // From the event loop, as in Open: the adapter may answer at once.
+    bridge->AttachCommand(key.Session)
+        .then(QtFuture::Launch::Sync,
+              [self = QPointer<SessionChannels>(this), send](
+                  const AdapterBridge::Answer<std::optional<PtySpec>>& attach) {
+                  if (!self) {
+                      return;
+                  }
+                  QMetaObject::invokeMethod(
+                      self.data(),
+                      [self, send, attach] {
+                          const WarmSessionKey& key = send->Request.Key;
+                          if (!attach) {
+                              self->FinishSend(send,
+                                               std::unexpected(attach.error()));
+                              return;
+                          }
+                          if (!attach->has_value()) {
+                              self->FinishSend(
+                                  send,
+                                  InvalidParams(
+                                      QStringLiteral("session %1 of agent %2 "
+                                                     "cannot be attached to")
+                                          .arg(key.Session, key.Agent)));
+                              return;
+                          }
+                          // Warm by now if another request attached first.
+                          WarmSession* session = self->Pool_.Find(key);
+                          if (session == nullptr) {
+                              auto opened =
+                                  self->Pool_.Open(key, **attach, DEFAULT_SIZE);
+                              if (!opened) {
+                                  self->FinishSend(
+                                      send, std::unexpected(
+                                                InternalError(opened.error())));
+                                  return;
+                              }
+                              session = *opened;
+                          }
+                          self->Deliver(send, session);
+                      },
+                      Qt::QueuedConnection);
+              });
+}
+
+void SessionChannels::FinishSend(const std::shared_ptr<PendingSend>& send,
+                                 rpc::Result result, bool failQueue) {
+    if (send->Done) {
+        return;
+    }
+    send->Settle(result);
+    const auto it = SendQueues_.find(send->Request.Key);
+    if (it == SendQueues_.end()) {
+        return;
+    }
+    it->pop_front();
+    if (failQueue) {
+        for (const auto& waiting : *it) {
+            waiting->Settle(result);
+        }
+        it->clear();
+    }
+    if (it->empty()) {
+        SendQueues_.erase(it);
+        return;
+    }
+    // May settle the next one at once and come back here.
+    const auto next = it->front();
+    StartSend(next);
+}
+
+void SessionChannels::Deliver(const std::shared_ptr<PendingSend>& send,
+                              WarmSession* session) {
+    if (!send->Request.Paste || session->BracketedPaste()) {
+        FinishSend(send, WriteSend(send->Request, session));
+        return;
+    }
+    // Checked after each chunk of output, not by the clock; the timer is only
+    // the limit. The waiter goes once the request is settled.
+    auto* waiter = new QObject(this);
+    auto* timer = new QTimer(waiter);
+    timer->setSingleShot(true);
+    const auto settle = [this, send, waiter](rpc::Result result,
+                                             bool failQueue = false) {
+        waiter->deleteLater();
+        FinishSend(send, std::move(result), failQueue);
+    };
+    connect(session, &WarmSession::Output, waiter,
+            [this, send, session, settle] {
+                if (!send->Done && session->BracketedPaste()) {
+                    settle(WriteSend(send->Request, session));
+                }
+            });
+    connect(session, &WarmSession::Closed, waiter, [settle] {
+        settle(std::unexpected(
+                   InternalError(QStringLiteral("the session is closed"))),
+               true);
+    });
+    connect(timer, &QTimer::timeout, waiter, [settle] {
+        settle(std::unexpected(
+            InternalError(QStringLiteral("session is not ready for input"))));
+    });
+    timer->start(PasteReadyTimeout_);
+}
+
+rpc::Result SessionChannels::WriteSend(const SendRequest& request,
+                                       WarmSession* session) {
+    if (session->IsClosed()) {
+        return std::unexpected(
+            InternalError(QStringLiteral("the session is closed")));
+    }
+    // Encoded before anything is written: a failure sends nothing.
+    QByteArray paste;
+    if (request.Paste) {
+        auto encoded = VtTerminal::EncodePaste(*request.Paste, true);
+        if (!encoded) {
+            return std::unexpected(InternalError(encoded.error()));
+        }
+        paste = *encoded;
+    }
+    QList<QByteArray> keys;
+    for (const EKey key : request.Keys) {
+        auto encoded = session->EncodeKey(key);
+        if (!encoded) {
+            return std::unexpected(InternalError(encoded.error()));
+        }
+        keys.append(*encoded);
+    }
+    if (request.Paste) {
+        session->Write(paste);
+    }
+    for (const QByteArray& bytes : keys) {
+        session->Write(bytes);
+    }
+    Pool_.Touch(session);
+    return QJsonValue();
 }
 
 void SessionChannels::Complete(const std::shared_ptr<PendingOpen>& open) {

@@ -8,7 +8,9 @@
 #include <QString>
 #include <QUuid>
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -49,6 +51,20 @@ class PluginHost;
 //     Marks the session of the channel as viewed now, for the pool's
 //     eviction order; InvalidParams for an unknown channel. Nobody is
 //     notified and the size does not change.
+//
+//   session.send {agent, session, paste?, keys?}    null
+//     Types into the session's PTY without a channel (design.md §4), for the
+//     socket and, for the agents of its own plugin, a backend. A session that
+//     is not warm is attached to first, as session.open does, only if there is
+//     a paste; the answer waits for the program to turn bracketed paste on,
+//     PasteReadyTimeout at most. keys, from Enter and Escape, are written
+//     after the paste. Requests for one session are answered and written in
+//     the order they came: one that waits holds back those after it, and a
+//     session that closes answers all of them with an error. InvalidParams for
+//     bad params, the agent "shell" or an agent of another plugin;
+//     InternalError "session is not running" for keys alone to a cold session
+//     and "session is not ready for input" when the program did not turn the
+//     mode on, with nothing written.
 //
 // and, as notification session.closed {channel, reason}, tells the client of
 // a channel that its session has closed: the program exited, or the pool
@@ -113,8 +129,16 @@ public:
     // The channels of all connections.
     qsizetype ChannelCount() const;
 
+    // How long session.send waits for mode 2004; 10 s unless a test says
+    // otherwise.
+    void SetPasteReadyTimeout(std::chrono::milliseconds timeout) {
+        PasteReadyTimeout_ = timeout;
+    }
+
 private:
     struct PendingOpen;
+    struct SendRequest;
+    struct PendingSend;
 
     struct Channel {
         QPointer<WarmSession> Session;
@@ -140,6 +164,20 @@ private:
     QFuture<rpc::Result> SpawnShell(const rpc::Call& call);
     QFuture<rpc::Result> KillShell(const rpc::Call& call);
     QFuture<rpc::Result> ListShells(const rpc::Call& call);
+    // session.send; `plugin` is the id of the backend that asks, null for the
+    // socket.
+    QFuture<rpc::Result> Send(const QJsonValue& params, const QString* plugin);
+    // Starts the request at the head of its session's queue.
+    void StartSend(const std::shared_ptr<PendingSend>& send);
+    // Answers the head of the queue and starts the next; with failQueue,
+    // answers all that wait behind it the same.
+    void FinishSend(const std::shared_ptr<PendingSend>& send,
+                    rpc::Result result, bool failQueue = false);
+    // Waits for mode 2004 if there is a paste, then writes.
+    void Deliver(const std::shared_ptr<PendingSend>& send,
+                 WarmSession* session);
+    // The paste, then the keys; counts as a view.
+    rpc::Result WriteSend(const SendRequest& request, WarmSession* session);
 
     // The warm session of the key, or the shell if the agent is "shell".
     WarmSession* FindSession(const WarmSessionKey& key) const;
@@ -165,11 +203,14 @@ private:
     // agent, so the warm one is evicted with the reason "removed".
     void OnSessionRemoved(const QJsonValue& payload);
 
+    std::chrono::milliseconds PasteReadyTimeout_ = std::chrono::seconds(10);
     Server& Server_;
     PluginHost& Plugins_;
     WarmPool Pool_;
     QHash<Server::ConnectionId, ConnectionChannels> Connections_;
     QHash<QString, Shell> Shells_;
+    // The session.send requests that wait, per session; the first is in work.
+    QHash<WarmSessionKey, std::deque<std::shared_ptr<PendingSend>>> SendQueues_;
     quint64 LastShell_ = 0;
     std::function<QString()> PasswdShell_ = SystemPasswdShell;
     // The missing scripts are logged once, not at every shell.
