@@ -131,7 +131,9 @@ FocusScope {
     // The pair is taken from `session` whole, never from two bindings that
     // change one after the other.
     function sync() {
-        const want = wanted ? {
+        // `wanted` may be stale while `session` is changing (this runs from its
+        // change handler), so the session is checked here too.
+        const want = wanted && session ? {
             "agent": String(session.agent),
             "id": String(session.id)
         } : null;

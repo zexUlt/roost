@@ -139,8 +139,11 @@ private:
         return count;
     }
 
+    // `claude` declares the capability `chat` now; the cases take it away to
+    // have an agent that has no chat.
     void Boot() {
         FailOnWarnings();
+        ClaudeWithoutChat_ = true;
         SessionsWindow::Boot(6, FAKE_CLAUDE, false,
                              [this] { return WriteFixchat(); });
     }
