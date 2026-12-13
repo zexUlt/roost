@@ -128,6 +128,24 @@ private:
         return PanelOf(TERMINAL)->findChild<QQuickItem*>("pullsButton");
     }
 
+    // The chat of the terminal slot, which shows the session instead of the
+    // terminal while `openInChat` is on.
+    QQuickItem* ChatPanel() {
+        return Slot(TERMINAL)->property("chatPanel").value<QQuickItem*>();
+    }
+
+    QQuickItem* ChatPullsButton() {
+        return ChatPanel() == nullptr
+                   ? nullptr
+                   : ChatPanel()->findChild<QQuickItem*>("pullsButton");
+    }
+
+    QObject* ChatPullsPopup() {
+        return ChatPanel() == nullptr
+                   ? nullptr
+                   : ChatPanel()->findChild<QObject*>("pullsPopup");
+    }
+
     QQuickItem* TerminalItem() {
         return PanelOf(TERMINAL)->findChild<QQuickItem*>("terminal");
     }
@@ -526,6 +544,52 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!PopupOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
         QCOMPARE(Sink_->Urls.size(), 1);
+    }
+
+    void
+    TheChatThatTakesTheTerminalsPlaceHasTheButtonAndTheCommandOpensItsList() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            "chat",
+            QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        // The chat is what the slot shows; the terminal is hidden.
+        QTRY_VERIFY_WITH_TIMEOUT(ChatPanel() != nullptr &&
+                                     ChatPanel()->isVisible() &&
+                                     !PanelOf(TERMINAL)->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ChatPullsButton() != nullptr && ChatPullsButton()->isVisible() &&
+                ChatPullsButton()->property("full").toString() ==
+                    "2 \u00b7 1 failing",
+            TIMEOUT_MS);
+        // Beside the state line's place, not over the feed.
+        QQuickItem* feed = ChatPanel()->findChild<QQuickItem*>("chatFeed");
+        QVERIFY(feed != nullptr);
+        QVERIFY(ChatPullsButton()->mapToScene(QPointF(0, 0)).y() +
+                    ChatPullsButton()->height() <=
+                feed->mapToScene(QPointF(0, 0)).y());
+
+        // The key of the command opens the list of the chat, not the hidden
+        // terminal's.
+        Press(Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ChatPullsPopup() != nullptr &&
+                ChatPullsPopup()->property("opened").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(Rows().size(), 2);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!ChatPullsPopup()->property("opened").toBool(),
+                                 TIMEOUT_MS);
+
+        // The button opens it too.
+        Click(ChatPullsButton());
+        QTRY_VERIFY_WITH_TIMEOUT(ChatPullsPopup()->property("opened").toBool(),
+                                 TIMEOUT_MS);
     }
 
     void TheListClosesWhenTheSessionLosesItsLastPullRequest() {

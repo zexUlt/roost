@@ -1,3 +1,4 @@
 module RoostPulls
+PullsButton 1.0 PullsButton.qml
 PullsFeed 1.0 PullsFeed.qml
 PullsPopup 1.0 PullsPopup.qml
