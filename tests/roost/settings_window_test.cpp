@@ -4690,8 +4690,8 @@ private slots:
                      .value("args")
                      .toObject(),
                  (QJsonObject{{"allow", true}}));
-        // An answer is out and its event is not here: the next press waits.
-        PublishRuntime(*window, {{"state", "consent"}});
+        // The reply of setup frees the next press; the backend sends no event
+        // when the runtime did not change.
         BackendBarrier(*window);
         Click(*window, window->Find("chatAdapterDecline"));
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -4799,6 +4799,26 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(error), TIMEOUT_MS);
         QCOMPARE(announced.PolitenessOf(error),
                  QAccessible::AnnouncementPoliteness::Assertive);
+    }
+
+    // A Retry that fails at once leaves the runtime in `failed`: the backend
+    // sends no event, so the reply of setup alone frees the next Retry.
+    void ARetryThatChangesNothingDoesNotBlockTheNextOne() {
+        QVERIFY(StartWithClaude(
+            {{"state", "failed"}, {"problem", "pin unreadable"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString("Chat could not start: pin unreadable"), TIMEOUT_MS);
+        Click(*window, window->Find("chatAdapterPrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
+        // The reply is here, and the fixture sent no runtime event.
+        BackendBarrier(*window);
+        Click(*window, window->Find("chatAdapterPrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 2, TIMEOUT_MS);
     }
 
     // The pages are made at the first show of the window, and a read of the

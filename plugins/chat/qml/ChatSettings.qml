@@ -166,8 +166,9 @@ Item {
         Roost.commands.run(agent + ".chat.setup", {
             "allow": allow
         }, error => {
+            // The backend sends no event when the runtime did not change (Failed again), so the reply frees the press.
+            answering = false;
             if (error) {
-                answering = false;
                 setupError = "Could not set up the chat: " + errorText(error);
                 Accessible.announce(setupError, Accessible.Assertive);
             }

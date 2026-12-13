@@ -862,7 +862,10 @@ private slots:
             // Empty below the line: no input, no feed, no card.
             QVERIFY(!Shown(In("chatInput")));
             QVERIFY(!Shown(Feed()));
-            QVERIFY(In("chatCard") == nullptr);
+            QVERIFY(Panel()
+                        ->findChildren<QQuickItem*>(
+                            QRegularExpression(QStringLiteral("^chatAdapter")))
+                        .isEmpty());
             QVERIFY(In("chatRuntimeLine")->height() * 4 < Panel()->height());
             // Not modal, and the keyboard did not move to the panel.
             QVERIFY(!Panel()->hasActiveFocus());
