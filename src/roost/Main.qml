@@ -501,7 +501,13 @@ ApplicationWindow {
     function editText(method, command) {
         const item = editItem();
         if (editsText() && typeof item[method] === "function") {
-            item[method]();
+            // A field that does more than text on Paste (the input of the chat
+            // takes a picture) says so with pasteFromMenu.
+            if (method === "paste" && typeof item.pasteFromMenu === "function") {
+                item.pasteFromMenu();
+            } else {
+                item[method]();
+            }
         } else if (command !== "") {
             runMenuCommand(command);
         }

@@ -25,6 +25,14 @@ private slots:
         QVERIFY(!QDir(QString::fromUtf8(dir)).exists());
         QVERIFY(!QString::fromUtf8(dir).startsWith(QDir::homePath()));
     }
+    // A backend of a test must not keep its files (the pictures of the chat)
+    // in the real data directory of the person.
+    void DataDirIsNotTheRealOne() {
+        const QString dir = QString::fromUtf8(qgetenv("ROOST_DATA"));
+        QVERIFY(!dir.isEmpty());
+        QVERIFY(dir.startsWith(QDir::tempPath()));
+        QVERIFY(!dir.contains("Application Support"));
+    }
     // Empty, not unset: the window makes no request for a newer release.
     void UpdateCheckIsOff() {
         QVERIFY(qEnvironmentVariableIsSet("ROOST_TEST_UPDATES_URL"));

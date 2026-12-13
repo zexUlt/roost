@@ -308,10 +308,12 @@ FocusScope {
             sending = false;
             if (error) {
                 actionError = "Not sent: " + errorText(error);
-            } else if (input.text === text) {
-                input.clear();
-                if (images === sentImages) {
-                    images = [];
+            } else {
+                // The thumbnails that went, whatever the text is now; a picture
+                // pasted while the send was on stays.
+                images = images.filter(image => sentImages.indexOf(image) < 0);
+                if (input.text === text) {
+                    input.clear();
                 }
             }
         });
@@ -765,12 +767,13 @@ FocusScope {
                                 y: 8
                                 // A box of its own size, so the row does not
                                 // change its height when the file is read.
-                                width: 160
-                                height: 160
+                                width: Roost.theme.rowHeight * 3
+                                height: Roost.theme.rowHeight * 3
+                                asynchronous: true
                                 fillMode: Image.PreserveAspectFit
                                 horizontalAlignment: Image.AlignLeft
-                                sourceSize.width: 320
-                                sourceSize.height: 320
+                                sourceSize.width: width * 2
+                                sourceSize.height: height * 2
                                 source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
                                 Accessible.name: "Image in the message"
                             }
@@ -1173,15 +1176,15 @@ FocusScope {
                     required property int index
 
                     objectName: "chatImage"
-                    width: 64
-                    height: 64
+                    width: Roost.theme.rowHeight
+                    height: Roost.theme.rowHeight
 
                     Image {
                         anchors.fill: parent
                         anchors.margins: 2
                         fillMode: Image.PreserveAspectFit
-                        sourceSize.width: 128
-                        sourceSize.height: 128
+                        sourceSize.width: width * 2
+                        sourceSize.height: height * 2
                         source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
                         Accessible.name: "Pasted image"
                     }
@@ -1190,9 +1193,10 @@ FocusScope {
                         objectName: "chatImageRemove"
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        width: 22
-                        height: 22
-                        implicitHeight: 22
+                        // At least 24 px, the smallest target of WCAG 2.5.8.
+                        width: Roost.theme.rowHeight / 2
+                        height: Roost.theme.rowHeight / 2
+                        implicitHeight: Roost.theme.rowHeight / 2
                         leftPadding: 0
                         rightPadding: 0
                         text: "×"
@@ -1228,6 +1232,16 @@ FocusScope {
 
                         objectName: "chatInput"
                         focus: true
+
+                        // Edit > Paste of the window menu (Main.qml, editText):
+                        // a picture on the clipboard as with the key, else text.
+                        function pasteFromMenu() {
+                            if (ChatClipboard.hasImage()) {
+                                root.pasteImage();
+                            } else {
+                                paste();
+                            }
+                        }
                         wrapMode: TextEdit.Wrap
                         placeholderText: root.state === "blocked" ? "The session waits for you in the terminal" : "Message"
                         leftPadding: 12
@@ -1265,7 +1279,7 @@ FocusScope {
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                                 root.send();
                                 event.accepted = true;
-                            } else if (event.matches(StandardKey.Paste) && ChatClipboard.hasImage()) {
+                            } else if ((event.matches(StandardKey.Paste) || (Qt.platform.os === "linux" && event.key === Qt.Key_V && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier))) && ChatClipboard.hasImage()) {
                                 root.pasteImage();
                                 event.accepted = true;
                             } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {

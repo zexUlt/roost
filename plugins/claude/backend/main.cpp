@@ -56,6 +56,10 @@ int main(int argc, char** argv) {
         "interrupt-gap-ms",
         "Milliseconds in which a second interrupt of a chat sends no Esc.",
         "ms");
+    const QCommandLineOption pasteSettleMs(
+        "paste-settle-ms",
+        "Milliseconds between the last pasted picture and the text of a send.",
+        "ms");
     const QCommandLineOption acpLockWaitMs(
         "acp-lock-wait-ms",
         "Milliseconds to wait for the lock of the chat adapter install that "
@@ -71,7 +75,8 @@ int main(int argc, char** argv) {
         "dir");
     parser.addOptions({imagesDir, pollMs, timeoutMs, commandTimeoutMs,
                        newSessionTimeoutMs, jobsDir, acpStallMs, acpLockPollMs,
-                       acpLockWaitMs, acpTar, acpTimeoutMs, interruptGapMs});
+                       acpLockWaitMs, acpTar, acpTimeoutMs, interruptGapMs,
+                       pasteSettleMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -132,6 +137,8 @@ int main(int argc, char** argv) {
         parser.value(acpLockPollMs), options.Chat.LockPoll);
     options.Reading.Reader.Timeout = roost::plugin::Milliseconds(
         parser.value(acpTimeoutMs), options.Reading.Reader.Timeout);
+    options.Reading.PasteSettle = roost::plugin::Milliseconds(
+        parser.value(pasteSettleMs), options.Reading.PasteSettle);
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
     QNetworkProxyFactory::setUseSystemConfiguration(true);

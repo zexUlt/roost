@@ -902,6 +902,7 @@ private slots:
         QGuiApplication::clipboard()->setImage(blue);
         Paste();
         Paste();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 2, TIMEOUT_MS);
         Click(Thumbnails().first()->findChild<QQuickItem*>("chatImageRemove"));
         QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
@@ -948,6 +949,100 @@ private slots:
                                          .startsWith("Image not added: it is "),
                                  30000);
         QVERIFY(Thumbnails().isEmpty());
+    }
+
+    // The thumbnails that went are the ones to remove, whatever the field says
+    // when the answer comes: a person who typed on during the send still sees
+    // their text, and a picture pasted meanwhile stays for the next message.
+    void OnlyTheSentThumbnailsGoWhateverTheTextBecame() {
+        const QString gate = Dir_->filePath("release-send");
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", QJsonObject{{"result", QJsonValue()},
+                                   {"holdUntilFile", gate}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage red(8, 8, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(red);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        Type("a");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        // The send is held: more text, and another picture.
+        In("chatInput")->forceActiveFocus();
+        Type("b");
+        QImage blue(8, 8, QImage::Format_RGB32);
+        blue.fill(Qt::blue);
+        QGuiApplication::clipboard()->setImage(blue);
+        Paste();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 2, TIMEOUT_MS);
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QCOMPARE(In("chatInput")->property("text").toString(), QString("ab"));
+    }
+
+    // Edit > Paste of the window menu goes to pasteFromMenu of the field, which
+    // is what Main.qml calls: a picture on the clipboard is a thumbnail, as
+    // with the key.
+    void ThePasteOfTheMenuTakesAPicture() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage green(8, 8, QImage::Format_RGB32);
+        green.fill(Qt::green);
+        QGuiApplication::clipboard()->setImage(green);
+        QVERIFY(QMetaObject::invokeMethod(In("chatInput"), "pasteFromMenu"));
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        // Text on the clipboard is a text, as before.
+        QGuiApplication::clipboard()->setText("words");
+        QVERIFY(QMetaObject::invokeMethod(In("chatInput"), "pasteFromMenu"));
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString("words"), TIMEOUT_MS);
+        QCOMPARE(Thumbnails().size(), 1);
+    }
+
+    // A picture over 2048 px on a side is made smaller before it is encoded:
+    // a photo does not hit the limit, and the encoding is quick.
+    void ABigPictureIsScaledDownToTheLongSide() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage wide(5000, 1000, QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(wide);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        const QJsonArray images = Calls("send")
+                                      .first()
+                                      .value("args")
+                                      .toObject()
+                                      .value("images")
+                                      .toArray();
+        const QImage sent = QImage::fromData(QByteArray::fromBase64(
+            images.at(0).toObject().value("data").toString().toLatin1()));
+        QCOMPARE(sent.width(), 2048);
+        QVERIFY(std::abs(sent.height() - 410) <= 1);
     }
 
     // Text on the clipboard with the picture (a range of cells) is a paste of

@@ -66,6 +66,15 @@ public:
     QList<QJsonObject> Sends;
     // Not empty: the error that roostd answers session.send with.
     QJsonObject SendError;
+    // The index of the session.send (from 0, of those since Sends was
+    // cleared) that gets SendError; -1 all of them.
+    int SendErrorAt = -1;
+    // True: session.send is not answered until Answer.
+    bool HoldSends = false;
+    QList<QJsonValue> HeldSends;
+    void Answer(const QJsonValue& id, const QJsonValue& result) {
+        Write({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}});
+    }
 
     Backend() {
         connect(&Process_, &QProcess::readyReadStandardOutput, this,
@@ -167,10 +176,6 @@ private:
                        '\n');
     }
 
-    void Answer(const QJsonValue& id, const QJsonValue& result) {
-        Write({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}});
-    }
-
     void OnOutput() {
         Buffer_.append(Process_.readAllStandardOutput());
         for (qsizetype end = Buffer_.indexOf('\n'); end >= 0;
@@ -196,7 +201,10 @@ private:
             Answer(id, QJsonValue());
         } else if (method == "session.send") {
             Sends.append(params);
-            if (SendError.isEmpty()) {
+            if (HoldSends) {
+                HeldSends.append(id);
+            } else if (SendError.isEmpty() ||
+                       (SendErrorAt >= 0 && Sends.size() - 1 != SendErrorAt)) {
                 Answer(id, QJsonValue());
             } else {
                 Write({{"jsonrpc", "2.0"}, {"id", id}, {"error", SendError}});
@@ -338,6 +346,9 @@ private slots:
         Backend_.Events.clear();
         Backend_.Sends.clear();
         Backend_.SendError = {};
+        Backend_.SendErrorAt = -1;
+        Backend_.HoldSends = false;
+        Backend_.HeldSends.clear();
         Backend_.Document = QJsonObject{{"chatAdapter", "allowed"}};
         QVERIFY(QDir().mkpath(Path("home/bin")));
         QVERIFY(QDir().mkpath(Path("config/projects")));
@@ -1132,7 +1143,8 @@ private slots:
     // the text comes after them with its Enter.
     void PicturesAreFilesPastedAsPathsThenTheText() {
         const QString images = Path("pic dir (1)&x");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         const QByteArray first = QByteArray("\x89PNG-one");
         const QByteArray second = QByteArray("\x89PNG-two");
@@ -1191,7 +1203,8 @@ private slots:
     // Pictures with no text: each is pasted as a path, then only Enter.
     void PicturesAloneEndWithEnterAndNoPaste() {
         const QString images = Path("pics");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         // An absent, a null and an empty text are the same: no text.
         const QList<QJsonObject> alike{
@@ -1219,7 +1232,8 @@ private slots:
     // Nothing to send: no text and no pictures, or text that is not text.
     void NothingToSendIsRefused() {
         const QString images = Path("pics");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         const QList<QJsonObject> bad{
             {{"session", "s1"}},
@@ -1241,7 +1255,8 @@ private slots:
 
     void AnImageThatIsNotAcceptedLeavesNoFileAndNoPaste() {
         const QString images = Path("pics");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         const QByteArray big(5 * 1024 * 1024 + 1, 'x');
         const QByteArray four(3584 * 1024, 'x');
@@ -1275,7 +1290,8 @@ private slots:
     // not pasted, nor anything after it.
     void APathWithAControlCharacterSendsNothing() {
         const QString images = Path("pics\nx");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         const QJsonObject refused = Backend_.Run(
             "claude.chat.send",
@@ -1293,11 +1309,19 @@ private slots:
         const QString images = Path("pics");
         Agents({Entry("s1", "working", SID1), Entry("s2", "idle", SID2)});
         QVERIFY(QDir().mkpath(images + "/gone"));
-        WriteFile(images + "/gone/old.png", "x");
-        QVERIFY(StartBackend({"--images-dir", images}));
+        const QString OLD = "0b6d9c1e-7a52-4f0b-9a3e-1c2d3e4f5a6b.png";
+        WriteFile(images + "/gone/" + OLD, "x");
+        // Not ours: a directory that is no session id, and a file that is no
+        // picture of ours. Neither is touched, nor the directory of the file.
+        WriteFile(images + "/not a session/photo.png", "x");
+        WriteFile(images + "/other/notes.txt", "x");
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(images + "/gone"),
                                  TIMEOUT_MS);
+        QVERIFY(QFileInfo::exists(images + "/not a session/photo.png"));
+        QVERIFY(QFileInfo::exists(images + "/other/notes.txt"));
         for (const QString session : {"s1", "s2"}) {
             QVERIFY(Backend_
                         .Run("claude.chat.send",
@@ -1312,6 +1336,101 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(images + "/s1"),
                                  TIMEOUT_MS);
         QCOMPARE(Pictures(images + "/s2").size(), 1);
+    }
+
+    // The text and Enter wait for the attachment of the last picture: they
+    // are sent after a pause that starts when the last paste is answered, and
+    // the backend is not blocked meanwhile (another command is answered).
+    // The pause is the flag's, long here so that no clock decides the order.
+    void TheTextWaitsForTheLastPictureAndTheBackendDoesNot() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images, "--paste-settle-ms",
+                              "4000", "--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Backend_.HoldSends = true;
+        const qint64 id = Backend_.Send(
+            "claude.chat.send",
+            QJsonObject{{"session", "s1"},
+                        {"text", "hi"},
+                        {"images", QJsonArray{Image("a"), Image("b")}}});
+        // The first paste, held: nothing after it before it is answered.
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 2, TIMEOUT_MS);
+        // The last picture is pasted and answered; the text is on the timer.
+        QVERIFY(Backend_.Sends.at(1).contains("paste"));
+        QVERIFY(!Backend_.Sends.at(1).contains("keys"));
+        // Another command is answered while the timer runs, and the text has
+        // not been sent when it is.
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(Backend_.Sends.size(), 2);
+        QVERIFY(!Backend_.Answered(id));
+        // The timer fires: the text and Enter, then the answer.
+        const QJsonObject sent = Backend_.Await(id);
+        QVERIFY2(sent.contains("result"), QJsonDocument(sent).toJson());
+        QCOMPARE(Backend_.Sends.size(), 3);
+        QCOMPARE(Backend_.Sends.at(2).value("paste").toString(), " hi");
+        QCOMPARE(Backend_.Sends.at(2).value("keys"),
+                 QJsonValue(QJsonArray{"Enter"}));
+    }
+
+    // A paste that fails after another one went: the error says that some of
+    // the images may be in the input of the terminal already. A failure of the
+    // first one says nothing of the kind.
+    void AFailureInTheMiddleOfThePastesSaysSo() {
+        const QString images = Path("pics");
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Backend_.SendError = {{"code", -32603}, {"message", "terminal gone"}};
+        const QJsonObject args{{"session", "s1"},
+                               {"text", "hi"},
+                               {"images", QJsonArray{Image("a"), Image("b")}}};
+        Backend_.SendErrorAt = 1;
+        const QString middle = Backend_.Run("claude.chat.send", args)
+                                   .value("error")
+                                   .toObject()
+                                   .value("message")
+                                   .toString();
+        QVERIFY2(middle.startsWith("terminal gone") &&
+                     middle.contains("may already be in the input"),
+                 qUtf8Printable(middle));
+        QCOMPARE(Backend_.Sends.size(), 2);
+        Backend_.Sends.clear();
+        Backend_.SendErrorAt = 0;
+        const QString first = Backend_.Run("claude.chat.send", args)
+                                  .value("error")
+                                  .toObject()
+                                  .value("message")
+                                  .toString();
+        QCOMPARE(first, QString("terminal gone"));
+        QCOMPARE(Backend_.Sends.size(), 1);
+    }
+
+    // A directory given by --images-dir that exists keeps its mode: only the
+    // directory of the session is ours to restrict.
+    void AnExistingRootKeepsItsMode() {
+        const QString images = Path("shared");
+        QVERIFY(QDir().mkpath(images));
+        QVERIFY(QFile::setPermissions(
+            images, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                        QFileDevice::ExeOwner | QFileDevice::ReadGroup |
+                        QFileDevice::ExeGroup));
+        const auto before = QFileInfo(images).permissions();
+        QVERIFY(
+            StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"},
+                                     {"images", QJsonArray{Image("a")}}})
+                    .contains("result"));
+        QCOMPARE(QFileInfo(images).permissions(), before);
+        QCOMPARE(QFileInfo(images + "/s1").permissions(),
+                 QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                     QFileDevice::ExeOwner | QFileDevice::ReadUser |
+                     QFileDevice::WriteUser | QFileDevice::ExeUser);
     }
 
     // A session that is blocked now is not sent to, even if the last poll said

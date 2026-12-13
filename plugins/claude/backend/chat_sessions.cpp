@@ -7,6 +7,7 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTimer>
 #include <QUuid>
 
 #include <fcntl.h>
@@ -187,18 +188,20 @@ std::optional<QString> EscapedPath(const QString& path) {
 }
 
 // The directory of the pictures of a session, owner only; its name is the id
-// of a session, so nothing of a request is in the path.
+// of a session, so nothing of a request is in the path. The root is that of
+// the options (`--images-dir` may name a directory that is not ours): it gets
+// 0700 only when it is made here, with the ones above it; only the directory
+// of the session is changed afterwards.
 std::expected<QString, QString> PictureDirectory(const QString& root,
                                                  const QString& id) {
+    constexpr auto ownerOnly = QFileDevice::ReadOwner |
+                               QFileDevice::WriteOwner | QFileDevice::ExeOwner;
     const QString directory = root + QLatin1Char('/') + id;
-    if (!QDir().mkpath(directory)) {
+    if (!QDir().mkpath(directory, ownerOnly)) {
         return std::unexpected(
             QStringLiteral("cannot create %1").arg(directory));
     }
-    constexpr auto ownerOnly = QFileDevice::ReadOwner |
-                               QFileDevice::WriteOwner | QFileDevice::ExeOwner;
-    if (!QFile::setPermissions(root, ownerOnly) ||
-        !QFile::setPermissions(directory, ownerOnly)) {
+    if (!QFile::setPermissions(directory, ownerOnly)) {
         return std::unexpected(
             QStringLiteral("cannot restrict %1 to its owner").arg(directory));
     }
@@ -747,13 +750,26 @@ void ChatSessions::RemoveGoneImages() {
         return;
     }
     // At the first listing too: the sessions that went while the backend was
-    // not running.
+    // not running. Only what a send makes goes, `<uuid>.png` in the directory
+    // of a session, and the directory if it is then empty: the directory may
+    // be one of the person's (`--images-dir`, or a data directory that is not
+    // ours), and nothing else in it is touched.
+    static const QRegularExpression PICTURE(QStringLiteral(
+        R"(\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png\z)"));
     const QDir root(Options_.ImagesDir);
     for (const QString& name :
          root.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
-        if (Find(Listing_, name) == nullptr) {
-            QDir(root.filePath(name)).removeRecursively();
+        if (!IsTranscriptId(name) || Find(Listing_, name) != nullptr) {
+            continue;
         }
+        QDir directory(root.filePath(name));
+        for (const QString& file :
+             directory.entryList(QDir::Files | QDir::NoSymLinks)) {
+            if (PICTURE.match(file).hasMatch()) {
+                directory.remove(file);
+            }
+        }
+        root.rmdir(name);
     }
 }
 
@@ -887,10 +903,18 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
             return;
         }
         // One paste for each picture, alone: with text in the same paste the
-        // TUI of Claude Code does not make an attachment of the path. The
-        // text follows with a space, and Enter.
+        // TUI of Claude Code does not make an attachment of the path. Then a
+        // pause (PasteSettle), the text with a space before it, and Enter.
         std::vector<QJsonObject> requests;
         if (!pictures.empty()) {
+            // Before any file: a path with a control character is not pasted,
+            // and a backslash does not make it safe. The names we add are
+            // uuids and ".png", so the directory is all there is to check.
+            if (!EscapedPath(Options_.ImagesDir + QLatin1Char('/') + id)) {
+                reply(Failed(QStringLiteral(
+                    "the path of the images has a control character")));
+                return;
+            }
             const auto directory = PictureDirectory(Options_.ImagesDir, id);
             if (!directory) {
                 reply(Failed(directory.error()));
@@ -899,26 +923,17 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
             QStringList written;
             for (const QByteArray& bytes : pictures) {
                 const auto path = WritePicture(*directory, bytes);
-                const auto escaped =
-                    path ? EscapedPath(*path) : std::optional<QString>();
-                if (!path || !escaped) {
-                    // A path with a control character is not pasted at all.
-                    reply(Failed(
-                        path ? QStringLiteral("the path of an image has a "
-                                              "control character")
-                             : path.error()));
-                    if (path) {
-                        written.append(*path);
-                    }
+                if (!path) {
                     for (const QString& file : std::as_const(written)) {
                         QFile::remove(file);
                     }
+                    reply(Failed(path.error()));
                     return;
                 }
                 written.append(*path);
                 requests.push_back({{Key("agent"), Key("claude")},
                                     {Key("session"), id},
-                                    {Key("paste"), *escaped}});
+                                    {Key("paste"), *EscapedPath(*path)}});
             }
         }
         QJsonObject last{{Key("agent"), Key("claude")},
@@ -936,16 +951,34 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
 void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                               Reply reply) {
     const QJsonObject request = requests[at];
-    Host_.Request(Key("session.send"), request,
-                  [this, requests = std::move(requests), at,
-                   reply = std::move(reply)](const QJsonObject& response) {
-                      jsonrpc::Result result = FromResponse(response);
-                      if (!result || at + 1 == requests.size()) {
-                          reply(std::move(result));
-                          return;
-                      }
-                      SendInTurn(requests, at + 1, reply);
-                  });
+    Host_.Request(
+        Key("session.send"), request,
+        [this, requests = std::move(requests), at,
+         reply = std::move(reply)](const QJsonObject& response) {
+            jsonrpc::Result result = FromResponse(response);
+            if (!result && at > 0) {
+                // The pictures before this paste are in the input of the
+                // terminal, and nothing takes them back.
+                result.error().Message += QStringLiteral(
+                    " (some of the images may already be in the input of "
+                    "the terminal)");
+            }
+            if (!result || at + 1 == requests.size()) {
+                reply(std::move(result));
+                return;
+            }
+            if (at + 2 < requests.size()) {
+                SendInTurn(requests, at + 1, reply);
+                return;
+            }
+            // The last one is the text and Enter, after the last picture: the
+            // TUI makes the attachment of a path by itself and takes an Enter
+            // that comes at once for text (seen with claude 2.1.346).
+            QTimer::singleShot(Options_.PasteSettle, this,
+                               [this, requests, at, reply] {
+                                   SendInTurn(requests, at + 1, reply);
+                               });
+        });
 }
 
 void ChatSessions::Interrupt(const QString& id, Reply reply) {

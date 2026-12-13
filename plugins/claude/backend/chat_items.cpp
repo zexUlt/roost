@@ -319,15 +319,18 @@ void ChatList::Apply(const QJsonObject& update) {
     if (kind == QStringLiteral("user_message_chunk")) {
         const QString text = TextOfBlock(content, true);
         const QString messageId = update.value(Key("messageId")).toString();
-        // The source of the image before it, in the same message: the image
-        // item gets the path, and the text block is not an item of its own.
+        // The source of an image before it, in the same message: the first
+        // image without a path gets it, and the text block is not an item of
+        // its own. Claude Code writes all the images, then all the sources.
         if (const QString source = ImageSourceOf(text);
-            !source.isEmpty() && ImageSeq_ >= FirstSeq_ &&
-            ImageSeq_ == NextSeq_ - 1 && ImageMessage_ == messageId) {
-            Items_[static_cast<std::size_t>(ImageSeq_ - FirstSeq_)].insert(
+            !source.isEmpty() && !ImagesWithoutPath_.empty() &&
+            ImageMessage_ == messageId && NextSeq_ > FirstSeq_ &&
+            ImagesWithoutPath_.front() >= FirstSeq_) {
+            const std::int64_t seq = ImagesWithoutPath_.front();
+            ImagesWithoutPath_.pop_front();
+            Items_[static_cast<std::size_t>(seq - FirstSeq_)].insert(
                 Key("imagePath"), source);
-            Replaced(ImageSeq_);
-            ImageSeq_ = -1;
+            Replaced(seq);
             return;
         }
         item.insert(Key("kind"), QStringLiteral("user"));
@@ -389,8 +392,14 @@ void ChatList::Apply(const QJsonObject& update) {
         kind == QStringLiteral("user_message_chunk") &&
         item.value(Key("kind")).toString() == QStringLiteral("user") &&
         content.value(Key("type")).toString() == QStringLiteral("image");
-    ImageSeq_ = isImageChunk ? NextSeq_ : -1;
-    ImageMessage_ = update.value(Key("messageId")).toString();
+    const QString messageOfChunk = update.value(Key("messageId")).toString();
+    if (!isImageChunk || messageOfChunk != ImageMessage_) {
+        ImagesWithoutPath_.clear();
+    }
+    if (isImageChunk) {
+        ImagesWithoutPath_.push_back(NextSeq_);
+    }
+    ImageMessage_ = messageOfChunk;
     Push(std::move(item));
 }
 

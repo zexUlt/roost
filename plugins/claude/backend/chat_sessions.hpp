@@ -55,6 +55,12 @@ struct ChatOptions {
     // Where the pictures of a send are kept, <ImagesDir>/<session>/<name>.png.
     // Empty: a send takes no picture.
     QString ImagesDir;
+    // The pause between the paste of the last picture and the text with its
+    // Enter. shortcut: a fixed 1 s a message (0.3 s was enough for a 4 MB PNG
+    // with claude 2.1.346), because the TUI gives no sign that an attachment
+    // is ready; replace it when one appears (the `[Image #N]` mark in the
+    // input of the session, or a state of the listing).
+    std::chrono::milliseconds PasteSettle{1'000};
 };
 
 // The chats of the sessions that are open (design.md §7, "Chat" and "Chat

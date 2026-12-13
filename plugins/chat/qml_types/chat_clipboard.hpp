@@ -21,7 +21,8 @@ public:
     // of cells or a page has both, and then the text is what the person means.
     Q_INVOKABLE bool hasImage() const;
     // {mime: "image/png", data: base64, bytes: the size of the PNG}; empty
-    // when there is no picture or it cannot be encoded.
+    // when there is no picture or it cannot be encoded. A side over 2048 px is
+    // scaled down to it first.
     Q_INVOKABLE QVariantMap takeImage() const;
 };
 

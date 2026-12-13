@@ -102,9 +102,11 @@ private:
     QStringList Warnings_;
     QSet<QString> UnknownKinds_;
     bool Waiting_ = false;
-    // `seq` and `messageId` of the image item just before, which the next
-    // chunk of its message may give a path; -1 when there is none.
-    std::int64_t ImageSeq_ = -1;
+    // The `seq` of the image items of one message that have no path yet, in
+    // order (the sources come after all the images, one for each), and the
+    // `messageId` of that message. Empty when the item just before is not one
+    // of them.
+    std::deque<std::int64_t> ImagesWithoutPath_;
     QString ImageMessage_;
 };
 

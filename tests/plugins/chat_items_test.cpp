@@ -66,10 +66,12 @@ ChatList Parsed(const QString& name) {
 
 // The fixture with "@IMAGE@" in the source of the image replaced by `source`;
 // the real path of a file is that of the machine, so the fixture has none.
-ChatList ParsedWithSource(const QString& name, const QString& source) {
+ChatList ParsedWithSource(const QString& name, const QString& source,
+                          const QString& second = {}) {
     ChatList list;
     for (QList<QByteArray> read : Reads(name)) {
         for (QByteArray& line : read) {
+            line.replace("@IMAGE2@", second.toUtf8());
             line.replace("@IMAGE@", source.toUtf8());
         }
         ApplyRead(list, read);
@@ -163,6 +165,31 @@ private slots:
             changed = changed || item.value("imagePath").toString() == path;
         }
         QVERIFY(changed);
+    }
+
+    // Two images: Claude Code writes both, then the two sources (seen with
+    // claude 2.1.346); the first source is the first image's, the second the
+    // second's.
+    void TheNthSourceIsThePathOfTheNthImage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QStringList paths;
+        for (const QString& name : {"one.png", "two.png"}) {
+            paths.append(dir.filePath(name));
+            QFile file(paths.last());
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        ChatList list =
+            ParsedWithSource("user_two_images_source", paths[0], paths[1]);
+        QCOMPARE(list.Items().size(), 4U);
+        QCOMPARE(list.Items()[0].value("kind").toString(), "user");
+        QCOMPARE(list.Items()[1].value("text").toString(), "[image]");
+        QCOMPARE(list.Items()[1].value("imagePath").toString(), paths[0]);
+        QCOMPARE(list.Items()[2].value("text").toString(), "[image]");
+        QCOMPARE(list.Items()[2].value("imagePath").toString(), paths[1]);
+        QCOMPARE(list.Items()[3].value("kind").toString(), "assistant");
+        QVERIFY(list.TakeWarnings().isEmpty());
     }
 
     void ASourceThatIsNotAFileHereStaysAText_data() {

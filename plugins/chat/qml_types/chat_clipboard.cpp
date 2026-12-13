@@ -6,7 +6,18 @@
 #include <QImage>
 #include <QMimeData>
 
+#include <algorithm>
+
 namespace roost::chat {
+
+namespace {
+
+// The longest side of a picture that goes to the backend: a photo is far
+// bigger than the limit of a message after PNG, and takes long to encode;
+// 2048 px is enough for a model to read.
+constexpr int MAX_SIDE = 2048;
+
+}  // namespace
 
 bool ChatClipboard::hasImage() const {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
@@ -18,7 +29,11 @@ QVariantMap ChatClipboard::takeImage() const {
     if (!hasImage()) {
         return {};
     }
-    const QImage image = QGuiApplication::clipboard()->image();
+    QImage image = QGuiApplication::clipboard()->image();
+    if (std::max(image.width(), image.height()) > MAX_SIDE) {
+        image = image.scaled(MAX_SIDE, MAX_SIDE, Qt::KeepAspectRatio,
+                             Qt::SmoothTransformation);
+    }
     QByteArray png;
     QBuffer buffer(&png);
     if (image.isNull() || !buffer.open(QIODevice::WriteOnly) ||

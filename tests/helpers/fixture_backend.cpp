@@ -167,7 +167,10 @@ QJsonArray& Received() {
     return received;
 }
 
-// fixchat.chat.<verb>: recorded in chat.calls, answered from chat.json.
+void Delay(const QJsonObject& answer);
+
+// fixchat.chat.<verb>: recorded in chat.calls, answered from chat.json (after
+// its "delayMs" or "holdUntilFile", as for any answer).
 void AnswerChat(const QJsonValue& id, const QString& verb,
                 const QJsonValue& args) {
     QFile calls("chat.calls");
@@ -191,6 +194,7 @@ void AnswerChat(const QJsonValue& id, const QString& verb,
             .value(verb == "history" && answers.contains(specific) ? specific
                                                                    : verb)
             .toObject();
+    Delay(answer);
     if (answer.contains("error")) {
         Send(
             {{"jsonrpc", "2.0"}, {"id", id}, {"error", answer.value("error")}});

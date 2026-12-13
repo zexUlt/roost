@@ -10,6 +10,11 @@
 
 namespace {
 
+QString& DataDirectory() {
+    static QString directory;
+    return directory;
+}
+
 struct TestEnvironment {
     TestEnvironment() {
         if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
@@ -31,6 +36,17 @@ struct TestEnvironment {
                         QDir::tempPath() + "/roost-test-no-jobs-" +
                         QString::number(QCoreApplication::applicationPid()))
                         .toUtf8());
+        }
+        // The data directory of roost (the adapter of the chat, the pictures
+        // of a send). Without it a backend takes the real one, which on macOS
+        // a changed HOME does not move. A directory of the temp directory,
+        // removed at exit; a test of the detail sets one of its own.
+        if (!qEnvironmentVariableIsSet("ROOST_DATA")) {
+            DataDirectory() = QDir::cleanPath(
+                QDir::tempPath() + "/roost-test-data-" +
+                QString::number(QCoreApplication::applicationPid()));
+            qputenv("ROOST_DATA", DataDirectory().toUtf8());
+            qAddPostRoutine([] { QDir(DataDirectory()).removeRecursively(); });
         }
         // Empty: the window makes no request for a newer release. A test of
         // the check sets a URL of its own.
