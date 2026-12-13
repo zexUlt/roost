@@ -27,7 +27,8 @@ bool IsTrue(const QVariantMap& map, const char* key);
 // The result has `seq`, `id`, `kind`, `truncated` always, `at` and `parentId`
 // when given, and by kind:
 //  - user, assistant, thinking, notice: `text` ("" when missing); notice also
-//    `level`, "info" unless "error";
+//    `level`, "info" unless "error"; user also `imagePath` when given (the
+//    local file of the picture the message carries);
 //  - tool: `name`, `toolKind` (one of ACP, else "other"), `title`, `input` (a
 //    map, {} when missing), `status` (pending, waiting, completed or failed,
 //    else "pending"), `output` when given, `diffs`.

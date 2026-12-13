@@ -1,5 +1,6 @@
 #include "claude/backend/chat_items.hpp"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -73,6 +74,25 @@ QString TextOfBlock(const QJsonObject& block, bool otherAsType) {
     }
     return type == QStringLiteral("image") ? QStringLiteral("[image]")
                                            : QStringLiteral("[%1]").arg(type);
+}
+
+// The path of "[Image: source: <path>]", the text block that follows an image
+// block of a user message: absolute, short, and a file that is there. Nothing
+// otherwise.
+constexpr qsizetype MAX_PATH_CHARS = 4096;
+
+QString ImageSourceOf(const QString& text) {
+    static const QString PREFIX = QStringLiteral("[Image: source: ");
+    if (!text.startsWith(PREFIX) || !text.endsWith(u']')) {
+        return {};
+    }
+    const QString path =
+        text.mid(PREFIX.size(), text.size() - PREFIX.size() - 1);
+    if (path.isEmpty() || path.size() > MAX_PATH_CHARS ||
+        !path.startsWith(u'/') || !QFileInfo(path).isFile()) {
+        return {};
+    }
+    return path;
 }
 
 QString TitleOf(const QString& title) {
@@ -298,6 +318,21 @@ void ChatList::Apply(const QJsonObject& update) {
     bool truncated = false;
     if (kind == QStringLiteral("user_message_chunk")) {
         const QString text = TextOfBlock(content, true);
+        const QString messageId = update.value(Key("messageId")).toString();
+        // The source of an image before it, in the same message: the first
+        // image without a path gets it, and the text block is not an item of
+        // its own. Claude Code writes all the images, then all the sources.
+        if (const QString source = ImageSourceOf(text);
+            !source.isEmpty() && !ImagesWithoutPath_.empty() &&
+            ImageMessage_ == messageId && NextSeq_ > FirstSeq_ &&
+            ImagesWithoutPath_.front() >= FirstSeq_) {
+            const std::int64_t seq = ImagesWithoutPath_.front();
+            ImagesWithoutPath_.pop_front();
+            Items_[static_cast<std::size_t>(seq - FirstSeq_)].insert(
+                Key("imagePath"), source);
+            Replaced(seq);
+            return;
+        }
         item.insert(Key("kind"), QStringLiteral("user"));
         if (text.startsWith(QStringLiteral("[Request interrupted by user"))) {
             item.insert(Key("kind"), QStringLiteral("notice"));
@@ -353,6 +388,18 @@ void ChatList::Apply(const QJsonObject& update) {
     if (truncated) {
         item.insert(Key("truncated"), true);
     }
+    const bool isImageChunk =
+        kind == QStringLiteral("user_message_chunk") &&
+        item.value(Key("kind")).toString() == QStringLiteral("user") &&
+        content.value(Key("type")).toString() == QStringLiteral("image");
+    const QString messageOfChunk = update.value(Key("messageId")).toString();
+    if (!isImageChunk || messageOfChunk != ImageMessage_) {
+        ImagesWithoutPath_.clear();
+    }
+    if (isImageChunk) {
+        ImagesWithoutPath_.push_back(NextSeq_);
+    }
+    ImageMessage_ = messageOfChunk;
     Push(std::move(item));
 }
 

@@ -2,10 +2,12 @@
 // on the streams the pinned claude-agent-acp gave for the transcripts of
 // tests/fixtures/claude_acp/, and on synthetic updates for what no stream has.
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <deque>
@@ -57,6 +59,21 @@ void ApplyRead(ChatList& list, const QList<QByteArray>& read) {
 ChatList Parsed(const QString& name) {
     ChatList list;
     for (const auto& read : Reads(name)) {
+        ApplyRead(list, read);
+    }
+    return list;
+}
+
+// The fixture with "@IMAGE@" in the source of the image replaced by `source`;
+// the real path of a file is that of the machine, so the fixture has none.
+ChatList ParsedWithSource(const QString& name, const QString& source,
+                          const QString& second = {}) {
+    ChatList list;
+    for (QList<QByteArray> read : Reads(name)) {
+        for (QByteArray& line : read) {
+            line.replace("@IMAGE2@", second.toUtf8());
+            line.replace("@IMAGE@", source.toUtf8());
+        }
         ApplyRead(list, read);
     }
     return list;
@@ -121,6 +138,110 @@ private slots:
         QCOMPARE(blocks.Items().size(), 3U);
         QCOMPARE(blocks.Items()[1].value("kind").toString(), "user");
         QCOMPARE(blocks.Items()[1].value("text").toString(), "[image]");
+        // No source of the image: no path to show.
+        QVERIFY(!blocks.Items()[1].contains("imagePath"));
+    }
+
+    // "[Image: source: <path>]" after the image block of the same message
+    // gives the image item its path, and is no item itself.
+    void TheSourceOfAnImageIsItsPathAndNotAnItem() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("a b#.png");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+        file.close();
+        ChatList list = ParsedWithSource("user_image_source", path);
+        QCOMPARE(list.Items().size(), 3U);
+        QCOMPARE(list.Items()[1].value("kind").toString(), "user");
+        QCOMPARE(list.Items()[1].value("text").toString(), "[image]");
+        QCOMPARE(list.Items()[1].value("imagePath").toString(), path);
+        QCOMPARE(list.Items()[2].value("kind").toString(), "assistant");
+        QVERIFY(list.TakeWarnings().isEmpty());
+        // The image item is among the changed ones of its seq.
+        bool changed = false;
+        for (const QJsonObject& item : list.TakeChanged()) {
+            changed = changed || item.value("imagePath").toString() == path;
+        }
+        QVERIFY(changed);
+    }
+
+    // Two images: Claude Code writes both, then the two sources (seen with
+    // claude 2.1.346); the first source is the first image's, the second the
+    // second's.
+    void TheNthSourceIsThePathOfTheNthImage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QStringList paths;
+        for (const QString& name : {"one.png", "two.png"}) {
+            paths.append(dir.filePath(name));
+            QFile file(paths.last());
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        ChatList list =
+            ParsedWithSource("user_two_images_source", paths[0], paths[1]);
+        QCOMPARE(list.Items().size(), 4U);
+        QCOMPARE(list.Items()[0].value("kind").toString(), "user");
+        QCOMPARE(list.Items()[1].value("text").toString(), "[image]");
+        QCOMPARE(list.Items()[1].value("imagePath").toString(), paths[0]);
+        QCOMPARE(list.Items()[2].value("text").toString(), "[image]");
+        QCOMPARE(list.Items()[2].value("imagePath").toString(), paths[1]);
+        QCOMPARE(list.Items()[3].value("kind").toString(), "assistant");
+        QVERIFY(list.TakeWarnings().isEmpty());
+    }
+
+    void ASourceThatIsNotAFileHereStaysAText_data() {
+        QTest::addColumn<QString>("source");
+        QTest::newRow("missing") << "/no/such/dir/x.png";
+        QTest::newRow("relative") << "x.png";
+        QTest::newRow("directory") << QDir::tempPath();
+    }
+    void ASourceThatIsNotAFileHereStaysAText() {
+        QFETCH(QString, source);
+        ChatList list = ParsedWithSource("user_image_source", source);
+        QCOMPARE(list.Items().size(), 4U);
+        QCOMPARE(list.Items()[1].value("text").toString(), "[image]");
+        QVERIFY(!list.Items()[1].contains("imagePath"));
+        QCOMPARE(list.Items()[2].value("text").toString(),
+                 "[Image: source: " + source + "]");
+    }
+
+    // A source that does not follow the image of its own message is text.
+    void ASourceOfAnotherMessageIsNotTakenForTheImage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("a.png");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        const QJsonObject image{
+            {"sessionUpdate", "user_message_chunk"},
+            {"content", QJsonObject{{"type", "image"}, {"data", "eA=="}}},
+            {"messageId", "m1"}};
+        QJsonObject source =
+            Chunk("user_message_chunk", "[Image: source: " + path + "]");
+        source.insert("messageId", "m2");
+        ChatList other;
+        other.Apply(image);
+        other.Apply(source);
+        QCOMPARE(other.Items().size(), 2U);
+        QVERIFY(!other.Items()[0].contains("imagePath"));
+        // Not the item right after the image either.
+        source.insert("messageId", "m1");
+        ChatList later;
+        later.Apply(image);
+        later.Apply(Chunk("agent_message_chunk", "between"));
+        later.Apply(source);
+        QCOMPARE(later.Items().size(), 3U);
+        QVERIFY(!later.Items()[0].contains("imagePath"));
+        // The same message does.
+        ChatList same;
+        same.Apply(image);
+        same.Apply(source);
+        QCOMPARE(same.Items().size(), 1U);
+        QCOMPARE(same.Items()[0].value("imagePath").toString(), path);
     }
 
     void TheResultOfAToolChangesTheCallInPlace() {

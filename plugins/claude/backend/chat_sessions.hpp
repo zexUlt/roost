@@ -28,6 +28,11 @@ inline constexpr std::chrono::milliseconds MIN_READ_PAUSE{100};
 inline constexpr int MAX_PAGE_ITEMS = 200;
 inline constexpr std::size_t MAX_PAGE_BYTES = 4ULL * 1024 * 1024;
 inline constexpr std::size_t MAX_SEND_BYTES = 256ULL * 1024;
+// The pictures of one send, in bytes before base64: one picture, all of them
+// (their base64 and the frame of the request stay under 16 MiB, frame.hpp).
+inline constexpr std::size_t MAX_IMAGE_BYTES = 5ULL * 1024 * 1024;
+inline constexpr std::size_t MAX_IMAGES_BYTES = 10ULL * 1024 * 1024;
+inline constexpr int MAX_IMAGES = 8;
 
 struct ChatHost {
     // bus.publish of an event of this plugin.
@@ -47,6 +52,15 @@ struct ChatOptions {
     AcpReader::Options Reader;
     // Esc is sent at most once in this time.
     std::chrono::milliseconds InterruptGap{1'000};
+    // Where the pictures of a send are kept, <ImagesDir>/<session>/<name>.png.
+    // Empty: a send takes no picture.
+    QString ImagesDir;
+    // The pause between the paste of the last picture and the text with its
+    // Enter. shortcut: a fixed 1 s a message (0.3 s was enough for a 4 MB PNG
+    // with claude 2.1.346), because the TUI gives no sign that an attachment
+    // is ready; replace it when one appears (the `[Image #N]` mark in the
+    // input of the session, or a state of the listing).
+    std::chrono::milliseconds PasteSettle{1'000};
 };
 
 // The chats of the sessions that are open (design.md §7, "Chat" and "Chat
@@ -67,6 +81,7 @@ public:
     ChatSessions& operator=(const ChatSessions&) = delete;
 
     // The sessions of the last successful run of `claude agents`.
+    // The files of the pictures of a session that is not in it go away.
     void OnListing(const std::vector<Session>& sessions);
 
     // `reply` gets {rev, items, more, status, runtime}, or InvalidParams for a
@@ -77,7 +92,11 @@ public:
     bool Close(const QString& id);
     // {session, before, limit?} -> {rev, items, more}
     plugin::jsonrpc::Result History(const QJsonObject& args);
-    void Send(const QString& id, const QJsonValue& text, Reply reply);
+    // `images` is absent, null or [{mime: "image/png", data: <base64>}]: each
+    // goes to a file of ImagesDir, then to the session as a pasted path, and
+    // the text after them.
+    void Send(const QString& id, const QJsonValue& text,
+              const QJsonValue& images, Reply reply);
     void Interrupt(const QString& id, Reply reply);
 
     // Tells whether the session has a chat open.
@@ -105,6 +124,11 @@ private:
     QString NearestDirectory(const Chat& chat) const;
     void AbandonReads();
     QString ConfigDirectory() const;
+    void RemoveGoneImages();
+    // Sends the requests of `session.send` one after the other; the reply is
+    // that of the first failure or of the last.
+    void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
+                    Reply reply);
 
     QJsonObject OpenResult(const Chat& chat) const;
     QJsonObject StatusOf(const Chat& chat) const;
@@ -124,6 +148,8 @@ private:
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
     std::set<QString> Warned_;
+    // Sessions with a send under way: its pastes and the text go together.
+    std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
 };
 

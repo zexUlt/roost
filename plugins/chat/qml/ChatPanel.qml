@@ -82,6 +82,15 @@ FocusScope {
         }
     }
     property bool sending: false
+    // The pictures pasted into the input and not sent yet: {mime, data
+    // (base64), bytes}. The window keeps them in memory; the backend writes the
+    // files.
+    property var images: []
+    // What one message carries (the backend refuses more): the frame of the
+    // protocol is 16 MiB, and base64 is a third larger.
+    readonly property int maxImages: 8
+    readonly property int maxImageBytes: 5 * 1024 * 1024
+    readonly property int maxImagesBytes: 10 * 1024 * 1024
     // Ids of the subscriptions of the opened session.
     property var subscriptions: []
     // Counts opens: an answer of an earlier one is dropped.
@@ -101,7 +110,7 @@ FocusScope {
         return runtime === "consent" || runtime === "declined" || runtime === "installing" || runtime === "failed" ? runtime : "";
     }
     readonly property bool feedShown: chat !== null && cardKind === ""
-    readonly property bool canSend: feedShown && state !== "blocked" && !sending && input.text.trim() !== ""
+    readonly property bool canSend: feedShown && state !== "blocked" && !sending && (input.text.trim() !== "" || images.length > 0)
     readonly property bool canInterrupt: feedShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
     // desktop notification of it (window.shownSessions, 19-ux.md).
@@ -236,6 +245,8 @@ FocusScope {
         noChat = false;
         actionError = "";
         sending = false;
+        // The pictures were pasted for this session, not for the next one.
+        images = [];
         if (model !== null) {
             model.destroy();
         }
@@ -278,20 +289,65 @@ FocusScope {
         actionError = "";
         const model = chat;
         const ref = openedRef;
-        Roost.commands.run(ref.agent + ".chat.send", {
-            "session": ref.id,
-            "text": text
-        }, error => {
+        const sentImages = images;
+        const args = {
+            "session": ref.id
+        };
+        // Pictures alone are a message: the backend sends only Enter after them.
+        if (text.trim() !== "") {
+            args.text = text;
+        }
+        if (sentImages.length > 0) {
+            args.images = sentImages.map(image => ({
+                        "mime": image.mime,
+                        "data": image.data
+                    }));
+        }
+        Roost.commands.run(ref.agent + ".chat.send", args, error => {
             if (chat !== model) {
                 return;
             }
             sending = false;
             if (error) {
                 actionError = "Not sent: " + errorText(error);
-            } else if (input.text === text) {
-                input.clear();
+            } else {
+                // The thumbnails that went, whatever the text is now; a picture
+                // pasted while the send was on stays.
+                images = images.filter(image => sentImages.indexOf(image) < 0);
+                if (input.text === text) {
+                    input.clear();
+                }
             }
         });
+    }
+
+    function mebibytes(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(1) + " MiB";
+    }
+
+    // Cmd+V or Ctrl+V with a picture on the clipboard: a thumbnail over the
+    // input. A picture over a limit is not added, and the line above the input
+    // says which limit.
+    function pasteImage() {
+        const image = ChatClipboard.takeImage();
+        if (!image.data) {
+            actionError = "Could not read the image from the clipboard.";
+            return;
+        }
+        const total = images.reduce((sum, one) => sum + one.bytes, 0);
+        if (image.bytes > maxImageBytes) {
+            actionError = "Image not added: it is " + mebibytes(image.bytes) + ", and one image can be up to " + mebibytes(maxImageBytes) + ". Copy a smaller one.";
+        } else if (images.length >= maxImages || total + image.bytes > maxImagesBytes) {
+            actionError = "Image not added: a message takes up to " + maxImages + " images and " + mebibytes(maxImagesBytes) + " together. Remove one or send first.";
+        } else {
+            actionError = "";
+            images = images.concat([image]);
+        }
+    }
+
+    function removeImage(index) {
+        images = images.filter((image, at) => at !== index);
+        input.forceActiveFocus();
     }
 
     function interrupt() {
@@ -706,16 +762,42 @@ FocusScope {
                             id: userRow
 
                             required property string text
+                            // The local file of the picture of the message;
+                            // missing when the backend has no path.
+                            required property var imagePath
+
+                            readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
 
                             width: ListView.view.width
-                            implicitHeight: userText.implicitHeight + 16
+                            implicitHeight: (hasImage ? userImage.height + 8 : userText.implicitHeight) + 16
                             radius: Roost.theme.radiusControl
                             color: Roost.theme.selectedBackground
+
+                            Image {
+                                id: userImage
+
+                                objectName: "chatRowImage"
+                                visible: userRow.hasImage
+                                x: 8
+                                y: 8
+                                // A box of its own size, so the row does not
+                                // change its height when the file is read.
+                                width: Roost.theme.rowHeight * 3
+                                height: Roost.theme.rowHeight * 3
+                                asynchronous: true
+                                fillMode: Image.PreserveAspectFit
+                                horizontalAlignment: Image.AlignLeft
+                                sourceSize.width: width * 2
+                                sourceSize.height: height * 2
+                                source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
+                                Accessible.name: "Image in the message"
+                            }
 
                             Text {
                                 id: userText
 
                                 objectName: "chatRowText"
+                                visible: !userRow.hasImage
                                 x: 8
                                 y: 8
                                 width: parent.width - 16
@@ -1093,6 +1175,53 @@ FocusScope {
             color: Roost.theme.error
         }
 
+        Flow {
+            objectName: "chatImages"
+            Layout.fillWidth: true
+            visible: root.feedShown && root.images.length > 0
+            spacing: Roost.theme.rowGap
+
+            Repeater {
+                model: root.images
+
+                delegate: Item {
+                    id: thumb
+
+                    required property var modelData
+                    required property int index
+
+                    objectName: "chatImage"
+                    width: Roost.theme.rowHeight
+                    height: Roost.theme.rowHeight
+
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        fillMode: Image.PreserveAspectFit
+                        sourceSize.width: width * 2
+                        sourceSize.height: height * 2
+                        source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
+                        Accessible.name: "Pasted image"
+                    }
+
+                    PanelButton {
+                        objectName: "chatImageRemove"
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        // At least 24 px, the smallest target of WCAG 2.5.8.
+                        width: Roost.theme.rowHeight / 2
+                        height: Roost.theme.rowHeight / 2
+                        implicitHeight: Roost.theme.rowHeight / 2
+                        leftPadding: 0
+                        rightPadding: 0
+                        text: "×"
+                        Accessible.name: "Remove image"
+                        onClicked: root.removeImage(thumb.index)
+                    }
+                }
+            }
+        }
+
         FocusScope {
             id: inputScope
 
@@ -1118,6 +1247,16 @@ FocusScope {
 
                         objectName: "chatInput"
                         focus: true
+
+                        // Edit > Paste of the window menu (Main.qml, editText):
+                        // a picture on the clipboard as with the key, else text.
+                        function pasteFromMenu() {
+                            if (ChatClipboard.hasImage()) {
+                                root.pasteImage();
+                            } else {
+                                paste();
+                            }
+                        }
                         wrapMode: TextEdit.Wrap
                         placeholderText: root.state === "blocked" ? "The session waits for you in the terminal" : "Message"
                         leftPadding: 12
@@ -1154,6 +1293,9 @@ FocusScope {
                             }
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                                 root.send();
+                                event.accepted = true;
+                            } else if ((event.matches(StandardKey.Paste) || (Qt.platform.os === "linux" && event.key === Qt.Key_V && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier))) && ChatClipboard.hasImage()) {
+                                root.pasteImage();
                                 event.accepted = true;
                             } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
                                 feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.height : feed.height);

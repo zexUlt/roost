@@ -57,6 +57,8 @@ qt_add_qml_module(chat_qml
     SOURCES
         module/chat_model_foreign.cpp
         module/chat_model_foreign.hpp
+        qml_types/chat_clipboard.cpp
+        qml_types/chat_clipboard.hpp
         qml_types/chat_markdown.cpp
         qml_types/chat_markdown.hpp
     NO_CACHEGEN

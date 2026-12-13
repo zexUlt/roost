@@ -468,6 +468,7 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
     if (id == CHAT_SEND) {
         return Async([=, this](ChatSessions::Reply reply) {
             Sessions_.Send(session, object.value(QStringLiteral("text")),
+                           object.value(QStringLiteral("images")),
                            std::move(reply));
         });
     }
