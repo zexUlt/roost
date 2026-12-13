@@ -21,8 +21,9 @@ import RoostChat
 //
 // What is on screen:
 //  - the runtime of the agent's reader (`consent`, `declined`, `installing`,
-//    `failed`) stands in for the feed and the input, as a card with buttons,
-//    inline and not modal, and it does not take the keyboard;
+//    `failed`) stands in for the feed and the input, as one line with "Open
+//    Settings" (the question, the download and Cancel are on the settings page
+//    of the plugin) and "Answer in terminal";
 //  - otherwise the feed: markdown of the assistant, the cards of tools with
 //    their output and diffs, notices; the line of the state (working, waiting
 //    for the person); the input with Send and Interrupt;
@@ -32,7 +33,7 @@ import RoostChat
 //    buttons: the keys that answer a prompt are not verified (ADR 015).
 //
 // Keyboard: the panel is a focus scope that holds the input (or the first
-// button of the card), so that the focus commands of the layout land there.
+// button of the line), so that the focus commands of the layout land there.
 // Enter sends, Shift+Enter is a new line, PageUp and PageDown in the input
 // scroll the feed; Tab goes on to the feed, which scrolls by Up, Down, PageUp,
 // PageDown, Home and End and has the focus ring, and to the buttons.
@@ -41,6 +42,10 @@ FocusScope {
 
     objectName: "chatPanel"
     focus: true
+
+    // Set by the loader before Component.onCompleted: the id of the plugin of
+    // the panel, whose settings page "Open Settings" opens.
+    property string pluginId
 
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
@@ -100,31 +105,30 @@ FocusScope {
 
     readonly property string state: chat ? chat.state : ""
     readonly property string runtimeState: chat ? chat.runtimeState : ""
-    // The card instead of the feed: one of consent, declined, installing,
+    // The line instead of the feed: one of consent, declined, installing,
     // failed (the runtime, or an open that failed), else "".
-    readonly property string cardKind: {
+    readonly property string lineKind: {
         if (openError !== "" || noChat) {
             return "failed";
         }
         const runtime = runtimeState;
         return runtime === "consent" || runtime === "declined" || runtime === "installing" || runtime === "failed" ? runtime : "";
     }
-    readonly property bool feedShown: chat !== null && cardKind === ""
+    readonly property bool feedShown: chat !== null && lineKind === ""
     readonly property bool canSend: feedShown && state !== "blocked" && !sending && (input.text.trim() !== "" || images.length > 0)
     readonly property bool canInterrupt: feedShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
     // desktop notification of it (window.shownSessions, 19-ux.md).
     readonly property bool showsSession: visible && feedShown && session !== null && session !== undefined
 
-    // The keyboard goes to the input, or to the first button of the card.
+    // The keyboard goes to the input, or to the first button of the line
+    // ("Answer in terminal" when the agent has no chat and there is no other).
     function takeKeyboard() {
         forceActiveFocus();
         if (feedShown) {
             input.forceActiveFocus();
         } else {
-            if (!noChat) {
-                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
-            }
+            (noChat ? lineAnswer : linePrimary).forceActiveFocus(Qt.TabFocusReason);
         }
     }
 
@@ -369,26 +373,6 @@ FocusScope {
         });
     }
 
-    // The answer of the person to the question of the download. The runtime
-    // event that follows changes the card of every open panel.
-    function setup(allow) {
-        if (openedRef === null) {
-            return;
-        }
-        actionError = "";
-        const model = chat;
-        Roost.commands.run(openedRef.agent + ".chat.setup", {
-            "allow": allow
-        }, error => {
-            if (chat !== model) {
-                return;
-            }
-            if (error) {
-                actionError = "Could not set up the chat: " + errorText(error);
-            }
-        });
-    }
-
     // The command of the list that opens the session in its terminal.
     function answerInTerminal() {
         // The session first: the slot takes it from this panel when it shows
@@ -541,10 +525,6 @@ FocusScope {
         return kind === "add" ? Roost.theme.stateWorking : kind === "del" ? Roost.theme.error : Roost.theme.textSecondary;
     }
 
-    function sizeText(bytes) {
-        return bytes > 0 ? " (" + (bytes / 1048576).toFixed(1) + "\u00a0MB)" : "";
-    }
-
     // The text of the state line; empty when there is nothing to say.
     readonly property string stateText: {
         switch (state) {
@@ -614,12 +594,12 @@ FocusScope {
     // The runtime or the state changed under the keyboard: it stays in the
     // panel, on what is there now.
     onFeedShownChanged: {
-        if (activeFocus || cardScope.activeFocus || inputScope.activeFocus) {
-            // Not when it is already on the card (Tab came before this ran):
+        if (activeFocus || lineScope.activeFocus || inputScope.activeFocus) {
+            // Not when it is already on the line (Tab came before this ran):
             // it would take the keyboard back to the first button.
             Qt.callLater(() => {
                 // The panel may be gone by the time this runs.
-                if (cardScope && (feedShown || !cardScope.activeFocus)) {
+                if (lineScope && (feedShown || !lineScope.activeFocus)) {
                     takeKeyboard();
                 }
             });
@@ -630,6 +610,87 @@ FocusScope {
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
         spacing: Roost.theme.panelGap
+
+        // The runtime instead of the feed: one line, and the way to the page
+        // where the person answers it. Not modal, and the keyboard is the
+        // person's.
+        FocusScope {
+            id: lineScope
+
+            objectName: "chatRuntimeLine"
+            Layout.fillWidth: true
+            Layout.preferredHeight: lineRow.implicitHeight
+            visible: root.lineKind !== ""
+            focus: !root.feedShown
+
+            RowLayout {
+                id: lineRow
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: Roost.theme.panelGap
+
+                Text {
+                    objectName: "chatRuntimeText"
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    font: Roost.theme.metaFont
+                    color: root.noChat ? Roost.theme.textSecondary : root.lineKind === "failed" ? Roost.theme.error : Roost.theme.text
+                    text: {
+                        const chat = root.chat;
+                        if (root.noChat) {
+                            return "This agent has no chat.";
+                        }
+                        if (root.openError !== "") {
+                            return "Chat could not start: " + root.oneLine(root.openError);
+                        }
+                        switch (root.lineKind) {
+                        case "consent":
+                            return "Chat needs the Claude ACP adapter.";
+                        case "declined":
+                            return "Chat is off: the Claude ACP adapter is not downloaded.";
+                        case "installing":
+                            return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
+                        case "failed":
+                            return "Chat could not start: " + root.oneLine(chat ? chat.runtimeProblem : "");
+                        default:
+                            return "";
+                        }
+                    }
+                }
+
+                // One element that changes its text and its action, so that a
+                // change of the runtime does not take the keyboard from it.
+                ChatButton {
+                    id: linePrimary
+
+                    objectName: "chatLinePrimary"
+                    visible: !root.noChat
+                    primary: true
+                    focus: !root.noChat
+                    text: root.openError !== "" ? "Retry" : "Open Settings"
+                    onClicked: {
+                        if (root.openError !== "") {
+                            root.restart();
+                        } else {
+                            Roost.commands.runByPerson("shell.settings", {
+                                "plugin": root.pluginId
+                            });
+                        }
+                    }
+                }
+
+                ChatButton {
+                    id: lineAnswer
+
+                    objectName: "chatLineAnswer"
+                    focus: root.noChat
+                    text: "Answer in terminal"
+                    onClicked: root.answerInTerminal()
+                }
+            }
+        }
 
         // Why the session is not read, from `status.problem`.
         Rectangle {
@@ -1205,7 +1266,7 @@ FocusScope {
                                     color: Roost.theme.textMuted
                                 }
 
-                                PanelButton {
+                                ChatButton {
                                     objectName: "chatToolAnswer"
                                     visible: toolRow.status === "waiting"
                                     text: "Answer in terminal"
@@ -1224,7 +1285,7 @@ FocusScope {
             // of Tab. Below the end of the selection; above its start when
             // there is no room below; kept inside the feed; gone while the
             // selection is out of view.
-            PanelButton {
+            ChatButton {
                 id: quoteButton
 
                 objectName: "chatQuoteButton"
@@ -1359,104 +1420,6 @@ FocusScope {
                 font: Roost.theme.metaFont
                 color: Roost.theme.textMuted
             }
-
-            // The runtime instead of the feed. Not modal: the keyboard is the
-            // person's, the buttons are on the way of Tab.
-            FocusScope {
-                id: cardScope
-
-                objectName: "chatCard"
-                anchors.fill: parent
-                visible: root.cardKind !== ""
-                focus: !root.feedShown
-
-                ColumnLayout {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Roost.theme.panelGap
-
-                    Text {
-                        objectName: "chatCardText"
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        font: Roost.theme.rowFont
-                        color: root.noChat ? Roost.theme.textSecondary : root.cardKind === "failed" ? Roost.theme.error : Roost.theme.text
-                        text: {
-                            const chat = root.chat;
-                            switch (root.cardKind) {
-                            case "consent":
-                                return "Chat reads the history of a session with the Claude ACP adapter. roost downloads it once from GitHub" + root.sizeText(chat.downloadBytes) + ". The terminal works without it.";
-                            case "declined":
-                                return "Chat is off: the Claude ACP adapter is not downloaded. The terminal still works: choose Answer in terminal.";
-                            case "installing":
-                                return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
-                            case "failed":
-                                if (root.noChat) {
-                                    return "This agent has no chat.";
-                                }
-                                return "Chat could not start: " + root.oneLine(root.openError !== "" ? root.openError : (chat ? chat.runtimeProblem : ""));
-                            default:
-                                return "";
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        spacing: Roost.theme.panelGap
-
-                        PanelButton {
-                            id: cardPrimary
-
-                            objectName: "chatCardPrimary"
-                            visible: !root.noChat
-                            primary: true
-                            focus: !root.noChat
-                            text: {
-                                switch (root.cardKind) {
-                                case "installing":
-                                    return "Cancel";
-                                case "failed":
-                                    return "Retry";
-                                default:
-                                    return "Download";
-                                }
-                            }
-                            onClicked: {
-                                switch (root.cardKind) {
-                                case "installing":
-                                    root.setup(false);
-                                    break;
-                                case "failed":
-                                    root.restart();
-                                    break;
-                                default:
-                                    root.setup(true);
-                                }
-                            }
-                        }
-
-                        PanelButton {
-                            objectName: "chatCardAnswer"
-                            visible: root.cardKind === "declined" || root.cardKind === "failed"
-                            text: "Answer in terminal"
-                            onClicked: root.answerInTerminal()
-                        }
-
-                        PanelButton {
-                            objectName: "chatCardDecline"
-                            visible: root.cardKind === "consent"
-                            text: "Don't Download"
-                            onClicked: {
-                                // The button goes with the answer: the keyboard
-                                // goes to the one that stays.
-                                cardPrimary.forceActiveFocus(Qt.TabFocusReason);
-                                root.setup(false);
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         // The state of the session, and the way to answer it in the terminal.
@@ -1476,7 +1439,7 @@ FocusScope {
                 color: root.state === "blocked" ? Roost.theme.attention : root.state === "failed" ? Roost.theme.error : Roost.theme.textSecondary
             }
 
-            PanelButton {
+            ChatButton {
                 objectName: "chatStateAnswer"
                 visible: root.state === "blocked"
                 text: "Answer in terminal"
@@ -1523,7 +1486,7 @@ FocusScope {
                         Accessible.name: "Pasted image"
                     }
 
-                    PanelButton {
+                    ChatButton {
                         objectName: "chatImageRemove"
                         anchors.top: parent.top
                         anchors.right: parent.right
@@ -1647,7 +1610,7 @@ FocusScope {
                     Layout.maximumWidth: Layout.preferredWidth
                     spacing: Roost.theme.rowGap
 
-                    PanelButton {
+                    ChatButton {
                         id: sendButton
 
                         objectName: "chatSend"
@@ -1666,7 +1629,7 @@ FocusScope {
                         }
                     }
 
-                    PanelButton {
+                    ChatButton {
                         id: interruptButton
 
                         objectName: "chatInterrupt"
@@ -1684,60 +1647,6 @@ FocusScope {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    // The controls of the panel, in the light style (design.md §18). The plugin
-    // does not import them from the shell: they follow the same tokens as
-    // FormButton of the shell and PanelButton of the sessions list.
-    component PanelButton: Button {
-        id: control
-
-        // The main button: the accepting one.
-        property bool primary: false
-
-        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        rightPadding: 12
-        font: Roost.theme.rowFont
-
-        Keys.onReturnPressed: {
-            if (control.enabled && control.visible) {
-                control.clicked();
-            }
-        }
-        Keys.onEnterPressed: {
-            if (control.enabled && control.visible) {
-                control.clicked();
-            }
-        }
-
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: !control.enabled ? Roost.theme.textMuted : control.primary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        }
-
-        background: Rectangle {
-            implicitWidth: 64
-            radius: Roost.theme.radiusControl
-            color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.surface)
-            border.width: 1
-            border.color: control.primary && control.enabled ? color : Roost.theme.line
-
-            // The ring of the focus, outside with a gap of 2 px.
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: control.visualFocus
-                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
             }
         }
     }
