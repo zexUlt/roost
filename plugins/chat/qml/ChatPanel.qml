@@ -427,7 +427,8 @@ FocusScope {
             "string": Roost.theme.stateWorking,
             "number": Roost.theme.warning,
             "deleted": Roost.theme.error,
-            "inserted": Roost.theme.stateWorking
+            "inserted": Roost.theme.stateWorking,
+            "link": Roost.theme.accent
         })
 
     // The markdown of the assistant as the feed shows it: raw HTML is off in
@@ -437,6 +438,32 @@ FocusScope {
     // `revision` is its argument for that, and is not read here.
     function safeMarkdown(text, revision) {
         return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
+    }
+
+    // The selection of a message's TextEdit (chat.quote, the context menu
+    // item and the button by the selection) as a quote in the input. Does
+    // nothing without a selection, so a stale key or palette run is silent.
+    function quoteSelection(textEdit) {
+        if (textEdit === null || textEdit.selectedText === "") {
+            return;
+        }
+        const markdown = ChatMarkdown.quote(textEdit.textDocument, textEdit.selectionStart, textEdit.selectionEnd);
+        if (markdown === "") {
+            return;
+        }
+        insertQuote(markdown);
+    }
+
+    // `markdown` (already "> " lines) goes into the input at the cursor: on a
+    // new line first if the cursor sits mid-line, then an empty line, and the
+    // cursor after it (TextEdit.insert leaves the cursor at the end of what
+    // it inserted). Quoting again repeats this at the new cursor.
+    function insertQuote(markdown) {
+        const cursor = input.cursorPosition;
+        const lineStart = input.text.lastIndexOf("\n", cursor - 1) + 1;
+        const midLine = cursor > lineStart;
+        input.insert(cursor, (midLine ? "\n" : "") + markdown + "\n\n");
+        input.forceActiveFocus();
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
@@ -525,7 +552,23 @@ FocusScope {
         }
     }
 
-    Component.onCompleted: sync()
+    Component.onCompleted: {
+        if (Roost.commands !== null) {
+            // The key and the palette run this on whichever message's
+            // TextEdit has the focus and a selection; without one (another
+            // panel has the keyboard, or nothing is selected) it declines,
+            // same as no key at all.
+            Roost.commands.registerCommand("chat.quote", () => {
+                const focused = root.Window.activeFocusItem;
+                if (focused === null || focused.objectName !== "chatRowText" || focused.selectedText === undefined || focused.selectedText === "") {
+                    return Roost.commands.decline;
+                }
+                quoteSelection(focused);
+                return true;
+            });
+        }
+        sync();
+    }
 
     Connections {
         target: Roost
@@ -821,7 +864,11 @@ FocusScope {
                             width: ListView.view.width
                             implicitHeight: assistantText.implicitHeight + 8
 
-                            Text {
+                            // Selectable, so a part of the answer can be
+                            // copied or quoted (chat.quote); the colour of a
+                            // link is baked into the HTML (safeMarkdown), as
+                            // TextEdit has no linkColor of its own.
+                            TextEdit {
                                 id: assistantText
 
                                 objectName: "chatRowText"
@@ -829,11 +876,61 @@ FocusScope {
                                 y: 4
                                 width: parent.width - 16
                                 text: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
-                                textFormat: Text.RichText
-                                wrapMode: Text.Wrap
+                                textFormat: TextEdit.RichText
+                                wrapMode: TextEdit.Wrap
                                 font: Roost.theme.rowFont
                                 color: Roost.theme.text
-                                linkColor: Roost.theme.accent
+                                readOnly: true
+                                selectByMouse: true
+                                selectByKeyboard: true
+                                persistentSelection: false
+                                cursorVisible: false
+                                selectionColor: Roost.theme.selection
+                                selectedTextColor: Roost.theme.textStrong
+
+                                // The context menu of the message: it only
+                                // takes the right button, so the left one
+                                // still selects text as TextEdit does on its
+                                // own.
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.RightButton
+                                    onClicked: assistantMenu.popup()
+                                }
+
+                                Menu {
+                                    id: assistantMenu
+
+                                    objectName: "chatRowMenu"
+
+                                    MenuItem {
+                                        objectName: "chatCopyMenuItem"
+                                        text: "Copy"
+                                        onTriggered: assistantText.copy()
+                                    }
+
+                                    MenuItem {
+                                        objectName: "chatQuoteMenuItem"
+                                        text: "Quote"
+                                        enabled: assistantText.selectedText !== ""
+                                        onTriggered: root.quoteSelection(assistantText)
+                                    }
+                                }
+                            }
+
+                            // The button by the selection (19-ux.md): a
+                            // second way to quote it, by the end of the
+                            // selection, next to the mouse click that made it.
+                            PanelButton {
+                                id: assistantQuoteButton
+
+                                objectName: "chatQuoteButton"
+                                visible: assistantText.selectedText !== ""
+                                text: "Quote"
+                                x: assistantText.x + Math.min(assistantText.cursorRectangle.x, assistantText.width - width)
+                                y: assistantText.y + assistantText.cursorRectangle.y + assistantText.cursorRectangle.height + 4
+                                z: 1
+                                onClicked: root.quoteSelection(assistantText)
                             }
                         }
                     }

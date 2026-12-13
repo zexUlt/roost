@@ -1,10 +1,13 @@
 #include "chat/qml_types/chat_markdown.hpp"
 
 #include <QFontInfo>
+#include <QQuickTextDocument>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFragment>
+
+#include "chat/qml_types/chat_quote.hpp"
 
 #include <utility>
 #include <vector>
@@ -14,6 +17,12 @@ namespace roost::chat {
 ChatMarkdown::ChatMarkdown(QObject* parent) : QObject(parent) {
     connect(&Highlighter_, &AsyncHighlighter::Done, this,
             &ChatMarkdown::revisionChanged);
+}
+
+QString ChatMarkdown::quote(QQuickTextDocument* document, int start,
+                            int end) const {
+    return quoteOf(document == nullptr ? nullptr : document->textDocument(),
+                   start, end);
 }
 
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
@@ -26,6 +35,7 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
     // Back to front, so that a cut does not move the ones before it.
     std::vector<std::pair<int, int>> images;
     std::vector<std::pair<int, int>> codes;
+    std::vector<std::pair<int, int>> links;
     // The markdown names the family `monospace`, which a system may not have:
     // the code font of the caller is put in its place.
     QTextCursor cursor(&document);
@@ -34,6 +44,9 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
             const QTextCharFormat format = fragment.charFormat();
+            if (format.isAnchor()) {
+                links.emplace_back(fragment.position(), fragment.length());
+            }
             if (format.isImageFormat()) {
                 images.emplace_back(fragment.position(), fragment.length());
             } else if (format.fontFamilies().toStringList().contains(
@@ -49,6 +62,16 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         cursor.setPosition(position);
         cursor.setPosition(position + length, QTextCursor::KeepAnchor);
         cursor.mergeCharFormat(code);
+    }
+    // TextEdit has no linkColor, as Text has: the colour is in the document.
+    if (colors.value("link").value<QColor>().isValid()) {
+        QTextCharFormat link;
+        link.setForeground(colors.value("link").value<QColor>());
+        for (const auto& [position, length] : links) {
+            cursor.setPosition(position);
+            cursor.setPosition(position + length, QTextCursor::KeepAnchor);
+            cursor.mergeCharFormat(link);
+        }
     }
     CodePalette palette;
     palette[static_cast<size_t>(ETokenKind::Comment)] =
@@ -69,6 +92,7 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);
         cursor.removeSelectedText();
     }
+    markCodeBlocks(document);
     return document.toHtml();
 }
 

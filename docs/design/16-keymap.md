@@ -177,6 +177,7 @@
 | `claude.stop` | нет (только палитра) | `TerminalPanel.qml`: без `args` запускает `claude.stop` с `{session}` показанной сессии; остальное — как у `claude.respawn` |
 | `layout.splitRight`, `layout.splitDown` | `Ctrl+Shift+D`, `Ctrl+Shift+E`; `mac`: `Cmd+D`, `Cmd+Shift+D`; без `when` | `LayoutView.qml`: делит панель (аргумент `panel` — тип новой) |
 | `chat.open` | `Ctrl+Shift+K`, `mac`: `Cmd+Shift+K`; без `when` (вклад плагина `chat`) | `LayoutView.qml`: правка `openChat`, чат рядом с терминалом с той же связью; чат с этой связью уже есть — клавиатура в него (06-panels.md, «Чат рядом с терминалом») |
+| `chat.quote` | `Ctrl+Shift+Y`, `mac`: `Cmd+Shift+Y`, `when` `chat.view` (вклад плагина `chat`) | `ChatPanel.qml`: без `args` цитирует выделение сообщения агента — то же, что пункт меню «Quote» и кнопка у выделения; нет выделения в фокусе — `decline` |
 | `layout.intoTabs`, `layout.outOfTabs` | нет | `LayoutView.qml`: панель в стопку вкладок и обратно |
 | `layout.moveLeft`, `layout.moveRight`, `layout.moveUp`, `layout.moveDown` | только `mac`: `Cmd+Shift+Alt+` `Left`, `Right`, `Up`, `Down`; без `when`; на Linux нет (`⌃⇧⌥стрелки` заняты GNOME) | `LayoutView.qml`: сдвигает панель на шаг в своём сплите или выводит её в родительский (`06-panels.md`, «Правка раскладки»); нельзя — отказ в полосе проблем |
 | `layout.rotate` | нет | `LayoutView.qml`: сплит над панелью меняет направление, размеры сохраняются |
