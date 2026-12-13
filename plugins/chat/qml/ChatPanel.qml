@@ -697,6 +697,14 @@ FocusScope {
                 // The view comes near its top by a drag, a key, or by the
                 // delegates replacing their estimated heights.
                 onContentYChanged: {
+                    // Qt bounds a trackpad swipe, its momentum too, by the ends the
+                    // list estimated at ScrollBegin (qquickflickable.cpp:1205); the
+                    // rows made on the way move the real ends.
+                    const inBounds = Math.max(originY, Math.min(Math.max(originY, originY + contentHeight - height), contentY));
+                    if (moving && Math.abs(contentY - inBounds) > 0.5) {
+                        contentY = inBounds;
+                        return;
+                    }
                     if (!root.following || moving) {
                         maybeLoadOlder();
                     }
