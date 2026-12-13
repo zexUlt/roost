@@ -343,7 +343,7 @@ void Pulls::Ensure(const QString& url, std::chrono::milliseconds maxAge) {
             QStringLiteral("merged");
     // A closed one that is not shown any more is looked at on the interval
     // only, not on every event of a session.
-    if (entry.Pull && entry.Pull->EndedAt > 0 && !Shown(entry)) {
+    if (entry.Pull && entry.Pull->EndedAt > 0 && !Shown(entry, Now())) {
         maxAge = std::max(maxAge, Options_.Interval);
     }
     if (entry.Checked && (merged || entry.Age.elapsed() < maxAge.count())) {
@@ -432,13 +432,16 @@ void Pulls::RunGh(const QString& url) {
     });
 }
 
-bool Pulls::Shown(const Entry& entry) const {
+qint64 Pulls::Now() const {
+    return Options_.Now ? Options_.Now() : QDateTime::currentMSecsSinceEpoch();
+}
+
+bool Pulls::Shown(const Entry& entry, qint64 now) const {
     if (!entry.Pull) {
         return false;
     }
     return entry.Pull->EndedAt == 0 ||
-           QDateTime::currentMSecsSinceEpoch() - entry.Pull->EndedAt <
-               Options_.Grace.count();
+           now - entry.Pull->EndedAt < Options_.Grace.count();
 }
 
 void Pulls::PublishUrl(const QString& url) {
@@ -458,6 +461,7 @@ void Pulls::PublishSession(const SessionKey& key) {
     if (found == Sessions_.end()) {
         return;
     }
+    const qint64 now = Now();
     std::vector<QJsonObject> shown;
     for (const QString& url : found->second.Urls) {
         const auto parts = PartsOf(url);
@@ -466,7 +470,7 @@ void Pulls::PublishSession(const SessionKey& key) {
         const Entry* entry = cached == Cache_.end() ? nullptr : &cached->second;
         if (entry != nullptr && entry->Pull) {
             // Dropped out after its grace: not in the list at all.
-            if (Shown(*entry)) {
+            if (Shown(*entry, now)) {
                 QJsonObject pull = entry->Pull->Pull;
                 pull.insert(QStringLiteral("repo"), repo);
                 pull.insert(QStringLiteral("status"), QStringLiteral("ok"));
@@ -500,14 +504,13 @@ void Pulls::PublishSession(const SessionKey& key) {
         list.append(pull);
     }
     SetPulls(key, list);
-    ScheduleExpiry();
+    ScheduleExpiry(now);
 }
 
-void Pulls::ScheduleExpiry() {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+void Pulls::ScheduleExpiry(qint64 now) {
     qint64 soonest = -1;
     for (const auto& [url, entry] : Cache_) {
-        if (Shown(entry) && entry.Pull->EndedAt > 0) {
+        if (Shown(entry, now) && entry.Pull->EndedAt > 0) {
             const qint64 left =
                 entry.Pull->EndedAt + Options_.Grace.count() - now;
             soonest = soonest < 0 ? left : std::min(soonest, left);
