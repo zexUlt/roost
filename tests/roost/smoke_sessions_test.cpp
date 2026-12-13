@@ -361,7 +361,7 @@ private slots:
             UNATTACHABLE, true));
         QElapsedTimer elapsed;
         RunWindow(TIMEOUT_MS * 3, elapsed);
-        QCOMPARE(Window_.exitCode(), 1);
+        QVERIFY2(Window_.exitCode() == 1, qPrintable(Errors_));
         QVERIFY2(Errors_.contains("roost --smoke-sessions: panel terminal.view "
                                   "could not open fx-agent/s1: "),
                  qPrintable(Errors_));
