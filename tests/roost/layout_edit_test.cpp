@@ -52,6 +52,14 @@ LayoutKnownPanels Known() {
     };
 }
 
+// The panel types with the chat of the plugin chat.
+LayoutKnownPanels KnownWithChat() {
+    LayoutKnownPanels known = Known();
+    known.insert("chat.view",
+                 {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}});
+    return known;
+}
+
 LayoutNode Leaf(const QString& instance, const QString& panel,
                 const QMap<QString, LayoutLink>& links = {}) {
     LayoutNode node;
@@ -493,6 +501,107 @@ private slots:
         QVERIFY(!unknown.Refused.isEmpty());
         QVERIFY(!unknown.Changed);
         QCOMPARE(unknown.Tree, before);
+    }
+
+    // ---- the chat beside the terminal ---------------------------------------
+
+    // "Split with… Chat" feeds the chat as the source is fed: by its link, or
+    // by the source itself when that is a list.
+    void ASplitWithAChatFeedsItLikeTheSource() {
+        const LayoutEdit ofTerminal = SplitPanel(
+            ListAndTerminal(), "terminal", true, "chat.view", KnownWithChat());
+        QVERIFY2(ofTerminal.Refused.isEmpty(), qPrintable(ofTerminal.Refused));
+        QCOMPARE(
+            Leaf(ofTerminal.Tree, "chat.view-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
+        // The source is a list: the chat takes its `selected`.
+        const LayoutEdit ofList = SplitPanel(ListAndTerminal(), "list", true,
+                                             "chat.view", KnownWithChat());
+        QVERIFY2(ofList.Refused.isEmpty(), qPrintable(ofList.Refused));
+        QCOMPARE(
+            Leaf(ofList.Tree, "chat.view-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
+        // A source with no session to give leaves the chat unfed.
+        const LayoutEdit ofGauge =
+            SplitPanel(Tree(Leaf("gauge", "probe.meter")), "gauge", true,
+                       "chat.view", KnownWithChat());
+        QVERIFY(Leaf(ofGauge.Tree, "chat.view-2").Links.isEmpty());
+    }
+
+    void OpenChatSplitsAChatOffTheTerminalAndFeedsItLikeTheTerminal() {
+        const LayoutEdit edit =
+            OpenChat(ListAndTerminal(), "terminal", KnownWithChat());
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QCOMPARE(Instances(edit.Tree.Root),
+                 (QStringList{"list", "terminal", "chat.view-2"}));
+        QCOMPARE(Leaf(edit.Tree, "chat.view-2").Links,
+                 Leaf(edit.Tree, "terminal").Links);
+        QCOMPARE(edit.Focus, QString("chat.view-2"));
+        QVERIFY(edit.Changed);
+    }
+
+    void OpenChatIsRefusedWithNoChatPanelOrNoSession() {
+        const LayoutEdit noChat =
+            OpenChat(ListAndTerminal(), "terminal", Known());
+        QVERIFY(noChat.Refused.contains("chat.view"));
+        QVERIFY(!noChat.Changed);
+        QCOMPARE(noChat.Tree, ListAndTerminal());
+        const Layout noSession = Tree(Split(
+            true, {Leaf("list", "sessions.list"), Leaf("gauge", "probe.gauge")},
+            {LayoutSize::Px(320), LayoutSize::Rest()}));
+        const LayoutEdit none = OpenChat(noSession, "list", KnownWithChat());
+        QVERIFY(none.Refused.contains("no panel shows a session"));
+        QVERIFY(!none.Changed);
+        QCOMPARE(none.Tree, noSession);
+    }
+
+    // The keyboard is in a list: the chat goes beside the terminal that this
+    // very list feeds, not beside the first panel with a session.
+    void OpenChatFromAListGoesBesideThePanelThatListFeeds() {
+        const Layout two =
+            Tree(Split(true,
+                       {Leaf("list", "sessions.list"),
+                        Leaf("terminal", "terminal.view",
+                             {{"session", From("list", "selected")}}),
+                        Leaf("list-2", "sessions.list"),
+                        Leaf("terminal-2", "terminal.view",
+                             {{"session", From("list-2", "selected")}})},
+                       {LayoutSize::Rest(), LayoutSize::Rest(),
+                        LayoutSize::Rest(), LayoutSize::Rest()}));
+        const LayoutEdit edit = OpenChat(two, "list-2", KnownWithChat());
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QCOMPARE(Instances(edit.Tree.Root),
+                 (QStringList{"list", "terminal", "list-2", "terminal-2",
+                              "chat.view-2"}));
+        QCOMPARE(Leaf(edit.Tree, "chat.view-2").Links,
+                 (QMap<QString, LayoutLink>{
+                     {"session", From("list-2", "selected")}}));
+        QCOMPARE(edit.Focus, QString("chat.view-2"));
+    }
+
+    // The chat of that session lies on a tab that is not shown: it comes up
+    // and takes the keyboard, the layout changes by the tab only.
+    void OpenChatShowsAChatThatLiesOnAHiddenTab() {
+        const Layout stacked =
+            Tree(Split(true,
+                       {Leaf("list", "sessions.list"),
+                        Tabs({Leaf("terminal", "terminal.view",
+                                   {{"session", From("list", "selected")}}),
+                              Leaf("chat.view", "chat.view",
+                                   {{"session", From("list", "selected")}})},
+                             0)},
+                       {LayoutSize::Px(320), LayoutSize::Rest()}));
+        const LayoutEdit edit = OpenChat(stacked, "terminal", KnownWithChat());
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QVERIFY(edit.Changed);
+        QCOMPARE(edit.Tree.Root.Children[1].Active, 1);
+        QCOMPARE(Instances(edit.Tree.Root), Instances(stacked.Root));
+        QCOMPARE(edit.Focus, QString("chat.view"));
+        // Shown already: nothing changes, the keyboard still goes to it.
+        const LayoutEdit again =
+            OpenChat(edit.Tree, "terminal", KnownWithChat());
+        QVERIFY(!again.Changed);
+        QCOMPARE(again.Focus, QString("chat.view"));
     }
 
     void SplitOfAPlaceholderLeafDoesNothingWithoutAType() {
