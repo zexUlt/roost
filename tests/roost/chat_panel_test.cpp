@@ -1343,6 +1343,30 @@ private slots:
                  (QJsonObject{{"session", ONE}}));
     }
 
+    void TheQueuedMoveOfTheKeyboardSurvivesTheDeathOfThePanel() {
+        Boot({{"open", Result(Snapshot({}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        // The state changes under the keyboard and the panel leaves the layout
+        // in the same turn: the queued move runs with the panel gone.
+        const QVariantMap consent{{"state", "consent"}};
+        QVERIFY(QMetaObject::invokeMethod(Model(), "applyRuntime",
+                                          Q_ARG(QVariantMap, consent)));
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout only;
+        only.Root = std::move(list);
+        Shell_->SetLayout(only);
+        // A warning from the queued call fails the test.
+        QTest::qWait(50);
+        Barrier();
+    }
+
     void HidingThePanelKeepsTheChatOpen() {
         Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
         if (QTest::currentTestFailed()) {
