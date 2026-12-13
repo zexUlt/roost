@@ -819,10 +819,10 @@ private slots:
         QVERIFY(WaitForReads(2));
         // During the read.
         Touch(SID1);
-        QVERIFY(WaitForReads(3));
+        // start, end, start, end, start: the third read has begun.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadLines(Control("times.ndjson")).size() >= 5,
+                                 TIMEOUT_MS);
         const QList<QJsonObject> times = ReadLines(Control("times.ndjson"));
-        QVERIFY(times.size() >= 5);
-        // start, end, start, end, start
         const qint64 end = times.at(3).value("ms").toInteger();
         const qint64 start = times.at(4).value("ms").toInteger();
         QVERIFY2(start - end >= 650,
