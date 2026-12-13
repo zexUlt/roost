@@ -137,44 +137,40 @@ FocusScope {
         return oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "));
     }
 
-    // The pull requests of the shown session, from the documents of the
-    // plugins with `contributes.pullsSource` (PullsFeed; {"<agent>/<id>":
-    // [{number, repo, title, state, draft, url, checks, review, status}]});
-    // empty without a session, without the plugin `pulls` (the module) or while
-    // the session has none.
-    property var pulls: ({})
-    // The line `problem` of that document: gh is missing or not logged in.
-    property string pullsProblem: ""
-    readonly property var sessionPulls: session ? (pulls[session.agent + "/" + session.id] ?? []) : []
+    // The button of the pull requests of the shown session, PullsButton of
+    // the QML module RoostPulls (the plugin `pulls`; it has the list, the
+    // popup under it, and the data); null while that plugin is off, and then
+    // the button is not there. It sits at the right end of the head.
+    property var pullsButton: null
 
-    // The popup of the list, PullsPopup of the QML module RoostPulls (the
-    // plugin `pulls`); null while that plugin is off, and then the button is
-    // not there. It hangs under the button of the head.
-    property var pullsPopup: null
-
-    function makePullsPopup() {
+    function makePullsButton() {
         try {
-            // The merged documents of all the pull request sources.
-            const feed = Qt.createQmlObject("import RoostPulls\nPullsFeed {}", root, "PullsFeed");
-            root.pulls = Qt.binding(() => feed.map);
-            root.pullsProblem = Qt.binding(() => feed.problem);
-            const popup = Qt.createQmlObject("import RoostPulls\nPullsPopup {}", pullsButton, "PullsPopup");
-            popup.pulls = Qt.binding(() => root.sessionPulls);
-            popup.problem = Qt.binding(() => root.pullsProblem);
-            popup.maxWidth = Qt.binding(() => root.width - 32);
-            pullsPopup = popup;
+            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", head, "PullsButton");
+            button.anchors.right = head.right;
+            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelPadding);
+            button.anchors.verticalCenter = head.verticalCenter;
+            button.session = Qt.binding(() => root.session);
+            button.maxWidth = Qt.binding(() => root.width - 32);
+            // Room for the title (titleMin), the icon and the full words.
+            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding);
+            pullsButton = button;
         } catch (error) {
             // The plugin `pulls` being off is a normal state, not a warning.
-            console.info("terminal: no pull requests popup: " + error);
+            console.info("terminal: no pull requests button: " + error);
         }
     }
 
     // The command pulls.show: the list of the pull requests of the shown
-    // session; nothing without any.
+    // session; nothing without any. A terminal that is not shown (the slot
+    // shows the chat) declines: the chat panel has the button then.
     function showPulls() {
-        if (pullsPopup !== null && pullsPopup.count > 0 && !pullsPopup.visible) {
-            pullsPopup.open();
+        if (!visible) {
+            return Roost.commands.decline;
         }
+        if (pullsButton !== null) {
+            pullsButton.show();
+        }
+        return null;
     }
 
     Connections {
@@ -222,7 +218,7 @@ FocusScope {
             Roost.commands.registerCommand("terminal.paste", () => otherTerminalHasKeyboard() ? Roost.commands.decline : terminal.pasteClipboard());
             Roost.commands.registerCommand("pulls.show", () => showPulls());
         }
-        makePullsPopup();
+        makePullsButton();
         registerSessionCommands();
         refreshAll();
     }
@@ -332,7 +328,7 @@ FocusScope {
 
             anchors.left: parent.left
             anchors.leftMargin: head.headingX
-            anchors.right: pullsButton.visible ? pullsButton.left : parent.right
+            anchors.right: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.left : parent.right
             anchors.rightMargin: Roost.theme.panelPadding
             anchors.verticalCenter: parent.verticalCenter
 
@@ -357,124 +353,6 @@ FocusScope {
                 // The end of a path is the part that tells.
                 elide: Text.ElideMiddle
             }
-        }
-
-        // The pull requests of the session: `7 · 1 failing` in the colour of
-        // the worst state, in the compact form (`7 ✗`) when the head is too
-        // narrow for the title and the words. It opens the list (PullsPopup)
-        // below it, and is not there while the session has no pull request.
-        // Tabler Icons, icons/outline/git-pull-request.svg.
-        HeadButton {
-            id: pullsButton
-
-            objectName: "pullsButton"
-            readonly property var popup: root.pullsPopup
-            readonly property var worst: popup ? popup.worst : null
-            readonly property string full: popup ? popup.count + (worst ? " \u00b7 " + worst.count + " " + worst.word : "") : ""
-            readonly property string compact: popup ? popup.count + (worst ? " " + popup.worstGlyph : "") : ""
-            // Room for the title (titleMin), the icon and the full words.
-            readonly property bool narrow: head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding < 16 + 6 + fullMetrics.width + 20
-
-            anchors.right: parent.right
-            anchors.rightMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-            visible: popup !== null && popup.count > 0
-            text: "Pull requests"
-            caption: narrow ? compact : full
-            accent: worst ? popup.worstColor : "transparent"
-            tip: "Show the pull requests of the session"
-            Accessible.name: "Pull requests: " + full
-            paths: '<path d="M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M6 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M18 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M6 8l0 8"/><path d="M11 6h5a2 2 0 0 1 2 2v8"/><path d="M14 9l-3 -3l3 -3"/>'
-            onClicked: root.showPulls()
-
-            TextMetrics {
-                id: fullMetrics
-
-                font: Roost.theme.rowFont
-                text: pullsButton.full
-            }
-        }
-    }
-
-    // A quiet button of the head: no fill, `hoverBackground` under the mouse,
-    // 34 high, `radiusControl`. Not FormButton of the shell: a plugin does not
-    // import it, and it takes the focus. With `paths` it is a square with a
-    // picture of Tabler Icons (THIRD_PARTY_LICENSES) instead of the word; the
-    // word is still its name for the reader of the screen. The picture is an
-    // SVG of strokes made here with the colour of the text, as the IconButton
-    // of the settings window (QtQuick.Effects and QtQuick.Shapes, which would
-    // tint a file, are not in the Linux package); `paths` is the inside of the
-    // icon's 24 by 24 <svg>.
-    component HeadButton: Button {
-        id: control
-
-        property string tip: ""
-        property string paths: ""
-        // Words after the icon, and the colour they and the icon have instead
-        // of the grey ones (transparent: none).
-        property string caption: ""
-        property color accent: "transparent"
-        readonly property bool pictured: paths !== ""
-        readonly property color textColor: accent.a > 0 ? accent : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(textColor.r * 255) + "," + Math.round(textColor.g * 255) + "," + Math.round(textColor.b * 255) + ')" stroke-opacity="' + textColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
-
-        implicitHeight: 34
-        leftPadding: pictured && caption === "" ? 0 : 10
-        rightPadding: pictured && caption === "" ? 0 : 10
-        Accessible.name: text
-        focusPolicy: Qt.NoFocus
-        font: Roost.theme.rowFont
-        ToolTip.visible: hovered && tip !== ""
-        ToolTip.text: tip
-        ToolTip.delay: 600
-
-        contentItem: Item {
-            implicitWidth: control.pictured ? 16 + (control.caption === "" ? 0 : 6 + captionLabel.implicitWidth) : label.implicitWidth
-            implicitHeight: control.pictured ? 16 : label.implicitHeight
-
-            Text {
-                id: label
-
-                anchors.fill: parent
-                visible: !control.pictured
-                text: control.text
-                font: control.font
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                color: control.textColor
-            }
-
-            Image {
-                objectName: "buttonIcon"
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                visible: control.pictured
-                source: control.pictured ? "data:image/svg+xml;utf8," + encodeURIComponent(control.svg) : ""
-                sourceSize: Qt.size(16, 16)
-                fillMode: Image.PreserveAspectFit
-            }
-
-            Text {
-                id: captionLabel
-
-                objectName: "buttonCaption"
-                anchors.left: parent.left
-                anchors.leftMargin: 22
-                anchors.verticalCenter: parent.verticalCenter
-                visible: control.pictured && control.caption !== ""
-                text: control.caption
-                font: control.font
-                color: control.textColor
-            }
-        }
-
-        background: Rectangle {
-            implicitWidth: control.pictured && control.caption === "" ? 34 : control.pictured ? 0 : 64
-            radius: Roost.theme.radiusControl
-            color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
         }
     }
 

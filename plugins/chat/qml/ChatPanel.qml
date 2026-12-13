@@ -132,6 +132,21 @@ FocusScope {
         }
     }
 
+    // A popup of the panel (the list of the pull requests, a menu) has the
+    // keyboard: it is in the overlay, outside of the panel's items.
+    function popupHasKeyboard() {
+        let item = Window.activeFocusItem;
+        if (!item) {
+            return false;
+        }
+        for (; item; item = item.parent) {
+            if (item === root) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function errorText(error) {
         return error && error.message ? String(error.message) : "failed";
     }
@@ -571,8 +586,38 @@ FocusScope {
                 quoteSelection(root.quoteSource);
                 return true;
             });
+            // pulls.show opens the list of the panel that is shown: the
+            // terminal declines while the slot shows this panel, and this
+            // one declines while it is hidden.
+            Roost.commands.registerCommand("pulls.show", () => {
+                if (!root.visible) {
+                    return Roost.commands.decline;
+                }
+                if (root.pullsButton !== null) {
+                    root.pullsButton.show();
+                }
+                return null;
+            });
         }
+        makePullsButton();
         sync();
+    }
+
+    // The button of the pull requests, or null while the plugin `pulls` is off.
+    property var pullsButton: null
+
+    function makePullsButton() {
+        try {
+            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", pullsRow, "PullsButton");
+            button.anchors.right = pullsRow.right;
+            button.anchors.verticalCenter = pullsRow.verticalCenter;
+            button.session = Qt.binding(() => root.session);
+            button.maxWidth = Qt.binding(() => root.width - 2 * Roost.theme.panelPadding);
+            pullsButton = button;
+        } catch (error) {
+            // The plugin `pulls` being off is a normal state, not a warning.
+            console.info("chat: no pull requests button: " + error);
+        }
     }
 
     Connections {
@@ -599,7 +644,7 @@ FocusScope {
             // it would take the keyboard back to the first button.
             Qt.callLater(() => {
                 // The panel may be gone by the time this runs.
-                if (lineScope && (feedShown || !lineScope.activeFocus)) {
+                if (lineScope && !popupHasKeyboard() && (feedShown || !lineScope.activeFocus)) {
                     takeKeyboard();
                 }
             });
@@ -711,6 +756,20 @@ FocusScope {
                 font: Roost.theme.metaFont
                 color: Roost.theme.problemsText
             }
+        }
+
+        // The pull requests of the session (PullsButton of the module
+        // RoostPulls, the plugin `pulls`, as in the head of the terminal): a
+        // row of its own above the feed, at the right, only while the session
+        // has one, so that the button covers nothing. Not there while that
+        // plugin is off.
+        Item {
+            id: pullsRow
+
+            objectName: "chatPullsRow"
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.pullsButton !== null ? root.pullsButton.implicitHeight : 0
+            visible: root.pullsButton !== null && root.pullsButton.count > 0
         }
 
         Item {
