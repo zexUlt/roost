@@ -187,8 +187,15 @@ private:
         return summaries;
     }
 
+    // The list with the keyboard, else the first: the chat and the terminal
+    // each have one.
     QQuickItem* PullsList() {
         const QList<QQuickItem*> lists = InWindow("pullsList");
+        for (QQuickItem* list : lists) {
+            if (list->hasActiveFocus()) {
+                return list;
+            }
+        }
         return lists.isEmpty() ? nullptr : lists.first();
     }
 
