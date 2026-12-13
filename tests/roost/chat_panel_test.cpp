@@ -778,8 +778,8 @@ private slots:
         // The accessible name holds the visible label (WCAG 2.5.3).
         QAccessibleInterface* accessible =
             QAccessible::queryAccessibleInterface(In("chatToEnd"));
-        QVERIFY(accessible != nullptr);
-        QVERIFY(accessible->text(QAccessible::Name).contains("Latest"));
+        QVERIFY(accessible != nullptr &&
+                accessible->text(QAccessible::Name).contains("Latest"));
     }
 
     void TheToEndButtonDoesNotFlickerWhileTheFeedFollowsTheEnd() {
