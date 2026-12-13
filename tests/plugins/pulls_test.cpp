@@ -26,6 +26,7 @@
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
 #include "pulls/backend/pull_info.hpp"
+#include "pulls/backend/pulls.hpp"
 
 using namespace roost;
 using roost::testing::RoostdProcess;
@@ -796,6 +797,70 @@ private slots:
                       {"--grace-ms", "1500", "--min-age-ms", "1"}));
         QTRY_COMPARE_WITH_TIMEOUT(StatusesOf("s1"),
                                   (QMap<int, QString>{{6, "ok"}}), TIMEOUT_MS);
+    }
+
+    void AListedPullRequestDropsOutWhenTheGraceEndsWhileItIsPublished() {
+        // The grace ends between the moment the list is made and the moment
+        // the timer of its expiry is set: the timer must be set for the list
+        // that was made, or nothing publishes the list again.
+        const QString mergedAt = "2026-01-01T00:00:00Z";
+        const qint64 ended =
+            QDateTime::fromString(mergedAt, Qt::ISODate).toMSecsSinceEpoch();
+        PutGh(4, PullJson(4, "MERGED", {}, {}, mergedAt));
+        qint64 now = ended + 1499;  // the last millisecond of the grace
+        bool listed = false;
+        QJsonValue stored;
+        std::unique_ptr<pulls::Pulls> backend;
+        pulls::PullsOptions options;
+        options.MinAge = std::chrono::milliseconds(1);
+        options.Grace = std::chrono::milliseconds(1500);
+        options.Now = [&now] { return now; };
+        const auto answer = [&backend](const QJsonObject& request,
+                                       const QJsonValue& result) {
+            const QByteArray response =
+                QJsonDocument(QJsonObject{{"jsonrpc", "2.0"},
+                                          {"id", request.value("id")},
+                                          {"result", result}})
+                    .toJson(QJsonDocument::Compact);
+            QTimer::singleShot(0, backend.get(), [&backend, response] {
+                backend->Handle(response);
+            });
+        };
+        backend = std::make_unique<pulls::Pulls>(
+            options, [&](const QByteArray& message) {
+                const QJsonObject request =
+                    QJsonDocument::fromJson(message).object();
+                const QString method = request.value("method").toString();
+                if (!request.contains("id")) {
+                    return;
+                }
+                if (method == "sessions.list") {
+                    QJsonObject session = Session("s1", {UrlOf(4)});
+                    session["agent"] = AGENT;
+                    answer(request,
+                           QJsonObject{{"sessions", QJsonArray{session}}});
+                } else if (method == "store.patch") {
+                    stored = request.value("params")
+                                 .toObject()
+                                 .value("patch")
+                                 .toObject()
+                                 .value("pulls")
+                                 .toObject()
+                                 .value(AGENT + "/s1");
+                    // Not the "loading" list that comes before gh answers.
+                    if (stored.toArray().first().toObject().value("status") ==
+                        "ok") {
+                        listed = true;
+                        now = ended + 5000;  // whatever follows finds it out
+                    }
+                    answer(request, QJsonObject{});
+                } else {
+                    answer(request, QJsonObject{{"document", QJsonObject{}}});
+                }
+            });
+        backend->Start();
+        QTRY_VERIFY_WITH_TIMEOUT(listed, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(stored.isNull(), TIMEOUT_MS);
     }
 
     void ASessionThatIsRemovedLosesItsMarkAndAStaleKeyDoesNotSurviveARestart() {
