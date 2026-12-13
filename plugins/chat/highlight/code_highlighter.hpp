@@ -52,14 +52,17 @@ public:
     // A code longer than this is not coloured: a long line costs more than
     // its length. Second to WATCHDOG_MS, which is what bounds the time: a code
     // under this can still be slow (16 KiB of newlines in a markdown fence
-    // take 1.3 s in one RegExp.exec, 16000 open brackets in a bash one 0.8 s,
-    // ordinary 16 KiB of code 15 ms; QJSEngine on macOS).
+    // hold the thread for 1.4 s with the watchdog at WATCHDOG_MS, 6.7 s with
+    // none; ordinary 16 KiB of code 15 ms; QJSEngine on macOS, Apple silicon).
     static constexpr int MAX_CODE_CHARACTERS = 16384;
 
     // A run of Prism that lasts longer is interrupted from a thread of its
     // own (QJSEngine::setInterrupted) and the code is left with no colour.
-    // It does not stop one RegExp.exec: that runs to its end.
-    static constexpr int WATCHDOG_MS = 30;
+    // It does not stop one RegExp.exec: that runs to its end. It only frees
+    // the thread of the engine, so it is far above the time of an ordinary
+    // block (15-25 ms): a loaded machine (a sanitizer in CI) must not leave an
+    // ordinary block with no colour for good, as that is cached.
+    static constexpr int WATCHDOG_MS = 500;
 
     // Whether `code` of the language `name` (already the first word, lower
     // case) is worth a run: it is not empty and not too long.
@@ -68,8 +71,10 @@ public:
                code.size() <= MAX_CODE_CHARACTERS;
     }
 
-    // `cacheCost` is the most characters of codes and spans the cache keeps.
-    explicit CodeHighlighter(int cacheCost = CACHE_COST);
+    // `cacheCost` is the most characters of codes and spans the cache keeps,
+    // `watchdogMs` the longest run of Prism (tests make it short).
+    explicit CodeHighlighter(int cacheCost = CACHE_COST,
+                             int watchdogMs = WATCHDOG_MS);
     ~CodeHighlighter();
     CodeHighlighter(const CodeHighlighter&) = delete;
     CodeHighlighter& operator=(const CodeHighlighter&) = delete;
@@ -101,6 +106,7 @@ private:
     std::unique_ptr<Watchdog> Watchdog_;
     QJSValue Spans_;
     bool Failed_ = false;
+    int WatchdogMs_;
     std::atomic<int> JsCalls_ = 0;
     std::atomic<int> Interrupts_ = 0;
     std::atomic<bool> Stopped_ = false;
@@ -116,15 +122,21 @@ private:
 // code to colour) and the GUI thread never waits for it. GUI thread only.
 //
 // Spans answers at once: the spans from the cache, or none while the code is
-// on its way; the job then goes to the thread, one at a time, and when it is
-// done its spans are in the cache, Revision grows and Done is emitted, for the
-// caller to ask again. A code with no spans (the language has none, the run
-// was interrupted) is cached with none and does not come back.
+// on its way; the job then goes to the thread, one at a time. When the queue
+// has run empty, and since the last Done a job gave spans or one was dropped,
+// Revision grows and Done is emitted, once, for the caller to ask again. A
+// code with no spans (the language has none, the run was interrupted) is
+// cached with none and does not come back.
 //
 // The queue is short and drops what is out of date: a stream makes a longer
 // code of the same block at every delta, so a job whose code is the start of a
 // later one of the language is dropped, and when the queue is full the oldest
-// goes. Not running a job is not an error: the next Spans asks for it again.
+// goes. A job that was dropped for room is asked for again by the Done that
+// comes when the queue is empty. The cache keeps the longest code of a block,
+// not the prefixes that the stream passed through. A code that ran in a round
+// of Done and asks again from the handler of that Done is not run again: a
+// cache too small for the codes that are shown would otherwise run them in a
+// circle.
 class AsyncHighlighter : public QObject {
     Q_OBJECT
 
@@ -136,14 +148,16 @@ public:
     // engine before every run of Prism.
     explicit AsyncHighlighter(int cacheCost = CodeHighlighter::CACHE_COST,
                               std::function<void()> beforeRun = {},
+                              int watchdogMs = CodeHighlighter::WATCHDOG_MS,
                               QObject* parent = nullptr);
     // Interrupts the run that is going on, stops the thread and waits for it:
-    // the wait is the rest of one RegExp.exec at most (a second and a half).
+    // the wait is the rest of one RegExp.exec at most (1.4 s on the machine of
+    // the figures above).
     ~AsyncHighlighter() override;
 
     QList<CodeSpan> Spans(const QString& language, const QString& code);
 
-    // Grows with every job that gave spans.
+    // Grows with every Done.
     int Revision() const { return Revision_; }
 
     // No job is waiting or running.
@@ -153,7 +167,8 @@ public:
     int JsCalls() const { return Engine_->JsCalls(); }
 
 signals:
-    // Revision has grown.
+    // The queue is empty and there is something new for the caller: Revision
+    // has grown.
     void Done();
 
 private:
@@ -173,6 +188,12 @@ private:
     std::deque<Job> Queue_;
     QString Running_;
     bool Busy_ = false;
+    // Since the last Done: a job gave spans, or one was dropped for room.
+    bool Changed_ = false;
+    // Emitting Done: what is asked for now is asked by its handler.
+    bool InDone_ = false;
+    // The keys that ran since the queue was last empty without news.
+    QSet<QString> Ran_;
     int Revision_ = 0;
     std::function<void()> BeforeRun_;
     std::unique_ptr<CodeHighlighter> Engine_;

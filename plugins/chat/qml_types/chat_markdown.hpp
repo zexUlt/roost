@@ -18,7 +18,8 @@ class ChatMarkdown : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
-    // Grows when a block of code has been coloured in the background. A
+    // Grows once when the queue of the colours of code has run empty and
+    // there is news (a block was coloured, or a job was dropped for room). A
     // binding that calls `html` reads it, and is run again.
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 

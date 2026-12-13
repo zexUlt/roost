@@ -18,8 +18,14 @@ namespace {
 
 // The most that a wait for the thread of the engine takes when it hangs, not
 // an estimate of how long it takes: the 16 KiB of newlines of a markdown fence
-// take 1.3 s in one RegExp.exec, several times that under a sanitizer.
+// hold the thread for 1.4 s, several times that under a sanitizer.
 constexpr int TIMEOUT_MS = 60000;
+
+// The limit of the watchdog in the tests of it: far under the time of the
+// pathological codes (a second and more), far over a code of a line. The
+// other tests keep the limit of the product, which a slow machine does not
+// reach with an ordinary block.
+constexpr int SHORT_WATCHDOG_MS = 50;
 
 const QColor COMMENT("#5a6a7a");
 const QColor KEYWORD("#225fc2");
@@ -71,11 +77,15 @@ QColor ColorOf(const QTextDocument& document, const QString& text) {
 // Colours the document as the window does: the first pass finds nothing in
 // the cache and sends the codes to the thread, the second, once it has
 // answered, finds the colours.
-void Highlight(QTextDocument& document, AsyncHighlighter& highlighter,
+// False when the thread did not answer: the caller fails the case.
+bool Highlight(QTextDocument& document, AsyncHighlighter& highlighter,
                const CodePalette& palette) {
     HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
-    QVERIFY(QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS));
+    if (!QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS)) {
+        return false;
+    }
     HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
+    return true;
 }
 
 // The spans of a code from the thread, once it has answered.
@@ -107,6 +117,10 @@ bool Has(const QList<CodeSpan>& spans, ETokenKind kind) {
         [kind](const CodeSpan& span) { return span.Kind == kind; });
 }
 
+// What the delegates of the feed do: every text that is shown asks again for
+// its codes on Done. `Shown` is those codes.
+using Shown = QList<std::pair<QString, QString>>;
+
 }  // namespace
 
 class ChatHighlightTest : public QObject {
@@ -117,7 +131,7 @@ private slots:
         QTextDocument document;
         Load(document, "```cpp\nint x = 1;  // note\n```\n");
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
         QCOMPARE(ColorOf(document, "// note"), COMMENT);
         QCOMPARE(ColorOf(document, "1"), NUMBER);
@@ -133,7 +147,7 @@ private slots:
         QTextDocument document;
         Load(document, "```\nint x = 1; // note\n```\n\n    int y;\n");
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QVERIFY(!HasForeground(document));
         QCOMPARE(highlighter.JsCalls(), 0);
     }
@@ -146,7 +160,7 @@ private slots:
               "insertBefore", "DFS"}) {
             QTextDocument document;
             Load(document, "```" + language + "\nint x = 1; // note\n```\n");
-            Highlight(document, highlighter, Palette());
+            QVERIFY(Highlight(document, highlighter, Palette()));
             QVERIFY2(!HasForeground(document), qPrintable(language));
         }
     }
@@ -230,7 +244,7 @@ private slots:
         QTextDocument document;
         Load(document, "```diff\n-old\n+new\n```\n");
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QCOMPARE(ColorOf(document, "-old"), DELETED);
         QCOMPARE(ColorOf(document, "+new"), INSERTED);
     }
@@ -239,7 +253,7 @@ private slots:
         QTextDocument document;
         Load(document, "```c\n/* a\n b\n c */\nint x;\n```\n");
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QCOMPARE(ColorOf(document, "/* a"), COMMENT);
         QCOMPARE(ColorOf(document, " b"), COMMENT);
         QCOMPARE(ColorOf(document, " c */"), COMMENT);
@@ -252,7 +266,7 @@ private slots:
         Load(document,
              "```cpp\nconst char* s = \"\xF0\x9F\x99\x82\"; int x;\n```\n");
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QCOMPARE(ColorOf(document, "\"\xF0\x9F\x99\x82\""), STRING);
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
     }
@@ -263,7 +277,7 @@ private slots:
         AsyncHighlighter highlighter;
         CodePalette palette = Palette();
         palette[static_cast<size_t>(ETokenKind::Keyword)] = QColor();
-        Highlight(document, highlighter, palette);
+        QVERIFY(Highlight(document, highlighter, palette));
         QVERIFY(!ColorOf(document, "int x; ").isValid());
         QCOMPARE(ColorOf(document, "// c"), COMMENT);
     }
@@ -272,7 +286,7 @@ private slots:
         AsyncHighlighter highlighter;
         QTextDocument first;
         Load(first, "```cpp\nint x; // c\n```\n");
-        Highlight(first, highlighter, Palette());
+        QVERIFY(Highlight(first, highlighter, Palette()));
         QCOMPARE(highlighter.JsCalls(), 1);
         QTextDocument second;
         Load(second, "```cpp\nint x; // c\n```\n");
@@ -316,13 +330,15 @@ private slots:
         QCOMPARE(highlighter.JsCalls(), 1);
     }
 
-    // 8000 newlines in a markdown fence take 1.5 s in Prism (quadratic): the
-    // watchdog interrupts it and the code stays plain. What is checked is the
-    // count of interrupts, not a time. Without the watchdog it is 0.
+    // 8000 newlines in a markdown fence take 1.6 s in Prism (quadratic): the
+    // watchdog interrupts it and the code stays plain. What is
+    // checked is the count of interrupts, not a time. Without the watchdog it
+    // is 0.
     void APathologicalCodeIsInterruptedAndStaysPlain() {
         QTest::ignoreMessage(QtWarningMsg,
                              QRegularExpression("Prism took more than"));
-        CodeHighlighter highlighter;
+        CodeHighlighter highlighter(CodeHighlighter::CACHE_COST,
+                                    SHORT_WATCHDOG_MS);
         const QString code(8000, QChar('\n'));
         QVERIFY(highlighter.Spans("md", code).isEmpty());
         QCOMPARE(highlighter.Interrupts(), 1);
@@ -342,10 +358,13 @@ private slots:
     void APathologicalCodeDoesNotHoldTheGuiThread() {
         QSemaphore started;
         QSemaphore go;
-        AsyncHighlighter highlighter(CodeHighlighter::CACHE_COST, [&] {
-            started.release();
-            go.tryAcquire(1, TIMEOUT_MS);
-        });
+        AsyncHighlighter highlighter(
+            CodeHighlighter::CACHE_COST,
+            [&] {
+                started.release();
+                go.tryAcquire(1, TIMEOUT_MS);
+            },
+            SHORT_WATCHDOG_MS);
         const QString code(CodeHighlighter::MAX_CODE_CHARACTERS, QChar('\n'));
         QVERIFY(highlighter.Spans("md", code).isEmpty());
         QVERIFY(started.tryAcquire(1, TIMEOUT_MS));
@@ -359,7 +378,7 @@ private slots:
         Load(document, "```md\n" + code + "\n```\n```c\nint x;\n```\n");
         HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
         QVERIFY(!HasForeground(document));
-        // The run goes to its end (interrupted by the watchdog, or finished),
+        // The run goes to its end (interrupted by the watchdog),
         // and the next code is run and coloured.
         QTest::ignoreMessage(QtWarningMsg,
                              QRegularExpression("Prism took more than"));
@@ -408,6 +427,114 @@ private slots:
                     ETokenKind::Comment));
         QVERIFY(Has(highlighter.Spans("c", "int b;"), ETokenKind::Keyword));
         QCOMPARE(highlighter.JsCalls(), 3);
+    }
+
+    // The first of the codes starts at once and the rest of them are queued
+    // behind it, before the thread has answered (the GUI thread is here), so
+    // that of 19 codes in all two do not fit the queue of 16: the python and
+    // the first of the texts. None of the others has spans, so no job of them
+    // makes a Done, and the python is asked for again only by the Done that
+    // comes when the queue is empty.
+    void ACodeThatWasDroppedForRoomIsRunAfterTheOthers() {
+        AsyncHighlighter highlighter;
+        Shown shown = {{"bash", "ls -la"}, {"python", "x = 1  # c"}};
+        for (int i = 0; i < 17; ++i) {
+            shown.append({"text", QString("t%1").arg(i)});
+        }
+        connect(&highlighter, &AsyncHighlighter::Done, &highlighter, [&] {
+            for (const auto& [language, code] : shown) {
+                highlighter.Spans(language, code);
+            }
+        });
+        for (const auto& [language, code] : shown) {
+            highlighter.Spans(language, code);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(highlighter.Idle(), TIMEOUT_MS);
+        // Nobody asked since the thread went idle: the colours are there.
+        QVERIFY(!highlighter.Spans("python", "x = 1  # c").isEmpty());
+        QCOMPARE(highlighter.JsCalls(), 19);
+    }
+
+    // The Done is one for the queue, not one for a job: the handler of it lays
+    // out every text that is shown again.
+    void ManyCodesGiveFewDonesNotOneForEachCode() {
+        AsyncHighlighter highlighter;
+        Shown shown;
+        for (int i = 0; i < 40; ++i) {
+            shown.append({"cpp", QString("int a%1; // c").arg(i)});
+        }
+        int passes = 0;
+        connect(&highlighter, &AsyncHighlighter::Done, &highlighter, [&] {
+            ++passes;
+            for (const auto& [language, code] : shown) {
+                highlighter.Spans(language, code);
+            }
+        });
+        for (const auto& [language, code] : shown) {
+            highlighter.Spans(language, code);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(passes > 0 && highlighter.Idle(), TIMEOUT_MS);
+        QCOMPARE(highlighter.JsCalls(), 40);
+        for (const auto& [language, code] : shown) {
+            QVERIFY(!highlighter.Spans(language, code).isEmpty());
+        }
+        // 40 codes in rounds of 17 are three Dones; one for each is 40.
+        QVERIFY2(passes <= 4, qPrintable(QString::number(passes)));
+        QCOMPARE(highlighter.Revision(), passes);
+    }
+
+    // The cache has room for one of the two codes that are shown: each run
+    // takes the room of the other and used to ask for it again, for good.
+    // The handler stops asking after 50 Dones, so that the case does not hang.
+    void ACacheThatIsTooSmallForTheShownCodesDoesNotRunThemInACircle() {
+        AsyncHighlighter highlighter(80);
+        const Shown shown = {{"c", "// a" + QString(40, 'a')},
+                             {"c", "// b" + QString(40, 'b')}};
+        int passes = 0;
+        connect(&highlighter, &AsyncHighlighter::Done, &highlighter, [&] {
+            if (++passes > 50) {
+                return;
+            }
+            for (const auto& [language, code] : shown) {
+                highlighter.Spans(language, code);
+            }
+        });
+        for (const auto& [language, code] : shown) {
+            highlighter.Spans(language, code);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(passes > 0 && highlighter.Idle(), TIMEOUT_MS);
+        QVERIFY2(highlighter.JsCalls() <= 4,
+                 qPrintable(QString::number(highlighter.JsCalls())));
+        QVERIFY(passes <= 4);
+    }
+
+    // A stream puts every prefix of its block in the cache; the longer code
+    // takes the room of the shorter, and the finished block beside it stays.
+    void AStreamDoesNotPushOutTheBlocksThatAreDone() {
+        AsyncHighlighter highlighter(200);
+        const QString done = "// x" + QString(40, 'x');
+        QVERIFY(!SpansOf(highlighter, "c", done).isEmpty());
+        for (int k = 1; k <= 6; ++k) {
+            QVERIFY(!SpansOf(highlighter, "c", "// y" + QString(10 * k, 'y'))
+                         .isEmpty());
+        }
+        QCOMPARE(highlighter.JsCalls(), 7);
+        QVERIFY(!highlighter.Spans("c", done).isEmpty());
+        QCOMPARE(highlighter.JsCalls(), 7);
+    }
+
+    // Four spaces make a code with an indent, not a fence: it is not one of the
+    // fences of the text, or the fences of the document do not add up with them
+    // and the two that follow are one code.
+    void AnIndentedRowOfBackticksIsNotAFence() {
+        QTextDocument document;
+        Load(document,
+             "    ```c\n    int a;\n    ```\n\n```c\n/* a\n```\n```c\nint "
+             "x;\n```\n");
+        AsyncHighlighter highlighter;
+        QVERIFY(Highlight(document, highlighter, Palette()));
+        QCOMPARE(ColorOf(document, "int"), KEYWORD);
+        QCOMPARE(ColorOf(document, "/* a"), COMMENT);
     }
 
     void TheQueueIsBounded() {
@@ -470,7 +597,7 @@ private slots:
         QTextDocument document;
         Load(document, markdown);
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
         QCOMPARE(ColorOf(document, "/* a"), COMMENT);
         QCOMPARE(highlighter.JsCalls(), 2);
@@ -501,7 +628,7 @@ private slots:
         QTextDocument document;
         Load(document, markdown);
         AsyncHighlighter highlighter;
-        Highlight(document, highlighter, Palette());
+        QVERIFY(Highlight(document, highlighter, Palette()));
         QVERIFY(!document.toHtml().isEmpty());
     }
 };

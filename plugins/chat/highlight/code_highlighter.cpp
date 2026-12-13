@@ -82,7 +82,13 @@ std::vector<int> FenceLines(const QString& markdown) {
     for (const QStringView line : QStringView(markdown).split(QChar('\n'))) {
         if (mark.isNull()) {
             const auto match = OPEN.matchView(line);
-            if (match.hasMatch()) {
+            // Four spaces (or a tab) before the marks, with no list item or
+            // quote, make an indented code and not a fence.
+            const QStringView lead = match.capturedView(1);
+            const bool indentedCode =
+                lead.trimmed().isEmpty() &&
+                (lead.contains(QChar('\t')) || lead.size() >= 4);
+            if (match.hasMatch() && !indentedCode) {
                 mark = match.capturedView(2).front();
                 size = match.capturedView(2).size();
                 quoted = match.capturedView(1).contains(QChar('>'));
@@ -216,7 +222,8 @@ private:
     std::thread Thread_;  // last: it starts when the rest is made
 };
 
-CodeHighlighter::CodeHighlighter(int cacheCost) : Cache_(cacheCost) {}
+CodeHighlighter::CodeHighlighter(int cacheCost, int watchdogMs)
+    : WatchdogMs_(watchdogMs), Cache_(cacheCost) {}
 
 CodeHighlighter::~CodeHighlighter() = default;
 
@@ -288,7 +295,7 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
         return {};
     }
     ++JsCalls_;
-    Watchdog_->Arm(std::chrono::milliseconds(WATCHDOG_MS));
+    Watchdog_->Arm(std::chrono::milliseconds(WatchdogMs_));
     const QJSValue result = Spans_.call({QJSValue(code), QJSValue(name)});
     auto spans = std::make_unique<QList<CodeSpan>>();
     const bool fired = Watchdog_->Disarm();
@@ -301,7 +308,7 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
         ++Interrupts_;
         Warn(name + QStringLiteral(" interrupted"),
              QStringLiteral("Prism took more than %1 ms on a %2 code")
-                 .arg(WATCHDOG_MS)
+                 .arg(WatchdogMs_)
                  .arg(name));
     } else if (result.isArray()) {
         const QVariantList flat = result.toVariant().toList();
@@ -328,13 +335,13 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
 
 AsyncHighlighter::AsyncHighlighter(int cacheCost,
                                    std::function<void()> beforeRun,
-                                   QObject* parent)
+                                   int watchdogMs, QObject* parent)
     : QObject(parent),
       Cache_(cacheCost),
       BeforeRun_(std::move(beforeRun)),
       // No cache of its own: this one is the cache, and the same spans would
       // be kept twice.
-      Engine_(std::make_unique<CodeHighlighter>(0)) {
+      Engine_(std::make_unique<CodeHighlighter>(0, watchdogMs)) {
     Context_.moveToThread(&Thread_);
     // The engine is made in the thread, so it goes in the thread: the signal
     // is sent from there, and a direct connection runs where it is sent.
@@ -359,6 +366,12 @@ QList<CodeSpan> AsyncHighlighter::Spans(const QString& language,
     if (const auto* cached = Cache_.object(key)) {
         return *cached;
     }
+    // Asked again by the handler of the Done that this code ran for, and not
+    // there: the cache is too small for what is shown, and it is not run in
+    // a circle.
+    if (InDone_ && Ran_.contains(key)) {
+        return {};
+    }
     Enqueue({std::move(key), name, code});
     return {};
 }
@@ -382,6 +395,8 @@ void AsyncHighlighter::Enqueue(Job job) {
     Queue_.push_back(std::move(job));
     if (Queue_.size() > MAX_QUEUE) {
         Queue_.pop_front();
+        // Not run, and nothing else may come to tell the caller to ask again.
+        Changed_ = true;
     }
     Next();
 }
@@ -420,13 +435,35 @@ void AsyncHighlighter::Next() {
 void AsyncHighlighter::Finish(const QString& key,
                               const QList<CodeSpan>& spans) {
     Busy_ = false;
+    if (!spans.isEmpty()) {
+        // A stream caches every prefix of its block: the longer code takes
+        // their room.
+        for (const QString& other : Cache_.keys()) {
+            if (other.size() < key.size() && key.startsWith(other)) {
+                Cache_.remove(other);
+            }
+        }
+    }
     const int cost = static_cast<int>(key.size() + 3 * spans.size());
     Cache_.insert(key, new QList<CodeSpan>(spans), cost);
-    if (!spans.isEmpty()) {
-        ++Revision_;
-        emit Done();
-    }
+    Ran_.insert(key);
+    Changed_ = Changed_ || !spans.isEmpty();
     Next();
+    if (Busy_) {
+        return;
+    }
+    // The queue is empty: one Done for all the jobs of the round, not one for
+    // each, as the caller lays out every text that is shown again on it.
+    if (Changed_) {
+        Changed_ = false;
+        ++Revision_;
+        InDone_ = true;
+        emit Done();
+        InDone_ = false;
+    }
+    if (!Busy_) {
+        Ran_.clear();
+    }
 }
 
 void HighlightCodeBlocks(QTextDocument& document, const QString& markdown,

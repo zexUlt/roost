@@ -1601,6 +1601,9 @@ target_compile_definitions(chat_panel_test PRIVATE
 add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
     codex-adapter sessions_qml chat_qml logs_qml notifications-backend
     pulls-backend keepawake-backend)
+# The chat panel starts the thread of the colours of code (AsyncHighlighter,
+# QThread) at its first fence with a language; the jobs cross by Qt's queue.
+set_tests_properties(chat_panel_test PROPERTIES LABELS threads)
 
 # The setting openInChat of the plugin chat: what a session opens in at the
 # terminal of the default layout, its TUI or the panel chat.view. The real
@@ -1616,6 +1619,8 @@ target_compile_definitions(chat_view_switch_test PRIVATE
 add_dependencies(chat_view_switch_test roostd fake_tui fixture_backend
     claude-adapter codex-adapter sessions_qml chat_qml logs_qml
     notifications-backend pulls-backend keepawake-backend)
+# As chat_panel_test: the panel chat.view runs the thread of the colours.
+set_tests_properties(chat_view_switch_test PROPERTIES LABELS threads)
 
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
