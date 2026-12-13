@@ -1290,7 +1290,7 @@ FocusScope {
 
                 objectName: "chatQuoteButton"
                 text: "Quote"
-                z: 2
+                z: 3
                 visible: feed.visible && place !== null
                 x: place === null ? 0 : place.x
                 y: place === null ? 0 : place.y
@@ -1373,6 +1373,33 @@ FocusScope {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: pinnedPrompt.scrollTo()
+                }
+            }
+
+            // The way to the end of the feed for the mouse (End is the
+            // keyboard's): shown while the view is away from the end. A click
+            // scrolls there and the feed follows new items again. It does not
+            // take the keyboard, so the input keeps it. It lies over the last
+            // visible line, as in chat apps, and leaves the scroll bar free.
+            ChatButton {
+                id: toEndButton
+
+                objectName: "chatToEnd"
+                text: "↓ Latest"
+                focusPolicy: Qt.NoFocus
+                z: 2
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: (feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0) + 8
+                anchors.bottomMargin: 8
+                // Not while following: the content grows before the pin is
+                // queued, and the button would flip on and off on every delta.
+                visible: feed.visible && !root.following && !feed.isAtEnd()
+                Accessible.name: "Latest"
+                onClicked: {
+                    root.following = true;
+                    feed.positionViewAtEnd();
+                    feed.queuePin();
                 }
             }
 

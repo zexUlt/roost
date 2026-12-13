@@ -9,6 +9,7 @@
 // the fixture cannot be called that (an agent id equals its plugin id).
 // Every warning fails a case.
 
+#include <QAccessible>
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QFile>
@@ -470,6 +471,28 @@ private:
     // The strip with the last prompt of the user: shown, or not.
     bool PinnedShown() { return Shown(In("chatPinnedPrompt")); }
 
+    bool ToEndShown() { return Shown(In("chatToEnd")); }
+
+    bool FeedAtEnd() {
+        QVariant atEnd;
+        QMetaObject::invokeMethod(Feed(), "isAtEnd",
+                                  Q_RETURN_ARG(QVariant, atEnd));
+        return atEnd.toBool();
+    }
+
+    // The view goes to the top of the feed by Home; the input keeps the keys.
+    void ScrollToTopKeepingTheInput() {
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+    }
+
     // The row at the top of the view.
     int TopRow() {
         int top = -1;
@@ -730,6 +753,95 @@ private slots:
         // The answer scrolled past it again.
         QTest::keyClick(Window(), Qt::Key_End);
         QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+    }
+
+    void TheToEndButtonIsHiddenAtTheEndOfTheFeed() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QVERIFY(In("chatToEnd") != nullptr);
+        QVERIFY(!ToEndShown());
+    }
+
+    void TheToEndButtonIsShownWhileTheFeedIsScrolledUp() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ScrollToTopKeepingTheInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ToEndShown(), TIMEOUT_MS);
+        // The accessible name holds the visible label (WCAG 2.5.3).
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(In("chatToEnd"));
+        QVERIFY(accessible != nullptr &&
+                accessible->text(QAccessible::Name).contains("Latest"));
+    }
+
+    void TheToEndButtonDoesNotFlickerWhileTheFeedFollowsTheEnd() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* button = In("chatToEnd");
+        QVERIFY(button != nullptr);
+        int shown = 0;
+        QObject::connect(button, &QQuickItem::visibleChanged, button,
+                         [&] { shown += button->isVisible() ? 1 : 0; });
+
+        // The last message grows, then items are appended: the view follows.
+        int rev = 2;
+        for (int step = 0; step < 40; ++step) {
+            Publish(ONE + ".items",
+                    {{"rev", rev++},
+                     {"items", QJsonArray{Message(40, "assistant",
+                                                  QString("Part 40 ") +
+                                                      QString("word ").repeated(
+                                                          300 + step * 20))}}});
+        }
+        for (int seq = 41; seq < 49; ++seq) {
+            Publish(ONE + ".items",
+                    {{"rev", rev++},
+                     {"items", QJsonArray{Message(
+                                   seq, "assistant",
+                                   QString("Tall %1 ").arg(seq) +
+                                       QString("word ").repeated(300))}}});
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 49, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(48)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QCOMPARE(shown, 0);
+    }
+
+    void AClickOnTheToEndButtonScrollsToTheEndAndFollowsNewItems() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ScrollToTopKeepingTheInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ToEndShown(), TIMEOUT_MS);
+        Click(In("chatToEnd"));
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ToEndShown(), TIMEOUT_MS);
+        QVERIFY(In("chatInput")->hasActiveFocus());
+
+        // The feed follows again: a new item stays in view at the end.
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items",
+                  QJsonArray{Message(50, "assistant", "A later answer.")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 42, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(41)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QVERIFY(!ToEndShown());
     }
 
     void AClickOnThePinnedPromptScrollsToItAndKeepsTheInput() {
