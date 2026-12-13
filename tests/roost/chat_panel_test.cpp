@@ -1362,8 +1362,10 @@ private slots:
         Layout only;
         only.Root = std::move(list);
         Shell_->SetLayout(only);
-        // A warning from the queued call fails the test.
-        QTest::qWait(50);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat") == nullptr,
+                                 TIMEOUT_MS);
+        // The queued call was posted before the barrier's round trip, so the
+        // barrier runs it; a warning from it fails the test.
         Barrier();
     }
 
