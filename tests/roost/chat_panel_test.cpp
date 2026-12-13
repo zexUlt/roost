@@ -653,6 +653,29 @@ private slots:
         QCOMPARE(refusals, 1);
     }
 
+    void TabRightAfterTheCardAppearsIsNotTakenBack() {
+        Boot({{"open", Result(Snapshot({}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        // The runtime goes to the consent under the keyboard, and the panel's
+        // move of the keyboard to the card is still queued when Tab comes.
+        const QVariantMap consent{{"state", "consent"}};
+        QVERIFY(QMetaObject::invokeMethod(Model(), "applyRuntime",
+                                          Q_ARG(QVariantMap, consent)));
+        SlotByInstance("chat")->forceActiveFocus();
+        QVERIFY(In("chatCardPrimary")->hasActiveFocus());
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardDecline")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        // The queued move does not take the keyboard back.
+        Barrier();
+        QVERIFY(In("chatCardDecline")->hasActiveFocus());
+    }
+
     void AfterTheRefusalTheCardOffersToDownload() {
         Boot({{"open", Result(Snapshot({}, "idle", "declined"))}});
         if (QTest::currentTestFailed()) {

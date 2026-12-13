@@ -547,7 +547,13 @@ FocusScope {
     // panel, on what is there now.
     onFeedShownChanged: {
         if (activeFocus || cardScope.activeFocus || inputScope.activeFocus) {
-            Qt.callLater(takeKeyboard);
+            // Not when it is already on the card (Tab came before this ran):
+            // it would take the keyboard back to the first button.
+            Qt.callLater(() => {
+                if (feedShown || !cardScope.activeFocus) {
+                    takeKeyboard();
+                }
+            });
         }
     }
 
