@@ -42,6 +42,9 @@ struct PullsOptions {
     std::chrono::milliseconds Grace{60'000};
     // `gh` runs at most this many at once, one per pull request.
     int MaxRunning = 4;
+    // The wall clock, in milliseconds since the epoch; empty: the system one.
+    // A test moves it between two reads.
+    std::function<qint64()> Now;
 };
 
 // The backend of the pulls plugin (design.md §5, "Плагин pulls"): for each
@@ -153,10 +156,13 @@ private:
     // nothing is wrong); published when it changes.
     void SetProblem(const QString& problem);
     // Publishes again when the earliest merged or closed pull request that is
-    // still in a list is due to drop out.
-    void ScheduleExpiry();
-    // Whether the entry has a pull request that is in lists now.
-    bool Shown(const Entry& entry) const;
+    // still in a list at `now` is due to drop out. The same `now` as the list
+    // it follows: a read of its own could find the pull request already out,
+    // leave no timer, and the list would keep it.
+    void ScheduleExpiry(qint64 now);
+    // Whether the entry has a pull request that is in lists at `now`.
+    bool Shown(const Entry& entry, qint64 now) const;
+    qint64 Now() const;
     // One warning for each text of a url, until a `gh` for it succeeds.
     void WarnOnce(const QString& url, const QString& cause);
     void ForgetWarnings(const QString& url);
