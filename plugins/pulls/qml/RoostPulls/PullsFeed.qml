@@ -8,7 +8,7 @@ import Roost.Api
 // concatenated, in the order of plugins.list. `problem` is the non-empty
 // `problem` lines of the documents, one line each. A source that is disabled
 // or unloaded is not in plugins.list and drops out at the next listing. Shared
-// by the sessions list (the mark) and the terminal (the button and the popup).
+// by the sessions list (the mark), the terminal and the chat (the button and the popup).
 Item {
     id: root
 

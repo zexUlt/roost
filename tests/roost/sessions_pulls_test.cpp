@@ -570,9 +570,11 @@ private slots:
         // Beside the state line's place, not over the feed.
         QQuickItem* feed = ChatPanel()->findChild<QQuickItem*>("chatFeed");
         QVERIFY(feed != nullptr);
-        QVERIFY(ChatPullsButton()->mapToScene(QPointF(0, 0)).y() +
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ChatPullsButton()->mapToScene(QPointF(0, 0)).y() +
                     ChatPullsButton()->height() <=
-                feed->mapToScene(QPointF(0, 0)).y());
+                feed->mapToScene(QPointF(0, 0)).y(),
+            TIMEOUT_MS);
 
         // The key of the command opens the list of the chat, not the hidden
         // terminal's.
@@ -590,6 +592,31 @@ private slots:
         Click(ChatPullsButton());
         QTRY_VERIFY_WITH_TIMEOUT(ChatPullsPopup()->property("opened").toBool(),
                                  TIMEOUT_MS);
+    }
+
+    // The chat that was answered in the terminal is hidden; the key opens the
+    // list of the terminal that is shown, and the hidden chat declines.
+    void TheHiddenChatDeclinesTheCommandAndTheTerminalOpensItsList() {
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            "chat",
+            QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ChatPanel() != nullptr && ChatPanel()->isVisible(), TIMEOUT_MS);
+        QMetaObject::invokeMethod(ChatPanel(), "answerInTerminal");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PanelOf(TERMINAL)->isVisible() && !ChatPanel()->isVisible() &&
+                PullsButton() != nullptr && PullsButton()->isVisible(),
+            TIMEOUT_MS);
+        Press(Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(PopupOpen(), TIMEOUT_MS);
+        // The handlers answer in the same call, so the terminal's list being
+        // open means the chat's has had its turn.
+        QVERIFY(!ChatPullsPopup()->property("opened").toBool());
     }
 
     void TheListClosesWhenTheSessionLosesItsLastPullRequest() {

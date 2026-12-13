@@ -753,7 +753,7 @@ FocusScope {
 
             objectName: "chatPullsRow"
             Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 34 : 0
+            Layout.preferredHeight: root.pullsButton !== null ? root.pullsButton.implicitHeight : 0
             visible: root.pullsButton !== null && root.pullsButton.count > 0
         }
 
