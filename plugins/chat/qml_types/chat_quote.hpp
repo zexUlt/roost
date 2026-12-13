@@ -6,13 +6,12 @@ class QTextDocument;
 
 namespace roost::chat {
 
-// The user state of the blocks of a document that are fenced code. It goes
-// through the HTML that a TextEdit is given (`-qt-user-state`), which the
-// fence of the markdown does not.
-inline constexpr int CODE_BLOCK_STATE = 1;
-
 // Marks the blocks of `document` (made of markdown) that are fenced code, for
-// quoteOf on the document that its HTML makes.
+// quoteOf on the document that its HTML makes. The mark is the user state of
+// the block (`-qt-user-state` goes through the HTML, the fence and its
+// language do not): 0 is not code, else 1 + the index of the language of the
+// fence. Two fences in a row stay two when their languages differ; with the
+// same language (or none) they read as one.
 void markCodeBlocks(QTextDocument& document);
 
 // The range [start, end) of the document of a message as a Markdown quote:

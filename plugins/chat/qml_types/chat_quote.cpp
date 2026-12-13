@@ -21,14 +21,32 @@ QString trimmed(QString text) {
     return text;
 }
 
+// The languages of the fences that were marked: the state of a block is 1 + the
+// index here ("" first). shortcut: a language past the 64th is marked as none,
+// to keep the table small whatever an agent writes.
+QStringList& Languages() {
+    static QStringList languages{QString()};
+    return languages;
+}
+
+int StateOf(const QString& language) {
+    QStringList& languages = Languages();
+    qsizetype index = languages.indexOf(language);
+    if (index < 0 && languages.size() < 64) {
+        languages.append(language);
+        index = languages.size() - 1;
+    }
+    return 1 + static_cast<int>(std::max<qsizetype>(index, 0));
+}
+
 // The fence is longer than any run of backticks in the code.
-QString fenced(const QStringList& lines) {
+QString fenced(const QStringList& lines, const QString& language) {
     const QString code = lines.join('\n');
     QString fence = QStringLiteral("```");
     while (code.contains(fence)) {
         fence += '`';
     }
-    return fence + '\n' + code + '\n' + fence;
+    return fence + language + '\n' + code + '\n' + fence;
 }
 
 }  // namespace
@@ -37,7 +55,8 @@ void markCodeBlocks(QTextDocument& document) {
     for (QTextBlock block = document.begin(); block.isValid();
          block = block.next()) {
         if (block.blockFormat().hasProperty(QTextFormat::BlockCodeFence)) {
-            block.setUserState(CODE_BLOCK_STATE);
+            block.setUserState(StateOf(block.blockFormat().stringProperty(
+                QTextFormat::BlockCodeLanguage)));
         }
     }
 }
@@ -52,7 +71,7 @@ QString quoteOf(QTextDocument* document, int start, int end) {
         std::min(std::max(start, end), document->characterCount() - 1);
     QStringList parts;
     // The run that is being read: the blocks of one kind in a row.
-    bool code = false;
+    int state = 0;
     int from = -1;
     int to = -1;
     QStringList codeLines;
@@ -60,8 +79,8 @@ QString quoteOf(QTextDocument* document, int start, int end) {
         if (from < 0) {
             return;
         }
-        if (code) {
-            parts.append(fenced(codeLines));
+        if (state > 0) {
+            parts.append(fenced(codeLines, Languages().value(state - 1)));
         } else {
             QTextCursor cursor(document);
             cursor.setPosition(from);
@@ -71,14 +90,10 @@ QString quoteOf(QTextDocument* document, int start, int end) {
             QTextDocument scratch;
             QTextCursor paste(&scratch);
             paste.insertFragment(QTextDocumentFragment(cursor));
-            // A weight below Bold is the theme's own font (the rows of the
-            // feed are not Normal, e.g. Medium), not emphasis from the
-            // agent's markdown: toMarkdown writes "**" for any weight that
-            // differs from the document's generic default, which the live
-            // font of the TextEdit does not match exactly (a different
-            // moment of the same reactive theme, pixel-rounded). Normalizing
-            // it to Normal here keeps a genuine **bold** (weight Bold, from
-            // setMarkdown) and drops the false one.
+            // The feed font (rowFont) is Medium, so html() writes
+            // font-weight 500 into every fragment, and toMarkdown writes "**"
+            // for any weight above Normal. A weight below Bold is that font,
+            // not emphasis: Normal drops the false bold, a real one stays.
             for (QTextBlock b = scratch.begin(); b.isValid(); b = b.next()) {
                 for (auto it = b.begin(); !it.atEnd(); ++it) {
                     const QTextFragment fragment = it.fragment();
@@ -108,16 +123,16 @@ QString quoteOf(QTextDocument* document, int start, int end) {
         const int blockFrom = std::max(first, block.position());
         const int blockTo =
             std::min(last, block.position() + block.length() - 1);
-        const bool isCode = block.userState() == CODE_BLOCK_STATE;
-        if (from >= 0 && isCode != code) {
+        const int blockState = std::max(0, block.userState());
+        if (from >= 0 && blockState != state) {
             flush();
         }
         if (from < 0) {
-            code = isCode;
+            state = blockState;
             from = blockFrom;
         }
         to = blockTo;
-        if (code) {
+        if (state > 0) {
             codeLines.append(block.text().mid(blockFrom - block.position(),
                                               blockTo - blockFrom));
         }

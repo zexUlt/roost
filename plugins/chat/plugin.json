@@ -9,11 +9,11 @@
     "settings": { "qml": "qml/ChatSettings.qml", "title": "Chat" },
     "commands": [
       { "id": "chat.open", "title": "Open Chat", "menu": "View", "menuGroup": "panels", "menuTitle": "Open Chat" },
-      { "id": "chat.quote", "title": "Quote the selection in the reply", "menu": "Edit", "menuGroup": "chat", "menuTitle": "Quote in Reply" }
+      { "id": "chat.quote", "title": "Quote in Reply", "menu": "Edit", "menuGroup": "chat", "menuTitle": "Quote in Reply" }
     ],
     "keybindings": [
       { "command": "chat.open", "key": "Ctrl+Shift+K", "mac": "Cmd+Shift+K" },
-      { "command": "chat.quote", "key": "Ctrl+Shift+Y", "mac": "Cmd+Shift+Y", "when": "chat.view" }
+      { "command": "chat.quote", "key": "Ctrl+Shift+Y", "mac": "Cmd+Shift+Y" }
     ],
     "panels": [
       {

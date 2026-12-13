@@ -2,6 +2,7 @@
 // real QTextDocument that the markdown becomes and then the HTML that the
 // feed hands to a TextEdit, the real fragment writer of Qt, no QML engine.
 
+#include <QFont>
 #include <QTest>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -15,9 +16,13 @@ using namespace roost::chat;
 namespace {
 
 // The document as the TextEdit of the feed has it: markdown, to HTML, to a
-// document of its own.
+// document of its own. The font is the feed's (rowFont is Medium), as in
+// ChatMarkdown::html: every fragment carries font-weight 500.
 std::unique_ptr<QTextDocument> Message(const QString& markdown) {
     QTextDocument parsed;
+    QFont font;
+    font.setWeight(QFont::Medium);
+    parsed.setDefaultFont(font);
     parsed.setMarkdown(markdown, QTextDocument::MarkdownDialectGitHub);
     markCodeBlocks(parsed);
     auto document = std::make_unique<QTextDocument>();
@@ -82,6 +87,31 @@ private slots:
         QCOMPARE(quote,
                  QStringLiteral("> Run:\n>\n> ```\n> make check\n> ```\n>\n> "
                                 "Then wait."));
+    }
+
+    void TheFontOfTheFeedIsNotBold() {
+        auto document = Message("Plain words here.");
+        QCOMPARE(quoteOf(document.get(), 0, document->characterCount()),
+                 QStringLiteral("> Plain words here."));
+    }
+
+    void ARealBoldAndAHeadingSurviveTheQuote() {
+        auto document = Message("# Title\n\nSome **strong** words.");
+        QCOMPARE(quoteOf(document.get(), 0, document->characterCount()),
+                 QStringLiteral("> # Title\n>\n> Some **strong** words."));
+    }
+
+    void TheLanguageOfAFenceIsKept() {
+        auto document = Message("Run:\n\n```sh\nmake check\n```\n");
+        QCOMPARE(quoteOf(document.get(), 0, document->characterCount()),
+                 QStringLiteral("> Run:\n>\n> ```sh\n> make check\n> ```"));
+    }
+
+    void TwoFencesInARowStayTwoWhenTheirLanguagesDiffer() {
+        auto document = Message("```sh\nmake\n```\n\n```py\nx = 1\n```\n");
+        QCOMPARE(quoteOf(document.get(), 0, document->characterCount()),
+                 QStringLiteral(
+                     "> ```sh\n> make\n> ```\n>\n> ```py\n> x = 1\n> ```"));
     }
 
     void AnEmptyRangeIsAnEmptyQuote() {

@@ -554,17 +554,24 @@ FocusScope {
 
     Component.onCompleted: {
         if (Roost.commands !== null) {
-            // The key and the palette run this on whichever message's
-            // TextEdit has the focus and a selection; without one (another
-            // panel has the keyboard, or nothing is selected) it declines,
-            // same as no key at all.
+            // The key, the menu and the palette run this on the message's
+            // TextEdit that has the focus and a selection. Without a target
+            // the command does nothing and writes nothing (16-keymap.md,
+            // principle 5): it is taken here (null), not declined, or it would
+            // go on to roostd and land in the problems strip. A selection in
+            // another chat panel is that panel's: decline.
             Roost.commands.registerCommand("chat.quote", () => {
                 const focused = root.Window.activeFocusItem;
                 if (focused === null || focused.objectName !== "chatRowText" || focused.selectedText === undefined || focused.selectedText === "") {
-                    return Roost.commands.decline;
+                    return null;
                 }
-                quoteSelection(focused);
-                return true;
+                for (let item = focused; item !== null; item = item.parent) {
+                    if (item === root) {
+                        quoteSelection(focused);
+                        return true;
+                    }
+                }
+                return Roost.commands.decline;
             });
         }
         sync();
@@ -862,7 +869,12 @@ FocusScope {
                             required property string text
 
                             width: ListView.view.width
-                            implicitHeight: assistantText.implicitHeight + 8
+                            // The text and, while there is a selection, the
+                            // button by it: the row grows to hold the button
+                            // when the selection is on a last line with no
+                            // room, so the next row never covers it.
+                            readonly property real textHeight: assistantText.implicitHeight + 8
+                            implicitHeight: assistantQuoteButton.visible ? Math.max(textHeight, assistantQuoteButton.y + assistantQuoteButton.height) : textHeight
 
                             // Selectable, so a part of the answer can be
                             // copied or quoted (chat.quote); the colour of a
@@ -871,11 +883,20 @@ FocusScope {
                             TextEdit {
                                 id: assistantText
 
+                                // The HTML of this message. `text` follows it
+                                // only when it differs from the last one: a
+                                // bump of ChatMarkdown.revision (code coloured
+                                // in any message) that leaves this HTML as it
+                                // was would make TextEdit compare it with its
+                                // re-serialised document, find a difference,
+                                // rebuild the document and drop the selection.
+                                property string html: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
+
                                 objectName: "chatRowText"
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
+                                text: html
                                 textFormat: TextEdit.RichText
                                 wrapMode: TextEdit.Wrap
                                 font: Roost.theme.rowFont
@@ -883,10 +904,20 @@ FocusScope {
                                 readOnly: true
                                 selectByMouse: true
                                 selectByKeyboard: true
+                                // A plain click does not take the keyboard
+                                // from the input (as the Text this was); a
+                                // selection does, so the keys of the
+                                // selection (chat.quote, Copy) reach it.
+                                activeFocusOnPress: false
                                 persistentSelection: false
                                 cursorVisible: false
                                 selectionColor: Roost.theme.selection
                                 selectedTextColor: Roost.theme.textStrong
+                                onSelectedTextChanged: {
+                                    if (selectedText !== "") {
+                                        forceActiveFocus();
+                                    }
+                                }
 
                                 // The context menu of the message: it only
                                 // takes the right button, so the left one
@@ -906,6 +937,7 @@ FocusScope {
                                     MenuItem {
                                         objectName: "chatCopyMenuItem"
                                         text: "Copy"
+                                        enabled: assistantText.selectedText !== ""
                                         onTriggered: assistantText.copy()
                                     }
 
@@ -928,7 +960,17 @@ FocusScope {
                                 visible: assistantText.selectedText !== ""
                                 text: "Quote"
                                 x: assistantText.x + Math.min(assistantText.cursorRectangle.x, assistantText.width - width)
-                                y: assistantText.y + assistantText.cursorRectangle.y + assistantText.cursorRectangle.height + 4
+                                // Below the end of the selection; above its
+                                // start when the message ends there and there
+                                // is room; else below, and the row grows.
+                                y: {
+                                    const below = assistantText.y + assistantText.cursorRectangle.y + assistantText.cursorRectangle.height + 4;
+                                    if (below + height <= assistantRow.textHeight) {
+                                        return below;
+                                    }
+                                    const above = assistantText.y + assistantText.positionToRectangle(assistantText.selectionStart).y - height - 4;
+                                    return above >= 0 ? above : below;
+                                }
                                 z: 1
                                 onClicked: root.quoteSelection(assistantText)
                             }
