@@ -520,10 +520,11 @@ private slots:
         QCOMPARE(titles, MENUS);
         QCOMPARE(layouts.value("roost"),
                  QStringList({"shell.about", "shell.settings"}));
-        QCOMPARE(layouts.value("Edit"),
-                 QStringList({"layout.undo", "layout.redo", "-", "cutMenuItem",
-                              "terminal.copy", "terminal.paste",
-                              "deleteMenuItem", "selectAllMenuItem"}));
+        QCOMPARE(
+            layouts.value("Edit"),
+            QStringList({"chat.quote", "-", "layout.undo", "layout.redo", "-",
+                         "cutMenuItem", "terminal.copy", "terminal.paste",
+                         "deleteMenuItem", "selectAllMenuItem"}));
         QCOMPARE(
             layouts.value("View"),
             QStringList({"shell.palette", "-", "chat.open", "logs.togglePanel",

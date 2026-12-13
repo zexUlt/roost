@@ -3,6 +3,7 @@
 #include <QtQml/qqmlregistration.h>
 #include <QFont>
 #include <QObject>
+#include <QQuickTextDocument>
 #include <QString>
 #include <QVariantMap>
 
@@ -31,11 +32,18 @@ public:
     // `font` is the font of the text, `codeFont` that of code. `colors` are
     // the colours of the code of a fence that names a language, by the keys
     // comment, keyword, string, number, deleted and inserted; a key that is
-    // missing leaves that kind uncoloured. Returns at once: a block of code
-    // that has not been coloured yet is in the text with no colour, and when
-    // it is done `revision` grows and the caller asks again.
+    // missing leaves that kind uncoloured. `link` is the colour of links.
+    // Returns at once: a block of code that has not been coloured yet is in the
+    // text with no colour, and when it is done `revision` grows and the caller
+    // asks again.
     Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
                              const QFont& codeFont, const QVariantMap& colors);
+
+    // The range [start, end) of a message as a Markdown quote ("> " lines,
+    // code kept as fences); `document` is the textDocument of its TextEdit.
+    // Empty when there is nothing in the range.
+    Q_INVOKABLE QString quote(QQuickTextDocument* document, int start,
+                              int end) const;
 
 signals:
     void revisionChanged();
