@@ -1301,6 +1301,8 @@ private slots:
         QVERIFY(refused.contains("error"));
         QVERIFY(Backend_.Sends.isEmpty());
         QVERIFY(Pictures(images + "/s1").isEmpty());
+        // Refused before any file or directory is made.
+        QVERIFY(!QFileInfo::exists(images));
     }
 
     // The files of a session go when the listing no longer has it, and those
