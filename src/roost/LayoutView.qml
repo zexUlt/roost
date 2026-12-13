@@ -999,6 +999,12 @@ Item {
         for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive", "toggleFavorite"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
+        // chat.quote is declared by the plugin `chat`, which has no backend,
+        // and only a chat panel acts on it. With no chat panel (the chat is
+        // off, or the layout has none) or one that does not have the keyboard
+        // the key and the menu do nothing: roostd would answer that the
+        // plugin has no backend. A chat panel with the keyboard is asked first.
+        Roost.commands.registerCommand("chat.quote", () => null);
         // The search of the sessions is the palette of the window: it opens on
         // the sessions of the list the keyboard is in.
         Roost.commands.registerCommand("sessions.search", () => view.searchSessions());

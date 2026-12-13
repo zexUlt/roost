@@ -452,6 +452,29 @@ FocusScope {
             return;
         }
         insertQuote(markdown);
+        // Quoted: the selection (kept while the keyboard is elsewhere) and
+        // the button by it go.
+        textEdit.deselect();
+    }
+
+    // The message that holds the selection (one at a time: a new selection
+    // takes the old one away), or null. It stays while the keyboard is in
+    // the palette, the button or the input, so they can quote it.
+    property Item quoteSource: null
+
+    // A message got or lost its selection.
+    function noteSelection(textEdit) {
+        if (textEdit.selectedText === "") {
+            if (quoteSource === textEdit) {
+                quoteSource = null;
+            }
+            return;
+        }
+        const old = quoteSource;
+        quoteSource = textEdit;
+        if (old !== null && old !== textEdit) {
+            old.deselect();
+        }
     }
 
     // `markdown` (already "> " lines) goes into the input at the cursor: on a
@@ -554,24 +577,19 @@ FocusScope {
 
     Component.onCompleted: {
         if (Roost.commands !== null) {
-            // The key, the menu and the palette run this on the message's
-            // TextEdit that has the focus and a selection. Without a target
-            // the command does nothing and writes nothing (16-keymap.md,
-            // principle 5): it is taken here (null), not declined, or it would
-            // go on to roostd and land in the problems strip. A selection in
-            // another chat panel is that panel's: decline.
+            // The key, the menu and the palette run this when the panel has
+            // the keyboard, on the message that holds the selection (the
+            // palette has had the keyboard by then, and the message keeps it).
+            // Without one the command does nothing and writes nothing
+            // (16-keymap.md, principle 5): it is taken here (null), not
+            // declined, or it would go on to roostd and land in the problems
+            // strip.
             Roost.commands.registerCommand("chat.quote", () => {
-                const focused = root.Window.activeFocusItem;
-                if (focused === null || focused.objectName !== "chatRowText" || focused.selectedText === undefined || focused.selectedText === "") {
+                if (root.quoteSource === null) {
                     return null;
                 }
-                for (let item = focused; item !== null; item = item.parent) {
-                    if (item === root) {
-                        quoteSelection(focused);
-                        return true;
-                    }
-                }
-                return Roost.commands.decline;
+                quoteSelection(root.quoteSource);
+                return true;
             });
         }
         sync();
@@ -875,12 +893,29 @@ FocusScope {
                             required property string text
 
                             width: ListView.view.width
-                            // The text and, while there is a selection, the
-                            // button by it: the row grows to hold the button
-                            // when the selection is on a last line with no
-                            // room, so the next row never covers it.
+                            // The row never grows for the button by the
+                            // selection (it is the panel's, over the feed): a
+                            // view that follows the end would jump.
                             readonly property real textHeight: assistantText.implicitHeight + 8
-                            implicitHeight: assistantQuoteButton.visible ? Math.max(textHeight, assistantQuoteButton.y + assistantQuoteButton.height) : textHeight
+                            implicitHeight: textHeight
+
+                            // A pooled row is reused for another message:
+                            // its selection goes.
+                            ListView.onPooled: assistantText.deselect()
+
+                            // The ring of the message that has the keyboard.
+                            Rectangle {
+                                objectName: "chatRowRing"
+                                x: 2
+                                y: 0
+                                width: parent.width - 4
+                                height: assistantRow.textHeight
+                                visible: assistantText.activeFocus
+                                radius: Roost.theme.radiusControl
+                                color: "transparent"
+                                border.width: Roost.theme.cursorRingWidth
+                                border.color: Roost.theme.focus
+                            }
 
                             // Selectable, so a part of the answer can be
                             // copied or quoted (chat.quote); the colour of a
@@ -913,15 +948,30 @@ FocusScope {
                                 // A plain click does not take the keyboard
                                 // from the input (as the Text this was); a
                                 // selection does, so the keys of the
-                                // selection (chat.quote, Copy) reach it.
+                                // selection (chat.quote, Copy) reach it. The
+                                // selection stays when the keyboard leaves
+                                // (the palette, the button): the panel keeps
+                                // the one message that has it (noteSelection).
                                 activeFocusOnPress: false
-                                persistentSelection: false
+                                persistentSelection: true
                                 cursorVisible: false
                                 selectionColor: Roost.theme.selection
                                 selectedTextColor: Roost.theme.textStrong
                                 onSelectedTextChanged: {
+                                    root.noteSelection(assistantText);
                                     if (selectedText !== "") {
                                         forceActiveFocus();
+                                    }
+                                }
+
+                                // The message cannot take text: a printable key
+                                // goes to the input, which takes the keyboard
+                                // and the text.
+                                Keys.onPressed: event => {
+                                    if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
+                                        input.forceActiveFocus();
+                                        input.insert(input.cursorPosition, event.text);
+                                        event.accepted = true;
                                     }
                                 }
 
@@ -954,31 +1004,6 @@ FocusScope {
                                         onTriggered: root.quoteSelection(assistantText)
                                     }
                                 }
-                            }
-
-                            // The button by the selection (19-ux.md): a
-                            // second way to quote it, by the end of the
-                            // selection, next to the mouse click that made it.
-                            PanelButton {
-                                id: assistantQuoteButton
-
-                                objectName: "chatQuoteButton"
-                                visible: assistantText.selectedText !== ""
-                                text: "Quote"
-                                x: assistantText.x + Math.min(assistantText.cursorRectangle.x, assistantText.width - width)
-                                // Below the end of the selection; above its
-                                // start when the message ends there and there
-                                // is room; else below, and the row grows.
-                                y: {
-                                    const below = assistantText.y + assistantText.cursorRectangle.y + assistantText.cursorRectangle.height + 4;
-                                    if (below + height <= assistantRow.textHeight) {
-                                        return below;
-                                    }
-                                    const above = assistantText.y + assistantText.positionToRectangle(assistantText.selectionStart).y - height - 4;
-                                    return above >= 0 ? above : below;
-                                }
-                                z: 1
-                                onClicked: root.quoteSelection(assistantText)
                             }
                         }
                     }
@@ -1163,6 +1188,51 @@ FocusScope {
                             }
                         }
                     }
+                }
+            }
+
+            // The button by the selection (19-ux.md): a second way to quote
+            // it, by the end of the selection, next to the mouse click that
+            // made it. One for the panel, over the feed and not in a row, so
+            // no row grows for it. It comes right after the feed in the order
+            // of Tab. Below the end of the selection; above its start when
+            // there is no room below; kept inside the feed; gone while the
+            // selection is out of view.
+            PanelButton {
+                id: quoteButton
+
+                objectName: "chatQuoteButton"
+                text: "Quote"
+                z: 2
+                visible: feed.visible && place !== null
+                x: place === null ? 0 : place.x
+                y: place === null ? 0 : place.y
+                onClicked: root.quoteSelection(root.quoteSource)
+
+                // {x, y} in the feed's parent. The reads of contentY and of
+                // the row are what makes the binding follow a scroll.
+                readonly property var place: {
+                    const source = root.quoteSource;
+                    if (source === null || source.selectedText === "" || !source.parent) {
+                        return null;
+                    }
+                    feed.contentY;
+                    source.parent.y;
+                    const end = source.cursorRectangle;
+                    const bottom = source.mapToItem(feed.parent, end.x, end.y + end.height);
+                    const top = source.mapToItem(feed.parent, end.x, end.y);
+                    if (bottom.y <= 0 || top.y >= feed.parent.height) {
+                        return null;
+                    }
+                    const start = source.mapToItem(feed.parent, 0, source.positionToRectangle(source.selectionStart).y);
+                    let y = bottom.y + 4;
+                    if (y + height > feed.parent.height) {
+                        y = start.y - height - 4;
+                    }
+                    return {
+                        "x": Math.max(0, Math.min(top.x, feed.parent.width - width)),
+                        "y": Math.max(0, Math.min(y, feed.parent.height - height))
+                    };
                 }
             }
 

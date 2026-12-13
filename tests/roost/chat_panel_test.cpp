@@ -1820,11 +1820,22 @@ private slots:
         QVERIFY(markdown != nullptr);
         QVERIFY(QMetaObject::invokeMethod(markdown, "revisionChanged"));
         Barrier();
-        QQuickItem* button =
-            assistant->parentItem()->findChild<QQuickItem*>("chatQuoteButton");
+        QQuickItem* button = In("chatQuoteButton");
+        QVERIFY(button != nullptr);
+        // Ready: the selection is there, the button is shown with a size, and
+        // it has stood on the same place over a frame (the click goes to where
+        // it is on screen, not to where it was).
+        QPointF seen;
         QTRY_VERIFY_WITH_TIMEOUT(
-            button->isVisible() &&
-                assistant->property("selectedText").toString() == "number",
+            [&] {
+                const QPointF now = button->mapToScene(QPointF(0, 0));
+                const bool still = now == seen;
+                seen = now;
+                return still && button->isVisible() && button->width() > 0 &&
+                       button->height() > 0 &&
+                       assistant->property("selectedText").toString() ==
+                           "number";
+            }(),
             TIMEOUT_MS);
         Click(button);
         QQuickItem* input = In("chatInput");
@@ -1909,12 +1920,132 @@ private slots:
         Barrier();
         QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
         QVERIFY(input->property("text").toString().isEmpty());
-        // The same through the palette's route: no argument, no selection.
+        // The same through the palette's route (a failure of it is shown in
+        // the strip): no argument, no selection.
         const QFuture<rpc::Result> run =
-            Api_->Commands().Run("chat.quote", QJsonValue());
+            Api_->Commands().RunByPerson("chat.quote", QJsonValue());
         QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
         Barrier();
         QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+        QVERIFY(input->property("text").toString().isEmpty());
+    }
+
+    // The chat is off by default: with no chat panel in the layout the key
+    // does nothing, and roostd (the plugin has no backend) never hears of it.
+    void TheQuoteKeyWithNoChatPanelDoesNothing() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Layout layout;
+        layout.Root.Kind = ELayoutNodeKind::Leaf;
+        layout.Root.Instance = "list";
+        layout.Root.Panel = LIST;
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() == nullptr, TIMEOUT_MS);
+        QQuickItem* view = ListViewOf("list");
+        QVERIFY(view != nullptr);
+        view->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(view->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        const QFuture<rpc::Result> run =
+            Api_->Commands().RunByPerson("chat.quote", QJsonValue());
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        // The answer of roostd, were it asked, comes behind this.
+        Barrier();
+        QVERIFY(run.result().has_value());
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+    }
+
+    // The palette takes the keyboard, so a selection that goes with it is no
+    // use to the command it runs.
+    void ThePaletteQuotesTheSelectionOfAMessage() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTest::keyClick(Window(), Qt::Key_P,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QObject* palette = Root()->findChild<QObject*>("commandPalette");
+        QVERIFY(palette != nullptr);
+        QQuickItem* field = palette->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            palette->property("visible").toBool() && field->hasActiveFocus(),
+            TIMEOUT_MS);
+        Type("Quote in Reply");
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
+                                  QString(">Quote in Reply"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+    }
+
+    void ASelectionInAnotherMessageTakesTheOldOneAway() {
+        Boot({{"open", Result(Snapshot(Messages(0, 4), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* first = ShownAssistant("Message number 1");
+        QQuickItem* second = ShownAssistant("Message number 3");
+        QVERIFY(first != nullptr && second != nullptr);
+        Select(first, 8, 14, "number");
+        Select(second, 0, 7, "Message");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            first->property("selectedText").toString().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(Panel()->property("quoteSource").value<QObject*>(),
+                 static_cast<QObject*>(second));
+    }
+
+    void TextTypedInAMessageGoesToTheInputAndTheMessageShowsItsRing() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* ring =
+            assistant->parentItem()->findChild<QQuickItem*>("chatRowRing");
+        QVERIFY(ring != nullptr);
+        QVERIFY(ring->isVisible());
+        QVERIFY(ring->width() > 0 && ring->height() > 0);
+        Type("hi");
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("hi"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!ring->isVisible());
+    }
+
+    void TabReachesTheQuoteButtonAndSpaceQuotes() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QQuickItem* button = In("chatQuoteButton");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+        // The button stays where the keyboard is, not on an invisible item.
+        QVERIFY(button->isVisible());
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
     }
 
     void ASelectionSurvivesTheColoursOfCodeComingInSomewhere() {
@@ -2011,15 +2142,30 @@ private slots:
                                  TIMEOUT_MS);
     }
 
-    void TheButtonOnTheLastLineStaysInsideItsMessage() {
+    // The feed is longer than its view and follows its end, as in a chat that
+    // is read: the button must not move the view (the row does not grow for
+    // it) and lies inside the view.
+    void TheButtonOnTheLastLineStaysInsideTheFeedAndDoesNotMoveIt() {
         QJsonArray items;
-        items.append(Message(1, "assistant", "First line.\n\nLast line here."));
-        items.append(Message(3, "assistant", "One line only"));
+        for (int seq = 1; seq < 80; seq += 2) {
+            items.append(
+                Message(seq, "assistant", "Filler " + QString::number(seq)));
+        }
+        items.append(
+            Message(81, "assistant", "First line.\n\nLast line here."));
+        items.append(Message(83, "assistant", "One line only"));
         Boot({{"open", Result(Snapshot(items, "idle"))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
+        QQuickItem* feed = Feed();
+        const auto atEnd = [feed] {
+            return feed->property("contentHeight").toReal() > feed->height() &&
+                   feed->property("contentY").toReal() + feed->height() >=
+                       feed->property("contentHeight").toReal() +
+                           feed->property("originY").toReal() - 1;
+        };
         // "Last" is [12, 16) of the first message (a block break counts one),
         // "One" [0, 3) of the second.
         const struct {
@@ -2028,24 +2174,36 @@ private slots:
             int To;
         } cases[] = {{"Last line", 12, 16}, {"One line", 0, 3}};
         for (const auto& one : cases) {
+            QTRY_VERIFY_WITH_TIMEOUT(atEnd(), TIMEOUT_MS);
             QQuickItem* assistant = ShownAssistant(one.Phrase);
             QVERIFY(assistant != nullptr);
+            const qreal before = feed->property("contentY").toReal();
             Select(assistant, one.From, one.To,
                    one.Phrase.left(one.To - one.From));
-            QQuickItem* button =
-                assistant->parentItem()->findChild<QQuickItem*>(
-                    "chatQuoteButton");
+            QQuickItem* button = In("chatQuoteButton");
             QVERIFY(button != nullptr);
             QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
-            QTRY_VERIFY2_WITH_TIMEOUT(
-                button->y() >= 0 && button->y() + button->height() <=
-                                        assistant->parentItem()->height(),
-                qPrintable(QString("%1: y %2, height %3, row %4")
-                               .arg(one.Phrase)
-                               .arg(button->y())
-                               .arg(button->height())
-                               .arg(assistant->parentItem()->height())),
-                TIMEOUT_MS);
+            // The view has had its frames and the pin its turn.
+            NextFrame();
+            Barrier();
+            NextFrame();
+            QCOMPARE(feed->property("contentY").toReal(), before);
+            const QRectF viewport = feed->mapRectToScene(
+                QRectF(0, 0, feed->width(), feed->height()));
+            const QRectF where = button->mapRectToScene(
+                QRectF(0, 0, button->width(), button->height()));
+            QVERIFY2(viewport.contains(where),
+                     qPrintable(QString("%1: button %2,%3 %4x%5 in feed "
+                                        "%6,%7 %8x%9")
+                                    .arg(one.Phrase)
+                                    .arg(where.x())
+                                    .arg(where.y())
+                                    .arg(where.width())
+                                    .arg(where.height())
+                                    .arg(viewport.x())
+                                    .arg(viewport.y())
+                                    .arg(viewport.width())
+                                    .arg(viewport.height())));
         }
     }
 
