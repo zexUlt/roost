@@ -1315,6 +1315,31 @@ FocusScope {
                 }
             }
 
+            // The way to the end of the feed for the mouse (End is the
+            // keyboard's): shown while the view is away from the end. A click
+            // scrolls there and the feed follows new items again. It does not
+            // take the keyboard, so the input keeps it. It lies over the last
+            // visible line, as in chat apps, and leaves the scroll bar free.
+            PanelButton {
+                id: toEndButton
+
+                objectName: "chatToEnd"
+                text: "↓ Latest"
+                focusPolicy: Qt.NoFocus
+                z: 2
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: (feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0) + 8
+                anchors.bottomMargin: 8
+                visible: feed.visible && !feed.pinQueued && !feed.isAtEnd()
+                Accessible.name: "Scroll to the end"
+                onClicked: {
+                    root.following = true;
+                    feed.positionViewAtEnd();
+                    feed.queuePin();
+                }
+            }
+
             // The ring of the feed that has the keyboard, inside its edge.
             Rectangle {
                 objectName: "chatFeedRing"
