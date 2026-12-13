@@ -82,6 +82,8 @@ struct AdapterOptions {
 //   claude.chat.setup {allow}  the answer of the person to the question of
 //       the download of the adapter, stored in the document of the plugin
 //       (`chatAdapter`); `allow: false` stops a download. Result null.
+//   claude.chat.runtime {}  the `runtime` of the chat, as in the event; the
+//       first one checks the readiness, as the first open. Result: the object.
 //   claude.chat.open {session}, claude.chat.close {session}, .history,
 //       .send, .interrupt  the chat of a session (chat_sessions.hpp):
 //       open checks the readiness of the reading, starts the install once the

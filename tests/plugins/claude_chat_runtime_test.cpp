@@ -15,12 +15,14 @@
 #include <QLockFile>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <QPair>
 #include <QPointer>
@@ -48,7 +50,9 @@ public:
         // Nothing until Release().
         Gate,
         // To an http address.
-        Redirect
+        Redirect,
+        // The body in small pieces, one a turn of the event loop.
+        Trickle
     };
 
     TestServer() {
@@ -132,6 +136,13 @@ private:
             case EMode::Gate:
                 Held_.append({socket, path});
                 break;
+            case EMode::Trickle:
+                socket->setProperty("done", true);
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: " +
+                              QByteArray::number(Bodies_.value(path).size()) +
+                              "\r\nConnection: close\r\n\r\n");
+                Trickle(socket, Bodies_.value(path), 0);
+                break;
             case EMode::Redirect:
                 socket->setProperty("done", true);
                 socket->write(
@@ -140,6 +151,23 @@ private:
                 socket->disconnectFromHost();
                 break;
         }
+    }
+
+    void Trickle(QPointer<QTcpSocket> socket, const QByteArray& body,
+                 qsizetype at) {
+        constexpr qsizetype piece = 8192;
+        if (!socket) {
+            return;
+        }
+        if (at >= body.size()) {
+            socket->disconnectFromHost();
+            return;
+        }
+        socket->write(body.mid(at, piece));
+        socket->flush();
+        QTimer::singleShot(0, this, [this, socket, body, at] {
+            Trickle(socket, body, at + piece);
+        });
     }
 
     void Serve(QTcpSocket* socket, const QString& path) {
@@ -369,7 +397,7 @@ private:
     // directory of its own: the members are the names given, none with "./".
     void MakeArchive(QByteArray& archiveBytes, const QString& name,
                      const QStringList& members, const QString& tag,
-                     bool zip = false) {
+                     bool zip = false, bool noise = false) {
         const QString stage = Path("stage-" + name);
         QDir(stage).removeRecursively();
         QVERIFY2(QDir().mkpath(stage), "stage");
@@ -380,7 +408,15 @@ private:
         };
         put(MEMBER, "#!/bin/sh\necho adapter " + tag.toUtf8() + "\n");
         // The `claude` beside it, which is never to reach the disk.
-        put("claude", QByteArray(200'000, 'c'));
+        QByteArray claudeBytes(200'000, 'c');
+        if (noise) {
+            // Does not compress: the archive has the size of a download.
+            QRandomGenerator random(1);
+            for (char& byte : claudeBytes) {
+                byte = static_cast<char>(random.bounded(256));
+            }
+        }
+        put("claude", claudeBytes);
         const QString archive = Path(name + (zip ? ".zip" : ".tar.gz"));
         QFile::remove(archive);
         QProcess pack;
@@ -965,6 +1001,130 @@ private slots:
     }
 
     // --- Failures are not tried again by themselves ---
+
+    void TheRuntimeCommandBeforeAnyOpenReportsTheStoredAnswer() {
+        InstallOnce();
+        Server_->Stop();
+        {
+            Backend backend;
+            backend.Document = QJsonObject{{"chatAdapter", "allowed"}};
+            QVERIFY(StartBackend(backend));
+            const QJsonObject answer =
+                backend.Run("claude.chat.runtime", QJsonObject{});
+            QCOMPARE(
+                answer.value("result").toObject().value("state").toString(),
+                QString("ready"));
+        }
+        Backend declined;
+        declined.Document = QJsonObject{{"chatAdapter", "declined"}};
+        QVERIFY(StartBackend(declined));
+        const QJsonObject answer =
+            declined.Run("claude.chat.runtime", QJsonObject{});
+        QCOMPARE(answer.value("result").toObject().value("state").toString(),
+                 QString("declined"));
+    }
+
+    void TheRuntimeCommandDoesNotRepeatAFailure() {
+        Server_->SetMode(TestServer::EMode::NotFound);
+        Backend backend;
+        backend.Document = QJsonObject{{"chatAdapter", "allowed"}};
+        QVERIFY(StartBackend(backend));
+        // The first one checks, and the check goes on to the download.
+        const QJsonObject first =
+            backend.Run("claude.chat.runtime", QJsonObject{});
+        QCOMPARE(first.value("result").toObject().value("state").toString(),
+                 QString("installing"));
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 1);
+        Server_->SetMode(TestServer::EMode::Serve);
+        const QJsonObject again =
+            backend.Run("claude.chat.runtime", QJsonObject{});
+        QCOMPARE(again.value("result").toObject().value("state").toString(),
+                 QString("failed"));
+        QCOMPARE(Server_->Requests(), 1);
+    }
+
+    void TheRuntimeCommandWithoutConsentDownloadsNothing() {
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        const QJsonObject answer =
+            backend.Run("claude.chat.runtime", QJsonObject{});
+        const QJsonObject runtime = answer.value("result").toObject();
+        QCOMPARE(runtime.value("state").toString(), QString("consent"));
+        QCOMPARE(runtime.value("downloadBytes").toInteger(),
+                 qint64(Archive_.size()));
+        QCOMPARE(Server_->Requests(), 0);
+        QVERIFY(!QDir(Root()).exists());
+    }
+
+    void TheDownloadReportsItsProgressByPercent() {
+        QByteArray archive;
+        MakeArchive(archive, "big", {MEMBER, "claude"}, "big", false, true);
+        Pin(archive);
+        Server_->SetMode(TestServer::EMode::Trickle);
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
+        qint64 last = 0;
+        int installing = 0;
+        for (const QJsonObject& runtime : backend.Runtimes) {
+            if (runtime.value("state").toString() != "installing") {
+                continue;
+            }
+            ++installing;
+            const qint64 received =
+                runtime.value("receivedBytes").toInteger(-1);
+            QVERIFY2(received >= last, "receivedBytes goes back");
+            last = received;
+            QCOMPARE(runtime.value("downloadBytes").toInteger(),
+                     qint64(archive.size()));
+        }
+        // The start, the whole percents and no more: not an event a chunk.
+        QVERIFY2(installing > 2 && installing <= 101,
+                 qPrintable(QString::number(installing)));
+        QCOMPARE(last, qint64(archive.size()));
+    }
+
+    void SetupAfterAFailureInstallsAgain() {
+        Server_->SetMode(TestServer::EMode::NotFound);
+        Backend backend;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 1);
+        Server_->SetMode(TestServer::EMode::Serve);
+        // The Retry of a page: no close and no open.
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 2);
+    }
+
+    void AnAdapterThatDiesAfterARetryOfSetupIsInstalledAgainOnce() {
+        Backend backend;
+        backend.Transcripts = true;
+        QVERIFY(StartBackend(backend));
+        backend.Open();
+        backend.Setup(true);
+        QVERIFY2(backend.WaitForState("failed"),
+                 qPrintable(backend.Describe()));
+        QCOMPARE(Server_->Requests(), 2);
+        const qsizetype before = backend.Runtimes.size();
+        backend.Setup(true);
+        // ready, installing again, failed: the retry has its own one install.
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         return Server_->Requests() == 3 &&
+                                backend.State() == "failed" &&
+                                backend.Runtimes.size() >= before + 3;
+                     },
+                     TIMEOUT_MS),
+                 qPrintable(backend.Describe()));
+    }
 
     void AFailureIsTriedAgainOnlyByACloseAndAnOpen() {
         Server_->SetMode(TestServer::EMode::NotFound);

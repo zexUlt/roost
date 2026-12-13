@@ -59,6 +59,7 @@ struct CommandSpec {
 
 constexpr QLatin1StringView NEW_SESSION{"claude.newSession"};
 constexpr QLatin1StringView CHAT_SETUP{"claude.chat.setup"};
+constexpr QLatin1StringView CHAT_RUNTIME{"claude.chat.runtime"};
 constexpr QLatin1StringView CHAT_OPEN{"claude.chat.open"};
 constexpr QLatin1StringView CHAT_CLOSE{"claude.chat.close"};
 constexpr QLatin1StringView CHAT_HISTORY{"claude.chat.history"};
@@ -411,6 +412,12 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
             return jsonrpc::Result(QJsonValue());
         });
     }
+    if (id == CHAT_RUNTIME) {
+        return WhenDocumentRead([this] {
+            Chat_.Check();
+            return jsonrpc::Result(Chat_.Runtime());
+        });
+    }
     const QString session = object.value(QStringLiteral("session")).toString();
     // `runtime` is an event of the agent, not of a session.
     if (!args.isObject() || !IsSessionId(session) ||
@@ -613,8 +620,9 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     if (id == NEW_SESSION) {
         return StartSession(params.value(QStringLiteral("args")));
     }
-    if (id == CHAT_SETUP || id == CHAT_OPEN || id == CHAT_CLOSE ||
-        id == CHAT_HISTORY || id == CHAT_SEND || id == CHAT_INTERRUPT) {
+    if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
+        id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
+        id == CHAT_INTERRUPT) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(

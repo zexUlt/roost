@@ -120,7 +120,11 @@ public:
     // its .tmp-* directory.
     void Setup(bool allow);
 
-    // {state, problem?, adapterVersion?, downloadBytes?}
+    // The first check of the readiness for a page that has no session to open;
+    // once, a failure is not tried again by it.
+    void Check();
+
+    // {state, problem?, adapterVersion?, downloadBytes?, receivedBytes?}
     QJsonObject Runtime() const;
 
     // What the reader of the sessions takes from the readiness (acp_reader).
@@ -196,6 +200,8 @@ private:
     std::unique_ptr<QFile> Archive_;
     QCryptographicHash Hash_{QCryptographicHash::Sha256};
     qint64 Received_ = 0;
+    // The whole percent of the last `Changed` while installing.
+    qint64 Percent_ = 0;
     // Why the reply was aborted by us, if it was.
     QString Aborted_;
     QPointer<ClaudeRun> Tar_;
