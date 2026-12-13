@@ -491,6 +491,47 @@ private slots:
         QCOMPARE(from.value("cursorId").toString(), "cursor-0");
     }
 
+    // A prompt sent during a turn is in the transcript as an attachment, which
+    // the adapter does not give: the backend puts it in its place, in a read
+    // by a cursor and in the read from the start after a close.
+    void AQueuedPromptIsShownInItsPlace() {
+        const QString stream = "queued_prompt.updates.ndjson";
+        Script(SID1,
+               QJsonArray{Play(stream, 0), Play(stream, 1), Play(stream, 2)});
+        QFile transcript(QStringLiteral(FIXTURES_DIR) +
+                         "/claude_acp/queued_prompt.jsonl");
+        QVERIFY(transcript.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = transcript.readAll().split('\n');
+        // The records the first read knows, then the rest with the prompts.
+        Touch(SID1, QString::fromUtf8(lines[0] + '\n' + lines[1] + '\n'));
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
+        QByteArray rest;
+        for (int i = 2; i < 13; ++i) {
+            rest += lines[i] + '\n';
+        }
+        Touch(SID1, QString::fromUtf8(rest));
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.items", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        const QJsonArray changed = Backend_.Of("claude.chat.s1.items")
+                                       .first()
+                                       .value("items")
+                                       .toArray();
+        QCOMPARE(ItemIds(changed), "toolu-2,c2,toolu-3,c4,c5,c6");
+        QCOMPARE(changed.at(1).toObject().value("kind").toString(), "user");
+        QCOMPARE(changed.at(1).toObject().value("text").toString(),
+                 "Queued while working.");
+        QCOMPARE(changed.at(4).toObject().value("text").toString(), "[image]");
+        // The list that a read from the start gives is the same one.
+        QVERIFY(Backend_.Close().contains("result"));
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()),
+                 "c0,toolu-2,c2,toolu-3,c4,c5,c6");
+        QCOMPARE(again.value("items").toArray().at(2).toObject().value("text"),
+                 "Queued while working.");
+    }
+
     // -32002: an empty chat without a problem; the file that comes later gives
     // items.
     void AFileThatComesAfterOpen() {

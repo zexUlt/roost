@@ -13,6 +13,7 @@
 #include <deque>
 
 #include "claude/backend/chat_items.hpp"
+#include "claude/backend/queued_prompts.hpp"
 
 using namespace roost::claude;
 
@@ -758,6 +759,146 @@ private slots:
         again.Apply(
             Chunk("agent_message_chunk", QString(1000, QLatin1Char('a'))));
         QVERIFY(DiffItems(list.Items(), again.Items()).Reset);
+    }
+
+    // The transcript queued_prompt.jsonl has the prompt of a person that came
+    // during a turn, twice: the adapter gives no update for it.
+    void TheQueuedPromptsOfATranscriptAreFound() {
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts =
+            scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl"));
+        // The task notification and the prompt of a peer are no prompts.
+        QCOMPARE(prompts.size(), 2U);
+        QCOMPARE(prompts[0].Uuid, "uuid-4");
+        QCOMPARE(prompts[0].Blocks.size(), 1);
+        QCOMPARE(prompts[0].Blocks[0].toObject().value("text").toString(),
+                 "Queued while working.");
+        // The empty thinking is not shown, so its message and the call after
+        // it are the keys; the keys end with the call.
+        QCOMPARE(prompts[0].Keys, (QSet<QString>{"msg-2", "toolu-3"}));
+        QCOMPARE(prompts[1].Uuid, "uuid-10");
+        QCOMPARE(prompts[1].Blocks.size(), 2);
+        QCOMPARE(prompts[1].Keys, (QSet<QString>{"msg-3"}));
+    }
+
+    void AScanReadsOnFromWhereItStoppedAndOnlyWholeLines() {
+        const QList<QByteArray> lines =
+            ReadFile(Fixture("claude_acp/queued_prompt.jsonl")).split('\n');
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QueuedPrompts scanner;
+        QVERIFY(scanner.Scan(path).empty());
+        // The first prompt, and half of the line after it.
+        for (int i = 0; i < 4; ++i) {
+            file.write(lines[i] + '\n');
+        }
+        file.write(lines[4].left(10));
+        file.flush();
+        QCOMPARE(scanner.Scan(path).size(), 1U);
+        // The rest of the file; no line is fed twice.
+        file.write(lines[4].mid(10) + '\n');
+        for (int i = 5; i < 13; ++i) {
+            file.write(lines[i] + '\n');
+        }
+        file.flush();
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 2U);
+        QCOMPARE(prompts[0].Keys, (QSet<QString>{"msg-2", "toolu-3"}));
+        // A file that is shorter is read from the start.
+        QVERIFY(file.resize(0));
+        file.seek(0);
+        file.write(lines[0] + '\n');
+        file.flush();
+        QVERIFY(scanner.Scan(path).empty());
+    }
+
+    // The prompt sits where the first item of the records after it is, though
+    // no thinking was given before the call.
+    void AQueuedPromptGoesBeforeTheFirstItemAfterIt() {
+        QueuedPrompts scanner;
+        ChatList list;
+        list.SetQueued(scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl")));
+        ApplyRead(list, Reads("queued_prompt")[2]);
+        list.FlushQueued();
+        QStringList texts;
+        QStringList ids;
+        for (const QJsonObject& item : list.Items()) {
+            ids.append(item.value("id").toString());
+            texts.append(item.value("kind").toString() == "tool"
+                             ? QStringLiteral("tool")
+                             : item.value("text").toString());
+        }
+        QCOMPARE(ids.join(','), "c0,toolu-2,c2,toolu-3,c4,c5,c6");
+        QCOMPARE(texts, (QStringList{"Neutral sample prompt.", "tool",
+                                     "Queued while working.", "tool",
+                                     "Queued with a picture.", "[image]",
+                                     "Neutral sample text."}));
+    }
+
+    void AQueuedPromptWithNoRecordAfterItGoesToTheEnd() {
+        QueuedPrompts scanner;
+        ChatList list;
+        list.SetQueued(scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl")));
+        ApplyRead(list, Reads("queued_prompt")[0]);
+        QCOMPARE(list.Items().size(), 2U);
+        list.FlushQueued();
+        QCOMPARE(list.Items().size(), 5U);
+        QCOMPARE(list.Items()[2].value("text").toString(),
+                 "Queued while working.");
+        QCOMPARE(list.Items()[4].value("text").toString(), "[image]");
+        // Flushed once: a second flush adds nothing.
+        list.FlushQueued();
+        QCOMPARE(list.Items().size(), 5U);
+    }
+
+    void ThePromptThatTheAdapterGivesIsNotShownTwice() {
+        QueuedPrompts scanner;
+        ChatList list;
+        list.SetQueued(scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl")));
+        const auto& reads = Reads("queued_prompt");
+        ApplyRead(list, reads[0]);
+        // An adapter that has learned to give it.
+        list.Apply({{"sessionUpdate", "user_message_chunk"},
+                    {"content", QJsonObject{{"type", "text"},
+                                            {"text", "Queued while working."}}},
+                    {"messageId", "uuid-4"}});
+        ApplyRead(list, reads[1]);
+        list.FlushQueued();
+        int count = 0;
+        for (const QJsonObject& item : list.Items()) {
+            count += item.value("text").toString() == "Queued while working.";
+        }
+        QCOMPARE(count, 1);
+    }
+
+    // The prompts of a file are shown the same in two reads (a read from the
+    // start and a read by a cursor): the diff of the lists has no reset.
+    void ACursorReadAndAReadFromTheStartGiveTheSameItems() {
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts =
+            scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl"));
+        const auto& reads = Reads("queued_prompt");
+        // The file had no prompt when the first read was made.
+        ChatList cursor;
+        ApplyRead(cursor, reads[0]);
+        cursor.FlushQueued();
+        cursor.SetQueued(prompts);
+        ApplyRead(cursor, reads[1]);
+        cursor.FlushQueued();
+        // As ChatSessions does it: the prompts of the scan before the read,
+        // and those of the scan after it.
+        ChatList start;
+        start.SetQueued(prompts);
+        ApplyRead(start, reads[2]);
+        start.SetQueued(prompts);
+        start.FlushQueued();
+        QCOMPARE(ToArray(cursor.Items()), ToArray(start.Items()));
+        const ItemsDiff diff = DiffItems(cursor.Items(), start.Items());
+        QVERIFY(!diff.Reset);
+        QVERIFY(diff.Items.empty());
     }
 
     void ALineIsAnUpdateAResponseOrNeither() {

@@ -41,9 +41,11 @@ AcpReader::AcpReader(StartSource source, Options options, QObject* parent)
 
 AcpReader::~AcpReader() { Kill(); }
 
-void AcpReader::Read(const QString& sessionId, Done done) {
+void AcpReader::Read(const QString& sessionId, std::vector<QueuedPrompt> queued,
+                     Done done) {
     Queue_.push_back({.SessionId = sessionId,
                       .Callback = std::move(done),
+                      .Queued = std::move(queued),
                       .FromStart = true});
     Pump();
 }
@@ -188,6 +190,10 @@ void AcpReader::SendRead() {
     ReadId_ = NextId_++;
     Updates_.clear();
     List_ = entry.FromStart ? std::make_unique<ChatList>() : nullptr;
+    if (List_) {
+        // A copy: the same read may be sent again from the start.
+        List_->SetQueued(entry.Queued);
+    }
     State_ = EState::Reading;
     Timer_.start(Options_.Timeout);
     Write(QJsonObject{

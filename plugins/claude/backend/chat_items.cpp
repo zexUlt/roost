@@ -311,9 +311,67 @@ QJsonObject* ChatList::Tool(const QString& id) {
     return &Items_[static_cast<std::size_t>(found.value() - FirstSeq_)];
 }
 
+void ChatList::SetQueued(std::vector<QueuedPrompt> prompts) {
+    Queued_ = std::move(prompts);
+    QueuedKeys_.clear();
+    for (std::size_t i = 0; i < Queued_.size(); ++i) {
+        for (const QString& key : Queued_[i].Keys) {
+            QueuedKeys_.insert(key, QueuedKeys_.value(key, i));
+        }
+    }
+}
+
+void ChatList::FlushQueued() {
+    for (const QueuedPrompt& prompt : Queued_) {
+        ShowQueued(prompt);
+    }
+}
+
+void ChatList::ShowQueuedBefore(const QString& key) {
+    const auto found = QueuedKeys_.constFind(key);
+    if (found == QueuedKeys_.constEnd()) {
+        return;
+    }
+    const std::size_t last = found.value();
+    for (std::size_t i = 0; i <= last && i < Queued_.size(); ++i) {
+        ShowQueued(Queued_[i]);
+    }
+}
+
+void ChatList::ShowQueued(const QueuedPrompt& prompt) {
+    if (QueuedShown_.contains(prompt.Uuid)) {
+        return;
+    }
+    QueuedShown_.insert(prompt.Uuid);
+    for (const QJsonValue block : prompt.Blocks) {
+        const QJsonObject object = block.toObject();
+        if (object.value(Key("type")).toString() == QStringLiteral("text") &&
+            object.value(Key("text")).toString().isEmpty()) {
+            continue;
+        }
+        Apply({{Key("sessionUpdate"), QStringLiteral("user_message_chunk")},
+               {Key("content"), object},
+               {Key("messageId"), prompt.Uuid}});
+    }
+}
+
 void ChatList::Apply(const QJsonObject& update) {
     const QString kind = update.value(Key("sessionUpdate")).toString();
     const QJsonObject content = update.value(Key("content")).toObject();
+    if (!Queued_.empty()) {
+        const QString messageId = update.value(Key("messageId")).toString();
+        if (kind == QStringLiteral("user_message_chunk")) {
+            // The adapter gives the prompt itself: nothing to add.
+            QueuedShown_.insert(messageId);
+        }
+        if (kind == QStringLiteral("user_message_chunk") ||
+            kind == QStringLiteral("agent_message_chunk") ||
+            kind == QStringLiteral("agent_thought_chunk")) {
+            ShowQueuedBefore(messageId);
+        } else if (kind == QStringLiteral("tool_call")) {
+            ShowQueuedBefore(update.value(Key("toolCallId")).toString());
+        }
+    }
     QJsonObject item;
     bool truncated = false;
     if (kind == QStringLiteral("user_message_chunk")) {
