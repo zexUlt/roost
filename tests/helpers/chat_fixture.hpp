@@ -41,7 +41,8 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
     if (agent == "fixchat" || agent == "claude") {
         commands = {
             QJsonObject{{"id", "fixture.notify"}, {"title", "fixture.notify"}},
-            QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}}};
+            QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}},
+            QJsonObject{{"id", "fixture.crash"}, {"title", "fixture.crash"}}};
     }
     for (const char* verb : {"open", "close", "history", "send", "interrupt",
                              "setup", "runtime"}) {

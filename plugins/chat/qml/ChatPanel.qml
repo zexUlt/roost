@@ -525,10 +525,6 @@ FocusScope {
         return kind === "add" ? Roost.theme.stateWorking : kind === "del" ? Roost.theme.error : Roost.theme.textSecondary;
     }
 
-    function sizeText(bytes) {
-        return bytes > 0 ? " (" + (bytes / 1048576).toFixed(1) + "\u00a0MB)" : "";
-    }
-
     // The text of the state line; empty when there is nothing to say.
     readonly property string stateText: {
         switch (state) {
@@ -1289,7 +1285,7 @@ FocusScope {
             // of Tab. Below the end of the selection; above its start when
             // there is no room below; kept inside the feed; gone while the
             // selection is out of view.
-            PanelButton {
+            ChatButton {
                 id: quoteButton
 
                 objectName: "chatQuoteButton"

@@ -696,6 +696,22 @@ private:
         QTest::keyClick(window.Window(), key);
     }
 
+    // Another window becomes the active one, and `window` is not: the person
+    // went to the main window.
+    static void ActivateAnother(const SettingsWindow& window,
+                                QQuickWindow& other) {
+        other.resize(200, 100);
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other, TIMEOUT_MS));
+        QTRY_VERIFY_WITH_TIMEOUT(!window.Window()->isActive(), TIMEOUT_MS);
+    }
+
+    static void Reactivate(const SettingsWindow& window) {
+        window.Window()->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window.Window(), TIMEOUT_MS));
+    }
+
     // The item that has the keyboard of the window.
     static QQuickItem* Focused(const SettingsWindow& window) {
         return window.Window()->activeFocusItem();
@@ -4651,14 +4667,14 @@ private slots:
     void TheChatPageAsksForTheAdapterAndAnswersWithSetup() {
         QVERIFY(StartWithClaude({{"state", "consent"},
                                  {"adapterVersion", "0.117.1"},
-                                 {"downloadBytes", 176 * 1048576}}));
+                                 {"downloadBytes", 184510405}}));
         auto window = OpenChatPage();
         QVERIFY(window);
         QTRY_COMPARE_WITH_TIMEOUT(
             AdapterText(*window),
             QString::fromUtf8("Chat reads Claude sessions with the Claude ACP "
                               "adapter. roost downloads it once from GitHub "
-                              "(176 MB). The terminal works without it."),
+                              "(184 MB). The terminal works without it."),
             TIMEOUT_MS);
         QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
                  QVariant("Download"));
@@ -4674,6 +4690,9 @@ private slots:
                      .value("args")
                      .toObject(),
                  (QJsonObject{{"allow", true}}));
+        // An answer is out and its event is not here: the next press waits.
+        PublishRuntime(*window, {{"state", "consent"}});
+        BackendBarrier(*window);
         Click(*window, window->Find("chatAdapterDecline"));
         QTRY_COMPARE_WITH_TIMEOUT(
             testing::ChatCalls(ClaudeDir(), "setup").size(), 2, TIMEOUT_MS);
@@ -4697,8 +4716,12 @@ private slots:
             AdapterText(*window),
             QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 42%"),
             TIMEOUT_MS);
+        // Download stays, as the word for what runs; Cancel is beside it.
         QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
+                 QVariant(QString::fromUtf8("Downloading…")));
+        QCOMPARE(window->Find("chatAdapterCancel")->property("text"),
                  QVariant("Cancel"));
+        QVERIFY(window->Find("chatAdapterCancel")->isVisible());
         QVERIFY(!window->Find("chatAdapterDecline")->isVisible());
         QVERIFY(testing::SaveSnapshot(window->Window(), "installing"));
         PublishRuntime(*window, {{"state", "installing"},
@@ -4710,7 +4733,11 @@ private slots:
             QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 80%"),
             TIMEOUT_MS);
 
+        // A press on the word of the download is not a Cancel.
         Click(*window, window->Find("chatAdapterPrimary"));
+        BackendBarrier(*window);
+        QVERIFY(testing::ChatCalls(ClaudeDir(), "setup").isEmpty());
+        Click(*window, window->Find("chatAdapterCancel"));
         QTRY_COMPARE_WITH_TIMEOUT(
             testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
         QCOMPARE(testing::ChatCalls(ClaudeDir(), "setup")
@@ -4827,7 +4854,7 @@ private slots:
         QVERIFY(IsOnScreen(*window));
         QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
                                  TIMEOUT_MS);
-        QQuickItem* cancel = window->Find("chatAdapterPrimary");
+        QQuickItem* cancel = window->Find("chatAdapterCancel");
         cancel->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY_WITH_TIMEOUT(cancel->hasActiveFocus(), TIMEOUT_MS);
         PublishRuntime(*window,
@@ -4838,6 +4865,187 @@ private slots:
         QCOMPARE(AdapterText(*window),
                  QString("Claude ACP adapter 0.117.1 is installed."));
         QVERIFY(!window->Find("chatAdapterPrimary")->isVisible());
+    }
+
+    // The person is in another window while the download ends: the keyboard
+    // of this one was on Cancel, and Cancel goes. The window is not activated
+    // for it, and when it is, the keyboard is on the switch.
+    void TheEndOfTheDownloadInAnInactiveWindowMovesTheKeyboardToTheSwitch() {
+        QVERIFY(StartWithClaude({{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 420}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        QQuickItem* cancel = window->Find("chatAdapterCancel");
+        cancel->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(cancel->hasActiveFocus(), TIMEOUT_MS);
+        QQuickWindow other;
+        ActivateAnother(*window, other);
+
+        PublishRuntime(*window,
+                       {{"state", "ready"}, {"adapterVersion", "0.117.1"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString("Claude ACP adapter 0.117.1 is installed."), TIMEOUT_MS);
+        // The other window is still the one with the keyboard.
+        QCOMPARE(QGuiApplication::focusWindow(), &other);
+        Reactivate(*window);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("openInChatSwitch"), TIMEOUT_MS);
+    }
+
+    // The same for Don't Download, with the question ending in `ready` (an
+    // install by another window): the keyboard goes past Download to the
+    // switch.
+    void TheEndOfTheQuestionInAnInactiveWindowMovesTheKeyboardToTheSwitch() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QQuickItem* decline = window->Find("chatAdapterDecline");
+        decline->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(decline->hasActiveFocus(), TIMEOUT_MS);
+        QQuickWindow other;
+        ActivateAnother(*window, other);
+
+        PublishRuntime(*window, {{"state", "ready"}});
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).contains("installed"),
+                                 TIMEOUT_MS);
+        QCOMPARE(QGuiApplication::focusWindow(), &other);
+        Reactivate(*window);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("openInChatSwitch"), TIMEOUT_MS);
+    }
+
+    // The keyboard was on Cancel once and is on the list now, in a window that
+    // is not the active one: the end of the download leaves it on the list.
+    void TheEndOfTheDownloadInAnInactiveWindowLeavesTheListItsKeyboard() {
+        QVERIFY(StartWithClaude(
+            {{"state", "installing"}, {"adapterVersion", "0.117.1"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        window->Find("chatAdapterCancel")->forceActiveFocus(Qt::TabFocusReason);
+        window->Find("categoryList")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasKeyboard(*window), TIMEOUT_MS);
+        QQuickWindow other;
+        ActivateAnother(*window, other);
+
+        PublishRuntime(*window,
+                       {{"state", "ready"}, {"adapterVersion", "0.117.1"}});
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).contains("installed"),
+                                 TIMEOUT_MS);
+        Reactivate(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasKeyboard(*window), TIMEOUT_MS);
+    }
+
+    // Enter twice on Download is one answer, and the button does not become a
+    // Cancel under the second Enter: not before the event of the download and
+    // not after it. Cancel is one Tab away.
+    void ADoubleEnterOnDownloadIsOneAnswerAndNeverACancel() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QQuickItem* download = window->Find("chatAdapterPrimary");
+        download->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(download->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
+        PublishRuntime(*window, {{"state", "installing"}});
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        QCOMPARE(Focused(*window), download);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        BackendBarrier(*window);
+        const QList<QJsonObject> calls =
+            testing::ChatCalls(ClaudeDir(), "setup");
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first().value("args").toObject(),
+                 (QJsonObject{{"allow", true}}));
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Focused(*window), window->Find("chatAdapterCancel"), TIMEOUT_MS);
+    }
+
+    // Don't Download from the keyboard: the keyboard is on Download after it,
+    // and the second Enter is neither a second refusal nor a download, as the
+    // answer is out and its event is not here.
+    void ADoubleEnterOnDontDownloadIsOneRefusal() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QQuickItem* decline = window->Find("chatAdapterDecline");
+        decline->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(decline->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Focused(*window), window->Find("chatAdapterPrimary"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        PublishRuntime(*window, {{"state", "declined"}});
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Not"),
+                                 TIMEOUT_MS);
+        BackendBarrier(*window);
+        const QList<QJsonObject> calls =
+            testing::ChatCalls(ClaudeDir(), "setup");
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first().value("args").toObject(),
+                 (QJsonObject{{"allow", false}}));
+        QCOMPARE(Focused(*window), window->Find("chatAdapterPrimary"));
+    }
+
+    // The backend of claude starts again (session.adapterStarted of claude):
+    // the page reads the runtime anew and shows what it is now.
+    void TheChatPageReadsTheRuntimeAgainWhenTheAdapterStarts() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "runtime").size(), 1);
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "declined"}}}}}}));
+        // The backend goes down, and roostd starts it again.
+        window->Api->Commands().Run("fixture.crash", QJsonValue());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AdapterText(*window).startsWith("Not downloaded"), 30000);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "runtime").size(), 2);
+    }
+
+    // The connection comes back: the page reads again, and does not keep what
+    // it had before roostd went away.
+    void TheChatPageReadsTheRuntimeAgainAfterAReconnect() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Singleton->connected(), TIMEOUT_MS);
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "declined"}}}}}}));
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AdapterText(*window).startsWith("Not downloaded"), 30000);
     }
 
     void TheEndOfTheDownloadDoesNotMoveAKeyboardThatIsElsewhere() {

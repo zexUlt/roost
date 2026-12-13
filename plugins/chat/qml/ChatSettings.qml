@@ -41,6 +41,9 @@ Item {
     property string setupError: ""
     // Counts reads: the answer of an earlier one is dropped.
     property int generation: 0
+    // A `setup` is sent and its event has not come: a second press (a double
+    // click, a double Enter) is the same answer, not a new one.
+    property bool answering: false
 
     readonly property string runtimeState: runtime && typeof runtime.state === "string" ? runtime.state : ""
     readonly property bool known: ["consent", "declined", "installing", "failed", "ready"].indexOf(runtimeState) >= 0
@@ -53,8 +56,19 @@ Item {
         return String(text).replace(/[\u0000-\u001f\u007f-\u009f\s]/g, " ");
     }
 
+    // What had the keyboard while the window was the active one. An inactive
+    // window has no `activeFocus` anywhere, and `focus` of an item stays true
+    // after the keyboard went to the list, so the last holder is kept here.
+    property Item lastKeyboard: null
+
+    // The keyboard is on the item, or would be: the window is not the active
+    // one (the person is in another), and the item had it when it was.
+    function hasKeyboard(item) {
+        return item.activeFocus || (!Window.active && lastKeyboard === item);
+    }
+
     function megabytes(bytes) {
-        return typeof bytes === "number" && bytes > 0 ? " (" + Math.round(bytes / 1048576) + "\u00a0MB)" : "";
+        return typeof bytes === "number" && bytes > 0 ? " (" + Math.floor(bytes / 1000000) + "\u00a0MB)" : "";
     }
 
     function percent(runtime) {
@@ -91,6 +105,7 @@ Item {
         const mine = ++generation;
         Roost.commands.run(agent + ".chat.runtime", {}, (error, result) => {
             if (mine === generation) {
+                answering = false;
                 runtime = error || typeof result !== "object" ? null : result;
             }
         });
@@ -120,13 +135,16 @@ Item {
         }
         const before = runtimeState;
         const next = typeof payload.state === "string" ? payload.state : "";
-        if (next === "ready" && adapterPrimary.activeFocus) {
-            // Cancel goes with the download: to the switch, the one that stays.
+        // One rule: a button that goes away hands the keyboard on before it
+        // goes, to the one that stays, in an inactive window too (no window is
+        // activated by it). The switch when the section goes, else Download.
+        if (next === "ready" && [adapterPrimary, adapterCancel, adapterDecline].some(hasKeyboard)) {
             openSwitch.forceActiveFocus(Qt.TabFocusReason);
-        } else if (next !== "consent" && adapterDecline.activeFocus) {
+        } else if ((next !== "installing" && hasKeyboard(adapterCancel)) || (next !== "consent" && hasKeyboard(adapterDecline))) {
             adapterPrimary.forceActiveFocus(Qt.TabFocusReason);
         }
         generation++;
+        answering = false;
         runtime = payload;
         if (asked && next !== before) {
             if (next === "failed") {
@@ -140,11 +158,16 @@ Item {
     // The answer of the person; the event of the runtime that follows changes
     // the section, and every panel and page that shows it.
     function setup(allow) {
+        if (answering || Roost.commands === null) {
+            return;
+        }
+        answering = true;
         setupError = "";
         Roost.commands.run(agent + ".chat.setup", {
             "allow": allow
         }, error => {
             if (error) {
+                answering = false;
                 setupError = "Could not set up the chat: " + errorText(error);
                 Accessible.announce(setupError, Accessible.Assertive);
             }
@@ -168,6 +191,7 @@ Item {
         read();
         if (Roost.bus !== null) {
             Roost.bus.subscribe(agent + ".chat.runtime", root, (name, payload) => root.applyRuntime(payload));
+            // The read after adapterStarted and a runtime event are not ordered: an event that comes while the read is out wins (generation).
             Roost.bus.subscribe("session.adapterStarted", root, (name, payload) => {
                 if (root.asked && (payload?.agents ?? []).indexOf(root.agent) >= 0) {
                     root.readRuntime();
@@ -210,16 +234,30 @@ Item {
             RowLayout {
                 spacing: 8
 
-                // One element that changes its text and its action, so that a
-                // change of the state does not take the keyboard from it.
+                // Download and Retry. While the download runs it stays, does
+                // nothing and says so, and Cancel is another button beside it:
+                // a double click or a double Enter on Download is not a Cancel.
                 ChatButton {
                     id: adapterPrimary
 
                     objectName: "chatAdapterPrimary"
                     visible: root.runtimeState !== "ready"
                     primary: root.runtimeState !== "installing"
-                    text: root.runtimeState === "installing" ? "Cancel" : root.runtimeState === "failed" ? "Retry" : "Download"
-                    onClicked: root.setup(root.runtimeState !== "installing")
+                    text: root.runtimeState === "installing" ? "Downloading\u2026" : root.runtimeState === "failed" ? "Retry" : "Download"
+                    onClicked: {
+                        if (root.runtimeState !== "installing") {
+                            root.setup(true);
+                        }
+                    }
+                }
+
+                ChatButton {
+                    id: adapterCancel
+
+                    objectName: "chatAdapterCancel"
+                    visible: root.runtimeState === "installing"
+                    text: "Cancel"
+                    onClicked: root.setup(false)
                 }
 
                 ChatButton {
@@ -318,6 +356,16 @@ Item {
         function onConnectedChanged() {
             if (Roost.connected && root.asked) {
                 root.readRuntime();
+            }
+        }
+    }
+
+    Connections {
+        target: root.Window.window
+
+        function onActiveFocusItemChanged() {
+            if (root.Window.active) {
+                root.lastKeyboard = root.Window.window.activeFocusItem;
             }
         }
     }
