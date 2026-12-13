@@ -2,6 +2,7 @@
 
 #include <QByteArrayView>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
@@ -47,6 +48,18 @@ struct Line {
 // logs it), anything else Other.
 Line ParseLine(QByteArrayView line);
 
+// A prompt that the person sent during a turn: Claude Code keeps it in the
+// transcript as an attachment, and the adapter gives no update for it
+// (design.md §7, "Chat Claude"). `Keys` are the `messageId` and `toolCallId`
+// of the updates that come from the records after it, up to the first one
+// that surely shows; the prompt goes before the first update with such a key.
+struct QueuedPrompt {
+    QString Uuid;
+    // The content blocks of the prompt: `text`, `image`.
+    QJsonArray Blocks;
+    QSet<QString> Keys;
+};
+
 // The items one read builds, in the order of `seq`. Feed it the updates of a
 // read in the order they came: a read from the start into a fresh list, a read
 // by a cursor into the list it continues.
@@ -76,6 +89,13 @@ public:
     // does not know. One line per unknown kind for the life of the list.
     QStringList TakeWarnings();
 
+    // The prompts of the transcript that the adapter does not give, all of
+    // them, in the order of the file; the ones shown so far stay shown.
+    void SetQueued(std::vector<QueuedPrompt> prompts);
+    // Puts the prompts that are not shown yet after the last item: no update
+    // came for the records after them.
+    void FlushQueued();
+
     // The `seq` the next new item gets.
     std::int64_t NextSeq() const { return NextSeq_; }
 
@@ -86,6 +106,9 @@ private:
     QJsonObject* Tool(const QString& id);
     void ApplyToolCall(const QJsonObject& update);
     void ApplyToolUpdate(const QJsonObject& update);
+    // Shows the prompts up to the one that has `key`, if one has.
+    void ShowQueuedBefore(const QString& key);
+    void ShowQueued(const QueuedPrompt& prompt);
 
     std::size_t MaxBytes_;
     std::deque<QJsonObject> Items_;
@@ -108,6 +131,11 @@ private:
     // of them.
     std::deque<std::int64_t> ImagesWithoutPath_;
     QString ImageMessage_;
+    std::vector<QueuedPrompt> Queued_;
+    // Key of an update -> index in Queued_ of the first prompt that has it.
+    QHash<QString, std::size_t> QueuedKeys_;
+    // `Uuid` of the prompts that are shown.
+    QSet<QString> QueuedShown_;
 };
 
 // What changes between the list a read gave before and the one a read from the

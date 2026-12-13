@@ -20,6 +20,7 @@
 #include <limits>
 #include <utility>
 
+#include "claude/backend/queued_prompts.hpp"
 #include "common/backend_process.hpp"
 
 namespace roost::claude {
@@ -252,6 +253,8 @@ struct ChatSessions::Chat {
     // Why the session is not read; empty: it is.
     QString Problem;
     QString Path;
+    // The prompts of the transcript that the adapter does not give.
+    QueuedPrompts Queued;
     unsigned long long Inode = 0;
     bool NoFile = false;
     // An update of the transcript was over the line limit: no read until the
@@ -461,6 +464,7 @@ void ChatSessions::FindTranscript(Chat& chat) {
         return;
     }
     chat.Path.clear();
+    chat.Queued = {};
     if (!IsTranscriptId(chat.TranscriptId)) {
         return;
     }
@@ -602,13 +606,22 @@ void ChatSessions::StartRead(Chat& chat) {
     chat.ReadStarted.start();
     const QString id = chat.Id;
     const quint64 generation = chat.Generation;
-    Reader_.Read(chat.TranscriptId, [this, id, generation](AcpRead read) {
-        const auto it = Chats_.find(id);
-        if (it == Chats_.end() || it->second->Generation != generation) {
-            return;
-        }
-        OnRead(*it->second, std::move(read));
-    });
+    Reader_.Read(
+        chat.TranscriptId,
+        [this, id, generation]() -> std::vector<QueuedPrompt> {
+            const auto it = Chats_.find(id);
+            if (it == Chats_.end() || it->second->Generation != generation) {
+                return {};
+            }
+            return it->second->Queued.Scan(it->second->Path);
+        },
+        [this, id, generation](AcpRead read) {
+            const auto it = Chats_.find(id);
+            if (it == Chats_.end() || it->second->Generation != generation) {
+                return;
+            }
+            OnRead(*it->second, std::move(read));
+        });
 }
 
 void ChatSessions::OnRead(Chat& chat, AcpRead read) {
@@ -657,10 +670,17 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
             }
         }
     };
+    // What the scan sees is no less than what the adapter read: it ran before.
+    // shortcut: an answer written between the scan when the read from the start
+    // was sent and the adapter's own read puts its prompt at the end, until the
+    // next read from the start.
+    const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
     if (!read.FromStart) {
+        chat.List->SetQueued(queued);
         for (const QJsonObject& update : read.Updates) {
             chat.List->Apply(update);
         }
+        chat.List->FlushQueued();
         chat.List->Reapply();
         log(*chat.List);
         PublishItems(chat, chat.List->TakeChanged());
@@ -669,6 +689,8 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     // No list: the file is not there yet, an empty chat.
     std::unique_ptr<ChatList> next =
         read.List ? std::move(read.List) : std::make_unique<ChatList>();
+    next->SetQueued(queued);
+    next->FlushQueued();
     next->SetWaiting(Waits(chat.State, chat.WaitingFor));
     next->TakeChanged();
     log(*next);
@@ -710,6 +732,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
         chat.Dirty = false;
         chat.Timer.stop();
         chat.Path.clear();
+        chat.Queued = {};
         chat.Inode = 0;
         chat.TooLarge = false;
         chat.NoFile = false;
