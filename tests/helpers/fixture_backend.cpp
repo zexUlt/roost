@@ -44,7 +44,10 @@
 //                    {"<verb>": {"result": ...} | {"error": {...}}}; for
 //                    `history` the key "history:<before>" comes first. A verb
 //                    that chat.json lacks answers null. The events of the chat
-//                    are published by fixture.notify (bus.publish).
+//                    are published by fixture.notify (bus.publish); an answer
+//                    with "publish": {name, payload} publishes that event
+//                    first, as the real backend does (the event, then the
+//                    answer, on one pipe).
 // An agent method such as agent.listSessions {agent, ...} is answered as
 // agent.json in the working directory says, read anew for each request:
 //   {"<method>": {"<agent>": {"result": ...} | {"error": {...}} | "crash" |
@@ -195,6 +198,11 @@ void AnswerChat(const QJsonValue& id, const QString& verb,
                                                                    : verb)
             .toObject();
     Delay(answer);
+    if (answer.contains("publish")) {
+        Send({{"jsonrpc", "2.0"},
+              {"method", "bus.publish"},
+              {"params", answer.value("publish")}});
+    }
     if (answer.contains("error")) {
         Send(
             {{"jsonrpc", "2.0"}, {"id", id}, {"error", answer.value("error")}});

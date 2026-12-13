@@ -4969,9 +4969,17 @@ private slots:
 
     // Enter twice on Download is one answer, and the button does not become a
     // Cancel under the second Enter: not before the event of the download and
-    // not after it. Cancel is one Tab away.
+    // not after it. Cancel is one Tab away. As the real backend does, setup
+    // publishes the event of the download before its reply, so the second
+    // Enter, whenever it comes, finds the answer in flight or the button
+    // already Downloading.
     void ADoubleEnterOnDownloadIsOneAnswerAndNeverACancel() {
-        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        QVERIFY(StartWithClaude(
+            {{"state", "consent"}},
+            {{"publish",
+              QJsonObject{
+                  {"name", "claude.chat.runtime"},
+                  {"payload", QJsonObject{{"state", "installing"}}}}}}));
         auto window = OpenChatPage();
         QVERIFY(window);
         QVERIFY(IsOnScreen(*window));
@@ -4984,7 +4992,6 @@ private slots:
         QTest::keyClick(window->Window(), Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(
             testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
-        PublishRuntime(*window, {{"state", "installing"}});
         QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
                                  TIMEOUT_MS);
         QCOMPARE(Focused(*window), download);
@@ -5002,9 +5009,16 @@ private slots:
 
     // Don't Download from the keyboard: the keyboard is on Download after it,
     // and the second Enter is neither a second refusal nor a download, as the
-    // answer is out and its event is not here.
+    // answer is out and its event is not here. The reply is held until the
+    // second Enter is made, so the order is the test's, not the machine's.
     void ADoubleEnterOnDontDownloadIsOneRefusal() {
-        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        const QString gate = Daemon_->ConfigPath() + "/setup.gate";
+        QVERIFY(StartWithClaude(
+            {{"state", "consent"}},
+            {{"holdUntilFile", gate},
+             {"publish",
+              QJsonObject{{"name", "claude.chat.runtime"},
+                          {"payload", QJsonObject{{"state", "declined"}}}}}}));
         auto window = OpenChatPage();
         QVERIFY(window);
         QVERIFY(IsOnScreen(*window));
@@ -5017,7 +5031,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             Focused(*window), window->Find("chatAdapterPrimary"), TIMEOUT_MS);
         QTest::keyClick(window->Window(), Qt::Key_Return);
-        PublishRuntime(*window, {{"state", "declined"}});
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
         QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Not"),
                                  TIMEOUT_MS);
         BackendBarrier(*window);
