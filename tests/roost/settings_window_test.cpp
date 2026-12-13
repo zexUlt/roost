@@ -5007,16 +5007,16 @@ private slots:
             Focused(*window), window->Find("chatAdapterCancel"), TIMEOUT_MS);
     }
 
-    // Don't Download from the keyboard: the keyboard is on Download after it,
-    // and the second Enter is neither a second refusal nor a download, as the
-    // answer is out and its event is not here. The reply is held until the
-    // second Enter is made, so the order is the test's, not the machine's.
+    // Don't Download from the keyboard: the keyboard goes to the switch, where
+    // Enter does nothing, so the second Enter is neither a second refusal nor
+    // a download. As the real backend does, setup publishes `declined` before
+    // its reply; the barrier is behind that reply (the backend answers in
+    // order), so the second Enter surely comes after it, when the press is
+    // free again.
     void ADoubleEnterOnDontDownloadIsOneRefusal() {
-        const QString gate = Daemon_->ConfigPath() + "/setup.gate";
         QVERIFY(StartWithClaude(
             {{"state", "consent"}},
-            {{"holdUntilFile", gate},
-             {"publish",
+            {{"publish",
               QJsonObject{{"name", "claude.chat.runtime"},
                           {"payload", QJsonObject{{"state", "declined"}}}}}}));
         auto window = OpenChatPage();
@@ -5028,21 +5028,51 @@ private slots:
         decline->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY_WITH_TIMEOUT(decline->hasActiveFocus(), TIMEOUT_MS);
         QTest::keyClick(window->Window(), Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Focused(*window), window->Find("chatAdapterPrimary"), TIMEOUT_MS);
-        QTest::keyClick(window->Window(), Qt::Key_Return);
-        QFile release(gate);
-        QVERIFY(release.open(QIODevice::WriteOnly));
-        release.close();
         QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Not"),
                                  TIMEOUT_MS);
+        BackendBarrier(*window);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
         BackendBarrier(*window);
         const QList<QJsonObject> calls =
             testing::ChatCalls(ClaudeDir(), "setup");
         QCOMPARE(calls.size(), 1);
         QCOMPARE(calls.first().value("args").toObject(),
                  (QJsonObject{{"allow", false}}));
-        QCOMPARE(Focused(*window), window->Find("chatAdapterPrimary"));
+        QVERIFY(
+            !window->Find("openInChatSwitch")->property("checked").toBool());
+        QCOMPARE(Focused(*window), window->Find("openInChatSwitch"));
+    }
+
+    // Cancel of the download from the keyboard: the same, the keyboard goes to
+    // the switch and the second Enter does not start the download again.
+    void ADoubleEnterOnCancelIsOneRefusal() {
+        QVERIFY(StartWithClaude(
+            {{"state", "installing"}, {"adapterVersion", "0.117.1"}},
+            {{"publish",
+              QJsonObject{{"name", "claude.chat.runtime"},
+                          {"payload", QJsonObject{{"state", "declined"}}}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        QQuickItem* cancel = window->Find("chatAdapterCancel");
+        cancel->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(cancel->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Not"),
+                                 TIMEOUT_MS);
+        BackendBarrier(*window);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        BackendBarrier(*window);
+        const QList<QJsonObject> calls =
+            testing::ChatCalls(ClaudeDir(), "setup");
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first().value("args").toObject(),
+                 (QJsonObject{{"allow", false}}));
+        QVERIFY(
+            !window->Find("openInChatSwitch")->property("checked").toBool());
+        QCOMPARE(Focused(*window), window->Find("openInChatSwitch"));
     }
 
     // The backend of claude starts again (session.adapterStarted of claude):

@@ -136,12 +136,11 @@ Item {
         const before = runtimeState;
         const next = typeof payload.state === "string" ? payload.state : "";
         // One rule: a button that goes away hands the keyboard on before it
-        // goes, to the one that stays, in an inactive window too (no window is
-        // activated by it). The switch when the section goes, else Download.
-        if (next === "ready" && [adapterPrimary, adapterCancel, adapterDecline].some(hasKeyboard)) {
+        // goes, in an inactive window too (no window is activated by it). To
+        // the switch, never to Download: Enter on the switch does nothing, and
+        // a second Enter on a refusal or a Cancel must not start a download.
+        if ((next === "ready" && [adapterPrimary, adapterCancel, adapterDecline].some(hasKeyboard)) || (next !== "installing" && hasKeyboard(adapterCancel)) || (next !== "consent" && hasKeyboard(adapterDecline))) {
             openSwitch.forceActiveFocus(Qt.TabFocusReason);
-        } else if ((next !== "installing" && hasKeyboard(adapterCancel)) || (next !== "consent" && hasKeyboard(adapterDecline))) {
-            adapterPrimary.forceActiveFocus(Qt.TabFocusReason);
         }
         generation++;
         answering = false;
@@ -269,8 +268,8 @@ Item {
                     text: "Don't Download"
                     onClicked: {
                         // The button goes with the answer: the keyboard goes to
-                        // the one that stays.
-                        adapterPrimary.forceActiveFocus(Qt.TabFocusReason);
+                        // the switch, where a second Enter does nothing.
+                        openSwitch.forceActiveFocus(Qt.TabFocusReason);
                         root.setup(false);
                     }
                 }
