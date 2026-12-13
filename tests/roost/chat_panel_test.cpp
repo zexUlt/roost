@@ -523,6 +523,42 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
     }
 
+    // The strip with the last prompt of the user: shown, or not.
+    bool PinnedShown() { return Shown(In("chatPinnedPrompt")); }
+
+    // The row at the top of the view.
+    int TopRow() {
+        int top = -1;
+        QMetaObject::invokeMethod(
+            Feed(), "indexAt", Q_RETURN_ARG(int, top), Q_ARG(double, 0),
+            Q_ARG(double, Feed()->property("contentY").toDouble() + 1));
+        return top;
+    }
+
+    // `before` short answers, the prompt, then 40 tall answers. The prompt is
+    // the row `before`.
+    void BootPrompt(int before = 0,
+                    const QString& prompt = "Fix the build please") {
+        QJsonArray items;
+        for (int seq = 0; seq < before; ++seq) {
+            items.append(
+                Message(seq, "assistant", QString("Early %1").arg(seq)));
+        }
+        items.append(Message(before, "user", prompt));
+        for (int seq = before + 1; seq < before + 41; ++seq) {
+            items.append(Message(
+                seq, "assistant",
+                QString("Part %1 ").arg(seq) + QString("word ").repeated(300)));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), before + 41, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(before + 40)), TIMEOUT_MS);
+    }
+
     // One Cocoa-like swipe over the feed: ScrollBegin, 15 updates, 300 of
     // momentum, ScrollEnd, a frame after each event. `outside` is the most
     // the view got past an end of the content (0 or less: within).
@@ -727,6 +763,118 @@ private slots:
         QVERIFY(Feed()->property("contentY").toDouble() > before);
         QVERIFY2(outside <= 0.5, qPrintable(QString::number(outside)));
         QVERIFY(Shown(RowItem(149)));
+    }
+
+    void ThePromptThatScrolledOutIsPinnedAtTheTopOfTheFeed() {
+        BootPrompt();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The feed is at its end, the prompt is far above: the strip shows it.
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
+                 QString("Fix the build please"));
+
+        // Back at the top the prompt is in view and the strip is gone.
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PinnedShown(), TIMEOUT_MS);
+
+        // The answer scrolled past it again.
+        QTest::keyClick(Window(), Qt::Key_End);
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+    }
+
+    void AClickOnThePinnedPromptScrollsToItAndKeepsTheInput() {
+        BootPrompt(5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+
+        Click(In("chatPinnedPrompt"));
+        // The prompt, not the beginning of the chat, is at the top.
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(), 5, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PinnedShown(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)), TIMEOUT_MS);
+        QVERIFY(input->hasActiveFocus());
+    }
+
+    void APageStepIsShortOfTheStripOverTheTopOfTheFeed() {
+        BootPrompt(5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        const double step = feed->height() - In("chatPinnedPrompt")->height();
+        const double before = feed->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_PageUp);
+        QCOMPARE(feed->property("contentY").toDouble(), before - step);
+    }
+
+    void AnEmptyLineInThePromptIsNotShownInTheStrip() {
+        BootPrompt(0, "Fix it\n\nsecond para");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
+                 QString("Fix it  second para"));
+    }
+
+    void TheStripIsHiddenInAFeedShorterThanTwoOfItsHeights() {
+        BootPrompt(5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        const double strip = In("chatPinnedPrompt")->height();
+        // A small panel: the input takes its height, the feed is what is left.
+        QQuickItem* input = In("chatInput");
+        input->setProperty("text", QString("line\n").repeated(12));
+        Window()->resize(Window()->width(), 160);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->height() < 2 * strip, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PinnedShown(), TIMEOUT_MS);
+        // PageDown from the input goes down, not up.
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        const double last = feed->property("originY").toDouble() +
+                            feed->property("contentHeight").toDouble() -
+                            feed->height();
+        feed->setProperty("contentY", last - 3 * feed->height());
+        const double before = feed->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_PageDown);
+        const double after = feed->property("contentY").toDouble();
+        QVERIFY2(after > before || after >= last - 1,
+                 qPrintable(QString("%1 -> %2").arg(before).arg(after)));
+    }
+
+    void ThereIsNoPinnedPromptBeforeTheFirstOne() {
+        Boot({{"open", Result(Snapshot({Message(1, "assistant", "Hello")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+        QVERIFY(!PinnedShown());
+        // A prompt that comes while the answer is shown is in view at the end.
+        Publish(
+            ONE + ".items",
+            {{"rev", 2}, {"items", QJsonArray{Message(2, "user", "Next")}}});
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(1)), TIMEOUT_MS);
+        QVERIFY(!PinnedShown());
     }
 
     void TheConsentIsAskedInlineWithoutTheKeyboard() {

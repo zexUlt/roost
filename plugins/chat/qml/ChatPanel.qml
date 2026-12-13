@@ -677,9 +677,24 @@ FocusScope {
                 property int anchorRow: -1
                 property real anchorOffset: 0
                 property bool pinQueued: false
+                // The row at the top of the view; kept when the point falls
+                // between two rows.
+                property int topRow: 0
+
+                function updateTopRow() {
+                    const row = indexAt(0, contentY + 1);
+                    if (row >= 0) {
+                        topRow = row;
+                    }
+                }
 
                 function isAtEnd() {
                     return contentHeight <= height || contentY + height >= contentHeight + originY - 1;
+                }
+
+                // A page less the strip that lies over the top of the feed.
+                function pageStep() {
+                    return height - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
                 }
 
                 function scrollBy(dy) {
@@ -742,10 +757,10 @@ FocusScope {
                         scrollBy(metrics.lineSpacing);
                         break;
                     case Qt.Key_PageUp:
-                        scrollBy(-height);
+                        scrollBy(-pageStep());
                         break;
                     case Qt.Key_PageDown:
-                        scrollBy(height);
+                        scrollBy(pageStep());
                         break;
                     case Qt.Key_Home:
                         scrollBy(-contentHeight);
@@ -766,6 +781,7 @@ FocusScope {
                 // The view comes near its top by a drag, a key, or by the
                 // delegates replacing their estimated heights.
                 onContentYChanged: {
+                    updateTopRow();
                     // Qt bounds a trackpad swipe, its momentum too, by the ends the
                     // list estimated at ScrollBegin (qquickflickable.cpp:1205); the
                     // rows made on the way move the real ends.
@@ -779,6 +795,7 @@ FocusScope {
                     }
                 }
                 onContentHeightChanged: {
+                    updateTopRow();
                     if (root.following) {
                         queuePin();
                     }
@@ -1245,6 +1262,59 @@ FocusScope {
                 }
             }
 
+            // The last prompt of the user, once it has scrolled out above the
+            // feed. A click scrolls to it; the strip does not take the keyboard.
+            // It is declared before the ring, so the ring stays over its edge,
+            // and it leaves the scroll bar free.
+            Rectangle {
+                id: pinnedPrompt
+
+                objectName: "chatPinnedPrompt"
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.rightMargin: feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0
+                height: pinnedText.implicitHeight + 16
+                visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow && feed.height > 2 * height
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.selectedBackground
+                border.width: 1
+                border.color: Roost.theme.line
+                Accessible.role: Accessible.Button
+                Accessible.name: "Your last message: " + pinnedText.text
+                Accessible.onPressAction: scrollTo()
+
+                function scrollTo() {
+                    feed.positionViewAtIndex(root.chat.lastUserRow, ListView.Beginning);
+                    root.following = feed.isAtEnd();
+                    feed.maybeLoadOlder();
+                }
+
+                Text {
+                    id: pinnedText
+
+                    objectName: "chatPinnedPromptText"
+                    x: 8
+                    y: 8
+                    width: parent.width - 16
+                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserText.trim(), 400)).trim() : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    font: Roost.theme.rowFont
+                    color: Roost.theme.text
+                }
+
+                MouseArea {
+                    id: pinnedMouse
+
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: pinnedPrompt.scrollTo()
+                }
+            }
+
             // The ring of the feed that has the keyboard, inside its edge.
             Rectangle {
                 objectName: "chatFeedRing"
@@ -1522,7 +1592,7 @@ FocusScope {
                                 root.pasteImage();
                                 event.accepted = true;
                             } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
-                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.height : feed.height);
+                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.pageStep() : feed.pageStep());
                                 event.accepted = true;
                             }
                         }
