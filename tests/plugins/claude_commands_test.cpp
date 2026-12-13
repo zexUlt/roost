@@ -441,6 +441,12 @@ private slots:
             << "claude.respawnAll" << QJsonValue("s1");
         QTest::newRow("respawnAll, args are an array")
             << "claude.respawnAll" << QJsonValue(QJsonArray{});
+        QTest::newRow("runtime, no args")
+            << "claude.chat.runtime" << QJsonValue(QJsonValue::Undefined);
+        QTest::newRow("runtime, args are a string")
+            << "claude.chat.runtime" << QJsonValue("s1");
+        QTest::newRow("runtime, args are not empty")
+            << "claude.chat.runtime" << QJsonValue(QJsonObject{{"a", 1}});
     }
 
     void BadArgsAreInvalidParams() {
@@ -1238,12 +1244,13 @@ private slots:
                                              .toArray()) {
             ids.insert(command.toObject().value("id").toString());
         }
-        QCOMPARE(ids, (QSet<QString>{"claude.newSession", "claude.stop",
-                                     "claude.remove", "claude.respawn",
-                                     "claude.respawnAll", "claude.chat.setup",
-                                     "claude.chat.open", "claude.chat.close",
-                                     "claude.chat.history", "claude.chat.send",
-                                     "claude.chat.interrupt"}));
+        QCOMPARE(ids,
+                 (QSet<QString>{"claude.newSession", "claude.stop",
+                                "claude.remove", "claude.respawn",
+                                "claude.respawnAll", "claude.chat.setup",
+                                "claude.chat.runtime", "claude.chat.open",
+                                "claude.chat.close", "claude.chat.history",
+                                "claude.chat.send", "claude.chat.interrupt"}));
 
         QCOMPARE(::kill(static_cast<pid_t>(daemon.processId()), SIGTERM), 0);
         QVERIFY(daemon.waitForFinished(TIMEOUT_MS));

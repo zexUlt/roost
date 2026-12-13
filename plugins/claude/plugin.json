@@ -13,6 +13,7 @@
       { "id": "claude.respawn", "title": "Respawn Claude session", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn Claude Session" },
       { "id": "claude.respawnAll", "title": "Respawn all Claude sessions", "menu": "Session", "menuGroup": "session", "menuTitle": "Respawn All Claude Sessions" },
       { "id": "claude.chat.setup", "title": "Claude chat: allow the adapter download", "internal": true },
+      { "id": "claude.chat.runtime", "title": "State of the Claude chat adapter", "internal": true },
       { "id": "claude.chat.open", "title": "Open the Claude chat of a session", "internal": true },
       { "id": "claude.chat.close", "title": "Close the Claude chat of a session", "internal": true },
       { "id": "claude.chat.history", "title": "Older items of the Claude chat of a session", "internal": true },

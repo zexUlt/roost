@@ -218,6 +218,13 @@ void ChatRuntime::Open(const QString& session) {
     }
 }
 
+void ChatRuntime::Check() {
+    if (!Checked_) {
+        Checked_ = true;
+        Ensure();
+    }
+}
+
 void ChatRuntime::Close(const QString& session) {
     const auto known = Opens_.find(session);
     if (known != Opens_.end() && known.value() > 0) {
@@ -233,6 +240,10 @@ void ChatRuntime::ConsentSaved() {
 
 void ChatRuntime::Setup(bool allow) {
     ++PendingSaves_;
+    if (allow && State_ == EState::Failed) {
+        // The Retry of a page, as the one of a panel in Open.
+        Reinstalled_ = false;
+    }
     Save_(allow ? ALLOWED : DECLINED);
     Consent_ = allow ? EConsent::Allowed : EConsent::Declined;
     Checked_ = true;
@@ -253,6 +264,9 @@ QJsonObject ChatRuntime::Runtime() const {
         runtime.insert(QStringLiteral("adapterVersion"), Pin_->Version);
         if (State_ != EState::Failed && State_ != EState::Ready) {
             runtime.insert(QStringLiteral("downloadBytes"), Pin_->Bytes);
+        }
+        if (State_ == EState::Installing) {
+            runtime.insert(QStringLiteral("receivedBytes"), Received_);
         }
     }
     return runtime;
@@ -346,6 +360,8 @@ void ChatRuntime::BeginInstall() {
     // the 30 s that is the default.
     Lock_->setStaleLockTime(0);
     LockSince_.start();
+    Received_ = 0;
+    Percent_ = 0;
     SetState(EState::Installing);
     TryLock();
 }
@@ -397,6 +413,7 @@ void ChatRuntime::StartDownload() {
     }
     Hash_.reset();
     Received_ = 0;
+    Percent_ = 0;
     Aborted_.clear();
 
     QNetworkRequest request(Pin_->Url);
@@ -445,6 +462,13 @@ void ChatRuntime::OnReadyRead(QNetworkReply* reply) {
     if (Archive_->write(chunk) != chunk.size()) {
         Fail(QStringLiteral("cannot write %1: %2")
                  .arg(Archive_->fileName(), Archive_->errorString()));
+        return;
+    }
+    // One event per whole percent: not more than a hundred a download.
+    const qint64 percent = Received_ * 100 / Pin_->Bytes;
+    if (percent != Percent_) {
+        Percent_ = percent;
+        SetState(State_, Problem_);
     }
 }
 
