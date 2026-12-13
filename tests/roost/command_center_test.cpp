@@ -248,6 +248,24 @@ private:
         QTest::qWait(0);
     }
 
+    // The least width of the window, once it holds. The minimum is a binding
+    // to the layout, and the layout answers to the width it is given (the
+    // metrics of a platform put the panels a few px wider when the window is
+    // narrow: 426 became 430 on Linux), so a minimum read before the window
+    // went down to it is not the least. Narrows the window to the minimum it
+    // reports until the strip has that width and the minimum has stopped.
+    int SettleLeastWidth() {
+        int least = Window()->minimumWidth();
+        const bool settled = QTest::qWaitFor(
+            [&] {
+                Window()->resize(Window()->minimumWidth(), Window()->height());
+                least = Window()->minimumWidth();
+                return static_cast<int>(Bar()->width()) == least;
+            },
+            TIMEOUT_MS);
+        return settled ? least : -1;
+    }
+
     // A layout of terminals only, side by side.
     static Layout TerminalsOnly() {
         Layout layout;
@@ -395,8 +413,10 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        const int least = Window()->minimumWidth();
-        for (const int width : {Window()->width(), least}) {
+        const int wide = Window()->width();
+        const int least = SettleLeastWidth();
+        QVERIFY2(least > 0, "the window does not hold its least width");
+        for (const int width : {wide, least}) {
             ResizeTo(width);
             if (QTest::currentTestFailed()) {
                 return;
@@ -606,10 +626,8 @@ private slots:
         QVERIFY(bar != nullptr);
         // The least width of the window (a binding to the layout's minimum):
         // the window refuses anything narrower.
-        ResizeTo(Window()->minimumWidth());
-        if (QTest::currentTestFailed()) {
-            return;
-        }
+        QVERIFY2(SettleLeastWidth() > 0,
+                 "the window does not hold its least width");
         OpenWith("");
         if (QTest::currentTestFailed()) {
             return;
@@ -1108,7 +1126,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Window()->minimumWidth() >=
                                      Bar()->property("leastWidth").toDouble(),
                                  TIMEOUT_MS);
-        const int least = Window()->minimumWidth();
+        const int least = SettleLeastWidth();
+        QVERIFY2(least > 0, "the window does not hold its least width");
         double lastWidth = -1;
         for (int width = least; width <= 1300; width += stepWidth) {
             ResizeTo(width);

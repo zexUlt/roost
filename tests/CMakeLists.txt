@@ -1601,6 +1601,9 @@ target_compile_definitions(chat_panel_test PRIVATE
 add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
     codex-adapter sessions_qml chat_qml logs_qml notifications-backend
     pulls-backend keepawake-backend)
+# The chat panel starts the thread of the colours of code (AsyncHighlighter,
+# QThread) at its first fence with a language; the jobs cross by Qt's queue.
+set_tests_properties(chat_panel_test PROPERTIES LABELS threads)
 
 # The setting openInChat of the plugin chat: what a session opens in at the
 # terminal of the default layout, its TUI or the panel chat.view. The real
@@ -1616,6 +1619,8 @@ target_compile_definitions(chat_view_switch_test PRIVATE
 add_dependencies(chat_view_switch_test roostd fake_tui fixture_backend
     claude-adapter codex-adapter sessions_qml chat_qml logs_qml
     notifications-backend pulls-backend keepawake-backend)
+# As chat_panel_test: the panel chat.view runs the thread of the colours.
+set_tests_properties(chat_view_switch_test PROPERTIES LABELS threads)
 
 # The built-in list of sessions replaced by a plugin of the user: a copy of
 # templates/plugin-qml with a list panel, `plugins.disabled` in the settings.
@@ -2099,6 +2104,15 @@ add_dependencies(logs_module_test logs_qml)
 # The reader runs in a thread of its own and hands batches to the model through
 # queued signals (Qt's queue, so not threads_std).
 set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
+
+# The colours of the code blocks of the chat: Prism in a QJSEngine, a
+# QTextDocument of real markdown, no QML engine.
+roost_add_qt_test(chat_highlight_test plugins/chat_highlight_test.cpp
+    chat_highlight_lib)
+# The engine runs in a QThread of its own and the watchdog interrupts it from
+# another; the jobs and spans cross by queued calls. `threads`, not
+# `threads_std`: the exchange goes through QJSEngine, which is Qt.
+set_tests_properties(chat_highlight_test PROPERTIES LABELS threads)
 
 # The model of the chat (plugins/chat) on the event sequences of
 # tests/fixtures/chat, in plain C++ with no QML engine.

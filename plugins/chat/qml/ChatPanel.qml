@@ -419,11 +419,24 @@ FocusScope {
         return whole.length > limit ? whole.slice(0, limit) + "…" : whole;
     }
 
+    // The colours of the code of a fence that names a language, from the
+    // theme, so that they follow its light and dark.
+    readonly property var codeColors: ({
+            "comment": Roost.theme.textSecondary,
+            "keyword": Roost.theme.accent,
+            "string": Roost.theme.stateWorking,
+            "number": Roost.theme.warning,
+            "deleted": Roost.theme.error,
+            "inserted": Roost.theme.stateWorking
+        })
+
     // The markdown of the assistant as the feed shows it: raw HTML is off in
     // the parser and the pictures are cut out, as a remote one would be
-    // fetched by the window for text that an agent wrote.
-    function safeMarkdown(text) {
-        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont);
+    // fetched by the window for text that an agent wrote. The code is coloured
+    // in the background, so the colours come with a later run of the binding:
+    // `revision` is its argument for that, and is not read here.
+    function safeMarkdown(text, revision) {
+        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
@@ -815,7 +828,7 @@ FocusScope {
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: root.safeMarkdown(assistantRow.text)
+                                text: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
                                 textFormat: Text.RichText
                                 wrapMode: Text.Wrap
                                 font: Roost.theme.rowFont
