@@ -427,7 +427,8 @@ FocusScope {
             "string": Roost.theme.stateWorking,
             "number": Roost.theme.warning,
             "deleted": Roost.theme.error,
-            "inserted": Roost.theme.stateWorking
+            "inserted": Roost.theme.stateWorking,
+            "link": Roost.theme.accent
         })
 
     // The markdown of the assistant as the feed shows it: raw HTML is off in
@@ -437,6 +438,55 @@ FocusScope {
     // `revision` is its argument for that, and is not read here.
     function safeMarkdown(text, revision) {
         return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
+    }
+
+    // The selection of a message's TextEdit (chat.quote, the context menu
+    // item and the button by the selection) as a quote in the input. Does
+    // nothing without a selection, so a stale key or palette run is silent.
+    function quoteSelection(textEdit) {
+        if (textEdit === null || textEdit.selectedText === "") {
+            return;
+        }
+        const markdown = ChatMarkdown.quote(textEdit.textDocument, textEdit.selectionStart, textEdit.selectionEnd);
+        if (markdown === "") {
+            return;
+        }
+        insertQuote(markdown);
+        // Quoted: the selection (kept while the keyboard is elsewhere) and
+        // the button by it go.
+        textEdit.deselect();
+    }
+
+    // The message that holds the selection (one at a time: a new selection
+    // takes the old one away), or null. It stays while the keyboard is in
+    // the palette, the button or the input, so they can quote it.
+    property Item quoteSource: null
+
+    // A message got or lost its selection.
+    function noteSelection(textEdit) {
+        if (textEdit.selectedText === "") {
+            if (quoteSource === textEdit) {
+                quoteSource = null;
+            }
+            return;
+        }
+        const old = quoteSource;
+        quoteSource = textEdit;
+        if (old !== null && old !== textEdit) {
+            old.deselect();
+        }
+    }
+
+    // `markdown` (already "> " lines) goes into the input at the cursor: on a
+    // new line first if the cursor sits mid-line, then an empty line, and the
+    // cursor after it (TextEdit.insert leaves the cursor at the end of what
+    // it inserted). Quoting again repeats this at the new cursor.
+    function insertQuote(markdown) {
+        const cursor = input.cursorPosition;
+        const lineStart = input.text.lastIndexOf("\n", cursor - 1) + 1;
+        const midLine = cursor > lineStart;
+        input.insert(cursor, (midLine ? "\n" : "") + markdown + "\n\n");
+        input.forceActiveFocus();
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
@@ -525,7 +575,25 @@ FocusScope {
         }
     }
 
-    Component.onCompleted: sync()
+    Component.onCompleted: {
+        if (Roost.commands !== null) {
+            // The key, the menu and the palette run this when the panel has
+            // the keyboard, on the message that holds the selection (the
+            // palette has had the keyboard by then, and the message keeps it).
+            // Without one the command does nothing and writes nothing
+            // (16-keymap.md, principle 5): it is taken here (null), not
+            // declined, or it would go on to roostd and land in the problems
+            // strip.
+            Roost.commands.registerCommand("chat.quote", () => {
+                if (root.quoteSource === null) {
+                    return null;
+                }
+                quoteSelection(root.quoteSource);
+                return true;
+            });
+        }
+        sync();
+    }
 
     Connections {
         target: Roost
@@ -550,7 +618,8 @@ FocusScope {
             // Not when it is already on the card (Tab came before this ran):
             // it would take the keyboard back to the first button.
             Qt.callLater(() => {
-                if (feedShown || !cardScope.activeFocus) {
+                // The panel may be gone by the time this runs.
+                if (cardScope && (feedShown || !cardScope.activeFocus)) {
                     takeKeyboard();
                 }
             });
@@ -833,21 +902,117 @@ FocusScope {
                             required property string text
 
                             width: ListView.view.width
-                            implicitHeight: assistantText.implicitHeight + 8
+                            // The row never grows for the button by the
+                            // selection (it is the panel's, over the feed): a
+                            // view that follows the end would jump.
+                            readonly property real textHeight: assistantText.implicitHeight + 8
+                            implicitHeight: textHeight
 
-                            Text {
+                            // A pooled row is reused for another message:
+                            // its selection goes.
+                            ListView.onPooled: assistantText.deselect()
+
+                            // The ring of the message that has the keyboard.
+                            Rectangle {
+                                objectName: "chatRowRing"
+                                x: 2
+                                y: 0
+                                width: parent.width - 4
+                                height: assistantRow.textHeight
+                                visible: assistantText.activeFocus
+                                radius: Roost.theme.radiusControl
+                                color: "transparent"
+                                border.width: Roost.theme.cursorRingWidth
+                                border.color: Roost.theme.focus
+                            }
+
+                            // Selectable, so a part of the answer can be
+                            // copied or quoted (chat.quote); the colour of a
+                            // link is baked into the HTML (safeMarkdown), as
+                            // TextEdit has no linkColor of its own.
+                            TextEdit {
                                 id: assistantText
+
+                                // The HTML of this message. `text` follows it
+                                // only when it differs from the last one: a
+                                // bump of ChatMarkdown.revision (code coloured
+                                // in any message) that leaves this HTML as it
+                                // was would make TextEdit compare it with its
+                                // re-serialised document, find a difference,
+                                // rebuild the document and drop the selection.
+                                property string html: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
 
                                 objectName: "chatRowText"
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
-                                textFormat: Text.RichText
-                                wrapMode: Text.Wrap
+                                text: html
+                                textFormat: TextEdit.RichText
+                                wrapMode: TextEdit.Wrap
                                 font: Roost.theme.rowFont
                                 color: Roost.theme.text
-                                linkColor: Roost.theme.accent
+                                readOnly: true
+                                selectByMouse: true
+                                selectByKeyboard: true
+                                // A plain click does not take the keyboard
+                                // from the input (as the Text this was); a
+                                // selection does, so the keys of the
+                                // selection (chat.quote, Copy) reach it. The
+                                // selection stays when the keyboard leaves
+                                // (the palette, the button): the panel keeps
+                                // the one message that has it (noteSelection).
+                                activeFocusOnPress: false
+                                persistentSelection: true
+                                cursorVisible: false
+                                selectionColor: Roost.theme.selection
+                                selectedTextColor: Roost.theme.textStrong
+                                onSelectedTextChanged: {
+                                    root.noteSelection(assistantText);
+                                    if (selectedText !== "") {
+                                        forceActiveFocus();
+                                    }
+                                }
+
+                                // The message cannot take text: a printable key
+                                // goes to the input, which takes the keyboard
+                                // and the text.
+                                Keys.onPressed: event => {
+                                    if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
+                                        input.forceActiveFocus();
+                                        input.insert(input.cursorPosition, event.text);
+                                        event.accepted = true;
+                                    }
+                                }
+
+                                // The context menu of the message: it only
+                                // takes the right button, so the left one
+                                // still selects text as TextEdit does on its
+                                // own.
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.RightButton
+                                    onClicked: assistantMenu.popup()
+                                }
+
+                                Menu {
+                                    id: assistantMenu
+
+                                    objectName: "chatRowMenu"
+
+                                    MenuItem {
+                                        objectName: "chatCopyMenuItem"
+                                        text: "Copy"
+                                        enabled: assistantText.selectedText !== ""
+                                        onTriggered: assistantText.copy()
+                                    }
+
+                                    MenuItem {
+                                        objectName: "chatQuoteMenuItem"
+                                        text: "Quote"
+                                        enabled: assistantText.selectedText !== ""
+                                        onTriggered: root.quoteSelection(assistantText)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1032,6 +1197,51 @@ FocusScope {
                             }
                         }
                     }
+                }
+            }
+
+            // The button by the selection (19-ux.md): a second way to quote
+            // it, by the end of the selection, next to the mouse click that
+            // made it. One for the panel, over the feed and not in a row, so
+            // no row grows for it. It comes right after the feed in the order
+            // of Tab. Below the end of the selection; above its start when
+            // there is no room below; kept inside the feed; gone while the
+            // selection is out of view.
+            PanelButton {
+                id: quoteButton
+
+                objectName: "chatQuoteButton"
+                text: "Quote"
+                z: 2
+                visible: feed.visible && place !== null
+                x: place === null ? 0 : place.x
+                y: place === null ? 0 : place.y
+                onClicked: root.quoteSelection(root.quoteSource)
+
+                // {x, y} in the feed's parent. The reads of contentY and of
+                // the row are what makes the binding follow a scroll.
+                readonly property var place: {
+                    const source = root.quoteSource;
+                    if (source === null || source.selectedText === "" || !source.parent) {
+                        return null;
+                    }
+                    feed.contentY;
+                    source.parent.y;
+                    const end = source.cursorRectangle;
+                    const bottom = source.mapToItem(feed.parent, end.x, end.y + end.height);
+                    const top = source.mapToItem(feed.parent, end.x, end.y);
+                    if (bottom.y <= 0 || top.y >= feed.parent.height) {
+                        return null;
+                    }
+                    const start = source.mapToItem(feed.parent, 0, source.positionToRectangle(source.selectionStart).y);
+                    let y = bottom.y + 4;
+                    if (y + height > feed.parent.height) {
+                        y = start.y - height - 4;
+                    }
+                    return {
+                        "x": Math.max(0, Math.min(top.x, feed.parent.width - width)),
+                        "y": Math.max(0, Math.min(y, feed.parent.height - height))
+                    };
                 }
             }
 

@@ -42,7 +42,6 @@ constexpr quint16 MAC_E = 0x0E;
 constexpr quint16 MAC_J = 0x26;
 constexpr quint16 MAC_SLASH = 0x2C;
 constexpr quint16 MAC_Q = 0x0C;
-constexpr quint16 MAC_Y = 0x10;
 constexpr quint16 MAC_Z = 0x06;
 constexpr quint16 MAC_RIGHT_BRACKET = 0x1E;
 constexpr quint16 MAC_BACKSPACE = 0x33;
@@ -207,16 +206,16 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        const KeyDown cmdShiftY{.KeyCode = MAC_Y,
-                                .Characters = "Y",
-                                .Ignoring = "Y",
+        const KeyDown cmdShiftJ{.KeyCode = MAC_J,
+                                .Characters = "J",
+                                .Ignoring = "J",
                                 .Modifiers = CMD_SHIFT};
-        QVERIFY(!Held(cmdShiftY));
+        QVERIFY(!Held(cmdShiftJ));
         QVERIFY(WriteKeymap(
-            R"([{"mac": "Cmd+Shift+Y", "command": "layout.rotate"}])"));
+            R"([{"mac": "Cmd+Shift+J", "command": "layout.rotate"}])"));
         QTRY_COMPARE_WITH_TIMEOUT(MacKeysOf("layout.rotate"),
-                                  QStringList{"Cmd+Shift+Y"}, TIMEOUT_MS);
-        QVERIFY(Held(cmdShiftY));
+                                  QStringList{"Cmd+Shift+J"}, TIMEOUT_MS);
+        QVERIFY(Held(cmdShiftJ));
     }
 
     // On the Russian layout Cmd+D types в: the letter is named by its

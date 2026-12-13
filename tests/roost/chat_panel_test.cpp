@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeData>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -326,6 +327,73 @@ private:
             item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                           center.toPoint());
+    }
+
+    // Opens the context menu of the item: a right click at its centre.
+    void RightClick(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(item), TIMEOUT_MS);
+        const QPointF center =
+            item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        QTest::mouseClick(Window(), Qt::RightButton, Qt::NoModifier,
+                          center.toPoint());
+    }
+
+    // The TextEdit of the assistant message whose text holds `phrase`; null
+    // when none of the rows the feed has made does.
+    QQuickItem* AssistantText(const QString& phrase) {
+        for (QQuickItem* item : ItemsNamed("chatRowText")) {
+            if (item->property("text").toString().contains(phrase)) {
+                return item;
+            }
+        }
+        return nullptr;
+    }
+
+    // Clicks the centre of a popup's item: Shown() (Click()) measures against
+    // Panel(), which a popup (the window's overlay, not the panel) is not
+    // inside.
+    void ClickInWindow(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            item->isVisible() && item->width() > 0 && item->height() > 0,
+            TIMEOUT_MS);
+        const QPointF center =
+            item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+    }
+
+    // The context menu of `text` (its own chatRowMenu, declared inside it):
+    // a popup is not a QQuickItem (so it is not among childItems(), unlike
+    // chatRowText) but is a QObject child of the TextEdit that declares it,
+    // wherever the view that made the delegate parents the TextEdit itself.
+    QObject* OpenRowMenu(QQuickItem* text) {
+        QObject* menu = text->findChild<QObject*>("chatRowMenu");
+        return menu != nullptr && menu->property("visible").toBool() ? menu
+                                                                     : nullptr;
+    }
+
+    // Selects [from, to) of a message's TextEdit and waits for it to be there.
+    void Select(QQuickItem* assistant, int from, int to,
+                const QString& expected) {
+        QMetaObject::invokeMethod(assistant, "select", Q_ARG(int, from),
+                                  Q_ARG(int, to));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            assistant->property("selectedText").toString(), expected,
+            TIMEOUT_MS);
+    }
+
+    // The TextEdit of the message that holds `phrase`, on screen.
+    QQuickItem* ShownAssistant(const QString& phrase) {
+        QQuickItem* assistant = nullptr;
+        [&] {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                (assistant = AssistantText(phrase)) != nullptr &&
+                    Shown(assistant),
+                TIMEOUT_MS);
+        }();
+        return assistant;
     }
 
     // The primary button and "Answer in terminal" of the card side by side.
@@ -1424,6 +1492,32 @@ private slots:
                  (QJsonObject{{"session", ONE}}));
     }
 
+    void TheQueuedMoveOfTheKeyboardSurvivesTheDeathOfThePanel() {
+        Boot({{"open", Result(Snapshot({}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        // The state changes under the keyboard and the panel leaves the layout
+        // in the same turn: the queued move runs with the panel gone.
+        const QVariantMap consent{{"state", "consent"}};
+        QVERIFY(QMetaObject::invokeMethod(Model(), "applyRuntime",
+                                          Q_ARG(QVariantMap, consent)));
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout only;
+        only.Root = std::move(list);
+        Shell_->SetLayout(only);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat") == nullptr,
+                                 TIMEOUT_MS);
+        // The queued call was posted before the barrier's round trip, so the
+        // barrier runs it; a warning from it fails the test.
+        Barrier();
+    }
+
     void HidingThePanelKeepsTheChatOpen() {
         Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
         if (QTest::currentTestFailed()) {
@@ -1583,8 +1677,11 @@ private slots:
             return;
         }
         Open();
+        // "</p>" of Text is "</span></p>" of a TextEdit (its own re-serialized
+        // document, not the literal string that was assigned): a close tag
+        // right after " end" either way, so not cut.
         QTRY_VERIFY_WITH_TIMEOUT(Texts().size() == 2 &&
-                                     Texts().at(0).contains(" end</p>") &&
+                                     Texts().at(0).contains(" end</") &&
                                      Texts().at(1).endsWith(" end"),
                                  TIMEOUT_MS);
     }
@@ -1734,6 +1831,510 @@ private slots:
                           << "delegates;" << timer.elapsed() << "ms to fill";
         QVERIFY2(made < 150, qPrintable(QString::number(made)));
         QVERIFY(testing::SaveSnapshot(Window(), "long"));
+    }
+
+    void QuotingAPhraseWithTheKeyPutsItInTheInputAfterTheCursor() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Message number 1")) != nullptr &&
+                Shown(assistant),
+            TIMEOUT_MS);
+        assistant->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        // "Message number 1": "number" is [8, 14).
+        QMetaObject::invokeMethod(assistant, "select", Q_ARG(int, 8),
+                                  Q_ARG(int, 14));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            assistant->property("selectedText").toString(), QString("number"),
+            TIMEOUT_MS);
+        // The key of the platform: Cmd+Shift+Y on macOS, Ctrl+Shift+Y.
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(input->property("cursorPosition").toInt(),
+                 input->property("text").toString().size());
+    }
+
+    void TheContextMenuItemQuotesTheSameWay() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Message number 1")) != nullptr &&
+                Shown(assistant),
+            TIMEOUT_MS);
+        assistant->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QMetaObject::invokeMethod(assistant, "select", Q_ARG(int, 8),
+                                  Q_ARG(int, 14));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            assistant->property("selectedText").toString(), QString("number"),
+            TIMEOUT_MS);
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* quoteItem = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(menu, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem*, quoteItem),
+                                          Q_ARG(int, 1)));
+        QVERIFY(quoteItem != nullptr);
+        QCOMPARE(quoteItem->objectName(), QString("chatQuoteMenuItem"));
+        ClickInWindow(quoteItem);
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+    }
+
+    void TheButtonBySelectionQuotesTheSameWay() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Message number 1")) != nullptr &&
+                Shown(assistant),
+            TIMEOUT_MS);
+        assistant->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QMetaObject::invokeMethod(assistant, "select", Q_ARG(int, 8),
+                                  Q_ARG(int, 14));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            assistant->property("selectedText").toString(), QString("number"),
+            TIMEOUT_MS);
+        // The colours of code coming in anywhere (ChatMarkdown.revision)
+        // run the binding of the text again; on a slow or fast machine that
+        // may land between the selection and the click, and the selection
+        // must stay.
+        QObject* markdown = qmlEngine(assistant)->singletonInstance<QObject*>(
+            "RoostChat", "ChatMarkdown");
+        QVERIFY(markdown != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(markdown, "revisionChanged"));
+        Barrier();
+        QQuickItem* button = In("chatQuoteButton");
+        QVERIFY(button != nullptr);
+        // Ready: the selection is there, the button is shown with a size, and
+        // it has stood on the same place over a frame (the click goes to where
+        // it is on screen, not to where it was).
+        QPointF seen;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPointF now = button->mapToScene(QPointF(0, 0));
+                const bool still = now == seen;
+                seen = now;
+                return still && button->isVisible() && button->width() > 0 &&
+                       button->height() > 0 &&
+                       assistant->property("selectedText").toString() ==
+                           "number";
+            }(),
+            TIMEOUT_MS);
+        Click(button);
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+    }
+
+    void TwoQuotesFromTwoMessagesAccumulateAndSendSendsBoth() {
+        Boot({{"open", Result(Snapshot(Messages(0, 4), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* first = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (first = AssistantText("Message number 1")) != nullptr &&
+                Shown(first),
+            TIMEOUT_MS);
+        first->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(first->hasActiveFocus(), TIMEOUT_MS);
+        // "Message number 1": "Message" is [0, 7).
+        QMetaObject::invokeMethod(first, "select", Q_ARG(int, 0),
+                                  Q_ARG(int, 7));
+        QTRY_COMPARE_WITH_TIMEOUT(first->property("selectedText").toString(),
+                                  QString("Message"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> Message\n\n"), TIMEOUT_MS);
+
+        QQuickItem* second = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (second = AssistantText("Message number 3")) != nullptr &&
+                Shown(second),
+            TIMEOUT_MS);
+        second->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(second->hasActiveFocus(), TIMEOUT_MS);
+        // "Message number 3": "number" is [8, 14).
+        QMetaObject::invokeMethod(second, "select", Q_ARG(int, 8),
+                                  Q_ARG(int, 14));
+        QTRY_COMPARE_WITH_TIMEOUT(second->property("selectedText").toString(),
+                                  QString("number"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> Message\n\n> number\n\n"),
+                                  TIMEOUT_MS);
+
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        input->setProperty("cursorPosition",
+                           input->property("text").toString().size());
+        Type("hi");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("> Message\n\n> number\n\nhi"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("send").first().value("args").toObject().value("text"),
+                 QJsonValue("> Message\n\n> number\n\nhi"));
+    }
+
+    void TheQuoteKeyWithNoSelectionDoesNothingAndWritesNothing() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(assistant->property("selectedText").toString().isEmpty());
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        // The command that would have gone to roostd comes back behind this.
+        Barrier();
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+        QVERIFY(input->property("text").toString().isEmpty());
+        // The same through the palette's route (a failure of it is shown in
+        // the strip): no argument, no selection.
+        const QFuture<rpc::Result> run =
+            Api_->Commands().RunByPerson("chat.quote", QJsonValue());
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        Barrier();
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+        QVERIFY(input->property("text").toString().isEmpty());
+    }
+
+    // The chat is off by default: with no chat panel in the layout the key
+    // does nothing, and roostd (the plugin has no backend) never hears of it.
+    void TheQuoteKeyWithNoChatPanelDoesNothing() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Layout layout;
+        layout.Root.Kind = ELayoutNodeKind::Leaf;
+        layout.Root.Instance = "list";
+        layout.Root.Panel = LIST;
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() == nullptr, TIMEOUT_MS);
+        QQuickItem* view = ListViewOf("list");
+        QVERIFY(view != nullptr);
+        view->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(view->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        const QFuture<rpc::Result> run =
+            Api_->Commands().RunByPerson("chat.quote", QJsonValue());
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        // The answer of roostd, were it asked, comes behind this.
+        Barrier();
+        QVERIFY(run.result().has_value());
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+    }
+
+    // The palette takes the keyboard, so a selection that goes with it is no
+    // use to the command it runs.
+    void ThePaletteQuotesTheSelectionOfAMessage() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTest::keyClick(Window(), Qt::Key_P,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QObject* palette = Root()->findChild<QObject*>("commandPalette");
+        QVERIFY(palette != nullptr);
+        QQuickItem* field = palette->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            palette->property("visible").toBool() && field->hasActiveFocus(),
+            TIMEOUT_MS);
+        Type("Quote in Reply");
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
+                                  QString(">Quote in Reply"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+    }
+
+    void ASelectionInAnotherMessageTakesTheOldOneAway() {
+        Boot({{"open", Result(Snapshot(Messages(0, 4), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* first = ShownAssistant("Message number 1");
+        QQuickItem* second = ShownAssistant("Message number 3");
+        QVERIFY(first != nullptr && second != nullptr);
+        Select(first, 8, 14, "number");
+        Select(second, 0, 7, "Message");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            first->property("selectedText").toString().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(Panel()->property("quoteSource").value<QObject*>(),
+                 static_cast<QObject*>(second));
+    }
+
+    void TextTypedInAMessageGoesToTheInputAndTheMessageShowsItsRing() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* ring =
+            assistant->parentItem()->findChild<QQuickItem*>("chatRowRing");
+        QVERIFY(ring != nullptr);
+        QVERIFY(ring->isVisible());
+        QVERIFY(ring->width() > 0 && ring->height() > 0);
+        Type("hi");
+        QQuickItem* input = In("chatInput");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("hi"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!ring->isVisible());
+    }
+
+    void TabReachesTheQuoteButtonAndSpaceQuotes() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QQuickItem* button = In("chatQuoteButton");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+        // The button stays where the keyboard is, not on an invisible item.
+        QVERIFY(button->isVisible());
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString("> number\n\n"), TIMEOUT_MS);
+    }
+
+    void ASelectionSurvivesTheColoursOfCodeComingInSomewhere() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        QObject* markdown = qmlEngine(assistant)->singletonInstance<QObject*>(
+            "RoostChat", "ChatMarkdown");
+        QVERIFY(markdown != nullptr);
+        // The binding of every message runs again, as when code is coloured.
+        QVERIFY(QMetaObject::invokeMethod(markdown, "revisionChanged"));
+        Barrier();
+        QCOMPARE(assistant->property("selectedText").toString(),
+                 QString("number"));
+    }
+
+    void AClickOnAMessageLeavesTheKeyboardInTheInput() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Click(assistant);
+        QVERIFY(input->hasActiveFocus());
+        Type("a");
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("a"), TIMEOUT_MS);
+    }
+
+    void ADragSelectionTakesTheKeyboardForItsKeys() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        const QPointF from = assistant->mapToScene(QPointF(1, 5));
+        const QPointF to =
+            assistant->mapToScene(QPointF(assistant->width() / 2, 5));
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier,
+                          from.toPoint());
+        QTest::mouseMove(Window(), to.toPoint());
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier,
+                            to.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !assistant->property("selectedText").toString().isEmpty() &&
+                assistant->hasActiveFocus(),
+            TIMEOUT_MS);
+    }
+
+    void CopyInTheMenuNeedsASelectionJustAsQuoteDoes() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* copy = nullptr;
+        QQuickItem* quote = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(
+            menu, "itemAt", Q_RETURN_ARG(QQuickItem*, copy), Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(
+            menu, "itemAt", Q_RETURN_ARG(QQuickItem*, quote), Q_ARG(int, 1)));
+        QCOMPARE(copy->objectName(), QString("chatCopyMenuItem"));
+        QVERIFY(!copy->isEnabled());
+        QVERIFY(!quote->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY_WITH_TIMEOUT(OpenRowMenu(assistant) == nullptr, TIMEOUT_MS);
+        Select(assistant, 8, 14, "number");
+        RightClick(assistant);
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(copy->isEnabled() && quote->isEnabled(),
+                                 TIMEOUT_MS);
+    }
+
+    // The feed is longer than its view and follows its end, as in a chat that
+    // is read: the button must not move the view (the row does not grow for
+    // it) and lies inside the view.
+    void TheButtonOnTheLastLineStaysInsideTheFeedAndDoesNotMoveIt() {
+        QJsonArray items;
+        for (int seq = 1; seq < 80; seq += 2) {
+            items.append(
+                Message(seq, "assistant", "Filler " + QString::number(seq)));
+        }
+        items.append(
+            Message(81, "assistant", "First line.\n\nLast line here."));
+        items.append(Message(83, "assistant", "One line only"));
+        Boot({{"open", Result(Snapshot(items, "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* feed = Feed();
+        const auto atEnd = [feed] {
+            return feed->property("contentHeight").toReal() > feed->height() &&
+                   feed->property("contentY").toReal() + feed->height() >=
+                       feed->property("contentHeight").toReal() +
+                           feed->property("originY").toReal() - 1;
+        };
+        // "Last" is [12, 16) of the first message (a block break counts one),
+        // "One" [0, 3) of the second.
+        const struct {
+            QString Phrase;
+            int From;
+            int To;
+        } cases[] = {{"Last line", 12, 16}, {"One line", 0, 3}};
+        for (const auto& one : cases) {
+            QTRY_VERIFY_WITH_TIMEOUT(atEnd(), TIMEOUT_MS);
+            QQuickItem* assistant = ShownAssistant(one.Phrase);
+            QVERIFY(assistant != nullptr);
+            const qreal before = feed->property("contentY").toReal();
+            Select(assistant, one.From, one.To,
+                   one.Phrase.left(one.To - one.From));
+            QQuickItem* button = In("chatQuoteButton");
+            QVERIFY(button != nullptr);
+            QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
+            // The view has had its frames and the pin its turn.
+            NextFrame();
+            Barrier();
+            NextFrame();
+            QCOMPARE(feed->property("contentY").toReal(), before);
+            const QRectF viewport = feed->mapRectToScene(
+                QRectF(0, 0, feed->width(), feed->height()));
+            const QRectF where = button->mapRectToScene(
+                QRectF(0, 0, button->width(), button->height()));
+            QVERIFY2(viewport.contains(where),
+                     qPrintable(QString("%1: button %2,%3 %4x%5 in feed "
+                                        "%6,%7 %8x%9")
+                                    .arg(one.Phrase)
+                                    .arg(where.x())
+                                    .arg(where.y())
+                                    .arg(where.width())
+                                    .arg(where.height())
+                                    .arg(viewport.x())
+                                    .arg(viewport.y())
+                                    .arg(viewport.width())
+                                    .arg(viewport.height())));
+        }
+    }
+
+    void ACodeBlockQuotedFromTheFeedKeepsItsFenceAndLanguage() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Run:\n\n```sh\nmake check\n```"));
+        Boot({{"open", Result(Snapshot(items, "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("make check");
+        QVERIFY(assistant != nullptr);
+        assistant->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(assistant, "selectAll"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !assistant->property("selectedText").toString().isEmpty(),
+            TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Y,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatInput")->property("text").toString(),
+            QString("> Run:\n>\n> ```sh\n> make check\n> ```\n\n"), TIMEOUT_MS);
     }
 };
 
