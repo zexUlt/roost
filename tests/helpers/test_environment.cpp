@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QString>
+#include <QTemporaryDir>
 #include <QtGlobal>
 
 namespace {
@@ -42,9 +43,12 @@ struct TestEnvironment {
         // a changed HOME does not move. A directory of the temp directory,
         // removed at exit; a test of the detail sets one of its own.
         if (!qEnvironmentVariableIsSet("ROOST_DATA")) {
-            DataDirectory() = QDir::cleanPath(
-                QDir::tempPath() + "/roost-test-data-" +
-                QString::number(QCoreApplication::applicationPid()));
+            // A random name: a binary killed by a timeout leaves its
+            // directory, and a later one with the same pid must not get it.
+            QTemporaryDir directory(QDir::tempPath() +
+                                    "/roost-test-data-XXXXXX");
+            directory.setAutoRemove(false);
+            DataDirectory() = directory.path();
             qputenv("ROOST_DATA", DataDirectory().toUtf8());
             qAddPostRoutine([] { QDir(DataDirectory()).removeRecursively(); });
         }

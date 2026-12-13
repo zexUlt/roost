@@ -245,6 +245,8 @@ FocusScope {
         noChat = false;
         actionError = "";
         sending = false;
+        // The pictures were pasted for this session, not for the next one.
+        images = [];
         if (model !== null) {
             model.destroy();
         }

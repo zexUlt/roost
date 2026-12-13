@@ -881,6 +881,17 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
         reply(Failed(QStringLiteral("images cannot be kept for this session")));
         return;
     }
+    // Another send in between would put its text after the pictures of this
+    // one (a chat of the session in a second panel).
+    if (!Sending_.insert(id).second) {
+        reply(Failed(QStringLiteral(
+            "a message is still being sent to this session; try again")));
+        return;
+    }
+    reply = [this, id, reply = std::move(reply)](jsonrpc::Result result) {
+        Sending_.erase(id);
+        reply(std::move(result));
+    };
     // The state is that of a run of `claude agents` that starts now, not of
     // the last poll.
     Host_.RunListing([this, id, text = text.toString(),
@@ -973,11 +984,37 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
             }
             // The last one is the text and Enter, after the last picture: the
             // TUI makes the attachment of a path by itself and takes an Enter
-            // that comes at once for text (seen with claude 2.1.346).
-            QTimer::singleShot(Options_.PasteSettle, this,
-                               [this, requests, at, reply] {
-                                   SendInTurn(requests, at + 1, reply);
-                               });
+            // that comes at once for text (seen with claude 2.1.346). The
+            // state is read again after the pause: an Enter into a permission
+            // prompt that opened meanwhile would answer it.
+            QTimer::singleShot(
+                Options_.PasteSettle, this, [this, requests, at, reply] {
+                    const QString id =
+                        requests[at + 1].value(Key("session")).toString();
+                    Host_.RunListing(
+                        [this, id, requests, at, reply](
+                            std::expected<std::vector<Session>, QString> run) {
+                            const Session* session =
+                                run ? Find(*run, id) : nullptr;
+                            const QString why =
+                                !run ? run.error()
+                                : session == nullptr
+                                    ? QStringLiteral(
+                                          "session is not in the listing")
+                                : Waits(session->State, session->WaitingFor)
+                                    ? QStringLiteral("session is blocked")
+                                    : QString();
+                            if (!why.isEmpty()) {
+                                reply(Failed(
+                                    why +
+                                    QStringLiteral(
+                                        "; the images are in the input of "
+                                        "the terminal, continue there")));
+                                return;
+                            }
+                            SendInTurn(requests, at + 1, reply);
+                        });
+                });
         });
 }
 

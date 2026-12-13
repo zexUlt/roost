@@ -1346,8 +1346,10 @@ private slots:
     // The pause is the flag's, long here so that no clock decides the order.
     void TheTextWaitsForTheLastPictureAndTheBackendDoesNot() {
         const QString images = Path("pics");
+        // A pause that does not end in the test: what goes after it is in
+        // the tests with a pause of 1 ms.
         QVERIFY(StartBackend({"--images-dir", images, "--paste-settle-ms",
-                              "4000", "--poll-ms", "600000"}));
+                              "600000", "--poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         Backend_.HoldSends = true;
         const qint64 id = Backend_.Send(
@@ -1368,13 +1370,61 @@ private slots:
         QVERIFY(Backend_.Close().contains("result"));
         QCOMPARE(Backend_.Sends.size(), 2);
         QVERIFY(!Backend_.Answered(id));
-        // The timer fires: the text and Enter, then the answer.
+    }
+
+    // A permission prompt that opened during the pause gets no Enter: the
+    // state is read again before the text.
+    void ASessionBlockedDuringThePauseGetsNoText() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images, "--paste-settle-ms", "1",
+                              "--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Backend_.HoldSends = true;
+        const qint64 id =
+            Backend_.Send("claude.chat.send",
+                          QJsonObject{{"session", "s1"},
+                                      {"text", "hi"},
+                                      {"images", QJsonArray{Image("a")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        Agents({Entry("s1", "needs_input", SID1)});
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
         const QJsonObject sent = Backend_.Await(id);
+        QCOMPARE(sent.value("error").toObject().value("message").toString(),
+                 "session is blocked; the images are in the input of the "
+                 "terminal, continue there");
+        QCOMPARE(Backend_.Sends.size(), 1);
+    }
+
+    // A second send while the first one pastes is refused, not mixed into
+    // it; once the first is answered the session takes sends again.
+    void ASendWhileAnotherOneIsUnderWayIsRefused() {
+        const QString images = Path("pics");
+        QVERIFY(StartBackend({"--images-dir", images, "--paste-settle-ms", "1",
+                              "--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Backend_.HoldSends = true;
+        const qint64 first =
+            Backend_.Send("claude.chat.send",
+                          QJsonObject{{"session", "s1"},
+                                      {"text", "a"},
+                                      {"images", QJsonArray{Image("a")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        const QJsonObject refused = Backend_.Run(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "b"}});
+        QCOMPARE(refused.value("error").toObject().value("message").toString(),
+                 "a message is still being sent to this session; try again");
+        QCOMPARE(Backend_.Sends.size(), 1);
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
+        const QJsonObject sent = Backend_.Await(first);
         QVERIFY2(sent.contains("result"), QJsonDocument(sent).toJson());
-        QCOMPARE(Backend_.Sends.size(), 3);
-        QCOMPARE(Backend_.Sends.at(2).value("paste").toString(), " hi");
-        QCOMPARE(Backend_.Sends.at(2).value("keys"),
-                 QJsonValue(QJsonArray{"Enter"}));
+        QCOMPARE(Backend_.Sends.size(), 2);
+        QCOMPARE(Backend_.Sends.at(1).value("paste").toString(), " a");
+        const QJsonObject again = Backend_.Run(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "c"}});
+        QVERIFY2(again.contains("result"), QJsonDocument(again).toJson());
+        QCOMPARE(Backend_.Sends.last().value("paste").toString(), "c");
     }
 
     // A paste that fails after another one went: the error says that some of

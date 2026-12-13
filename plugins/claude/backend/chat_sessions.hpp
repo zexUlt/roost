@@ -148,6 +148,8 @@ private:
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
     std::set<QString> Warned_;
+    // Sessions with a send under way: its pastes and the text go together.
+    std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
 };
 

@@ -1251,6 +1251,26 @@ private slots:
         QVERIFY(!Texts().contains("old"));
     }
 
+    // A picture pasted for one session does not go to the next one.
+    void AnotherSessionDropsThePastedPictures() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open(ONE);
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage red(8, 8, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(red);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        Select(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Thumbnails().isEmpty(), TIMEOUT_MS);
+    }
+
     void AClosedPanelSendsClose() {
         Boot({{"open", Result(Snapshot(Messages(0, 2)))}});
         if (QTest::currentTestFailed()) {
