@@ -20,6 +20,7 @@
 
 #include <memory>
 
+#include "claude/backend/acp_reader.hpp"
 #include "claude/backend/chat_runtime.hpp"
 
 namespace {
@@ -489,6 +490,132 @@ private slots:
                                      .toObject();
         QCOMPARE(from.value("type").toString(), "cursor");
         QCOMPARE(from.value("cursorId").toString(), "cursor-0");
+    }
+
+    // A prompt sent during a turn is in the transcript as an attachment, which
+    // the adapter does not give: the backend puts it in its place, in a read
+    // by a cursor and in the read from the start after a close.
+    void AQueuedPromptIsShownInItsPlace() {
+        const QString stream = "queued_prompt.updates.ndjson";
+        Script(SID1,
+               QJsonArray{Play(stream, 0), Play(stream, 1), Play(stream, 2)});
+        QFile transcript(QStringLiteral(FIXTURES_DIR) +
+                         "/claude_acp/queued_prompt.jsonl");
+        QVERIFY(transcript.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = transcript.readAll().split('\n');
+        // The records the first read knows, then the rest with the prompts.
+        Touch(SID1, QString::fromUtf8(lines[0] + '\n' + lines[1] + '\n'));
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
+        QByteArray rest;
+        for (int i = 2; i < 13; ++i) {
+            rest += lines[i] + '\n';
+        }
+        Touch(SID1, QString::fromUtf8(rest));
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.items", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        const QJsonArray changed = Backend_.Of("claude.chat.s1.items")
+                                       .first()
+                                       .value("items")
+                                       .toArray();
+        QCOMPARE(ItemIds(changed), "toolu-2,c2,toolu-3,c4,c5,c6");
+        QCOMPARE(changed.at(1).toObject().value("kind").toString(), "user");
+        QCOMPARE(changed.at(1).toObject().value("text").toString(),
+                 "Queued while working.");
+        QCOMPARE(changed.at(4).toObject().value("text").toString(), "[image]");
+        // The list that a read from the start gives is the same one.
+        QVERIFY(Backend_.Close().contains("result"));
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()),
+                 "c0,toolu-2,c2,toolu-3,c4,c5,c6");
+        QCOMPARE(again.value("items").toArray().at(2).toObject().value("text"),
+                 "Queued while working.");
+    }
+
+    // The function that gives the queued prompts is called when the read is
+    // sent, not when it is queued: the scan then sees what the adapter sees.
+    void QueuedPromptsAreAskedWhenTheReadIsSent() {
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        QProcessEnvironment environment;
+        environment.insert("CLAUDE_CONFIG_DIR", Path("config"));
+        roost::claude::AcpReader reader(
+            [&] {
+                return std::optional(
+                    roost::claude::AcpStart{.Program = FAKE_ACP_PATH,
+                                            .Version = VERSION,
+                                            .Environment = environment});
+            },
+            {});
+        bool firstDone = false;
+        bool secondDone = false;
+        int asked = 0;
+        reader.Read(SID1, {},
+                    [&](roost::claude::AcpRead) { firstDone = true; });
+        // The read of s1 is sent and stands at the gate.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID1) == 1, TIMEOUT_MS);
+        reader.Read(
+            SID2,
+            [&] {
+                ++asked;
+                return std::vector<roost::claude::QueuedPrompt>{};
+            },
+            [&](roost::claude::AcpRead) { secondDone = true; });
+        // The loop handles what the adapter sent since: the read of s2 has
+        // been queued for all of it.
+        QCoreApplication::processEvents();
+        QCOMPARE(asked, 0);
+        QCOMPARE(ReadsOf(SID2), 0);
+        WriteFile(Control("go"), "");
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) == 1, TIMEOUT_MS);
+        QCOMPARE(asked, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(firstDone && secondDone, TIMEOUT_MS);
+        QCOMPARE(asked, 1);
+    }
+
+    // End to end through the backend. It does not prove the order by itself
+    // (the read of s2 may be queued later than the file is written, and then
+    // it is green without the fix): QueuedPromptsAreAskedWhenTheReadIsSent
+    // does.
+    void AReadThatWaitsSeesTheFileAsItIsWhenSent() {
+        const QString stream = "queued_prompt.updates.ndjson";
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        Script(SID2, QJsonArray{Play(stream, 2)});
+        QFile transcript(QStringLiteral(FIXTURES_DIR) +
+                         "/claude_acp/queued_prompt.jsonl");
+        QVERIFY(transcript.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = transcript.readAll().split('\n');
+        Touch(SID2, QString::fromUtf8(lines[0] + '\n' + lines[1] + '\n'));
+        QVERIFY(StartBackend());
+        const qint64 first =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // The read of s1 is sent and stands at the gate.
+        QVERIFY(WaitForReads(1));
+        const qint64 second =
+            Backend_.Send("claude.chat.open", Backend::Session("s2"));
+        // The backend handles its requests in order, but the read of s2 is
+        // queued on a later pass of its loop: this only gives it time to.
+        QVERIFY(Backend_.Open("nope").contains("error"));
+        QCOMPARE(Reads(), 1);
+        QByteArray rest;
+        for (int i = 2; i < 13; ++i) {
+            rest += lines[i] + '\n';
+        }
+        Touch(SID2, QString::fromUtf8(rest));
+        WriteFile(Control("go"), "");
+        QVERIFY(Backend_.Await(first).contains("result"));
+        const QJsonObject result =
+            Backend_.Await(second).value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()),
+                 "c0,toolu-2,c2,toolu-3,c4,c5,c6");
     }
 
     // -32002: an empty chat without a problem; the file that comes later gives

@@ -1,0 +1,205 @@
+#include "claude/backend/queued_prompts.hpp"
+
+#include <sys/stat.h>
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+#include <algorithm>
+#include <utility>
+
+#include "claude/backend/acp_reader.hpp"
+
+namespace roost::claude {
+
+namespace {
+
+constexpr qint64 CHUNK_BYTES = 1024 * 1024;
+
+QString Key(const char* name) { return QString::fromLatin1(name); }
+
+// The blocks of a prompt: a string is one text block.
+QJsonArray BlocksOf(const QJsonValue& prompt) {
+    if (prompt.isArray()) {
+        // An image is shown as `[image]`: its data is not kept.
+        QJsonArray blocks;
+        for (const QJsonValue block : prompt.toArray()) {
+            const QString type = block.toObject().value(Key("type")).toString();
+            blocks.append(type == QStringLiteral("text")
+                              ? block
+                              : QJsonValue(QJsonObject{{Key("type"), type}}));
+        }
+        return blocks;
+    }
+    if (prompt.isString() && !prompt.toString().isEmpty()) {
+        return {QJsonObject{{Key("type"), QStringLiteral("text")},
+                            {Key("text"), prompt.toString()}}};
+    }
+    return {};
+}
+
+// The text of a user record's content, task notifications and empty text
+// being no text.
+bool HasText(const QJsonValue& content) {
+    QStringList texts;
+    if (content.isString()) {
+        texts.append(content.toString());
+    }
+    for (const QJsonValue block : content.toArray()) {
+        if (block.toObject().value(Key("type")).toString() ==
+            QStringLiteral("text")) {
+            texts.append(block.toObject().value(Key("text")).toString());
+        }
+    }
+    return std::ranges::any_of(texts, [](const QString& text) {
+        return !text.isEmpty() &&
+               !text.startsWith(QStringLiteral("<task-notification"));
+    });
+}
+
+}  // namespace
+
+void QueuedPrompts::Reset() {
+    Prompts_.clear();
+    Collecting_ = false;
+    Offset_ = 0;
+}
+
+const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
+    struct stat info{};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0) {
+        Reset();
+        Inode_ = 0;
+        return Prompts_;
+    }
+    const auto inode = static_cast<unsigned long long>(info.st_ino);
+    if (inode != Inode_ || info.st_size < Offset_) {
+        Reset();
+        Inode_ = inode;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(Offset_)) {
+        return Prompts_;
+    }
+    // `rest` is the start of a line that the chunks have not finished.
+    // shortcut: a line over MAX_LINE_LENGTH is skipped, as the adapter cannot
+    // read it either; such a file is TooLarge in the chat anyway.
+    QByteArray rest;
+    bool skipping = false;
+    // Bytes of the unfinished line, kept in `rest` or skipped.
+    std::int64_t partial = 0;
+    std::int64_t consumed = 0;
+    for (;;) {
+        const QByteArray chunk = file.read(CHUNK_BYTES);
+        if (chunk.isEmpty()) {
+            break;
+        }
+        qsizetype from = 0;
+        for (;;) {
+            const qsizetype end = chunk.indexOf('\n', from);
+            if (end < 0) {
+                break;
+            }
+            // A line that ends in the chunk where it passes the limit too.
+            skipping |= rest.size() + (end - from) > MAX_LINE_LENGTH;
+            if (skipping) {
+                // Nothing of this line is read.
+            } else if (rest.isEmpty()) {
+                Feed(QByteArrayView(chunk).sliced(from, end - from));
+            } else {
+                rest.append(chunk.constData() + from, end - from);
+                Feed(rest);
+            }
+            consumed += partial + (end - from) + 1;
+            partial = 0;
+            rest.clear();
+            skipping = false;
+            from = end + 1;
+        }
+        partial += chunk.size() - from;
+        if (!skipping) {
+            rest.append(chunk.constData() + from, chunk.size() - from);
+            if (rest.size() > MAX_LINE_LENGTH) {
+                rest.clear();
+                skipping = true;
+            }
+        }
+    }
+    Offset_ += consumed;
+    return Prompts_;
+}
+
+void QueuedPrompts::Feed(QByteArrayView line) {
+    if (!Collecting_ && !line.contains("queued_command")) {
+        return;
+    }
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    const QString type = record.value(Key("type")).toString();
+    if (type == QStringLiteral("attachment")) {
+        const QJsonObject attachment =
+            record.value(Key("attachment")).toObject();
+        const QString uuid = record.value(Key("uuid")).toString();
+        // Task notifications and the prompts of other sessions are no
+        // message of the person.
+        if (attachment.value(Key("type")).toString() !=
+                QStringLiteral("queued_command") ||
+            attachment.value(Key("commandMode")).toString() !=
+                QStringLiteral("prompt") ||
+            attachment.value(Key("origin"))
+                    .toObject()
+                    .value(Key("kind"))
+                    .toString() != QStringLiteral("human") ||
+            record.value(Key("isSidechain")).toBool() || uuid.isEmpty()) {
+            return;
+        }
+        QJsonArray blocks = BlocksOf(attachment.value(Key("prompt")));
+        if (blocks.isEmpty()) {
+            return;
+        }
+        Prompts_.push_back(
+            {.Uuid = uuid, .Blocks = std::move(blocks), .Keys = {}});
+        // shortcut: a prompt of a branch that a rewind dropped is shown too,
+        // as the chain of `parentUuid` is not built; do it if a rewind shows
+        // up in practice.
+        Collecting_ = true;
+        return;
+    }
+    if (!Collecting_) {
+        return;
+    }
+    QSet<QString>& keys = Prompts_.back().Keys;
+    const QJsonObject message = record.value(Key("message")).toObject();
+    const QJsonValue content = message.value(Key("content"));
+    bool shown = false;
+    if (type == QStringLiteral("assistant")) {
+        if (const QString id = message.value(Key("id")).toString();
+            !id.isEmpty()) {
+            keys.insert(id);
+        }
+        for (const QJsonValue entry : content.toArray()) {
+            const QJsonObject block = entry.toObject();
+            const QString kind = block.value(Key("type")).toString();
+            // TodoWrite comes as a `plan`, with no id to place a prompt by.
+            if (kind == QStringLiteral("tool_use") &&
+                block.value(Key("name")).toString() !=
+                    QStringLiteral("TodoWrite")) {
+                keys.insert(block.value(Key("id")).toString());
+                shown = true;
+            } else if (kind == QStringLiteral("text")) {
+                shown |= !block.value(Key("text")).toString().isEmpty();
+            } else if (kind == QStringLiteral("thinking")) {
+                shown |= !block.value(Key("thinking")).toString().isEmpty();
+            }
+        }
+    } else if (type == QStringLiteral("user") &&
+               !record.value(Key("isMeta")).toBool() && HasText(content)) {
+        keys.insert(record.value(Key("uuid")).toString());
+        shown = true;
+    }
+    Collecting_ = !shown;
+}
+
+}  // namespace roost::claude

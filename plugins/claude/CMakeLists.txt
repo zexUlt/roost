@@ -11,6 +11,7 @@ add_library(claude_adapter_lib STATIC
     backend/chat_runtime.cpp
     backend/chat_sessions.cpp
     backend/claude_run.cpp
+    backend/queued_prompts.cpp
 )
 target_include_directories(claude_adapter_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
 target_link_libraries(claude_adapter_lib PUBLIC roost_plugin_backend Qt6::Network)
