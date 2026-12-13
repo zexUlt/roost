@@ -584,6 +584,10 @@ private slots:
                 ChatPullsPopup()->property("opened").toBool(),
             TIMEOUT_MS);
         QCOMPARE(Rows().size(), 2);
+        // The list has the keyboard, so that Escape reaches it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsList() != nullptr && PullsList()->hasActiveFocus(),
+            TIMEOUT_MS);
         Press(Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!ChatPullsPopup()->property("opened").toBool(),
                                  TIMEOUT_MS);

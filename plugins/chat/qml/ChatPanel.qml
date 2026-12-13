@@ -132,6 +132,21 @@ FocusScope {
         }
     }
 
+    // A popup of the panel (the list of the pull requests, a menu) has the
+    // keyboard: it is in the overlay, outside of the panel's items.
+    function popupHasKeyboard() {
+        let item = Window.activeFocusItem;
+        if (!item) {
+            return false;
+        }
+        for (; item; item = item.parent) {
+            if (item === root) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function errorText(error) {
         return error && error.message ? String(error.message) : "failed";
     }
@@ -629,7 +644,7 @@ FocusScope {
             // it would take the keyboard back to the first button.
             Qt.callLater(() => {
                 // The panel may be gone by the time this runs.
-                if (lineScope && (feedShown || !lineScope.activeFocus)) {
+                if (lineScope && !popupHasKeyboard() && (feedShown || !lineScope.activeFocus)) {
                     takeKeyboard();
                 }
             });

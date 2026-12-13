@@ -1101,6 +1101,37 @@ private slots:
         QVERIFY(In("chatLineAnswer")->hasActiveFocus());
     }
 
+    // The move of the keyboard that the runtime change queued must not take it
+    // from a popup of the panel that opened in the same turn (#841).
+    void ARuntimeChangeQueuedBeforeAPopupOpensDoesNotTakeTheKeyboardFromIt() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Message number 1")) != nullptr &&
+                Shown(assistant),
+            TIMEOUT_MS);
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QObject* menu = assistant->findChild<QObject*>("chatRowMenu");
+        QVERIFY(menu != nullptr);
+        // No turn of the loop between the two: the queued move runs after the
+        // popup has opened.
+        const QVariantMap consent{{"state", "consent"}};
+        QVERIFY(QMetaObject::invokeMethod(Model(), "applyRuntime",
+                                          Q_ARG(QVariantMap, consent)));
+        QVERIFY(QMetaObject::invokeMethod(menu, "popup"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("activeFocus").toBool(),
+                                 TIMEOUT_MS);
+        Barrier();
+        QVERIFY(menu->property("activeFocus").toBool());
+    }
+
     // "Answer in terminal" is on every line, not only on the refusals: with
     // the chat in the slot of the terminal, it is the only way to the terminal
     // until the reader is ready.
