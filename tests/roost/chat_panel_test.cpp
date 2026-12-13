@@ -432,6 +432,70 @@ private:
         QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
     }
 
+    // 150 messages, the first 40 tall: the feed at its top, with the focus.
+    void BootTallThenShort() {
+        QJsonArray items;
+        for (int seq = 0; seq < 150; ++seq) {
+            items.append(
+                Message(seq, seq % 2 == 0 ? "user" : "assistant",
+                        QString("Message %1 ").arg(seq) +
+                            QString("word ").repeated(seq < 40 ? 300 : 1)));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 150, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(149)), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+    }
+
+    // One Cocoa-like swipe over the feed: ScrollBegin, 15 updates, 300 of
+    // momentum, ScrollEnd, a frame after each event. `outside` is the most
+    // the view got past an end of the content (0 or less: within).
+    void Swipe(int pixelsY, double& outside) {
+        QQuickItem* feed = Feed();
+        const auto prop = [&](const char* name) {
+            return feed->property(name).toDouble();
+        };
+        const auto watch = [&] {
+            const double top = prop("originY");
+            const double bottom =
+                std::max(top, top + prop("contentHeight") - prop("height"));
+            outside = std::max(
+                {outside, prop("contentY") - bottom, top - prop("contentY")});
+        };
+        const QPointF at =
+            feed->mapToScene(QPointF(feed->width() / 2, feed->height() / 2));
+        const QPointF global = Window()->mapToGlobal(at);
+        quint64 time = 1000;
+        const auto send = [&](QPoint pixels, Qt::ScrollPhase phase) {
+            // As qnsview_mouse.mm builds it for a device with precise deltas.
+            QWheelEvent wheel(at, global, pixels, pixels * 2, Qt::NoButton,
+                              Qt::NoModifier, phase, true,
+                              Qt::MouseEventSynthesizedBySystem);
+            wheel.setTimestamp(time += 8);
+            QGuiApplication::sendEvent(Window(), &wheel);
+            NextFrame();
+            watch();
+        };
+        send(QPoint(), Qt::ScrollBegin);
+        for (int step = 0; step < 15; ++step) {
+            send(QPoint(0, pixelsY), Qt::ScrollUpdate);
+        }
+        for (int step = 0; step < 300; ++step) {
+            send(QPoint(0, pixelsY), Qt::ScrollMomentum);
+        }
+        send(QPoint(), Qt::ScrollEnd);
+        QTRY_VERIFY_WITH_TIMEOUT((watch(), !feed->property("moving").toBool()),
+                                 TIMEOUT_MS);
+    }
+
 private slots:
     // The window reads its own config and socket from the environment: the
     // case's directory, never the user's.
@@ -578,6 +642,23 @@ private slots:
         Barrier();
         QCOMPARE(Calls("history").size(), 1);
         QVERIFY(Model()->property("more").toBool() == false);
+    }
+
+    // A trackpad swipe as macOS sends it: fingers down with no delta, pixel
+    // deltas from the system, a momentum, the end. The list estimates the
+    // rows it has not made from the ones it has, so the end it guesses at
+    // the start of the swipe is not the real one.
+    void ATrackpadSwipeStopsAtTheLastItem() {
+        BootTallThenShort();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        double outside = -1e9;
+        const double before = Feed()->property("contentY").toDouble();
+        Swipe(-120, outside);
+        QVERIFY(Feed()->property("contentY").toDouble() > before);
+        QVERIFY2(outside <= 0.5, qPrintable(QString::number(outside)));
+        QVERIFY(Shown(RowItem(149)));
     }
 
     void TheConsentIsAskedInlineWithoutTheKeyboard() {
