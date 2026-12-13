@@ -1311,8 +1311,8 @@ private slots:
         const QString images = Path("pics");
         Agents({Entry("s1", "working", SID1), Entry("s2", "idle", SID2)});
         QVERIFY(QDir().mkpath(images + "/gone"));
-        const QString OLD = "0b6d9c1e-7a52-4f0b-9a3e-1c2d3e4f5a6b.png";
-        WriteFile(images + "/gone/" + OLD, "x");
+        const QString old = "0b6d9c1e-7a52-4f0b-9a3e-1c2d3e4f5a6b.png";
+        WriteFile(images + "/gone/" + old, "x");
         // Not ours: a directory that is no session id, and a file that is no
         // picture of ours. Neither is touched, nor the directory of the file.
         WriteFile(images + "/not a session/photo.png", "x");
