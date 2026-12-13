@@ -3,6 +3,8 @@
 // becomes, with no QML engine.
 
 #include <QRegularExpression>
+#include <QSemaphore>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -13,6 +15,11 @@
 using namespace roost::chat;
 
 namespace {
+
+// The most that a wait for the thread of the engine takes when it hangs, not
+// an estimate of how long it takes: the 16 KiB of newlines of a markdown fence
+// take 1.3 s in one RegExp.exec, several times that under a sanitizer.
+constexpr int TIMEOUT_MS = 60000;
 
 const QColor COMMENT("#5a6a7a");
 const QColor KEYWORD("#225fc2");
@@ -61,6 +68,26 @@ QColor ColorOf(const QTextDocument& document, const QString& text) {
     return {};
 }
 
+// Colours the document as the window does: the first pass finds nothing in
+// the cache and sends the codes to the thread, the second, once it has
+// answered, finds the colours.
+void Highlight(QTextDocument& document, AsyncHighlighter& highlighter,
+               const CodePalette& palette) {
+    HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
+    QVERIFY(QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS));
+    HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
+}
+
+// The spans of a code from the thread, once it has answered.
+QList<CodeSpan> SpansOf(AsyncHighlighter& highlighter, const QString& language,
+                        const QString& code) {
+    highlighter.Spans(language, code);
+    if (!QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS)) {
+        return {};
+    }
+    return highlighter.Spans(language, code);
+}
+
 bool HasForeground(const QTextDocument& document) {
     for (QTextBlock block = document.begin(); block.isValid();
          block = block.next()) {
@@ -89,8 +116,8 @@ private slots:
     void ACppKeywordAndCommentHaveColoursOfTheirOwn() {
         QTextDocument document;
         Load(document, "```cpp\nint x = 1;  // note\n```\n");
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
         QCOMPARE(ColorOf(document, "// note"), COMMENT);
         QCOMPARE(ColorOf(document, "1"), NUMBER);
@@ -105,22 +132,21 @@ private slots:
     void ABlockWithNoLanguageIsLeftAlone() {
         QTextDocument document;
         Load(document, "```\nint x = 1; // note\n```\n\n    int y;\n");
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QVERIFY(!HasForeground(document));
         QCOMPARE(highlighter.JsCalls(), 0);
     }
 
     void ALanguageThatPrismDoesNotKnowIsLeftAlone() {
-        CodeHighlighter highlighter;
+        AsyncHighlighter highlighter;
         // The names that are properties of every object are not languages.
         for (const QString language :
              {"nosuchlang", "constructor", "__proto__", "extend", "toString",
               "insertBefore", "DFS"}) {
             QTextDocument document;
             Load(document, "```" + language + "\nint x = 1; // note\n```\n");
-            HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter,
-                                Palette());
+            Highlight(document, highlighter, Palette());
             QVERIFY2(!HasForeground(document), qPrintable(language));
         }
     }
@@ -203,8 +229,8 @@ private slots:
     void ADiffFenceColoursItsAddedAndDeletedLines() {
         QTextDocument document;
         Load(document, "```diff\n-old\n+new\n```\n");
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QCOMPARE(ColorOf(document, "-old"), DELETED);
         QCOMPARE(ColorOf(document, "+new"), INSERTED);
     }
@@ -212,8 +238,8 @@ private slots:
     void ACommentOverSeveralLinesIsColouredInEveryLine() {
         QTextDocument document;
         Load(document, "```c\n/* a\n b\n c */\nint x;\n```\n");
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QCOMPARE(ColorOf(document, "/* a"), COMMENT);
         QCOMPARE(ColorOf(document, " b"), COMMENT);
         QCOMPARE(ColorOf(document, " c */"), COMMENT);
@@ -225,8 +251,8 @@ private slots:
         QTextDocument document;
         Load(document,
              "```cpp\nconst char* s = \"\xF0\x9F\x99\x82\"; int x;\n```\n");
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QCOMPARE(ColorOf(document, "\"\xF0\x9F\x99\x82\""), STRING);
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
     }
@@ -234,32 +260,34 @@ private slots:
     void AKindWithoutAColourStaysPlain() {
         QTextDocument document;
         Load(document, "```cpp\nint x; // c\n```\n");
-        CodeHighlighter highlighter;
+        AsyncHighlighter highlighter;
         CodePalette palette = Palette();
         palette[static_cast<size_t>(ETokenKind::Keyword)] = QColor();
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, palette);
+        Highlight(document, highlighter, palette);
         QVERIFY(!ColorOf(document, "int x; ").isValid());
         QCOMPARE(ColorOf(document, "// c"), COMMENT);
     }
 
     void TheSameBlockIsNotRunThroughPrismAgain() {
-        CodeHighlighter highlighter;
+        AsyncHighlighter highlighter;
         QTextDocument first;
         Load(first, "```cpp\nint x; // c\n```\n");
-        HighlightCodeBlocks(first, LAST_MARKDOWN, highlighter, Palette());
+        Highlight(first, highlighter, Palette());
         QCOMPARE(highlighter.JsCalls(), 1);
         QTextDocument second;
         Load(second, "```cpp\nint x; // c\n```\n");
         HighlightCodeBlocks(second, LAST_MARKDOWN, highlighter, Palette());
-        QCOMPARE(highlighter.JsCalls(), 1);
+        // Coloured at once, from the cache.
         QCOMPARE(ColorOf(second, "int"), KEYWORD);
+        QVERIFY(highlighter.Idle());
+        QCOMPARE(highlighter.JsCalls(), 1);
         // The language is part of the key, and so is the code.
-        highlighter.Spans("c", "int x; // c");
-        highlighter.Spans("cpp", "int y; // c");
+        SpansOf(highlighter, "c", "int x; // c");
+        SpansOf(highlighter, "cpp", "int y; // c");
         QCOMPARE(highlighter.JsCalls(), 3);
         // A language with no grammar is asked once too.
-        highlighter.Spans("nosuchlang", "x");
-        highlighter.Spans("nosuchlang", "x");
+        SpansOf(highlighter, "nosuchlang", "x");
+        SpansOf(highlighter, "nosuchlang", "x");
         QCOMPARE(highlighter.JsCalls(), 4);
     }
 
@@ -307,6 +335,123 @@ private slots:
         QCOMPARE(highlighter.Interrupts(), 1);
     }
 
+    // The thread of the engine is held at the barrier of the test, so that
+    // nothing here depends on how long Prism takes: the call that asks for the
+    // colours of a code that takes a second comes back at once with none, and
+    // the GUI thread goes on while the thread is held.
+    void APathologicalCodeDoesNotHoldTheGuiThread() {
+        QSemaphore started;
+        QSemaphore go;
+        AsyncHighlighter highlighter(CodeHighlighter::CACHE_COST, [&] {
+            started.release();
+            go.tryAcquire(1, TIMEOUT_MS);
+        });
+        const QString code(CodeHighlighter::MAX_CODE_CHARACTERS, QChar('\n'));
+        QVERIFY(highlighter.Spans("md", code).isEmpty());
+        QVERIFY(started.tryAcquire(1, TIMEOUT_MS));
+        // The job is held in the thread: not done, and not run a second time
+        // by a second ask (the stream asks at every delta).
+        QVERIFY(!highlighter.Idle());
+        QVERIFY(highlighter.Spans("md", code).isEmpty());
+        QCOMPARE(highlighter.JsCalls(), 0);
+        QCOMPARE(highlighter.Revision(), 0);
+        QTextDocument document;
+        Load(document, "```md\n" + code + "\n```\n```c\nint x;\n```\n");
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        QVERIFY(!HasForeground(document));
+        // The run goes to its end (interrupted by the watchdog, or finished),
+        // and the next code is run and coloured.
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("Prism took more than"));
+        go.release(1000);
+        QVERIFY(
+            QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS));
+        QVERIFY(!SpansOf(highlighter, "c", "int x;").isEmpty());
+    }
+
+    void ABlockIsColouredAndTheRevisionGrowsWhenTheJobIsDone() {
+        AsyncHighlighter highlighter;
+        QSignalSpy done(&highlighter, &AsyncHighlighter::Done);
+        QTextDocument document;
+        Load(document, "```cpp\nint x;  // note\n```\n");
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        QVERIFY(!HasForeground(document));
+        QCOMPARE(highlighter.Revision(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(highlighter.Revision(), 1, TIMEOUT_MS);
+        QCOMPARE(done.count(), 1);
+        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        QCOMPARE(ColorOf(document, "int"), KEYWORD);
+        QCOMPARE(ColorOf(document, "// note"), COMMENT);
+    }
+
+    // The thread is held in the first job while a stream makes three longer
+    // codes of its block: the two in the middle are never run, and a code of
+    // another language waiting beside them is.
+    void TheJobsOfAStreamThatAreOutOfDateAreNotRun() {
+        QSemaphore started;
+        QSemaphore go;
+        AsyncHighlighter highlighter(CodeHighlighter::CACHE_COST, [&] {
+            started.release();
+            go.tryAcquire(1, TIMEOUT_MS);
+        });
+        highlighter.Spans("cpp", "int a;");
+        QVERIFY(started.tryAcquire(1, TIMEOUT_MS));
+        highlighter.Spans("cpp", "int a; // x");
+        highlighter.Spans("c", "int b;");
+        highlighter.Spans("cpp", "int a; // xy");
+        highlighter.Spans("cpp", "int a; // xyz");
+        go.release(1000);
+        QVERIFY(
+            QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS));
+        QCOMPARE(highlighter.JsCalls(), 3);
+        QVERIFY(Has(highlighter.Spans("cpp", "int a; // xyz"),
+                    ETokenKind::Comment));
+        QVERIFY(Has(highlighter.Spans("c", "int b;"), ETokenKind::Keyword));
+        QCOMPARE(highlighter.JsCalls(), 3);
+    }
+
+    void TheQueueIsBounded() {
+        QSemaphore started;
+        QSemaphore go;
+        AsyncHighlighter highlighter(CodeHighlighter::CACHE_COST, [&] {
+            started.release();
+            go.tryAcquire(1, TIMEOUT_MS);
+        });
+        highlighter.Spans("c", "int held;");
+        QVERIFY(started.tryAcquire(1, TIMEOUT_MS));
+        // None of these is the start of another: all of them wait.
+        const int asked = static_cast<int>(AsyncHighlighter::MAX_QUEUE) + 5;
+        for (int i = 0; i < asked; ++i) {
+            highlighter.Spans("c", QString("int a%1;").arg(i));
+        }
+        go.release(1000);
+        QVERIFY(
+            QTest::qWaitFor([&] { return highlighter.Idle(); }, TIMEOUT_MS));
+        // The held one and the last MAX_QUEUE.
+        QCOMPARE(highlighter.JsCalls(),
+                 1 + static_cast<int>(AsyncHighlighter::MAX_QUEUE));
+    }
+
+    // The thread is stopped by the destructor in the middle of a run of
+    // Prism: the code is a second long in one RegExp.exec, nothing is waited
+    // for but that, and a QThread that is still running when it is destroyed
+    // would abort the test.
+    void TheThreadStopsWhenTheHighlighterIsDestroyedInTheMiddleOfARun() {
+        QSemaphore started;
+        auto highlighter = std::make_unique<AsyncHighlighter>(
+            CodeHighlighter::CACHE_COST, [&] { started.release(); });
+        highlighter->Spans(
+            "md", QString(CodeHighlighter::MAX_CODE_CHARACTERS, QChar('\n')));
+        QVERIFY(started.tryAcquire(1, TIMEOUT_MS));
+        QVERIFY(!highlighter->Idle());
+        highlighter.reset();
+    }
+
+    void AHighlighterThatRanNothingIsDestroyedAtOnce() {
+        AsyncHighlighter highlighter;
+        QVERIFY(highlighter.Idle());
+    }
+
     // The document does not tell where a fence ends and the next of the same
     // language begins (every property of the blocks is the same), so the
     // fences of the markdown do: the open comment of the first is not that of
@@ -324,8 +469,8 @@ private slots:
         QFETCH(QString, markdown);
         QTextDocument document;
         Load(document, markdown);
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QCOMPARE(ColorOf(document, "int"), KEYWORD);
         QCOMPARE(ColorOf(document, "/* a"), COMMENT);
         QCOMPARE(highlighter.JsCalls(), 2);
@@ -355,8 +500,8 @@ private slots:
         QFETCH(QString, markdown);
         QTextDocument document;
         Load(document, markdown);
-        CodeHighlighter highlighter;
-        HighlightCodeBlocks(document, LAST_MARKDOWN, highlighter, Palette());
+        AsyncHighlighter highlighter;
+        Highlight(document, highlighter, Palette());
         QVERIFY(!document.toHtml().isEmpty());
     }
 };

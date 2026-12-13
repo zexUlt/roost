@@ -11,9 +11,13 @@
 
 namespace roost::chat {
 
+ChatMarkdown::ChatMarkdown(QObject* parent) : QObject(parent) {
+    connect(&Highlighter_, &AsyncHighlighter::Done, this,
+            &ChatMarkdown::revisionChanged);
+}
+
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
-                           const QFont& codeFont,
-                           const QVariantMap& colors) const {
+                           const QFont& codeFont, const QVariantMap& colors) {
     QTextDocument document;
     document.setDefaultFont(font);
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(

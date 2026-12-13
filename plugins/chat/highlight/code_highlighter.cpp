@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <numeric>
 #include <thread>
@@ -253,7 +254,16 @@ bool CodeHighlighter::Start() {
     Engine_ = std::move(engine);
     Watchdog_ = std::make_unique<Watchdog>(Engine_.get());
     Failed_ = false;
+    Running_ = Engine_.get();
     return true;
+}
+
+void CodeHighlighter::Interrupt() {
+    // The flag first: a Spans that publishes the engine after this sees it.
+    Stopped_ = true;
+    if (QJSEngine* engine = Running_.load()) {
+        engine->setInterrupted(true);
+    }
 }
 
 void CodeHighlighter::Warn(const QString& key, const QString& text) {
@@ -267,21 +277,26 @@ void CodeHighlighter::Warn(const QString& key, const QString& text) {
 QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
                                        const QString& code) {
     const QString name = LanguageName(language);
-    if (name.isEmpty() || code.isEmpty() || code.size() > MAX_CODE_CHARACTERS) {
+    if (!Accepts(name, code) || Stopped_) {
         return {};
     }
     const QString key = name + QChar(0) + code;
     if (const auto* cached = Cache_.object(key)) {
         return *cached;
     }
-    if (!Start()) {
+    if (!Start() || Stopped_) {
         return {};
     }
     ++JsCalls_;
     Watchdog_->Arm(std::chrono::milliseconds(WATCHDOG_MS));
     const QJSValue result = Spans_.call({QJSValue(code), QJSValue(name)});
     auto spans = std::make_unique<QList<CodeSpan>>();
-    if (Watchdog_->Disarm()) {
+    const bool fired = Watchdog_->Disarm();
+    if (Stopped_) {
+        // Interrupted for good: no spans, and the half result is not kept.
+        return {};
+    }
+    if (fired) {
         // Cached with no colour: the same code is not run to the limit again.
         ++Interrupts_;
         Warn(name + QStringLiteral(" interrupted"),
@@ -311,8 +326,111 @@ QList<CodeSpan> CodeHighlighter::Spans(const QString& language,
     return copy;
 }
 
+AsyncHighlighter::AsyncHighlighter(int cacheCost,
+                                   std::function<void()> beforeRun,
+                                   QObject* parent)
+    : QObject(parent),
+      Cache_(cacheCost),
+      BeforeRun_(std::move(beforeRun)),
+      // No cache of its own: this one is the cache, and the same spans would
+      // be kept twice.
+      Engine_(std::make_unique<CodeHighlighter>(0)) {
+    Context_.moveToThread(&Thread_);
+    // The engine is made in the thread, so it goes in the thread: the signal
+    // is sent from there, and a direct connection runs where it is sent.
+    connect(
+        &Thread_, &QThread::finished, &Context_, [this] { Engine_.reset(); },
+        Qt::DirectConnection);
+}
+
+AsyncHighlighter::~AsyncHighlighter() {
+    Engine_->Interrupt();
+    Thread_.quit();
+    Thread_.wait();
+}
+
+QList<CodeSpan> AsyncHighlighter::Spans(const QString& language,
+                                        const QString& code) {
+    const QString name = LanguageName(language);
+    if (!CodeHighlighter::Accepts(name, code)) {
+        return {};
+    }
+    QString key = name + QChar(0) + code;
+    if (const auto* cached = Cache_.object(key)) {
+        return *cached;
+    }
+    Enqueue({std::move(key), name, code});
+    return {};
+}
+
+void AsyncHighlighter::Enqueue(Job job) {
+    if (Busy_ && Running_ == job.Key) {
+        return;
+    }
+    // A longer code of the same block (the stream) takes the place of the
+    // shorter ones; the same code is already waiting.
+    const bool waiting =
+        std::any_of(Queue_.begin(), Queue_.end(),
+                    [&job](const Job& other) { return other.Key == job.Key; });
+    if (waiting) {
+        return;
+    }
+    std::erase_if(Queue_, [&job](const Job& other) {
+        return other.Language == job.Language &&
+               job.Code.startsWith(other.Code);
+    });
+    Queue_.push_back(std::move(job));
+    if (Queue_.size() > MAX_QUEUE) {
+        Queue_.pop_front();
+    }
+    Next();
+}
+
+void AsyncHighlighter::Next() {
+    if (Busy_ || Queue_.empty()) {
+        return;
+    }
+    Job job = std::move(Queue_.front());
+    Queue_.pop_front();
+    Busy_ = true;
+    Running_ = job.Key;
+    if (!Thread_.isRunning()) {
+        Thread_.start();
+    }
+    // The context lives in the thread, so the call is queued to it, and the
+    // answer is queued back: the only things that cross are the job and its
+    // spans, by value.
+    QMetaObject::invokeMethod(
+        &Context_,
+        [this, job = std::move(job)] {
+            if (BeforeRun_) {
+                BeforeRun_();
+            }
+            QList<CodeSpan> spans = Engine_->Spans(job.Language, job.Code);
+            QMetaObject::invokeMethod(
+                this,
+                [this, key = job.Key, spans = std::move(spans)] {
+                    Finish(key, spans);
+                },
+                Qt::QueuedConnection);
+        },
+        Qt::QueuedConnection);
+}
+
+void AsyncHighlighter::Finish(const QString& key,
+                              const QList<CodeSpan>& spans) {
+    Busy_ = false;
+    const int cost = static_cast<int>(key.size() + 3 * spans.size());
+    Cache_.insert(key, new QList<CodeSpan>(spans), cost);
+    if (!spans.isEmpty()) {
+        ++Revision_;
+        emit Done();
+    }
+    Next();
+}
+
 void HighlightCodeBlocks(QTextDocument& document, const QString& markdown,
-                         CodeHighlighter& highlighter,
+                         AsyncHighlighter& highlighter,
                          const CodePalette& palette) {
     // A fenced block is one text block per line, all with the language.
     struct Line {
