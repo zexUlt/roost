@@ -1275,7 +1275,7 @@ FocusScope {
                 anchors.right: parent.right
                 anchors.rightMargin: feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0
                 height: pinnedText.implicitHeight + 16
-                visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow
+                visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow && feed.height > 2 * height
                 radius: Roost.theme.radiusControl
                 color: Roost.theme.selectedBackground
                 border.width: 1
@@ -1297,7 +1297,7 @@ FocusScope {
                     x: 8
                     y: 8
                     width: parent.width - 16
-                    text: root.chat ? root.clip(root.chat.lastUserText.trim(), 400) : ""
+                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserText.trim(), 400)).trim() : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: 2

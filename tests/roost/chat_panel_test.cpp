@@ -537,13 +537,14 @@ private:
 
     // `before` short answers, the prompt, then 40 tall answers. The prompt is
     // the row `before`.
-    void BootPrompt(int before = 0) {
+    void BootPrompt(int before = 0,
+                    const QString& prompt = "Fix the build please") {
         QJsonArray items;
         for (int seq = 0; seq < before; ++seq) {
             items.append(
                 Message(seq, "assistant", QString("Early %1").arg(seq)));
         }
-        items.append(Message(before, "user", "Fix the build please"));
+        items.append(Message(before, "user", prompt));
         for (int seq = before + 1; seq < before + 41; ++seq) {
             items.append(Message(
                 seq, "assistant",
@@ -819,6 +820,44 @@ private slots:
         const double before = feed->property("contentY").toDouble();
         QTest::keyClick(Window(), Qt::Key_PageUp);
         QCOMPARE(feed->property("contentY").toDouble(), before - step);
+    }
+
+    void AnEmptyLineInThePromptIsNotShownInTheStrip() {
+        BootPrompt(0, "Fix it\n\nsecond para");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
+                 QString("Fix it  second para"));
+    }
+
+    void TheStripIsHiddenInAFeedShorterThanTwoOfItsHeights() {
+        BootPrompt(5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        const double strip = In("chatPinnedPrompt")->height();
+        // A small panel: the input takes its height, the feed is what is left.
+        QQuickItem* input = In("chatInput");
+        input->setProperty("text", QString("line\n").repeated(12));
+        Window()->resize(Window()->width(), 160);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->height() < 2 * strip, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PinnedShown(), TIMEOUT_MS);
+        // PageDown from the input goes down, not up.
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        const double last = feed->property("originY").toDouble() +
+                            feed->property("contentHeight").toDouble() -
+                            feed->height();
+        feed->setProperty("contentY", last - 3 * feed->height());
+        const double before = feed->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_PageDown);
+        const double after = feed->property("contentY").toDouble();
+        QVERIFY2(after > before || after >= last - 1,
+                 qPrintable(QString("%1 -> %2").arg(before).arg(after)));
     }
 
     void ThereIsNoPinnedPromptBeforeTheFirstOne() {
