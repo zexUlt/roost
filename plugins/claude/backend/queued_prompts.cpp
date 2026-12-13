@@ -23,7 +23,15 @@ QString Key(const char* name) { return QString::fromLatin1(name); }
 // The blocks of a prompt: a string is one text block.
 QJsonArray BlocksOf(const QJsonValue& prompt) {
     if (prompt.isArray()) {
-        return prompt.toArray();
+        // An image is shown as `[image]`: its data is not kept.
+        QJsonArray blocks;
+        for (const QJsonValue block : prompt.toArray()) {
+            const QString type = block.toObject().value(Key("type")).toString();
+            blocks.append(type == QStringLiteral("text")
+                              ? block
+                              : QJsonValue(QJsonObject{{Key("type"), type}}));
+        }
+        return blocks;
     }
     if (prompt.isString() && !prompt.toString().isEmpty()) {
         return {QJsonObject{{Key("type"), QStringLiteral("text")},
@@ -94,6 +102,8 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
             if (end < 0) {
                 break;
             }
+            // A line that ends in the chunk where it passes the limit too.
+            skipping |= rest.size() + (end - from) > MAX_LINE_LENGTH;
             if (skipping) {
                 // Nothing of this line is read.
             } else if (rest.isEmpty()) {
@@ -172,7 +182,10 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         for (const QJsonValue entry : content.toArray()) {
             const QJsonObject block = entry.toObject();
             const QString kind = block.value(Key("type")).toString();
-            if (kind == QStringLiteral("tool_use")) {
+            // TodoWrite comes as a `plan`, with no id to place a prompt by.
+            if (kind == QStringLiteral("tool_use") &&
+                block.value(Key("name")).toString() !=
+                    QStringLiteral("TodoWrite")) {
                 keys.insert(block.value(Key("id")).toString());
                 shown = true;
             } else if (kind == QStringLiteral("text")) {

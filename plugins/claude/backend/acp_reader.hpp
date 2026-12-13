@@ -91,11 +91,12 @@ public:
 
     // Queues a read of a session; `done` is called once, unless Forget or Stop
     // drops it first. One session has at most one read queued or going.
-    // `queued` are the prompts of the transcript that the adapter does not
-    // give; a read from the start puts them into its list
-    // (ChatList::SetQueued).
-    void Read(const QString& sessionId, std::vector<QueuedPrompt> queued,
-              Done done);
+    // `queued` gives the prompts of the transcript that the adapter does not
+    // give; a read from the start asks it when the read is sent, so that the
+    // scan sees no less of the file than the adapter, and puts them into its
+    // list (ChatList::SetQueued).
+    using Queued = std::function<std::vector<QueuedPrompt>()>;
+    void Read(const QString& sessionId, Queued queued, Done done);
     // Drops the cursor, and the read of the session if it is queued or going:
     // `done` is never called for it.
     void Forget(const QString& sessionId);
@@ -117,7 +118,7 @@ private:
     struct Entry {
         QString SessionId;
         Done Callback;
-        std::vector<QueuedPrompt> Queued;
+        Queued Prompts;
         // Set once sent.
         bool FromStart = true;
     };

@@ -532,6 +532,45 @@ private slots:
                  "Queued while working.");
     }
 
+    // The prompts are scanned when the read is sent: a read that waits behind
+    // another one sees the answer that was written while it waited.
+    void AReadThatWaitsSeesTheFileAsItIsWhenSent() {
+        const QString stream = "queued_prompt.updates.ndjson";
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        Script(SID2, QJsonArray{Play(stream, 2)});
+        QFile transcript(QStringLiteral(FIXTURES_DIR) +
+                         "/claude_acp/queued_prompt.jsonl");
+        QVERIFY(transcript.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = transcript.readAll().split('\n');
+        Touch(SID2, QString::fromUtf8(lines[0] + '\n' + lines[1] + '\n'));
+        QVERIFY(StartBackend());
+        const qint64 first =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // The read of s1 is sent and stands at the gate.
+        QVERIFY(WaitForReads(1));
+        const qint64 second =
+            Backend_.Send("claude.chat.open", Backend::Session("s2"));
+        // The backend handles its requests in order: once it has answered
+        // this one, the read of s2 is in the queue behind the read of s1.
+        QVERIFY(Backend_.Open("nope").contains("error"));
+        QCOMPARE(Reads(), 1);
+        QByteArray rest;
+        for (int i = 2; i < 13; ++i) {
+            rest += lines[i] + '\n';
+        }
+        Touch(SID2, QString::fromUtf8(rest));
+        WriteFile(Control("go"), "");
+        QVERIFY(Backend_.Await(first).contains("result"));
+        const QJsonObject result =
+            Backend_.Await(second).value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()),
+                 "c0,toolu-2,c2,toolu-3,c4,c5,c6");
+    }
+
     // -32002: an empty chat without a problem; the file that comes later gives
     // items.
     void AFileThatComesAfterOpen() {

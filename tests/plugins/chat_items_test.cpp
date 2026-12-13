@@ -12,6 +12,7 @@
 
 #include <deque>
 
+#include "claude/backend/acp_reader.hpp"
 #include "claude/backend/chat_items.hpp"
 #include "claude/backend/queued_prompts.hpp"
 
@@ -103,6 +104,45 @@ QJsonObject Call(const QString& id, const QString& status = "pending") {
             {"title", "x"},
             {"kind", "execute"},
             {"content", QJsonArray()}};
+}
+
+QByteArray Record(const QJsonObject& record) {
+    return QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n';
+}
+
+QByteArray QueuedRecord(const QString& uuid, const QJsonValue& prompt) {
+    return Record({{"type", "attachment"},
+                   {"uuid", uuid},
+                   {"attachment",
+                    QJsonObject{{"type", "queued_command"},
+                                {"prompt", prompt},
+                                {"commandMode", "prompt"},
+                                {"origin", QJsonObject{{"kind", "human"}}}}}});
+}
+
+QByteArray AssistantRecord(const QString& id, const QJsonObject& block) {
+    return Record(
+        {{"type", "assistant"},
+         {"uuid", "a-" + id},
+         {"message", QJsonObject{{"id", id}, {"content", QJsonArray{block}}}}});
+}
+
+QByteArray TextBlock(const QString& id, const QString& text) {
+    return AssistantRecord(id, QJsonObject{{"type", "text"}, {"text", text}});
+}
+
+void WriteAll(const QString& path, const QByteArray& content) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(content);
+}
+
+QStringList TextsOf(const std::deque<QJsonObject>& items) {
+    QStringList texts;
+    for (const QJsonObject& item : items) {
+        texts.append(item.value("text").toString());
+    }
+    return texts;
 }
 
 }  // namespace
@@ -813,6 +853,122 @@ private slots:
         file.write(lines[0] + '\n');
         file.flush();
         QVERIFY(scanner.Scan(path).empty());
+    }
+
+    // The adapter gives TodoWrite as a `plan` with no messageId and no
+    // toolCallId: it has no key, so it does not end the keys of the prompt.
+    void ATodoWriteBeforeTheAnswerDoesNotAnchorAPrompt() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        WriteAll(
+            path,
+            QueuedRecord("uuid-q", "P") +
+                AssistantRecord("msg-1", QJsonObject{{"type", "tool_use"},
+                                                     {"id", "toolu-t"},
+                                                     {"name", "TodoWrite"}}) +
+                Record({{"type", "user"},
+                        {"uuid", "uuid-r"},
+                        {"message",
+                         QJsonObject{
+                             {"content", QJsonArray{QJsonObject{
+                                             {"type", "tool_result"},
+                                             {"tool_use_id", "toolu-t"}}}}}}}) +
+                TextBlock("msg-2", "The answer."));
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 1U);
+        QCOMPARE(prompts[0].Keys, (QSet<QString>{"msg-1", "msg-2"}));
+        const QJsonObject plan{
+            {"sessionUpdate", "plan"},
+            {"entries", QJsonArray{QJsonObject{{"content", "Step"},
+                                               {"status", "pending"}}}}};
+        const QJsonObject answer = [] {
+            QJsonObject update = Chunk("agent_message_chunk", "The answer.");
+            update.insert("messageId", "msg-2");
+            return update;
+        }();
+        // A read from the start.
+        ChatList start;
+        start.SetQueued(prompts);
+        start.Apply(plan);
+        start.Apply(answer);
+        start.FlushQueued();
+        // Two reads by a cursor, split at the plan.
+        ChatList cursor;
+        cursor.SetQueued(prompts);
+        cursor.Apply(plan);
+        cursor.FlushQueued();
+        cursor.SetQueued(prompts);
+        cursor.Apply(answer);
+        cursor.FlushQueued();
+        const QStringList expected{"[ ] Step", "P", "The answer."};
+        QCOMPARE(TextsOf(start.Items()), expected);
+        QCOMPARE(TextsOf(cursor.Items()), expected);
+    }
+
+    // A prompt with a picture keeps no data of it: it is shown as `[image]`.
+    void AnImageOfAQueuedPromptKeepsNoData() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        WriteAll(
+            path,
+            QueuedRecord(
+                "uuid-q",
+                QJsonArray{
+                    QJsonObject{{"type", "text"}, {"text", "Look."}},
+                    QJsonObject{{"type", "image"},
+                                {"source", QJsonObject{{"type", "base64"},
+                                                       {"data", "AAAA"}}}}}));
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 1U);
+        QCOMPARE(prompts[0].Blocks.size(), 2);
+        const QJsonObject image = prompts[0].Blocks[1].toObject();
+        QCOMPARE(image, (QJsonObject{{"type", "image"}}));
+        ChatList list;
+        list.SetQueued(prompts);
+        list.FlushQueued();
+        QCOMPARE(TextsOf(list.Items()), (QStringList{"Look.", "[image]"}));
+    }
+
+    void ALineOverTheLimitIsSkippedByAScan() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        // The giant one is a prompt too: it is skipped, not parsed.
+        WriteAll(path,
+                 QueuedRecord("uuid-1", "First") +
+                     QueuedRecord("uuid-giant", QString(MAX_LINE_LENGTH, 'x')) +
+                     QueuedRecord("uuid-2", "Second"));
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 2U);
+        QCOMPARE(prompts[0].Uuid, "uuid-1");
+        QCOMPARE(prompts[1].Uuid, "uuid-2");
+        // The offset is past the giant line: the next scan feeds nothing twice.
+        QCOMPARE(scanner.Scan(path).size(), 2U);
+    }
+
+    // The file that is replaced by a longer one is another file, not a
+    // continuation: the size alone does not tell.
+    void ANewInodeRestartsTheScan() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        WriteAll(path, QueuedRecord("uuid-1", "Old"));
+        QueuedPrompts scanner;
+        QCOMPARE(scanner.Scan(path).size(), 1U);
+        const QString other = directory.filePath("other.jsonl");
+        WriteAll(other, QueuedRecord("uuid-2", "New one") +
+                            QueuedRecord("uuid-3", "New two"));
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QFile::rename(other, path));
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 2U);
+        QCOMPARE(prompts[0].Uuid, "uuid-2");
+        QCOMPARE(prompts[1].Uuid, "uuid-3");
     }
 
     // The prompt sits where the first item of the records after it is, though

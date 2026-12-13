@@ -607,7 +607,14 @@ void ChatSessions::StartRead(Chat& chat) {
     const QString id = chat.Id;
     const quint64 generation = chat.Generation;
     Reader_.Read(
-        chat.TranscriptId, chat.Queued.Scan(chat.Path),
+        chat.TranscriptId,
+        [this, id, generation]() -> std::vector<QueuedPrompt> {
+            const auto it = Chats_.find(id);
+            if (it == Chats_.end() || it->second->Generation != generation) {
+                return {};
+            }
+            return it->second->Queued.Scan(it->second->Path);
+        },
         [this, id, generation](AcpRead read) {
             const auto it = Chats_.find(id);
             if (it == Chats_.end() || it->second->Generation != generation) {
@@ -664,9 +671,9 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         }
     };
     // What the scan sees is no less than what the adapter read: it ran before.
-    // shortcut: an answer written between the scan before the read and the read
-    // from the start puts its prompt at the end, until the next read from the
-    // start.
+    // shortcut: an answer written between the scan when the read from the start
+    // was sent and the adapter's own read puts its prompt at the end, until the
+    // next read from the start.
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
     if (!read.FromStart) {
         chat.List->SetQueued(queued);
