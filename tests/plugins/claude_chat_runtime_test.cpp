@@ -155,6 +155,8 @@ private:
 
     void Trickle(QPointer<QTcpSocket> socket, const QByteArray& body,
                  qsizetype at) {
+        // shortcut: writes all chunks in one processEvents, not one a turn of
+        // the loop; upgrade if a test needs to see the download in between.
         constexpr qsizetype piece = 8192;
         if (!socket) {
             return;
@@ -180,13 +182,15 @@ private:
         socket->disconnectFromHost();
     }
 
-    QTcpServer Server_;
     EMode Mode_ = EMode::Serve;
     QHash<QString, QByteArray> Bodies_;
     QHash<QTcpSocket*, QByteArray> Buffer_;
     QList<QPair<QPointer<QTcpSocket>, QString>> Held_;
     int Requests_ = 0;
     int Dropped_ = 0;
+    // Last: its sockets are aborted in its destructor and their slots use
+    // the members above, which must still be alive.
+    QTcpServer Server_;
 };
 
 // A claude-adapter process and the test as its roostd: it answers the requests
@@ -408,7 +412,7 @@ private:
         };
         put(MEMBER, "#!/bin/sh\necho adapter " + tag.toUtf8() + "\n");
         // The `claude` beside it, which is never to reach the disk.
-        QByteArray claudeBytes(200'000, 'c');
+        QByteArray claudeBytes(noise ? 1'200'000 : 200'000, 'c');
         if (noise) {
             // Does not compress: the archive has the size of a download.
             QRandomGenerator random(1);
@@ -1068,7 +1072,8 @@ private slots:
         backend.Open();
         backend.Setup(true);
         QVERIFY2(backend.WaitForState("ready"), qPrintable(backend.Describe()));
-        qint64 last = 0;
+        qint64 last = -1;
+        qint64 lastPercent = -1;
         int installing = 0;
         for (const QJsonObject& runtime : backend.Runtimes) {
             if (runtime.value("state").toString() != "installing") {
@@ -1077,11 +1082,19 @@ private slots:
             ++installing;
             const qint64 received =
                 runtime.value("receivedBytes").toInteger(-1);
-            QVERIFY2(received >= last, "receivedBytes goes back");
+            const qint64 total = runtime.value("downloadBytes").toInteger();
+            QCOMPARE(total, qint64(archive.size()));
+            QVERIFY2(received > last || (installing == 1 && received == 0),
+                     "receivedBytes does not grow");
             last = received;
-            QCOMPARE(runtime.value("downloadBytes").toInteger(),
-                     qint64(archive.size()));
+            // A chunk is under 1% of the archive: two events in a row on the
+            // same whole percent mean one event a chunk.
+            const qint64 percent = received * 100 / total;
+            QVERIFY2(percent != lastPercent,
+                     qPrintable(QString::number(percent)));
+            lastPercent = percent;
         }
+        QVERIFY2(archive.size() > 1'000'000, "a chunk is under 1%");
         // The start, the whole percents and no more: not an event a chunk.
         QVERIFY2(installing > 2 && installing <= 101,
                  qPrintable(QString::number(installing)));
