@@ -459,15 +459,16 @@ void ChatRuntime::OnReadyRead(QNetworkReply* reply) {
         return;
     }
     Hash_.addData(chunk);
-    // One event per whole percent: not more than a hundred a download.
-    const qint64 percent = Pin_->Bytes > 0 ? Received_ * 100 / Pin_->Bytes : 0;
-    if (percent != Percent_) {
-        Percent_ = percent;
-        SetState(State_, Problem_);
-    }
     if (Archive_->write(chunk) != chunk.size()) {
         Fail(QStringLiteral("cannot write %1: %2")
                  .arg(Archive_->fileName(), Archive_->errorString()));
+        return;
+    }
+    // One event per whole percent: not more than a hundred a download.
+    const qint64 percent = Received_ * 100 / Pin_->Bytes;
+    if (percent != Percent_) {
+        Percent_ = percent;
+        SetState(State_, Problem_);
     }
 }
 

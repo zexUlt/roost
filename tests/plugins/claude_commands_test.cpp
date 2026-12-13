@@ -441,6 +441,12 @@ private slots:
             << "claude.respawnAll" << QJsonValue("s1");
         QTest::newRow("respawnAll, args are an array")
             << "claude.respawnAll" << QJsonValue(QJsonArray{});
+        QTest::newRow("runtime, no args")
+            << "claude.chat.runtime" << QJsonValue(QJsonValue::Undefined);
+        QTest::newRow("runtime, args are a string")
+            << "claude.chat.runtime" << QJsonValue("s1");
+        QTest::newRow("runtime, args are not empty")
+            << "claude.chat.runtime" << QJsonValue(QJsonObject{{"a", 1}});
     }
 
     void BadArgsAreInvalidParams() {

@@ -46,6 +46,13 @@ qt_add_resources(chat_highlight_lib chat_prism
     PREFIX /roost/chat/prism
     FILES ${ROOST_PRISM_FILES} highlight/code_tokens.js)
 
+# The quote of a range of a message (Markdown with `> `), over QTextDocument:
+# a library of its own so that a test drives it without the QML module.
+add_library(chat_quote_lib STATIC qml_types/chat_quote.cpp)
+target_include_directories(chat_quote_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
+target_link_libraries(chat_quote_lib PUBLIC Qt6::Gui)
+set_target_properties(chat_quote_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # The QML module RoostChat: a shared plugin the engine loads from the plugin's
 # own directory. NO_CACHEGEN, as the modules of roost (src/roost).
 qt_add_plugin(chat_qml CLASS_NAME RoostChatPlugin)
@@ -65,8 +72,8 @@ qt_add_qml_module(chat_qml
 )
 target_include_directories(chat_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module
     ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
-target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib Qt6::Qml
-    Qt6::Gui)
+target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib chat_quote_lib
+    Qt6::Qml Qt6::Quick Qt6::Gui)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
 # manifest, the panel, qmldir and qmltypes of the module, and its library.

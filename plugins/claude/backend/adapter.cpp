@@ -413,6 +413,10 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
         });
     }
     if (id == CHAT_RUNTIME) {
+        if (!args.isObject() || !object.isEmpty()) {
+            return jsonrpc::Ready(
+                InvalidParams(QStringLiteral("claude.chat.runtime takes {}")));
+        }
         return WhenDocumentRead([this] {
             Chat_.Check();
             return jsonrpc::Result(Chat_.Runtime());
