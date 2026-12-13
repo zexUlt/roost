@@ -18,9 +18,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeData>
+#include <QQmlComponent>
 #include <QQmlExtensionPlugin>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTemporaryDir>
@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <optional>
 
+#include "helpers/chat_fixture.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -104,6 +105,23 @@ QJsonObject Snapshot(const QJsonArray& items, const QString& state = "idle",
             {"runtime", QJsonObject{{"state", runtime}}}};
 }
 
+// The command of the window that "Open Settings" runs, as Main.qml registers
+// it: not a panel's, so it is the window's. It keeps the args of the last run.
+const QByteArray WINDOW_SETTINGS = R"(
+import QtQml
+import Roost.Api
+QtObject {
+    property int runs: 0
+    property string last: ""
+    function add() {
+        return Roost.commands.registerCommand("shell.settings", args => {
+            last = JSON.stringify(args)
+            ++runs
+        })
+    }
+}
+)";
+
 QJsonObject Result(const QJsonValue& value) { return {{"result", value}}; }
 
 QJsonObject Failure(const QString& message) {
@@ -125,91 +143,25 @@ private:
     }
 
     // The plugin of the agent fixchat: the fixture backend, the chat commands
-    // (internal, as the real ones), the sessions it lists. Another agent has
-    // the chat commands of its own, or none (`chat` false), and only the
-    // sessions; the commands fixture.* are the first one's.
+    // (internal, as the real ones), the sessions it lists (helpers/
+    // chat_fixture.hpp). Another agent has the chat commands of its own, or
+    // none (`chat` false), and only the sessions; the commands fixture.* are
+    // the first one's.
     bool WriteAgent(const QString& agent, const QStringList& ids,
                     bool chat = true) const {
-        QDir directory(PluginDir(agent));
-        if (!directory.mkpath(".") ||
-            !QFile::link(QStringLiteral(FIXTURE_BACKEND_PATH),
-                         directory.filePath("backend"))) {
-            return false;
-        }
-        QJsonArray commands;
-        if (agent == "fixchat") {
-            commands = {
-                QJsonObject{{"id", "fixture.notify"},
-                            {"title", "fixture.notify"}},
-                QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}}};
-        }
-        for (const char* verb :
-             {"open", "close", "history", "send", "interrupt", "setup"}) {
-            if (!chat) {
-                break;
-            }
-            const QString id = agent + ".chat." + verb;
-            commands.append(
-                QJsonObject{{"id", id}, {"title", id}, {"internal", true}});
-        }
-        const QJsonObject manifest{
-            {"id", agent},
-            {"version", "1"},
-            {"api", "0"},
-            {"backend", QJsonObject{{"command", QJsonArray{"backend"}}}},
-            {"contributes",
-             QJsonObject{
-                 {"commands", commands},
-                 {"agents", QJsonArray{QJsonObject{
-                                {"id", agent},
-                                {"capabilities",
-                                 chat ? QJsonArray{"chat", "nativeTuiAttach"}
-                                      : QJsonArray{"nativeTuiAttach"}}}}}}}};
-        QJsonArray sessions;
-        for (const QString& id : ids) {
-            sessions.append(QJsonObject{{"id", id},
-                                        {"state", "idle"},
-                                        {"title", "Chat " + id},
-                                        {"cwd", "/"}});
-        }
-        const QJsonObject listing{
-            {"agent.listSessions",
-             QJsonObject{{agent, QJsonObject{{"result", sessions}}}}}};
-        for (const auto& [name, json] :
-             {std::pair{QString("plugin.json"), manifest},
-              std::pair{QString("agent.json"), listing}}) {
-            QSaveFile file(directory.filePath(name));
-            if (!file.open(QIODevice::WriteOnly) ||
-                file.write(QJsonDocument(json).toJson()) < 0 ||
-                !file.commit()) {
-                return false;
-            }
-        }
-        return true;
+        return WriteChatAgent(PluginDir(agent), agent, ids, chat);
     }
 
     // What the backend answers to the chat commands from now on.
     void Answers(const QJsonObject& answers, const QString& agent = "fixchat") {
-        QSaveFile file(PluginDir(agent) + "/chat.json");
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        QVERIFY(file.write(QJsonDocument(answers).toJson()) >= 0);
-        QVERIFY(file.commit());
+        QVERIFY(WriteChatAnswers(PluginDir(agent), answers));
     }
 
     // The calls the backend has had, {verb, args}, oldest first, those of
     // `verb` when it is given.
     QList<QJsonObject> Calls(const QString& verb = {},
                              const QString& agent = "fixchat") const {
-        QList<QJsonObject> calls;
-        for (const QByteArray& line :
-             ReadFile(PluginDir(agent) + "/chat.calls").split('\n')) {
-            const QJsonObject call = QJsonDocument::fromJson(line).object();
-            if (!call.isEmpty() &&
-                (verb.isEmpty() || call.value("verb").toString() == verb)) {
-                calls.append(call);
-            }
-        }
-        return calls;
+        return ChatCalls(PluginDir(agent), verb);
     }
 
     QStringList Verbs(const QString& agent = "fixchat") const {
@@ -222,16 +174,7 @@ private:
 
     // The backend publishes `name` (a part after fixchat.chat.).
     void Publish(const QString& name, const QJsonObject& payload) {
-        // A notification of the backend, without an id.
-        const QJsonObject message{
-            {"jsonrpc", "2.0"},
-            {"method", "bus.publish"},
-            {"params",
-             QJsonObject{{"name", PREFIX + name}, {"payload", payload}}}};
-        const QFuture<rpc::Result> run =
-            Api_->Commands().Run("fixture.notify", QJsonArray{message});
-        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
-        QVERIFY(run.result().has_value());
+        QVERIFY(PublishFromBackend(*Api_, PREFIX + name, payload));
     }
 
     // The barrier of a check that something did not happen: a command that
@@ -328,12 +271,12 @@ private:
                           center.toPoint());
     }
 
-    // The primary button and "Answer in terminal" of the card side by side.
+    // The first button and "Answer in terminal" of the line side by side.
     // The row is laid out a frame after the text comes: until then the two lie
     // on each other, and a click goes to the one on top.
-    bool CardButtonsApart() {
-        QQuickItem* primary = In("chatCardPrimary");
-        QQuickItem* answer = In("chatCardAnswer");
+    bool LineButtonsApart() {
+        QQuickItem* primary = In("chatLinePrimary");
+        QQuickItem* answer = In("chatLineAnswer");
         return primary != nullptr && answer != nullptr && Shown(primary) &&
                Shown(answer) &&
                primary->mapToScene(QPointF(0, 0)).x() + primary->width() <=
@@ -418,8 +361,9 @@ private:
             TIMEOUT_MS);
     }
 
-    QString Card() {
-        QQuickItem* text = In("chatCardText");
+    // The text of the line of the runtime; empty when it is not shown.
+    QString Line() {
+        QQuickItem* text = In("chatRuntimeText");
         return text == nullptr || !Shown(text)
                    ? QString()
                    : text->property("text").toString();
@@ -554,7 +498,7 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(ItemsNamed("chatToolName").size() >= 1);
         QVERIFY(Shown(In("chatInput")));
-        QVERIFY(!Shown(In("chatCard")));
+        QVERIFY(!Shown(In("chatRuntimeLine")));
         QVERIFY(testing::SaveSnapshot(Window(), "snapshot"));
 
         // A new item comes with an event and stays at the end of the view.
@@ -661,80 +605,149 @@ private slots:
         QVERIFY(Shown(RowItem(149)));
     }
 
-    void TheConsentIsAskedInlineWithoutTheKeyboard() {
+    // The runtime of the reader is one line above an empty panel, whatever
+    // the state: what the line says, and the two ways out, which are the
+    // settings of the plugin and the terminal. The question, the download and
+    // Cancel are on the settings page, not here.
+    void EachRuntimeIsOneLineAboveAnEmptyPanel() {
         Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         // The chat has the session and its snapshot before the event comes.
         Open();
-        // The list had the keyboard back, as when the person is in it.
+        // The list has the keyboard, as when the person is in it.
         QQuickItem* view = ListViewOf("list");
         QVERIFY(view != nullptr);
         view->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(view->hasActiveFocus(), TIMEOUT_MS);
-        // The runtime event with the size of the download.
-        Publish("runtime", {{"state", "consent"},
-                            {"adapterVersion", "1.2.3"},
-                            {"downloadBytes", 52428800}});
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Card().contains(QString::fromUtf8("50.0\u00a0MB")), TIMEOUT_MS);
-        QVERIFY(Card().contains("Claude ACP adapter"));
-        QVERIFY(Card().contains("terminal works without it"));
-        // Not modal, and the keyboard did not move to the panel.
-        QVERIFY(!Panel()->hasActiveFocus());
-        QVERIFY(view->hasActiveFocus());
-        QVERIFY(!Shown(In("chatInput")));
-        QVERIFY(!Shown(Feed()));
-        QCOMPARE(In("chatCardPrimary")->property("text").toString(),
-                 QString("Download"));
-        QCOMPARE(In("chatCardDecline")->property("text").toString(),
-                 QString("Don't Download"));
-        QVERIFY(testing::SaveSnapshot(Window(), "consent"));
-
-        Click(In("chatCardDecline"));
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
-        QCOMPARE(Calls("setup").last().value("args").toObject(),
-                 (QJsonObject{{"allow", false}}));
-        Click(In("chatCardPrimary"));
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 2, TIMEOUT_MS);
-        QCOMPARE(Calls("setup").last().value("args").toObject(),
-                 (QJsonObject{{"allow", true}}));
+        struct Case {
+            QJsonObject Runtime;
+            QString Text;
+        };
+        const QList<Case> cases{
+            {{{"state", "consent"}, {"downloadBytes", 52428800}},
+             "Chat needs the Claude ACP adapter."},
+            {{{"state", "declined"}},
+             "Chat is off: the Claude ACP adapter is not downloaded."},
+            {{{"state", "installing"}, {"adapterVersion", "1.2.3"}},
+             "Downloading Claude ACP adapter 1.2.3…"},
+            {{{"state", "failed"}, {"problem", "sha256 mismatch"}},
+             "Chat could not start: sha256 mismatch"}};
+        for (const Case& one : cases) {
+            const QString state = one.Runtime.value("state").toString();
+            Publish("runtime", one.Runtime);
+            QTRY_COMPARE_WITH_TIMEOUT(Line(), one.Text, TIMEOUT_MS);
+            QCOMPARE(In("chatLinePrimary")->property("text").toString(),
+                     QString("Open Settings"));
+            QCOMPARE(In("chatLineAnswer")->property("text").toString(),
+                     QString("Answer in terminal"));
+            QTRY_VERIFY_WITH_TIMEOUT(LineButtonsApart(), TIMEOUT_MS);
+            // Empty below the line: no input, no feed, no card.
+            QVERIFY(!Shown(In("chatInput")));
+            QVERIFY(!Shown(Feed()));
+            QVERIFY(In("chatCard") == nullptr);
+            QVERIFY(In("chatRuntimeLine")->height() * 4 < Panel()->height());
+            // Not modal, and the keyboard did not move to the panel.
+            QVERIFY(!Panel()->hasActiveFocus());
+            QVERIFY(view->hasActiveFocus());
+            QVERIFY(testing::SaveSnapshot(Window(), qPrintable(state)));
+        }
+        // The panel has no answer to the question: no call of setup.
+        Barrier();
+        QVERIFY(Calls("setup").isEmpty());
     }
 
-    void AnAnswerOnTheCardLeavesTheKeyboardOnAVisibleButton() {
+    // "Open Settings" is the command of the window with the plugin of the
+    // panel, as Main.qml registers it; the panel asks nothing of the backend.
+    void OpenSettingsRunsTheWindowCommandWithThePlugin() {
+        Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQmlComponent component(Engine_.get());
+        component.setData(WINDOW_SETTINGS, QUrl());
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window != nullptr, qPrintable(component.errorString()));
+        QVariant added;
+        QVERIFY(QMetaObject::invokeMethod(window.get(), "add",
+                                          Q_RETURN_ARG(QVariant, added)));
+        QVERIFY(added.toBool());
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Line(),
+                                  QString("Chat needs the Claude ACP "
+                                          "adapter."),
+                                  TIMEOUT_MS);
+        Click(In("chatLinePrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(window->property("runs").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(window->property("last").toString(),
+                 QString(R"({"plugin":"chat"})"));
+        Barrier();
+        QVERIFY(Calls("setup").isEmpty());
+    }
+
+    // The line is one element whose text and action change, so the change of
+    // the runtime under the keyboard does not take it away.
+    void ARuntimeChangeKeepsTheKeyboardOnTheLine() {
         Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("Claude ACP adapter"),
-                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Line(), QString("Chat needs the Claude ACP adapter."), TIMEOUT_MS);
         SlotByInstance("chat")->forceActiveFocus();
-        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardPrimary")->hasActiveFocus(),
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatLinePrimary")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        QTest::keyClick(Window(), Qt::Key_Tab);
-        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardDecline")->hasActiveFocus(),
-                                 TIMEOUT_MS);
-        QTest::keyClick(Window(), Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
-        // The answer comes as the runtime event, and the button goes.
-        Publish("runtime", {{"state", "declined"}});
-        QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatCardDecline")), TIMEOUT_MS);
-        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
-        QVERIFY(focused != nullptr);
-        QVERIFY(Shown(focused));
-        // Enter does not repeat the refusal that is gone from the screen.
-        QTest::keyClick(Window(), Qt::Key_Return);
-        Barrier();
-        int refusals = 0;
-        for (const QJsonObject& call : Calls("setup")) {
-            refusals += call.value("args").toObject().value("allow") == false;
+        for (const char* state : {"installing", "failed"}) {
+            Publish("runtime", {{"state", state}, {"problem", "x"}});
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Line().startsWith(QString(state) == "failed" ? "Chat could not"
+                                                             : "Downloading"),
+                TIMEOUT_MS);
+            QVERIFY(Shown(In("chatLinePrimary")));
+            QVERIFY(In("chatLinePrimary")->hasActiveFocus());
         }
-        QCOMPARE(refusals, 1);
     }
 
-    void TabRightAfterTheCardAppearsIsNotTakenBack() {
+    // The end of the reader's setup shows the feed. The keyboard goes to the
+    // input only when it was in the panel.
+    void ReadyDoesNotTakeTheKeyboardFromAnotherPanel() {
+        Boot({{"open", Result(Snapshot({}, "idle", "installing"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* view = ListViewOf("list");
+        QVERIFY(view != nullptr);
+        view->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(view->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Line().startsWith("Downloading"), TIMEOUT_MS);
+        Publish("runtime", {{"state", "ready"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInput")), TIMEOUT_MS);
+        QVERIFY(Line().isEmpty());
+        // Settled: the move that the panel queues has run.
+        Barrier();
+        QVERIFY(view->hasActiveFocus());
+        QVERIFY(!In("chatInput")->hasActiveFocus());
+    }
+
+    void ReadyMovesTheKeyboardFromTheLineToTheInput() {
+        Boot({{"open", Result(Snapshot({}, "idle", "installing"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Line().startsWith("Downloading"), TIMEOUT_MS);
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatLinePrimary")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        Publish("runtime", {{"state", "ready"}});
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void TabRightAfterTheLineAppearsIsNotTakenBack() {
         Boot({{"open", Result(Snapshot({}))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -743,114 +756,65 @@ private slots:
         SlotByInstance("chat")->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
         // The runtime goes to the consent under the keyboard, and the panel's
-        // move of the keyboard to the card is still queued when Tab comes.
+        // move of the keyboard to the line is still queued when Tab comes.
         const QVariantMap consent{{"state", "consent"}};
         QVERIFY(QMetaObject::invokeMethod(Model(), "applyRuntime",
                                           Q_ARG(QVariantMap, consent)));
         SlotByInstance("chat")->forceActiveFocus();
-        QVERIFY(In("chatCardPrimary")->hasActiveFocus());
+        QVERIFY(In("chatLinePrimary")->hasActiveFocus());
         QTest::keyClick(Window(), Qt::Key_Tab);
-        QTRY_VERIFY_WITH_TIMEOUT(In("chatCardDecline")->hasActiveFocus(),
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatLineAnswer")->hasActiveFocus(),
                                  TIMEOUT_MS);
         // The queued move does not take the keyboard back.
         Barrier();
-        QVERIFY(In("chatCardDecline")->hasActiveFocus());
+        QVERIFY(In("chatLineAnswer")->hasActiveFocus());
     }
 
-    void AfterTheRefusalTheCardOffersToDownload() {
-        Boot({{"open", Result(Snapshot({}, "idle", "declined"))}});
+    // "Answer in terminal" is on every line, not only on the refusals: with
+    // the chat in the slot of the terminal, it is the only way to the terminal
+    // until the reader is ready.
+    void AnswerInTerminalIsOnEveryRuntimeLine() {
+        Boot({{"open", Result(Snapshot({}, "idle", "consent"))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Card(),
-            QString("Chat is off: the Claude ACP adapter is not downloaded. "
-                    "The terminal still works: choose Answer in terminal."),
-            TIMEOUT_MS);
-        QVERIFY(!Shown(In("chatCardDecline")));
-        // The way to the terminal is on the card.
-        QCOMPARE(In("chatCardAnswer")->property("text").toString(),
-                 QString("Answer in terminal"));
-        QVERIFY(Shown(In("chatCardAnswer")));
-        QVERIFY(!Shown(In("chatInput")));
-        QCOMPARE(In("chatCardPrimary")->property("text").toString(),
-                 QString("Download"));
-        QVERIFY(testing::SaveSnapshot(Window(), "declined"));
-        QTRY_VERIFY_WITH_TIMEOUT(CardButtonsApart(), TIMEOUT_MS);
-        Click(In("chatCardPrimary"));
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
-        QCOMPARE(Calls("setup").first().value("args").toObject(),
-                 (QJsonObject{{"allow", true}}));
-
-        // The answer of the backend: the runtime event changes the card.
+        QSignalSpy activated(PanelByInstance("list"), SIGNAL(activated()));
+        QTRY_VERIFY_WITH_TIMEOUT(Line().startsWith("Chat needs"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(LineButtonsApart(), TIMEOUT_MS);
+        Click(In("chatLineAnswer"));
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, TIMEOUT_MS);
         Publish("runtime",
                 {{"state", "installing"}, {"adapterVersion", "1.2.3"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Card(), QString("Downloading Claude ACP adapter 1.2.3…"),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Line().startsWith("Downloading"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(LineButtonsApart(), TIMEOUT_MS);
+        Click(In("chatLineAnswer"));
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 2, TIMEOUT_MS);
+        QCOMPARE(SelectedOf("list"), ONE);
     }
 
-    void CancelWhileInstallingCallsSetupWithoutAllow() {
-        Boot({{"open", Result(Snapshot({}, "idle", "installing"))}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Open();
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Card().startsWith("Downloading Claude ACP adapter"), TIMEOUT_MS);
-        QCOMPARE(In("chatCardPrimary")->property("text").toString(),
-                 QString("Cancel"));
-        QVERIFY(!Shown(In("chatCardDecline")));
-        QVERIFY(testing::SaveSnapshot(Window(), "installing"));
-        Click(In("chatCardPrimary"));
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("setup").size(), 1, TIMEOUT_MS);
-        QCOMPARE(Calls("setup").first().value("args").toObject(),
-                 (QJsonObject{{"allow", false}}));
-        // The backend turns it into declined.
-        Publish("runtime", {{"state", "declined"}});
-        QTRY_VERIFY_WITH_TIMEOUT(Card().startsWith("Chat is off"), TIMEOUT_MS);
-    }
-
-    void RetryAfterAFailureClosesThenOpens() {
-        Boot({{"open", Result(Snapshot({}, "idle", "failed"))}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Open();
-        Publish("runtime",
-                {{"state", "failed"}, {"problem", "sha256 mismatch"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Card(), QString("Chat could not start: sha256 mismatch"),
-            TIMEOUT_MS);
-        QCOMPARE(In("chatCardPrimary")->property("text").toString(),
-                 QString("Retry"));
-        QVERIFY(testing::SaveSnapshot(Window(), "failed"));
-        QCOMPARE(Verbs(), (QStringList{"open"}));
-        // The way to the terminal is on this card too.
-        QCOMPARE(In("chatCardAnswer")->property("text").toString(),
-                 QString("Answer in terminal"));
-        QTRY_VERIFY_WITH_TIMEOUT(CardButtonsApart(), TIMEOUT_MS);
-        Click(In("chatCardPrimary"));
-        // The count of opens does not grow: close, then open.
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
-        QCOMPARE(Calls("close").first().value("args").toObject(),
-                 (QJsonObject{{"session", ONE}}));
-    }
-
-    void AnOpenThatFailsShowsItsReasonWithRetry() {
+    // An open that the backend refuses is the only line with Retry: it closes
+    // and opens again. The settings of the plugin cannot help it.
+    void AnOpenThatFailsShowsRetryInTheLine() {
         Boot({{"open", Failure("no such session")}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Select(ONE);
         QTRY_COMPARE_WITH_TIMEOUT(
-            Card(), QString("Chat could not start: no such session"),
+            Line(), QString("Chat could not start: no such session"),
             TIMEOUT_MS);
         QVERIFY(!Shown(In("chatInput")));
-        QCOMPARE(In("chatCardPrimary")->property("text").toString(),
+        QCOMPARE(In("chatLinePrimary")->property("text").toString(),
                  QString("Retry"));
+        QTRY_VERIFY_WITH_TIMEOUT(LineButtonsApart(), TIMEOUT_MS);
+        QCOMPARE(Verbs(), (QStringList{"open"}));
+        Click(In("chatLinePrimary"));
+        // The count of opens does not grow: close, then open.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Verbs(), (QStringList{"open", "close", "open"}), TIMEOUT_MS);
+        QCOMPARE(Calls("close").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
     }
 
     void SendGoesToTheBackendAndClearsTheInput() {
@@ -1537,42 +1501,23 @@ private slots:
                  (QJsonObject{{"session", TWO}}));
     }
 
-    void AnAgentWithoutAChatSaysSoWithoutRetry() {
+    void AnAgentWithoutAChatHasOnlyTheWayToTheTerminal() {
         Boot({}, true);
         if (QTest::currentTestFailed()) {
             return;
         }
         Select(FP, "fixplain");
-        QTRY_COMPARE_WITH_TIMEOUT(Card(), QString("This agent has no chat."),
+        QTRY_COMPARE_WITH_TIMEOUT(Line(), QString("This agent has no chat."),
                                   TIMEOUT_MS);
-        QVERIFY(!Shown(In("chatCardPrimary")));
-        QVERIFY(!Shown(In("chatCardDecline")));
+        QVERIFY(!Shown(In("chatLinePrimary")));
         QVERIFY(!Shown(In("chatInput")));
-        // The terminal is the way left.
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatCardAnswer")), TIMEOUT_MS);
-        // The keyboard is not on the Retry that is not there.
-        auto* focused = qobject_cast<QQuickItem*>(Window()->activeFocusItem());
-        QVERIFY(focused == nullptr || Shown(focused));
-        QVERIFY(testing::SaveSnapshot(Window(), "nochat"));
-    }
-
-    void ASetupThatFailsIsShownOnTheCard() {
-        Boot({{"open", Result(Snapshot({}, "idle", "consent"))},
-              {"setup", Failure("disk full")}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Open();
-        QTRY_VERIFY_WITH_TIMEOUT(Card().contains("Claude ACP adapter"),
+        // The terminal is the way left, and the keyboard goes to it, not to
+        // nowhere.
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatLineAnswer")), TIMEOUT_MS);
+        SlotByInstance("chat")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatLineAnswer")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        Click(In("chatCardPrimary"));
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatActionError")) && In("chatActionError")
-                                                ->property("text")
-                                                .toString()
-                                                .contains("disk full"),
-            TIMEOUT_MS);
-        QVERIFY(testing::SaveSnapshot(Window(), "setup_failed"));
+        QVERIFY(testing::SaveSnapshot(Window(), "nochat"));
     }
 
     void LongAnswersAreNotCutAtFourThousand() {

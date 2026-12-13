@@ -1917,8 +1917,10 @@ roost_add_qt_test(settings_window_test roost/settings_window_test.cpp
     roost_test_helpers Qt6::Qml Qt6::Quick)
 target_compile_definitions(settings_window_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
-add_dependencies(settings_window_test roostd claude-adapter sessions_qml chat_qml)
+add_dependencies(settings_window_test roostd fixture_backend claude-adapter
+    sessions_qml chat_qml)
 
 # The status bar at the bottom of the window and `contributes.statusItems`:
 # fixture plugins in the plugins directory of the real roostd, the real window.

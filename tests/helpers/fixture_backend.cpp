@@ -36,11 +36,11 @@
 //                    (bus.event), in order, since this process started
 //   <agent>.newSession  adds {agent, args} as a line to newSession.runs in the
 //                    working directory, answers a session {id, agent, title}
-//   fixchat.chat.<verb>, fixchat2.chat.<verb>  the chat commands of an agent
-//                    `fixchat` or `fixchat2` (07-agent-
-//                    adapters.md, "Chat"): adds {verb, args} as a line to
-//                    chat.calls in the working directory and answers what
-//                    chat.json says, read anew for each request:
+//   fixchat.chat.<verb>, fixchat2.chat.<verb>, claude.chat.<verb>  the chat
+//                    commands of an agent `fixchat`, `fixchat2` or `claude`
+//                    (07-agent-adapters.md, "Chat"): adds {verb, args} as a
+//                    line to chat.calls in the working directory and answers
+//                    what chat.json says, read anew for each request:
 //                    {"<verb>": {"result": ...} | {"error": {...}}}; for
 //                    `history` the key "history:<before>" comes first. A verb
 //                    that chat.json lacks answers null. The events of the chat
@@ -207,7 +207,8 @@ void AnswerChat(const QJsonValue& id, const QString& verb,
 void Run(const QJsonValue& id, const QString& command, const QJsonValue& args,
          QJsonValue& lastWord) {
     if (command.startsWith("fixchat.chat.") ||
-        command.startsWith("fixchat2.chat.")) {
+        command.startsWith("fixchat2.chat.") ||
+        command.startsWith("claude.chat.")) {
         AnswerChat(id, command.sliced(command.indexOf(".chat.") + 6), args);
     } else if (command == "fixture.echo") {
         // Absent args come back as null: a result cannot be absent.

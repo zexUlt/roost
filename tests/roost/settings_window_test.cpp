@@ -41,6 +41,7 @@
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
 #include "helpers/announcements.hpp"
+#include "helpers/chat_fixture.hpp"
 #include "helpers/combo_popup.hpp"
 #include "helpers/roostd_process.hpp"
 #include "helpers/scoped_env.hpp"
@@ -449,6 +450,59 @@ private:
     }
 
     bool StartDaemon() { return Daemon_->Start(ROOSTD_PATH); }
+
+    // The directory of the fixture plugin `claude` of the cases of the chat
+    // page: the fixture backend plays the chat commands of the agent claude
+    // (helpers/chat_fixture.hpp), `claude.chat.runtime` among them.
+    QString ClaudeDir() const { return Daemon_->PluginsPath() + "/claude"; }
+
+    // roostd anew with the plugin chat and the fixture `claude`; `runtime` is
+    // what claude.chat.runtime answers, `setup` what claude.chat.setup does.
+    bool StartWithClaude(const QJsonObject& runtime,
+                         const QJsonObject& setup = QJsonObject()) {
+        return Daemon_->Stop() && AddBuiltIn(*Daemon_, "chat") &&
+               testing::WriteChatAgent(ClaudeDir(), "claude", {}) &&
+               testing::WriteChatAnswers(
+                   ClaudeDir(), {{"runtime", QJsonObject{{"result", runtime}}},
+                                 {"setup", setup}}) &&
+               StartDaemon();
+    }
+
+    // The window on the page Chat, with its text and the buttons there.
+    std::unique_ptr<SettingsWindow> OpenChatPage() {
+        auto window = OpenWindow();
+        if (!window) {
+            return nullptr;
+        }
+        QMetaObject::invokeMethod(window->Object.get(), "chooseCategory",
+                                  Q_ARG(QVariant, QString("plugin:chat")));
+        return window;
+    }
+
+    // The text of the section of the adapter; empty when it is not shown.
+    static QString AdapterText(const SettingsWindow& window) {
+        QQuickItem* section = window.Find("chatAdapterSection");
+        QQuickItem* text = window.Find("chatAdapterText");
+        return section == nullptr || text == nullptr || !section->isVisible()
+                   ? QString()
+                   : text->property("text").toString();
+    }
+
+    static void PublishRuntime(const SettingsWindow& window,
+                               const QJsonObject& runtime) {
+        QVERIFY(testing::PublishFromBackend(*window.Api, "claude.chat.runtime",
+                                            runtime));
+    }
+
+    // The barrier of a check that the page did not ask: a command of the
+    // fixture backend on the connection of the window, behind what the page
+    // sent; the backend answers in order.
+    static void BackendBarrier(const SettingsWindow& window) {
+        const QFuture<rpc::Result> run =
+            window.Api->Commands().Run("fixture.echo", QJsonValue());
+        QVERIFY(WaitFor(run));
+        QVERIFY(run.result().has_value());
+    }
 
     QJsonObject Document(const QString& name) const {
         QFile file(Daemon_->ConfigPath() + u'/' + name + u".json");
@@ -4588,6 +4642,279 @@ private slots:
                                   TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
             !other->Find("openInChatSwitch")->property("checked").toBool(),
+            TIMEOUT_MS);
+    }
+
+    // The section "Claude ACP adapter" of the page Chat asks the question of
+    // the download that the panel used to ask, and answers with the command
+    // setup of the backend.
+    void TheChatPageAsksForTheAdapterAndAnswersWithSetup() {
+        QVERIFY(StartWithClaude({{"state", "consent"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 176 * 1048576}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString::fromUtf8("Chat reads Claude sessions with the Claude ACP "
+                              "adapter. roost downloads it once from GitHub "
+                              "(176 MB). The terminal works without it."),
+            TIMEOUT_MS);
+        QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
+                 QVariant("Download"));
+        QCOMPARE(window->Find("chatAdapterDecline")->property("text"),
+                 QVariant("Don't Download"));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "consent"));
+
+        Click(*window, window->Find("chatAdapterPrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "setup")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"allow", true}}));
+        Click(*window, window->Find("chatAdapterDecline"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 2, TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "setup")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"allow", false}}));
+    }
+
+    // The download is in words, as the one of an update: the percent of the
+    // bytes that came. Cancel stops it, and the page follows the events.
+    void TheChatPageShowsTheDownloadAndCancelsIt() {
+        QVERIFY(StartWithClaude({{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 420}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 42%"),
+            TIMEOUT_MS);
+        QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
+                 QVariant("Cancel"));
+        QVERIFY(!window->Find("chatAdapterDecline")->isVisible());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "installing"));
+        PublishRuntime(*window, {{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 800}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 80%"),
+            TIMEOUT_MS);
+
+        Click(*window, window->Find("chatAdapterPrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "setup")
+                     .first()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"allow", false}}));
+        // The backend turns it into declined: the way back is Download.
+        PublishRuntime(*window, {{"state", "declined"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString("Not downloaded: the chat of Claude sessions is off. The "
+                    "terminal works as before."),
+            TIMEOUT_MS);
+        QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
+                 QVariant("Download"));
+    }
+
+    // A failure of the download is in the text and announced at once; Retry is
+    // setup again, and a setup that fails says why under the buttons.
+    void TheChatPageRetriesAFailureWithSetup() {
+        QVERIFY(StartWithClaude(
+            {{"state", "installing"}, {"adapterVersion", "0.117.1"}},
+            QJsonObject{{"error", QJsonObject{{"code", -32603},
+                                              {"message", "disk full"}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        const Announcements announced;
+        PublishRuntime(*window,
+                       {{"state", "failed"}, {"problem", "sha256 mismatch"}});
+        const QString text = "Chat could not start: sha256 mismatch";
+        QTRY_COMPARE_WITH_TIMEOUT(AdapterText(*window), text, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(text), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(text),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
+                 QVariant("Retry"));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "failed"));
+
+        Click(*window, window->Find("chatAdapterPrimary"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "setup").size(), 1, TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "setup")
+                     .first()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"allow", true}}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatAdapterError")->isVisible() &&
+                window->Find("chatAdapterError")
+                    ->property("text")
+                    .toString()
+                    .contains("disk full"),
+            TIMEOUT_MS);
+        const QString error =
+            window->Find("chatAdapterError")->property("text").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(error), TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf(error),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+    }
+
+    // The pages are made at the first show of the window, and a read of the
+    // runtime may start a download: it waits for the page to be shown.
+    void ThePageReadsTheRuntimeOnlyWhenShown() {
+        QVERIFY(StartWithClaude({{"state", "declined"}}));
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Chat · experimental"),
+            TIMEOUT_MS);
+        QCOMPARE(ShownKey(*window), QString("appearance"));
+        BackendBarrier(*window);
+        QVERIFY(testing::ChatCalls(ClaudeDir(), "runtime").isEmpty());
+
+        Choose(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AdapterText(*window).startsWith("Not downloaded"), TIMEOUT_MS);
+        // Another category and back: the page holds what it has.
+        Choose(*window, "appearance");
+        Choose(*window, "plugin:chat");
+        BackendBarrier(*window);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "runtime").size(), 1);
+    }
+
+    // shell.settings {plugin: "chat"}, as "Open Settings" of the panel runs
+    // it: the keyboard is where the window puts it, on the list, and Tab goes
+    // on to the button of the section.
+    void ShellSettingsWithTheChatPluginLeavesTheKeyboardOnTheList() {
+        QVERIFY(StartWithClaude({{"state", "consent"}}));
+        auto window = OpenWindow(false);
+        QVERIFY(window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"plugin", "chat"}}));
+        QVERIFY(IsOnScreen(*window));
+        VerifyHighlight(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Chat reads"),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasKeyboard(*window), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Focused(*window), window->Find("chatAdapterPrimary"), TIMEOUT_MS);
+    }
+
+    // Cancel goes with the download: the keyboard goes to the switch first,
+    // and the window stays the active one.
+    void TheEndOfTheDownloadMovesTheKeyboardFromCancelToTheSwitch() {
+        QVERIFY(StartWithClaude({{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 420}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        QQuickItem* cancel = window->Find("chatAdapterPrimary");
+        cancel->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(cancel->hasActiveFocus(), TIMEOUT_MS);
+        PublishRuntime(*window,
+                       {{"state", "ready"}, {"adapterVersion", "0.117.1"}});
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
+                                  window->Find("openInChatSwitch"), TIMEOUT_MS);
+        QCOMPARE(QGuiApplication::focusWindow(), window->Window());
+        QCOMPARE(AdapterText(*window),
+                 QString("Claude ACP adapter 0.117.1 is installed."));
+        QVERIFY(!window->Find("chatAdapterPrimary")->isVisible());
+    }
+
+    void TheEndOfTheDownloadDoesNotMoveAKeyboardThatIsElsewhere() {
+        QVERIFY(StartWithClaude(
+            {{"state", "installing"}, {"adapterVersion", "0.117.1"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QVERIFY(IsOnScreen(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(AdapterText(*window).startsWith("Downloading"),
+                                 TIMEOUT_MS);
+        const Announcements announced;
+        window->Find("categoryList")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(ListHasKeyboard(*window), TIMEOUT_MS);
+        PublishRuntime(*window,
+                       {{"state", "ready"}, {"adapterVersion", "0.117.1"}});
+        // The page has the event, and the list still has the keyboard.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString("Claude ACP adapter 0.117.1 is installed."), TIMEOUT_MS);
+        QVERIFY(ListHasKeyboard(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            announced.Texts().contains("Claude ACP adapter installed"),
+            TIMEOUT_MS);
+        QCOMPARE(announced.PolitenessOf("Claude ACP adapter installed"),
+                 QAccessible::AnnouncementPoliteness::Polite);
+    }
+
+    // The download is the backend's, not the window's: the page follows the
+    // events while it is closed, and shows the percent when it opens again,
+    // with no new read.
+    void AClosedWindowFollowsTheDownload() {
+        QVERIFY(StartWithClaude({{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 200}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 20%"),
+            TIMEOUT_MS);
+        window->Window()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+        PublishRuntime(*window, {{"state", "installing"},
+                                 {"adapterVersion", "0.117.1"},
+                                 {"downloadBytes", 1000},
+                                 {"receivedBytes", 800}});
+        BackendBarrier(*window);
+        QVERIFY(OpenAt(*window, QVariantMap{{"plugin", "chat"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            AdapterText(*window),
+            QString::fromUtf8("Downloading Claude ACP adapter 0.117.1… 80%"),
+            TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "runtime").size(), 1);
+    }
+
+    // No plugin claude: the command is refused, and the page is the switch.
+    void NoClaudePluginNoSection() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(StartDaemon());
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("openInChatSwitch") != nullptr,
+                                 TIMEOUT_MS);
+        // The refusal of the page's read is answered before this one's, on
+        // the same connection.
+        const QFuture<rpc::Result> run =
+            window->Api->Commands().Run("claude.chat.runtime", QJsonObject{});
+        QVERIFY(WaitFor(run));
+        QVERIFY(!run.result().has_value());
+        QVERIFY(AdapterText(*window).isEmpty());
+        QVERIFY(!window->Find("chatAdapterSection")->isVisible());
+        Click(*window, window->Find("openInChatSwitch"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("chat"),
+            (QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}}),
             TIMEOUT_MS);
     }
 

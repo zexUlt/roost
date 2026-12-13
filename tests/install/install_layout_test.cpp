@@ -270,6 +270,7 @@ private:
             plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
             plugins + "/pulls/qml/RoostPulls/PullsFeed.qml",
             plugins + "/chat/plugin.json",
+            plugins + "/chat/qml/ChatButton.qml",
             plugins + "/chat/qml/ChatPanel.qml",
             plugins + "/chat/qml/ChatSettings.qml",
             plugins + "/chat/qml/RoostChat/qmldir",
