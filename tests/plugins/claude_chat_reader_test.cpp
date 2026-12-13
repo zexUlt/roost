@@ -20,6 +20,7 @@
 
 #include <memory>
 
+#include "claude/backend/acp_reader.hpp"
 #include "claude/backend/chat_runtime.hpp"
 
 namespace {
@@ -532,8 +533,54 @@ private slots:
                  "Queued while working.");
     }
 
-    // The prompts are scanned when the read is sent: a read that waits behind
-    // another one sees the answer that was written while it waited.
+    // The function that gives the queued prompts is called when the read is
+    // sent, not when it is queued: the scan then sees what the adapter sees.
+    void QueuedPromptsAreAskedWhenTheReadIsSent() {
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        QProcessEnvironment environment;
+        environment.insert("CLAUDE_CONFIG_DIR", Path("config"));
+        roost::claude::AcpReader reader(
+            [&] {
+                return std::optional(
+                    roost::claude::AcpStart{.Program = FAKE_ACP_PATH,
+                                            .Version = VERSION,
+                                            .Environment = environment});
+            },
+            {});
+        bool firstDone = false;
+        bool secondDone = false;
+        int asked = 0;
+        reader.Read(SID1, {},
+                    [&](roost::claude::AcpRead) { firstDone = true; });
+        // The read of s1 is sent and stands at the gate.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID1) == 1, TIMEOUT_MS);
+        reader.Read(
+            SID2,
+            [&] {
+                ++asked;
+                return std::vector<roost::claude::QueuedPrompt>{};
+            },
+            [&](roost::claude::AcpRead) { secondDone = true; });
+        // The loop handles what the adapter sent since: the read of s2 has
+        // been queued for all of it.
+        QCoreApplication::processEvents();
+        QCOMPARE(asked, 0);
+        QCOMPARE(ReadsOf(SID2), 0);
+        WriteFile(Control("go"), "");
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) == 1, TIMEOUT_MS);
+        QCOMPARE(asked, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(firstDone && secondDone, TIMEOUT_MS);
+        QCOMPARE(asked, 1);
+    }
+
+    // End to end through the backend. It does not prove the order by itself
+    // (the read of s2 may be queued later than the file is written, and then
+    // it is green without the fix): QueuedPromptsAreAskedWhenTheReadIsSent
+    // does.
     void AReadThatWaitsSeesTheFileAsItIsWhenSent() {
         const QString stream = "queued_prompt.updates.ndjson";
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
@@ -554,8 +601,8 @@ private slots:
         QVERIFY(WaitForReads(1));
         const qint64 second =
             Backend_.Send("claude.chat.open", Backend::Session("s2"));
-        // The backend handles its requests in order: once it has answered
-        // this one, the read of s2 is in the queue behind the read of s1.
+        // The backend handles its requests in order, but the read of s2 is
+        // queued on a later pass of its loop: this only gives it time to.
         QVERIFY(Backend_.Open("nope").contains("error"));
         QCOMPARE(Reads(), 1);
         QByteArray rest;
