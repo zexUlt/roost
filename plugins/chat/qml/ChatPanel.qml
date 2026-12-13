@@ -692,6 +692,11 @@ FocusScope {
                     return contentHeight <= height || contentY + height >= contentHeight + originY - 1;
                 }
 
+                // A page less the strip that lies over the top of the feed.
+                function pageStep() {
+                    return height - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
+                }
+
                 function scrollBy(dy) {
                     contentY = Math.max(originY, Math.min(Math.max(originY, originY + contentHeight - height), contentY + dy));
                     root.following = isAtEnd();
@@ -752,10 +757,10 @@ FocusScope {
                         scrollBy(metrics.lineSpacing);
                         break;
                     case Qt.Key_PageUp:
-                        scrollBy(-height);
+                        scrollBy(-pageStep());
                         break;
                     case Qt.Key_PageDown:
-                        scrollBy(height);
+                        scrollBy(pageStep());
                         break;
                     case Qt.Key_Home:
                         scrollBy(-contentHeight);
@@ -1257,19 +1262,10 @@ FocusScope {
                 }
             }
 
-            // The ring of the feed that has the keyboard, inside its edge.
-            Rectangle {
-                objectName: "chatFeedRing"
-                anchors.fill: feed
-                visible: feed.visible && feed.activeFocus
-                radius: Roost.theme.radiusControl
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-
             // The last prompt of the user, once it has scrolled out above the
             // feed. A click scrolls to it; the strip does not take the keyboard.
+            // It is declared before the ring, so the ring stays over its edge,
+            // and it leaves the scroll bar free.
             Rectangle {
                 id: pinnedPrompt
 
@@ -1277,8 +1273,9 @@ FocusScope {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
+                anchors.rightMargin: feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0
                 height: pinnedText.implicitHeight + 16
-                visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && root.chat.lastUserText !== "" && feed.topRow > root.chat.lastUserRow
+                visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow
                 radius: Roost.theme.radiusControl
                 color: Roost.theme.selectedBackground
                 border.width: 1
@@ -1300,7 +1297,7 @@ FocusScope {
                     x: 8
                     y: 8
                     width: parent.width - 16
-                    text: root.chat ? root.clip(root.chat.lastUserText, 400) : ""
+                    text: root.chat ? root.clip(root.chat.lastUserText.trim(), 400) : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
@@ -1316,6 +1313,17 @@ FocusScope {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: pinnedPrompt.scrollTo()
                 }
+            }
+
+            // The ring of the feed that has the keyboard, inside its edge.
+            Rectangle {
+                objectName: "chatFeedRing"
+                anchors.fill: feed
+                visible: feed.visible && feed.activeFocus
+                radius: Roost.theme.radiusControl
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
             }
 
             Label {
@@ -1584,7 +1592,7 @@ FocusScope {
                                 root.pasteImage();
                                 event.accepted = true;
                             } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
-                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.height : feed.height);
+                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.pageStep() : feed.pageStep());
                                 event.accepted = true;
                             }
                         }

@@ -535,10 +535,16 @@ private:
         return top;
     }
 
-    // A prompt, then an answer of 40 tall rows, after it the second answer.
-    void BootPrompt() {
-        QJsonArray items{Message(0, "user", "Fix the build please")};
-        for (int seq = 1; seq < 41; ++seq) {
+    // `before` short answers, the prompt, then 40 tall answers. The prompt is
+    // the row `before`.
+    void BootPrompt(int before = 0) {
+        QJsonArray items;
+        for (int seq = 0; seq < before; ++seq) {
+            items.append(
+                Message(seq, "assistant", QString("Early %1").arg(seq)));
+        }
+        items.append(Message(before, "user", "Fix the build please"));
+        for (int seq = before + 1; seq < before + 41; ++seq) {
             items.append(Message(
                 seq, "assistant",
                 QString("Part %1 ").arg(seq) + QString("word ").repeated(300)));
@@ -548,8 +554,8 @@ private:
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 41, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(40)), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), before + 41, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(before + 40)), TIMEOUT_MS);
     }
 
     // One Cocoa-like swipe over the feed: ScrollBegin, 15 updates, 300 of
@@ -782,7 +788,7 @@ private slots:
     }
 
     void AClickOnThePinnedPromptScrollsToItAndKeepsTheInput() {
-        BootPrompt();
+        BootPrompt(5);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -793,10 +799,26 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
 
         Click(In("chatPinnedPrompt"));
-        QTRY_COMPARE_WITH_TIMEOUT(TopRow(), 0, TIMEOUT_MS);
+        // The prompt, not the beginning of the chat, is at the top.
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(), 5, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!PinnedShown(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)), TIMEOUT_MS);
         QVERIFY(input->hasActiveFocus());
+    }
+
+    void APageStepIsShortOfTheStripOverTheTopOfTheFeed() {
+        BootPrompt(5);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        const double step = feed->height() - In("chatPinnedPrompt")->height();
+        const double before = feed->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_PageUp);
+        QCOMPARE(feed->property("contentY").toDouble(), before - step);
     }
 
     void ThereIsNoPinnedPromptBeforeTheFirstOne() {
