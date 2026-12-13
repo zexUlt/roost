@@ -24,13 +24,13 @@ QString trimmed(QString text) {
 // The languages of the fences that were marked: the state of a block is 1 + the
 // index here ("" first). shortcut: a language past the 64th is marked as none,
 // to keep the table small whatever an agent writes.
-QStringList& Languages() {
+QStringList& knownLanguages() {
     static QStringList languages{QString()};
     return languages;
 }
 
-int StateOf(const QString& language) {
-    QStringList& languages = Languages();
+int stateOf(const QString& language) {
+    QStringList& languages = knownLanguages();
     qsizetype index = languages.indexOf(language);
     if (index < 0 && languages.size() < 64) {
         languages.append(language);
@@ -55,7 +55,7 @@ void markCodeBlocks(QTextDocument& document) {
     for (QTextBlock block = document.begin(); block.isValid();
          block = block.next()) {
         if (block.blockFormat().hasProperty(QTextFormat::BlockCodeFence)) {
-            block.setUserState(StateOf(block.blockFormat().stringProperty(
+            block.setUserState(stateOf(block.blockFormat().stringProperty(
                 QTextFormat::BlockCodeLanguage)));
         }
     }
@@ -80,7 +80,7 @@ QString quoteOf(QTextDocument* document, int start, int end) {
             return;
         }
         if (state > 0) {
-            parts.append(fenced(codeLines, Languages().value(state - 1)));
+            parts.append(fenced(codeLines, knownLanguages().value(state - 1)));
         } else {
             QTextCursor cursor(document);
             cursor.setPosition(from);
