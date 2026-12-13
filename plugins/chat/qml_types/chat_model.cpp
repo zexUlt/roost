@@ -95,6 +95,21 @@ void ChatModel::setRev(qlonglong rev) {
     }
 }
 
+void ChatModel::refreshLastUser() {
+    const auto last = std::find_if(
+        Items_.rbegin(), Items_.rend(), [](const QVariantMap& item) {
+            return stringOf(item, "kind") == QStringLiteral("user");
+        });
+    const int row =
+        last == Items_.rend() ? -1 : static_cast<int>(Items_.rend() - last) - 1;
+    const QString text = row < 0 ? QString() : stringOf(*last, "text");
+    if (row != LastUserRow_ || text != LastUserText_) {
+        LastUserRow_ = row;
+        LastUserText_ = text;
+        emit lastUserChanged();
+    }
+}
+
 void ChatModel::awaitSnapshot() {
     Pending_.clear();
     setLoadingHistory(false);
@@ -109,6 +124,7 @@ void ChatModel::replaceAll(const QVariantMap& payload) {
     beginResetModel();
     Items_ = std::move(items);
     endResetModel();
+    refreshLastUser();
     setMore(IsTrue(payload, "more"));
     setLoadingHistory(false);
 }
@@ -138,6 +154,7 @@ void ChatModel::applyItems(const QVariantList& raw) {
             endInsertRows();
         }
     }
+    refreshLastUser();
 }
 
 void ChatModel::applyStatus(const QVariantMap& payload) {
@@ -266,6 +283,7 @@ void ChatModel::applyHistory(qlonglong before, const QVariantMap& reply) {
         Items_.insert(Items_.begin(), std::make_move_iterator(page.begin()),
                       std::make_move_iterator(page.end()));
         endInsertRows();
+        refreshLastUser();
     }
     setMore(IsTrue(reply, "more"));
     setLoadingHistory(false);

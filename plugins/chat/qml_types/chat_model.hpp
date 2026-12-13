@@ -39,6 +39,10 @@ class ChatModel : public QAbstractListModel {
         bool loadingHistory READ loadingHistory NOTIFY loadingHistoryChanged)
     // The `rev` of the last snapshot or event of the session that was applied.
     Q_PROPERTY(qlonglong rev READ rev NOTIFY revChanged)
+    // The row of the last item of the user and its text; -1 and empty when the
+    // list has none. The panel pins it above the feed once it has scrolled out.
+    Q_PROPERTY(int lastUserRow READ lastUserRow NOTIFY lastUserChanged)
+    Q_PROPERTY(QString lastUserText READ lastUserText NOTIFY lastUserChanged)
     // The state of the session from the last `status`: working, blocked, idle,
     // done, failed or removed; empty before the first. `detail` is what a
     // blocked session waits for, `problem` why the session is not read; both
@@ -64,6 +68,8 @@ public:
     bool more() const { return More_; }
     bool loadingHistory() const { return LoadingHistory_; }
     qlonglong rev() const { return Rev_; }
+    int lastUserRow() const { return LastUserRow_; }
+    QString lastUserText() const { return LastUserText_; }
     QString state() const { return State_; }
     QString detail() const { return Detail_; }
     QString problem() const { return Problem_; }
@@ -117,6 +123,7 @@ signals:
     void moreChanged();
     void loadingHistoryChanged();
     void revChanged();
+    void lastUserChanged();
     void statusChanged();
     void runtimeChanged();
     // The panel runs `history {before, limit: 200}` and answers with
@@ -132,6 +139,7 @@ private:
     void setMore(bool more);
     void setLoadingHistory(bool loading);
     void setRev(qlonglong rev);
+    void refreshLastUser();
     bool isAskedPage(qlonglong before) const;
     static qlonglong seqOf(const QVariantMap& item);
 
@@ -140,6 +148,8 @@ private:
     bool More_ = false;
     bool LoadingHistory_ = false;
     qlonglong Rev_ = 0;
+    int LastUserRow_ = -1;
+    QString LastUserText_;
     // The `rev` of the last snapshot or reset: older answers of `history` were
     // read from a list that is gone.
     qlonglong ResetRev_ = 0;

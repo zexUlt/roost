@@ -117,6 +117,7 @@ private slots:
     void ResetReplacesTheList();
     void ASeqBeforeTheFirstLoadedIsSkippedAndOneAfterTheLastAdded();
     void AStaleHistoryAnswerIsDropped();
+    void TheLastUserRowFollowsTheListThroughAppendAndPrepend();
     void TwoHistoryPagesInARowEndWithMoreFalse();
     void AFailedHistoryAllowsAnotherAsk();
     void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
@@ -283,6 +284,39 @@ void ChatModelTest::ASeqBeforeTheFirstLoadedIsSkippedAndOneAfterTheLastAdded() {
                                         Text(11, "assistant", "again")}));
     QCOMPARE(Seqs(model), (QList<qlonglong>{10, 11, 12, 13}));
     QCOMPARE(Field(model, 1, "text").toString(), "again");
+}
+
+void ChatModelTest::TheLastUserRowFollowsTheListThroughAppendAndPrepend() {
+    ChatModel model;
+    QSignalSpy changed(&model, &ChatModel::lastUserChanged);
+    model.applySnapshot(Snapshot(1, Texts(10, 12), true));
+    QCOMPARE(model.lastUserRow(), -1);
+    QCOMPARE(model.lastUserText(), QString());
+
+    // An answer after the prompt does not move it; a newer prompt does.
+    model.applyEvent("items", Items(2, {Text(13, "user", "first")}));
+    QCOMPARE(model.lastUserRow(), 3);
+    model.applyEvent("items", Items(3, {Text(14, "assistant", "answer")}));
+    QCOMPARE(model.lastUserRow(), 3);
+    QCOMPARE(model.lastUserText(), "first");
+    model.applyEvent("items", Items(4, {Text(15, "user", "second")}));
+    QCOMPARE(model.lastUserRow(), 5);
+    QCOMPARE(model.lastUserText(), "second");
+
+    // A page of history shifts the row by its size; an older prompt in it
+    // is not the last one.
+    QVERIFY(model.loadOlder());
+    model.applyHistory(10, {{"rev", 4},
+                            {"items", QVariantList{Text(8, "user", "old"),
+                                                   Text(9, "assistant", "x")}},
+                            {"more", false}});
+    QCOMPARE(model.lastUserRow(), 7);
+    QCOMPARE(model.lastUserText(), "second");
+
+    // A reset to a list without a prompt.
+    model.applyEvent("reset", {{"rev", 5}, {"items", Texts(0, 1)}});
+    QCOMPARE(model.lastUserRow(), -1);
+    QVERIFY(changed.count() >= 4);
 }
 
 void ChatModelTest::AStaleHistoryAnswerIsDropped() {
