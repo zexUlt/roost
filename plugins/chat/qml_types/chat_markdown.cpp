@@ -11,8 +11,13 @@
 
 namespace roost::chat {
 
+ChatMarkdown::ChatMarkdown(QObject* parent) : QObject(parent) {
+    connect(&Highlighter_, &AsyncHighlighter::Done, this,
+            &ChatMarkdown::revisionChanged);
+}
+
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
-                           const QFont& codeFont) const {
+                           const QFont& codeFont, const QVariantMap& colors) {
     QTextDocument document;
     document.setDefaultFont(font);
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
@@ -45,6 +50,20 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         cursor.setPosition(position + length, QTextCursor::KeepAnchor);
         cursor.mergeCharFormat(code);
     }
+    CodePalette palette;
+    palette[static_cast<size_t>(ETokenKind::Comment)] =
+        colors.value("comment").value<QColor>();
+    palette[static_cast<size_t>(ETokenKind::Keyword)] =
+        colors.value("keyword").value<QColor>();
+    palette[static_cast<size_t>(ETokenKind::String)] =
+        colors.value("string").value<QColor>();
+    palette[static_cast<size_t>(ETokenKind::Number)] =
+        colors.value("number").value<QColor>();
+    palette[static_cast<size_t>(ETokenKind::Deleted)] =
+        colors.value("deleted").value<QColor>();
+    palette[static_cast<size_t>(ETokenKind::Inserted)] =
+        colors.value("inserted").value<QColor>();
+    HighlightCodeBlocks(document, markdown, Highlighter_, palette);
     for (auto it = images.rbegin(); it != images.rend(); ++it) {
         cursor.setPosition(it->first);
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);

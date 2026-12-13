@@ -8,6 +8,7 @@
 | Qt Test | LGPLv3 | только тесты |
 | libghostty-vt | MIT | из исходников, статически |
 | Monocypher 4.0.3 | BSD-2-Clause или CC0-1.0 (используется BSD-2-Clause) | исходники в `third_party/monocypher`, статически в `roost` и `roostd`: подпись скачанного релиза (17-updates.md); текст лицензии — `THIRD_PARTY_LICENSES` и `third_party/monocypher/LICENCE.md` |
+| Prism 1.30.0 | MIT | исходники в `third_party/prism` (ядро и грамматики 17 языков, прокладка `v4-source.js`), ресурсы Qt библиотеки QML-модуля плагина `chat` (`chat_qml`), выполняются в `QJSEngine`: цвета блоков кода в чате (05-plugins.md, панель `chat.view`); текст лицензии — `THIRD_PARTY_LICENSES` и `third_party/prism/LICENSE`. Новый модуль Qt не нужен: `QJSEngine` — это Qt Qml |
 | Tabler Icons 3.55.0 | MIT | путь `icons/filled/alert-triangle.svg` в двух цветах — `src/roost/icons/warning.svg`, ресурс Qt в `roost`: знак плашки перезапуска на странице Plugins; пути `icons/outline/plus.svg` и `icons/outline/arrow-back-up.svg` — в `src/roost/SettingsWindow.qml` (`IconButton`): кнопки «Add key» и «Reset» страницы Keys; пути `icons/outline/circle-x.svg` и `icons/outline/alert-triangle.svg` — в `plugins/logs/qml/LogStatus.qml`: счётчики ошибок и предупреждений в строке состояния; текст лицензии — `THIRD_PARTY_LICENSES` |
 | Zig | MIT | только сборка |
 | ICU 73 (из Qt сборки) | ICU (MIT-подобная) | только AppImage, динамически, рядом с Qt; текст лицензии — `licenses/ICU-LICENSE.txt` (`icu4c/LICENSE` тега `release-73-2`), в образе `usr/share/licenses/roost/ICU-LICENSE.txt` |
@@ -37,6 +38,6 @@
 1. Взять `qt_attribution.json` нового тега, сравнить набор `Id` с разделом, добавить новые компоненты и убрать пропавшие, поправить версии и копирайт-строки.
 2. Для рантайма: `strings` бинарника нового тега и `src/runtime/Makefile` — какие библиотеки и версии внутри, прочитать `LICENSE` тега.
 
-Статическая библиотека, как Monocypher, не попадает в `classify()` у `tools/check_appimage.sh` (он сверяет разделяемые библиотеки образа) и в проверки `tools/check_bundle.sh`: ей нужны только запись в таблице выше и раздел в `THIRD_PARTY_LICENSES`, который лежит в обоих пакетах целиком.
+Статическая библиотека, как Monocypher, и файлы, зашитые ресурсами Qt, как Prism, не попадают в `classify()` у `tools/check_appimage.sh` (он сверяет разделяемые библиотеки образа) и в проверки `tools/check_bundle.sh`: ей нужны только запись в таблице выше и раздел в `THIRD_PARTY_LICENSES`, который лежит в обоих пакетах целиком.
 
 Новая зависимость — только по согласованию, с записью в эту таблицу и в `THIRD_PARTY_LICENSES`.

@@ -4,6 +4,9 @@
 #include <QFont>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
+
+#include "chat/highlight/code_highlighter.hpp"
 
 namespace roost::chat {
 
@@ -15,13 +18,32 @@ class ChatMarkdown : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
+    // Grows once when the queue of the colours of code has run empty and
+    // there is news (a block was coloured, or a job was dropped for room). A
+    // binding that calls `html` reads it, and is run again.
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
-    explicit ChatMarkdown(QObject* parent = nullptr) : QObject(parent) {}
+    explicit ChatMarkdown(QObject* parent = nullptr);
 
-    // `font` is the font of the text, `codeFont` that of code.
+    int revision() const { return Highlighter_.Revision(); }
+
+    // `font` is the font of the text, `codeFont` that of code. `colors` are
+    // the colours of the code of a fence that names a language, by the keys
+    // comment, keyword, string, number, deleted and inserted; a key that is
+    // missing leaves that kind uncoloured. Returns at once: a block of code
+    // that has not been coloured yet is in the text with no colour, and when
+    // it is done `revision` grows and the caller asks again.
     Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
-                             const QFont& codeFont) const;
+                             const QFont& codeFont, const QVariantMap& colors);
+
+signals:
+    void revisionChanged();
+
+private:
+    // Its thread starts at the first fence with a language; the engine and
+    // the cache of what it coloured live as long as the QML engine.
+    AsyncHighlighter Highlighter_;
 };
 
 }  // namespace roost::chat
