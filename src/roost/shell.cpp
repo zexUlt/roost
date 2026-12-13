@@ -102,6 +102,26 @@ TerminalOpening OpeningOf(const QQuickItem* panel) {
     return opening;
 }
 
+// The session the links of the slot bring to its terminal panel, "agent/id",
+// or empty (none, or the slot shows the chat). PanelSlot.qml writes it to the
+// panel only once the event loop is idle (`delayed`), so for a moment the panel
+// shows none or the one before.
+QString LinkedKey(const QQuickItem* slotItem) {
+    if (slotItem == nullptr || slotItem->property("chatShown").toBool()) {
+        return {};
+    }
+    QVariant linked = slotItem->property("linkedSession");
+    if (linked.metaType() == QMetaType::fromType<QJSValue>()) {
+        linked = linked.value<QJSValue>().toVariant();
+    }
+    const QVariantMap ref = linked.toMap();
+    if (ref.isEmpty()) {
+        return {};
+    }
+    return QStringLiteral("%1/%2").arg(ref.value("agent").toString(),
+                                       ref.value("id").toString());
+}
+
 // The leaves of the tree, by instance id, in document order.
 void CollectLeaves(const LayoutNode& node,
                    QList<std::pair<QString, QString>>& leaves) {
@@ -426,8 +446,15 @@ Shell::Readiness Shell::CheckReadiness() const {
                 .arg(restoring->Type));
     } else {
         for (const auto& [slot, opening] : openings) {
-            if (opening.Wanted && opening.Status != QLatin1String("open") &&
-                opening.Status != QLatin1String("ended")) {
+            const QString linked = LinkedKey(slot->Item.data());
+            if (!linked.isEmpty() &&
+                (!opening.Wanted || opening.Key != linked)) {
+                waiting.append(
+                    QStringLiteral("panel %1 has not got %2 from its link")
+                        .arg(slot->Type, linked));
+            } else if (opening.Wanted &&
+                       opening.Status != QLatin1String("open") &&
+                       opening.Status != QLatin1String("ended")) {
                 waiting.append(
                     QStringLiteral("panel %1 is opening %2 (%3)")
                         .arg(slot->Type, opening.Key, opening.Status));
