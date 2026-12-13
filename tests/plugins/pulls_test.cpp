@@ -840,16 +840,19 @@ private slots:
                     answer(request,
                            QJsonObject{{"sessions", QJsonArray{session}}});
                 } else if (method == "store.patch") {
-                    stored = request.value("params")
-                                 .toObject()
-                                 .value("patch")
-                                 .toObject()
-                                 .value("pulls")
-                                 .toObject()
-                                 .value(AGENT + "/s1");
+                    const QJsonObject patch = request.value("params")
+                                                  .toObject()
+                                                  .value("patch")
+                                                  .toObject();
+                    // A patch of the problem line is not of the list.
+                    if (patch.contains("pulls")) {
+                        stored = patch.value("pulls").toObject().value(AGENT +
+                                                                       "/s1");
+                    }
+                    const QJsonArray list = stored.toArray();
                     // Not the "loading" list that comes before gh answers.
-                    if (stored.toArray().first().toObject().value("status") ==
-                        "ok") {
+                    if (!list.isEmpty() &&
+                        list.first().toObject().value("status") == "ok") {
                         listed = true;
                         now = ended + 5000;  // whatever follows finds it out
                     }
