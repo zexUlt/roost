@@ -11,6 +11,7 @@
 
 #include <QAccessible>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -131,6 +132,26 @@ QJsonObject Failure(const QString& message) {
 }
 
 }  // namespace
+
+// What the window would open in a browser: the handler of the schemes.
+class UrlSink : public QObject {
+    Q_OBJECT
+
+public:
+    QStringList Urls;
+
+    UrlSink() {
+        QDesktopServices::setUrlHandler("https", this, "Opened");
+        QDesktopServices::setUrlHandler("ftp", this, "Opened");
+    }
+    ~UrlSink() override {
+        QDesktopServices::unsetUrlHandler("https");
+        QDesktopServices::unsetUrlHandler("ftp");
+    }
+
+public slots:
+    void Opened(const QUrl& url) { Urls.append(url.toString()); }
+};
 
 class ChatPanelTest : public LayoutWindow {
     Q_OBJECT
@@ -2430,6 +2451,40 @@ private slots:
         Type("a");
         QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
                                   QString("a"), TIMEOUT_MS);
+    }
+
+    // A click on a link of an answer opens the link, as the window would in a
+    // browser (the handler of the scheme stands in for it); a scheme other
+    // than http, https and mailto is not opened.
+    void AClickOnALinkOfAnAnswerOpensIt() {
+        UrlSink sink;
+        Boot({{"open", Result(Snapshot(
+                           QJsonArray{Message(1, "assistant",
+                                              "see [the files](ftp://h/f) and "
+                                              "[the docs](https://h/d) now")},
+                           "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("the docs");
+        QVERIFY(assistant != nullptr);
+        const auto clickOn = [&](const QString& phrase) {
+            const int at = static_cast<int>(
+                QString("see the files and the docs now").indexOf(phrase));
+            QRectF rect;
+            QMetaObject::invokeMethod(assistant, "positionToRectangle",
+                                      Q_RETURN_ARG(QRectF, rect),
+                                      Q_ARG(int, at + 2));
+            const QPointF point = assistant->mapToScene(rect.center());
+            QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                              point.toPoint());
+        };
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression("link .*ftp://h/f"));
+        clickOn("the files");
+        clickOn("the docs");
+        QTRY_COMPARE_WITH_TIMEOUT(sink.Urls, QStringList{"https://h/d"},
+                                  TIMEOUT_MS);
     }
 
     void ADragSelectionTakesTheKeyboardForItsKeys() {
