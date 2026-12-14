@@ -1001,6 +1001,54 @@ private slots:
         QVERIFY(scanner.Model().isEmpty() && scanner.Mode().isEmpty());
     }
 
+    // Some sessions have no `permission-mode` record: the mode is on the
+    // `user` records; the last of the two kinds wins, and a `permissionMode`
+    // in the escaped text of a tool result is nothing.
+    void TheModeIsTheLastOfTheUserAndTheModeRecords() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const auto user = [](const QString& mode, const QString& text) {
+            return QStringLiteral(
+                       "{\"parentUuid\":null,\"isSidechain\":false,\"type\":"
+                       "\"user\",\"message\":{\"role\":\"user\",\"content\":"
+                       "\"%2\"},\"permissionMode\":\"%1\"}\n")
+                .arg(mode, text)
+                .toUtf8();
+        };
+        const auto record = [](const QString& name) {
+            return QStringLiteral(
+                       "{\"type\":\"permission-mode\",\"permissionMode\":\"%"
+                       "1\","
+                       "\"sessionId\":\"s\"}\n")
+                .arg(name)
+                .toUtf8();
+        };
+        // Only `user` records.
+        WriteAll(path, user("plan", "a") + user("auto", "b"));
+        QueuedPrompts first;
+        first.Scan(path);
+        QCOMPARE(first.Mode(), "auto");
+        // A scanner per file: a rewritten file would continue from the offset.
+        // A `permission-mode` record after a `user` one wins ...
+        WriteAll(path, user("auto", "a") + record("acceptEdits"));
+        QueuedPrompts second;
+        second.Scan(path);
+        QCOMPARE(second.Mode(), "acceptEdits");
+        // ... and a `user` one after the record wins.
+        WriteAll(path, record("acceptEdits") + user("plan", "a"));
+        QueuedPrompts third;
+        third.Scan(path);
+        QCOMPARE(third.Mode(), "plan");
+        // An escaped record inside the text is not a record.
+        WriteAll(path, user("plan",
+                            "{\\\"type\\\":\\\"user\\\",\\\"permissionMode\\\":"
+                            "\\\"bypassPermissions\\\"}"));
+        QueuedPrompts fourth;
+        fourth.Scan(path);
+        QCOMPARE(fourth.Mode(), "plan");
+    }
+
     // The file that is replaced by a longer one is another file, not a
     // continuation: the size alone does not tell.
     void ANewInodeRestartsTheScan() {

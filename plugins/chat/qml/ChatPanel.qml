@@ -1750,6 +1750,11 @@ FocusScope {
                 objectName: "chatFooterModel"
                 visible: root.chat !== null && root.chat.modelId !== ""
                 text: root.chat !== null ? root.chat.modelName : ""
+                elide: Text.ElideRight
+                // Shrinks in a narrow panel; the cap is the label's own width,
+                // not the row's, so there is no layout loop.
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
                 Accessible.role: Accessible.StaticText
@@ -1767,6 +1772,7 @@ FocusScope {
                 objectName: "chatFooterMode"
                 visible: root.chat !== null && root.chat.modeName !== ""
                 text: root.chat !== null ? root.chat.modeName : ""
+                elide: Text.ElideRight
                 font: Roost.theme.metaFont
                 color: {
                     switch (root.chat !== null ? root.chat.mode : "") {

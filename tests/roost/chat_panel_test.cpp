@@ -1690,6 +1690,44 @@ private slots:
                                  TIMEOUT_MS);
     }
 
+    // A long model id in a narrow panel is cut with an ellipsis and stays in
+    // the footer, not over the mode label.
+    void ALongModelIdIsElidedInTheFooter() {
+        QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
+        snapshot["status"] = QJsonObject{
+            {"state", "idle"},
+            {"model", "a-very-long-model-id-of-another-vendor-2026-12-14"},
+            {"mode", "acceptEdits"}};
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        Window()->resize(220, Window()->height());
+        QQuickItem* model = In("chatFooterModel");
+        QQuickItem* mode = In("chatFooterMode");
+        QQuickItem* footer = In("chatFooter");
+        QTRY_VERIFY_WITH_TIMEOUT(model->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+        const auto right = [](QQuickItem* item) {
+            return item->mapToScene(QPointF(item->width(), 0)).x();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(right(model) <= right(footer), TIMEOUT_MS);
+        QVERIFY(right(model) <= mode->mapToScene(QPointF(0, 0)).x());
+    }
+
+    // Neither a model nor a mode: no footer row.
+    void TheFooterIsHiddenWithNeitherModelNorMode() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInput")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooter")->isVisible(), TIMEOUT_MS);
+    }
+
     void AnswerInTerminalRunsTheCommandOfTheList() {
         QJsonArray items{Message(0, "user", "Do it"), Tool(1, "waiting")};
         Boot({{"open", Result(Snapshot(items, "blocked"))}});

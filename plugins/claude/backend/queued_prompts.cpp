@@ -146,12 +146,20 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
 }
 
 void QueuedPrompts::Feed(QByteArrayView line) {
-    if (line.startsWith("{\"type\":\"permission-mode\"")) {
+    // The mode is the last `permissionMode` of a `permission-mode` record or
+    // of a `user` one: some sessions have only the latter. `"type":"user"`
+    // with bare quotes does not occur in an escaped string of a tool result.
+    // shortcut: a `permissionMode` in a nested object of such a line would
+    // count; Claude Code writes none there.
+    const bool modeRecord = line.startsWith("{\"type\":\"permission-mode\"");
+    if (modeRecord || line.contains("\"type\":\"user\"")) {
         if (const QString mode = After(line, "\"permissionMode\":\"");
             !mode.isEmpty()) {
             Mode_ = mode;
         }
-        return;
+        if (modeRecord) {
+            return;
+        }
     }
     // shortcut: Claude Code writes `model` first in `message`; a line with
     // another order shows no model. A subagent's messages and the synthetic
