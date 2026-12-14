@@ -241,6 +241,8 @@ private:
     QTimer TimeoutTimer_;
     // A run was asked for while another was going.
     bool PollAgain_ = false;
+    // The number of the run in flight (ChatSessions::BeginListing).
+    unsigned long long PollRun_ = 0;
     // The destructor is running: commands that end do not start runs.
     bool Stopping_ = false;
 

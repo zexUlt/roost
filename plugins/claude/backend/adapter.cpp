@@ -213,7 +213,13 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                    .RunListing =
                        [this](std::function<void(
                                   std::expected<std::vector<Session>, QString>)>
-                                  done) { RunListing(std::move(done)); }},
+                                  done) { RunListing(std::move(done)); },
+                   .PollSoon =
+                       [this] {
+                           if (!Stopping_) {
+                               PollSoon();
+                           }
+                       }},
           Options_.Reading) {
     connect(&Chat_, &ChatRuntime::Changed, this,
             [this](const QJsonObject& runtime) {
@@ -539,6 +545,7 @@ void Adapter::RunListing(
 void Adapter::Poll() {
     auto* process = new QProcess(this);
     Process_ = process;
+    PollRun_ = Sessions_.BeginListing();
     process->setProgram(Options_.Program);
     process->setArguments({QStringLiteral("agents"), QStringLiteral("--json"),
                            QStringLiteral("--all")});
@@ -863,7 +870,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         KnownIds_ = std::move(ids);
         Known_ = std::move(known);
         Last_ = std::move(listing->Sessions);
-        Sessions_.OnListing(**Last_);
+        Sessions_.OnListing(**Last_, PollRun_);
     }
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
     for (Waiting& one : waiting) {

@@ -48,12 +48,15 @@ QString Munged(const QString& cwd) {
 
 QJsonObject Entry(const QString& id, const QString& state,
                   const QString& sessionId, const QString& cwd = "/work/p1",
-                  const QString& waitingFor = {}) {
+                  const QString& waitingFor = {}, const QString& status = {}) {
     QJsonObject entry{{"kind", "background"}, {"id", id},
                       {"name", id},           {"state", state},
                       {"cwd", cwd},           {"sessionId", sessionId}};
     if (!waitingFor.isEmpty()) {
         entry.insert("waitingFor", waitingFor);
+    }
+    if (!status.isEmpty()) {
+        entry.insert("status", status);
     }
     return entry;
 }
@@ -158,6 +161,12 @@ public:
             }
         }
         return found;
+    }
+    // `state` of the last status event of s1; empty before the first.
+    QString LastStatus() const {
+        const QList<QJsonObject> events = Of("claude.chat.s1.status");
+        return events.isEmpty() ? QString()
+                                : events.last().value("state").toString();
     }
     bool WaitFor(const QString& name, qsizetype count) {
         return QTest::qWaitFor([&] { return Of(name).size() >= count; },
@@ -381,11 +390,20 @@ private slots:
                                       {"bytes", 1}}}}}})
                 .toJson());
         // A fake `claude`: logs its arguments, prints agents.json for `agents`,
-        // and waits while agents.hold exists.
+        // and waits while agents.hold exists. The run that finds
+        // agents.hold.once takes it as agents.held, keeps the listing it saw
+        // at its start and prints it when agents.held is removed.
         WriteFile(Path("home/bin/claude"),
                   QStringLiteral("#!/bin/sh\n"
                                  "echo \"$@\" >> \"%1/calls.log\"\n"
                                  "if [ \"$1\" = agents ]; then\n"
+                                 "  snap=$(cat \"%1/agents.json\")\n"
+                                 "  if mv \"%1/agents.hold.once\" "
+                                 "\"%1/agents.held\" 2>/dev/null; then\n"
+                                 "    while [ -f \"%1/agents.held\" ]; do "
+                                 "sleep 0.05; done\n"
+                                 "    echo \"$snap\"; exit 0\n"
+                                 "  fi\n"
                                  "  while [ -f \"%1/agents.hold\" ]; do sleep "
                                  "0.05; done\n"
                                  "  cat \"%1/agents.json\"\n"
@@ -1513,13 +1531,15 @@ private slots:
                                       {"text", "hi"},
                                       {"images", QJsonArray{Image("a")}}});
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
-        Agents({Entry("s1", "needs_input", SID1)});
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1",
+                      "permission prompt")});
         Backend_.HoldSends = false;
         Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
         const QJsonObject sent = Backend_.Await(id);
-        QCOMPARE(sent.value("error").toObject().value("message").toString(),
-                 "session is blocked; the images are in the input of the "
-                 "terminal, continue there");
+        QCOMPARE(
+            sent.value("error").toObject().value("message").toString(),
+            "Claude asks for permission in the terminal; the images are in "
+            "the input of the terminal, continue there");
         QCOMPARE(Backend_.Sends.size(), 1);
     }
 
@@ -1612,21 +1632,125 @@ private slots:
                      QFileDevice::WriteUser | QFileDevice::ExeUser);
     }
 
-    // A session that is blocked now is not sent to, even if the last poll said
+    // An open dialog (`waitingFor`) is not sent to, even if the last poll said
     // otherwise: the state is of a run of `claude agents` of its own.
-    void SendIsRefusedWhileBlocked() {
+    void SendIsRefusedWhileADialogIsOpen() {
         QVERIFY(StartBackend({"--poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         const qsizetype runs = AgentsRuns();
+        const QList<QPair<QString, QString>> cases{
+            {"permission prompt", "Claude asks for permission in the terminal"},
+            {"input needed", "Claude asks a question in the terminal"},
+            {"sandbox request", "A dialog is open in the terminal"}};
+        qsizetype expected = runs;
+        for (const auto& [waitingFor, message] : cases) {
+            Agents({Entry("s1", "needs_input", SID1, "/work/p1", waitingFor)});
+            const QJsonObject refused =
+                Backend_.Run("claude.chat.send",
+                             QJsonObject{{"session", "s1"}, {"text", "hi"}});
+            QCOMPARE(refused.value("error").toObject().value("code").toInt(),
+                     -32603);
+            QCOMPARE(
+                refused.value("error").toObject().value("message").toString(),
+                message);
+            QCOMPARE(AgentsRuns(), ++expected);
+        }
+        QVERIFY(Backend_.Sends.isEmpty());
+    }
+
+    // `blocked` without `waitingFor` (a question in plain text) takes a
+    // prompt like any other session.
+    void ABlockedSessionWithoutADialogTakesASend() {
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
         Agents({Entry("s1", "needs_input", SID1)});
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QVERIFY(!Backend_.Sends.isEmpty());
+    }
+
+    // The listing that a send made is the state of the chat, not only the
+    // answer of the check: the dialog that was answered in the terminal is
+    // gone from the status without waiting for the poll.
+    void TheListingOfASendUpdatesTheStatus() {
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", "input needed")});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QCOMPARE(Backend_.Open()
+                     .value("result")
+                     .toObject()
+                     .value("status")
+                     .toObject()
+                     .value("detail")
+                     .toString(),
+                 "input needed");
+        Agents({Entry("s1", "idle", SID1)});
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.LastStatus(), "idle", TIMEOUT_MS);
+    }
+
+    // While the session is blocked, a write to its transcript asks for a
+    // listing at once: the person has answered, or the agent went on.
+    void ABlockedSessionPollsWhenItsTranscriptChanges() {
+        Touch(SID1);
+        Agents({Entry("s1", "needs_input", SID1)});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const qsizetype runs = AgentsRuns();
+        Agents({Entry("s1", "working", SID1)});
+        Touch(SID1, "{}\n");
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.LastStatus(), "working", TIMEOUT_MS);
+        QVERIFY(AgentsRuns() > runs);
+    }
+
+    // `status: waiting` is an open dialog even where `waitingFor` is not
+    // given: no send, and the panel is told.
+    void AWaitingStatusIsADialogToo() {
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", {}, "waiting")});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        const QJsonObject status = Backend_.Open()
+                                       .value("result")
+                                       .toObject()
+                                       .value("status")
+                                       .toObject();
+        QCOMPARE(status.value("state").toString(), "blocked");
+        QCOMPARE(status.value("detail").toString(), "dialog open");
         const QJsonObject refused = Backend_.Run(
             "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
-        QCOMPARE(refused.value("error").toObject().value("code").toInt(),
-                 -32603);
         QCOMPARE(refused.value("error").toObject().value("message").toString(),
-                 "session is blocked; continue in the terminal");
+                 "A dialog is open in the terminal");
         QVERIFY(Backend_.Sends.isEmpty());
-        QCOMPARE(AgentsRuns(), runs + 1);
+    }
+
+    // A poll that started while a dialog was open, and ends after a send has
+    // listed the session without it, does not bring the dialog back.
+    void AnOlderListingDoesNotOverwriteANewerOne() {
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1",
+                      "permission prompt")});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        // The next poll takes the dialog as its listing and holds it.
+        WriteFile(Path("agents.hold.once"), "");
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(Path("agents.held")),
+                                 TIMEOUT_MS);
+        Agents({Entry("s1", "idle", SID1)});
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.LastStatus(), "idle", TIMEOUT_MS);
+        QVERIFY(QFile::remove(Path("agents.held")));
+        // The poll after the held one starts only after the held one is
+        // applied or dropped.
+        const qsizetype runs = AgentsRuns();
+        QTRY_VERIFY_WITH_TIMEOUT(AgentsRuns() > runs, TIMEOUT_MS);
+        for (const QJsonObject& status : Backend_.Of("claude.chat.s1.status")) {
+            QCOMPARE(status.value("state").toString(), "idle");
+        }
     }
 
     // `waitingFor` in the listing is a wait as much as `blocked` is.
@@ -1643,7 +1767,7 @@ private slots:
         const QJsonObject sent = Backend_.Run(
             "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
         QCOMPARE(sent.value("error").toObject().value("message").toString(),
-                 "session is blocked; continue in the terminal");
+                 "Claude asks for permission in the terminal");
         const QJsonObject interrupted = Backend_.Run(
             "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
         QCOMPARE(

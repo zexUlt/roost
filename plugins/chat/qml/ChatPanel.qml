@@ -115,7 +115,15 @@ FocusScope {
         return runtime === "consent" || runtime === "declined" || runtime === "installing" || runtime === "failed" ? runtime : "";
     }
     readonly property bool feedShown: chat !== null && lineKind === ""
-    readonly property bool canSend: feedShown && state !== "blocked" && !sending && (input.text.trim() !== "" || images.length > 0)
+    // A dialog of the terminal is open (`detail` of the state is what the
+    // session waits for): Enter of a message would pick its option. A
+    // `blocked` without `detail` (a question in plain text) takes a message.
+    readonly property bool dialogOpen: state === "blocked" && chat !== null && !!chat.detail
+    readonly property string dialogText: {
+        const detail = chat ? chat.detail : "";
+        return detail === "permission prompt" ? "Claude asks for permission in the terminal" : detail === "input needed" ? "Claude asks a question in the terminal" : "A dialog is open in the terminal";
+    }
+    readonly property bool canSend: feedShown && !dialogOpen && !sending && (input.text.trim() !== "" || images.length > 0)
     readonly property bool canInterrupt: feedShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
     // desktop notification of it (window.shownSessions, 19-ux.md).
@@ -1616,7 +1624,7 @@ FocusScope {
                             }
                         }
                         wrapMode: TextEdit.Wrap
-                        placeholderText: root.state === "blocked" ? "The session waits for you in the terminal" : "Message"
+                        placeholderText: root.dialogOpen ? root.dialogText : "Message"
                         leftPadding: 12
                         rightPadding: 12
                         topPadding: 6
