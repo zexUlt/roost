@@ -424,7 +424,7 @@ FocusScope {
             radius: Roost.theme.radiusControl
             color: Roost.theme.inputBackground
             border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.line
+            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
         }
     }
 
@@ -475,7 +475,7 @@ FocusScope {
             radius: Roost.theme.radiusControl
             color: Roost.theme.inputBackground
             border.width: 1
-            border.color: Roost.theme.line
+            border.color: Roost.theme.controlBorder
 
             Rectangle {
                 anchors.fill: parent

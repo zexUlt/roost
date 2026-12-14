@@ -25,6 +25,7 @@
 #include <memory>
 
 #include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
@@ -313,6 +314,55 @@ private slots:
         QVERIFY2(blueFace.blue() > 200 && blueFace.red() < 150 &&
                      blueFace.green() < 150,
                  qPrintable(blueFace.name()));
+    }
+
+    // A press shows its own colour, not the one of the hover: the primary and
+    // the quiet FormButton under a real mouse press.
+    void APressedFormButtonIsNotDrawnAsHovered() {
+        QQmlComponent component(Engine_.get());
+        component.setData(
+            "import QtQuick\nimport Roost.Shell\n"
+            "Item { x: 20; y: 20; width: 280; height: 60\n"
+            "  Rectangle { anchors.fill: parent; color: \"white\" }\n"
+            "  FormButton { objectName: \"pressPrimary\"; text: \"Primary\";"
+            " primary: true; x: 10; y: 10; width: 120 }\n"
+            "  FormButton { objectName: \"pressQuiet\"; text: \"Quiet\";"
+            " x: 150; y: 10; width: 120 } }",
+            QUrl());
+        auto* holder =
+            qobject_cast<QQuickItem*>(component.create(Engine_->rootContext()));
+        QVERIFY2(holder != nullptr, qPrintable(component.errorString()));
+        holder->setParentItem(Window_->contentItem());
+        Window_->show();
+        QVERIFY(QTest::qWaitForWindowExposed(Window_));
+
+        const auto face = [](QQuickItem* button) {
+            return QQmlProperty(button, "background.color")
+                .read()
+                .value<QColor>();
+        };
+        const struct {
+            const char* Name;
+            QColor Idle;
+            QColor Pressed;
+        } cases[] = {
+            {"pressPrimary", Theme_->primary(), Theme_->primaryPressed()},
+            {"pressQuiet", Theme_->surface(), Theme_->pressedBackground()},
+        };
+        for (const auto& item : cases) {
+            auto* button = holder->findChild<QQuickItem*>(item.Name);
+            QVERIFY(button != nullptr);
+            QCOMPARE(face(button), item.Idle);
+            const QPoint at =
+                button->mapToScene(QPointF(button->width() / 2, 10)).toPoint();
+            QTest::mousePress(Window_, Qt::LeftButton, Qt::NoModifier, at);
+            QVERIFY(testing::SaveSnapshot(Window_, item.Name));
+            QTRY_COMPARE_WITH_TIMEOUT(face(button), item.Pressed, 10000);
+            QCOMPARE(button->property("down").toBool(), true);
+            QTest::mouseRelease(Window_, Qt::LeftButton, Qt::NoModifier, at);
+        }
+        QVERIFY(Theme_->primaryPressed() != Theme_->primaryHover());
+        QVERIFY(Theme_->pressedBackground() != Theme_->hoverBackground());
     }
 };
 

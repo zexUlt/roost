@@ -25,6 +25,9 @@ Dialog {
     objectName: "confirmDialog"
     parent: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     width: Math.min(420, parent.width - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape

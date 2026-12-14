@@ -77,6 +77,9 @@ Dialog {
     objectName: "linkEditor"
     title: root.model !== null ? "Links of " + root.model.instance + " (" + root.model.panel + ")" : "Links"
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     width: Math.min(480, (Overlay.overlay ? Overlay.overlay.width : 480) - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape

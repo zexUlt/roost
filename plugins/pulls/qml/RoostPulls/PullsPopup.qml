@@ -195,6 +195,9 @@ Popup {
     // Modal as the palette: a press outside closes and does not act on what
     // lies under it, and the keyboard goes back where it was.
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     // The focus is set once the popup is open (not in onAboutToShow: the
     // scope is not ready), the cursor is on the first row.
@@ -222,7 +225,7 @@ Popup {
                 anchors.topMargin: -(index + 1) + 2
                 anchors.bottomMargin: -(index + 1) - 2
                 radius: Roost.theme.radiusControl + index + 1
-                color: Roost.theme.text
+                color: Roost.theme.shadow
                 opacity: 0.04
             }
         }

@@ -2113,6 +2113,9 @@ FocusScope {
 
         objectName: "sessionsTrustDialog"
         modal: true
+        Overlay.modal: Rectangle {
+            color: Roost.theme.scrim
+        }
         width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
@@ -2200,6 +2203,9 @@ FocusScope {
 
         objectName: "sessionsQuestionDialog"
         modal: true
+        Overlay.modal: Rectangle {
+            color: Roost.theme.scrim
+        }
         width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 420) - 2 * Roost.theme.windowMargin)
         anchors.centerIn: Overlay.overlay
         closePolicy: Popup.CloseOnEscape
@@ -2335,7 +2341,7 @@ FocusScope {
         background: Rectangle {
             implicitWidth: 64
             radius: Roost.theme.radiusControl
-            color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.surface)
+            color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.surface)
             border.width: 1
             border.color: control.primary && control.enabled ? color : Roost.theme.line
 
@@ -2403,7 +2409,7 @@ FocusScope {
             radius: Roost.theme.radiusControl
             color: Roost.theme.inputBackground
             border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.line
+            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
         }
     }
 
@@ -2442,7 +2448,7 @@ FocusScope {
             radius: Roost.theme.radiusControl
             color: Roost.theme.inputBackground
             border.width: 1
-            border.color: Roost.theme.line
+            border.color: Roost.theme.controlBorder
 
             Rectangle {
                 anchors.fill: parent
@@ -3774,7 +3780,7 @@ FocusScope {
                     radius: Roost.theme.radiusControl
                     color: Roost.theme.inputBackground
                     border.width: promptInput.activeFocus ? Roost.theme.cursorRingWidth : 1
-                    border.color: promptInput.activeFocus ? Roost.theme.focus : Roost.theme.line
+                    border.color: promptInput.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
                 }
 
                 Label {

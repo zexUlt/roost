@@ -275,7 +275,7 @@ Item {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: area.headText
-                color: Roost.theme.textSecondary
+                color: area.dead ? Roost.theme.textMuted : Roost.theme.textSecondary
                 font.bold: true
                 elide: Text.ElideMiddle
             }
@@ -308,7 +308,6 @@ Item {
             anchors.rightMargin: Roost.theme.cornerInset
             height: Math.max(0, area.fullHeight - 1 - area.headerHeight - (area.dead ? deadBar.height : 0))
             focus: true
-            opacity: area.dead ? 0.5 : 1
             font: Roost.theme.terminalFont
             session: area.shellId !== "" ? ({
                     "agent": "shell",
@@ -403,7 +402,7 @@ Item {
 
         background: Rectangle {
             radius: Roost.theme.radiusControl
-            color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
+            color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
         }
     }
 
