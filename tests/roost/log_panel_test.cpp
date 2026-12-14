@@ -1010,6 +1010,27 @@ private slots:
                                   TIMEOUT_MS);  // AlwaysOff
     }
 
+    // The bar is always on while the lines do not fit and lies over the right
+    // edge of the list: a line stops before it.
+    void ALineStopsBeforeTheScrollBar() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
+                                 TIMEOUT_MS);
+        constexpr qreal BAR_WIDTH = 6;
+        QQuickItem* line = window->LineWith("row 399");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            line->width() <= window->List()->width() - BAR_WIDTH,
+            qPrintable(QString::number(line->width())), TIMEOUT_MS);
+    }
+
     // While the list is not following, "To end" is at its bottom edge: a click
     // goes to the end and follows again, the keyboard stays where it was, the
     // button is not in the Tab order, and End does the same.

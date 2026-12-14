@@ -372,7 +372,8 @@ FocusScope {
                 id: line
 
                 objectName: "logLine"
-                width: parent.width
+                // The always-on bar lies over the list: the line stops before it.
+                width: parent.width - (list.contentHeight > list.height ? list.ScrollBar.vertical.width : 0)
                 font: Roost.theme.terminalFont
                 color: root.levelColor(row.level)
                 elide: Text.ElideRight

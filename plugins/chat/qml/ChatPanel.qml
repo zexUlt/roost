@@ -1062,7 +1062,8 @@ FocusScope {
                                 objectName: "chatRowRing"
                                 x: 2
                                 y: 0
-                                width: parent.width - 4
+                                // The always-on bar lies over the feed's right edge: the ring stops before it.
+                                width: parent.width - 2 - Math.max(2, feed.contentHeight > feed.height ? feed.ScrollBar.vertical.width : 0)
                                 height: assistantRow.textHeight
                                 visible: assistantText.activeFocus
                                 radius: Roost.theme.radiusControl
