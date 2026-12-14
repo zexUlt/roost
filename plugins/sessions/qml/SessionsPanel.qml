@@ -2643,8 +2643,8 @@ FocusScope {
 
         // The bar lies in the panel padding right of the list: the rows keep
         // their width, and nothing is reserved while the list fits. It is
-        // visible whenever the list can scroll, not only while it moves. It
-        // takes no focus: the keys stay with the list.
+        // visible whenever the list can scroll, not only while it moves (the
+        // shared ScrollBar of Roost.Api).
         ScrollBar.vertical: ScrollBar {
             objectName: "sessionListBar"
             parent: list.parent
@@ -2652,13 +2652,9 @@ FocusScope {
             anchors.bottom: list.bottom
             anchors.left: list.right
             anchors.leftMargin: 4
-            width: 6
-            padding: 0
-            focusPolicy: Qt.NoFocus
             // The bar left the list for the padding: it follows the list's
             // `visible` (the new-session form hides the list) itself.
             visible: list.visible && list.contentHeight > list.height
-            policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             // The wheel over the bar is the wheel over the list.
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -2667,12 +2663,6 @@ FocusScope {
                     const bottom = top + list.contentHeight - list.height;
                     list.contentY = Math.max(top, Math.min(bottom, list.contentY - event.angleDelta.y));
                 }
-            }
-            contentItem: Rectangle {
-                implicitWidth: 6
-                radius: width / 2
-                color: Roost.theme.textMuted
-                opacity: parent.pressed ? 1 : 0.6
             }
         }
 
@@ -3292,6 +3282,7 @@ FocusScope {
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
             clip: true
+            ScrollBar.vertical: ScrollBar {}
 
             // Scrolls by the least that puts the control inside the view, with
             // room for the ring of its focus. A control outside the content

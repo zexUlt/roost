@@ -40,6 +40,8 @@ qt_add_qml_module(roost_qml_api
     QML_FILES
         Icon.qml
         ListsToggle.qml
+        ScrollBar.qml
+        ToEndButton.qml
     NO_CACHEGEN
 )
 

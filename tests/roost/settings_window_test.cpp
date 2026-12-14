@@ -3511,6 +3511,32 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // The bar of the page is always on while the page overflows and lies over
+    // the right edge of the scroll view: the page, with the ring of its
+    // controls, stops before it.
+    void ThePageWithItsRingStopsBeforeTheScrollBar() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PageIsShown(*window, "appearancePage") &&
+                                     window->Find("settingsPages") != nullptr &&
+                                     window->Find("settingsPages")->width() > 0,
+                                 TIMEOUT_MS);
+        window->Window()->setHeight(1);
+        QQuickItem* scroll = window->Find("settingsScroll");
+        QQuickItem* pages = window->Find("settingsPages");
+        QVERIFY(scroll != nullptr && pages != nullptr);
+        auto* flickable = scroll->property("contentItem").value<QQuickItem*>();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            flickable->property("contentHeight").toReal() > flickable->height(),
+            TIMEOUT_MS);
+        constexpr qreal barWidth = 6;
+        const qreal ring = window->Object.get()->property("ringSpace").toReal();
+        const qreal right =
+            pages->mapRectToItem(scroll, pages->boundingRect()).right() + ring;
+        QVERIFY2(right <= scroll->width() - barWidth,
+                 qPrintable(QString::number(right)));
+    }
+
     // The page with its headings, for a person to look at
     // (ROOST_TEST_SNAPSHOTS names the directory; without it nothing is saved).
     void TheKeysPageWithCategoriesIsDrawn() {

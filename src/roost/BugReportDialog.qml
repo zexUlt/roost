@@ -116,11 +116,13 @@ Dialog {
 
         contentWidth: availableWidth
         clip: true
+        ScrollBar.vertical: ScrollBar {}
 
         ColumnLayout {
             id: column
 
-            width: scroll.availableWidth
+            // The bar lies over the body: its room is kept whether it shows or not.
+            width: scroll.availableWidth - scroll.ScrollBar.vertical.width
             spacing: 8
 
             Label {
@@ -134,6 +136,7 @@ Dialog {
                 id: descriptionScroll
 
                 objectName: "descriptionScroll"
+                ScrollBar.vertical: ScrollBar {}
                 Layout.fillWidth: true
                 // At a low window the field is no higher than the visible
                 // body, so that its cursor is never under the edge of the

@@ -968,6 +968,120 @@ private slots:
                  window->Singleton->theme()->textMuted());
     }
 
+    // The one scroll bar of Roost.Api: width 6, a handle of the token
+    // `textMuted`, no focus, there while the lines do not fit and gone when
+    // they do.
+    void TheListHasTheSharedScrollBar() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : window->List()->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(bar->width(), 6.0, TIMEOUT_MS);
+        QCOMPARE(bar->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        QTRY_COMPARE_WITH_TIMEOUT(bar->property("policy").toInt(), 2,
+                                  TIMEOUT_MS);  // AlwaysOn
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        auto* handle = bar->property("contentItem").value<QQuickItem*>();
+        QVERIFY(handle != nullptr);
+        QCOMPARE(handle->width(), 6.0);
+        QCOMPARE(handle->property("radius").toReal(), 3.0);
+        QCOMPARE(handle->opacity(), 1.0);
+        QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
+                 window->Singleton->theme()->textMuted());
+
+        // A filter that leaves a few lines: they fit, the bar is gone.
+        QVERIFY(window->Model()->setProperty("text", "row 399"));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(bar->property("policy").toInt(), 1,
+                                  TIMEOUT_MS);  // AlwaysOff
+    }
+
+    // The bar is always on while the lines do not fit and lies over the right
+    // edge of the list: a line stops before it.
+    void ALineStopsBeforeTheScrollBar() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
+                                 TIMEOUT_MS);
+        constexpr qreal barWidth = 6;
+        QQuickItem* line = window->LineWith("row 399");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            line->width() <= window->List()->width() - barWidth,
+            qPrintable(QString::number(line->width())), TIMEOUT_MS);
+    }
+
+    // While the list is not following, "To end" is at its bottom edge: a click
+    // goes to the end and follows again, the keyboard stays where it was, the
+    // button is not in the Tab order, and End does the same.
+    void TheToEndButtonLeadsBackToTheEnd() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load", QStringLiteral("row %1").arg(n));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            AtEnd(*window) && ContentY(*window) > 0 &&
+                !window->List()->property("pinQueued").toBool(),
+            TIMEOUT_MS);
+        QQuickItem* button = window->Find("logToEnd");
+        QVERIFY(button != nullptr);
+        QVERIFY(!button->isVisible());
+        QCOMPARE(button->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+
+        // Scrolled up: the button shows.
+        QVERIFY(Flick(*window, 800));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Panel()->property("following").toBool(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "to-end"));
+        QVERIFY(button->x() + button->width() <=
+                window->List()->x() + window->List()->width());
+        QCOMPARE(button->property("activeFocusOnTab").toBool(), false);
+
+        // A click: the end, following, the list keeps the keyboard.
+        Click(*window, button);
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel()->property("following").toBool(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isVisible(), TIMEOUT_MS);
+        QVERIFY(window->List()->hasActiveFocus());
+
+        // End does the same.
+        QVERIFY(Flick(*window, 800));
+        QTRY_VERIFY_WITH_TIMEOUT(button->isVisible(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_End);
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isVisible(), TIMEOUT_MS);
+        QVERIFY(AtEnd(*window));
+    }
+
     // The list stays at its end while lines come, stops when the user scrolls
     // up (new lines do not move it), and goes on when the user is at the end
     // again.
