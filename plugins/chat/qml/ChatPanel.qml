@@ -1468,7 +1468,7 @@ FocusScope {
                 id: toEndButton
 
                 objectName: "chatToEnd"
-                text: "↓ Latest"
+                text: "Latest"
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: (feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0) + 8

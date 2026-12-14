@@ -389,7 +389,7 @@ FocusScope {
     // button does not take the keyboard (the shared ToEndButton).
     ToEndButton {
         objectName: "logToEnd"
-        text: "↓ To end"
+        text: "To end"
         anchors.right: list.right
         anchors.bottom: list.bottom
         anchors.rightMargin: (list.ScrollBar.vertical ? list.ScrollBar.vertical.width : 0) + 8

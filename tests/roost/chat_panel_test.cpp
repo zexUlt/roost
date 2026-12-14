@@ -801,6 +801,14 @@ private slots:
             QAccessible::queryAccessibleInterface(In("chatToEnd"));
         QVERIFY(accessible != nullptr &&
                 accessible->text(QAccessible::Name).contains("Latest"));
+        // The arrow is the Tabler arrow-down, not a font glyph.
+        QQuickItem* arrow =
+            In("chatToEnd")->findChild<QQuickItem*>("toEndIcon");
+        QVERIFY(arrow != nullptr);
+        QVERIFY(arrow->property("paths").toString().contains("M12 5l0 14"));
+        QVERIFY(arrow->property("paths").toString().contains("M18 13l-6 6"));
+        QCOMPARE(In("chatToEnd")->property("text").toString(),
+                 QString("Latest"));
     }
 
     void TheToEndButtonDoesNotFlickerWhileTheFeedFollowsTheEnd() {

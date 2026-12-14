@@ -17,13 +17,26 @@ Button {
     rightPadding: 12
     font: Roost.theme.rowFont
 
-    contentItem: Text {
-        text: control.text
-        font: control.font
-        elide: Text.ElideRight
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        color: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+    contentItem: Row {
+        spacing: 6
+
+        Icon {
+            objectName: "toEndIcon"
+            anchors.verticalCenter: parent.verticalCenter
+            // Tabler arrow-down (THIRD_PARTY_LICENSES)
+            paths: '<path d="M12 5l0 14"/><path d="M18 13l-6 6"/><path d="M6 13l6 6"/>'
+            color: label.color
+        }
+
+        Text {
+            id: label
+
+            anchors.verticalCenter: parent.verticalCenter
+            text: control.text
+            font: control.font
+            elide: Text.ElideRight
+            color: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        }
     }
 
     background: Rectangle {
