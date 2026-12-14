@@ -372,7 +372,8 @@ FocusScope {
                 id: line
 
                 objectName: "logLine"
-                width: parent.width
+                // The always-on bar lies over the list: the line stops before it.
+                width: parent.width - (list.contentHeight > list.height ? list.ScrollBar.vertical.width : 0)
                 font: Roost.theme.terminalFont
                 color: root.levelColor(row.level)
                 elide: Text.ElideRight
@@ -380,6 +381,24 @@ FocusScope {
                 textFormat: Text.PlainText
                 text: (row.time ? Qt.formatDateTime(row.time, "MM-dd HH:mm:ss.zzz") + " " : "") + (row.level !== "" ? row.level + " " : "") + row.source + " " + (row.category !== "" ? row.category + ": " : "") + root.shownText(row.text)
             }
+        }
+    }
+
+    // The way to the end for the mouse (End is the keyboard's): shown while the
+    // list is not following. A click scrolls there and follows again; the
+    // button does not take the keyboard (the shared ToEndButton).
+    ToEndButton {
+        objectName: "logToEnd"
+        text: "↓ To end"
+        anchors.right: list.right
+        anchors.bottom: list.bottom
+        anchors.rightMargin: (list.ScrollBar.vertical ? list.ScrollBar.vertical.width : 0) + 8
+        anchors.bottomMargin: 8
+        visible: !root.following
+        Accessible.name: "To end"
+        onClicked: {
+            root.following = true;
+            list.positionViewAtEnd();
         }
     }
 

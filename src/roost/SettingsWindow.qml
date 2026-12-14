@@ -1969,10 +1969,11 @@ ApplicationWindow {
             id: scroll
 
             objectName: "settingsScroll"
+            ScrollBar.vertical: ScrollBar {}
             // The least width of a page, with the room of the ring at both
             // sides: the one of the page shown, and no less than the Keys
             // rows need, so that the window does not grow when Keys is chosen.
-            Layout.minimumWidth: Math.max(pages.Layout.minimumWidth, keysPage.leastWidth) + 2 * root.ringSpace + leftPadding + rightPadding
+            Layout.minimumWidth: Math.max(pages.Layout.minimumWidth, keysPage.leastWidth) + 2 * root.ringSpace + scroll.ScrollBar.vertical.width + leftPadding + rightPadding
             // The page scrolls, but it stays in sight: its title and one row of
             // a form (the window's height is the list's, when that is more).
             Layout.minimumHeight: root.pageLeastHeight
@@ -2008,8 +2009,11 @@ ApplicationWindow {
             ColumnLayout {
                 id: pages
 
+                objectName: "settingsPages"
                 x: root.ringSpace
-                width: parent.width - 2 * root.ringSpace
+                // The always-on bar lies over the right edge: the right ring
+                // (outside the column) stops before it.
+                width: parent.width - 2 * root.ringSpace - scroll.ScrollBar.vertical.width
                 spacing: 8
 
                 Label {

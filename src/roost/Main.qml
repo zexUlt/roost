@@ -1310,14 +1310,17 @@ ApplicationWindow {
             ListView {
                 id: problemsList
 
+                objectName: "problemsList"
                 anchors.fill: parent
                 anchors.margins: 4
                 clip: true
+                ScrollBar.vertical: ScrollBar {}
                 model: root.shownProblems
                 delegate: Label {
                     required property string modelData
 
-                    width: ListView.view.width
+                    // The always-on bar lies over the list: the text stops before it.
+                    width: ListView.view.width - (ListView.view.contentHeight > ListView.view.height ? ListView.view.ScrollBar.vertical.width : 0)
                     // The text comes from plugins and roostd: as written, not as HTML.
                     textFormat: Text.PlainText
                     text: modelData
