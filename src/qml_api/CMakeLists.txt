@@ -39,6 +39,8 @@ qt_add_qml_module(roost_qml_api
         updates.hpp
     QML_FILES
         ListsToggle.qml
+        ScrollBar.qml
+        ToEndButton.qml
     NO_CACHEGEN
 )
 

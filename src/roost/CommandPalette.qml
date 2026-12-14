@@ -467,6 +467,7 @@ Popup {
             model: root.commandMode ? paletteModel : sessionModel
             currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
             // No delegates are made ahead of the view: one that is still being
             // made when the filter shrinks the list is cancelled with a Qt warning.
             cacheBuffer: 0

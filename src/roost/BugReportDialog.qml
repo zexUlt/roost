@@ -116,6 +116,7 @@ Dialog {
 
         contentWidth: availableWidth
         clip: true
+        ScrollBar.vertical: ScrollBar {}
 
         ColumnLayout {
             id: column
@@ -134,6 +135,7 @@ Dialog {
                 id: descriptionScroll
 
                 objectName: "descriptionScroll"
+                ScrollBar.vertical: ScrollBar {}
                 Layout.fillWidth: true
                 // At a low window the field is no higher than the visible
                 // body, so that its cursor is never under the edge of the

@@ -1313,6 +1313,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 4
                 clip: true
+                ScrollBar.vertical: ScrollBar {}
                 model: root.shownProblems
                 delegate: Label {
                     required property string modelData

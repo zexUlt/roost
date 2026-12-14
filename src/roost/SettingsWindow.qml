@@ -1969,6 +1969,7 @@ ApplicationWindow {
             id: scroll
 
             objectName: "settingsScroll"
+            ScrollBar.vertical: ScrollBar {}
             // The least width of a page, with the room of the ring at both
             // sides: the one of the page shown, and no less than the Keys
             // rows need, so that the window does not grow when Keys is chosen.

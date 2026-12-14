@@ -1463,13 +1463,11 @@ FocusScope {
             // scrolls there and the feed follows new items again. It does not
             // take the keyboard, so the input keeps it. It lies over the last
             // visible line, as in chat apps, and leaves the scroll bar free.
-            ChatButton {
+            ToEndButton {
                 id: toEndButton
 
                 objectName: "chatToEnd"
                 text: "↓ Latest"
-                focusPolicy: Qt.NoFocus
-                z: 2
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: (feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0) + 8
@@ -1605,6 +1603,7 @@ FocusScope {
 
                 ScrollView {
                     focus: true
+                    ScrollBar.vertical: ScrollBar {}
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(input.implicitHeight, 120)
 

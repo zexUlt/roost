@@ -383,6 +383,24 @@ FocusScope {
         }
     }
 
+    // The way to the end for the mouse (End is the keyboard's): shown while the
+    // list is not following. A click scrolls there and follows again; the
+    // button does not take the keyboard (the shared ToEndButton).
+    ToEndButton {
+        objectName: "logToEnd"
+        text: "↓ To end"
+        anchors.right: list.right
+        anchors.bottom: list.bottom
+        anchors.rightMargin: (list.ScrollBar.vertical ? list.ScrollBar.vertical.width : 0) + 8
+        anchors.bottomMargin: 8
+        visible: !root.following
+        Accessible.name: "To end"
+        onClicked: {
+            root.following = true;
+            list.positionViewAtEnd();
+        }
+    }
+
     // The ring of the list that has the keyboard, inside its edge (it does not
     // move the lines): `focus`, `cursorRingWidth`, as the ring of a row.
     Rectangle {
