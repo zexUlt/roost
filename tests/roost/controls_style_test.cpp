@@ -322,12 +322,14 @@ private slots:
         QQmlComponent component(Engine_.get());
         component.setData(
             "import QtQuick\nimport Roost.Shell\n"
-            "Item { x: 20; y: 20; width: 280; height: 60\n"
+            "Item { x: 20; y: 20; width: 420; height: 60\n"
             "  Rectangle { anchors.fill: parent; color: \"white\" }\n"
             "  FormButton { objectName: \"pressPrimary\"; text: \"Primary\";"
             " primary: true; x: 10; y: 10; width: 120 }\n"
             "  FormButton { objectName: \"pressQuiet\"; text: \"Quiet\";"
-            " x: 150; y: 10; width: 120 } }",
+            " x: 150; y: 10; width: 120 }\n"
+            "  FormButton { objectName: \"pressDestructive\"; text: \"Kill\";"
+            " destructive: true; x: 290; y: 10; width: 120 } }",
             QUrl());
         auto* holder =
             qobject_cast<QQuickItem*>(component.create(Engine_->rootContext()));
@@ -348,6 +350,7 @@ private slots:
         } cases[] = {
             {"pressPrimary", Theme_->primary(), Theme_->primaryPressed()},
             {"pressQuiet", Theme_->surface(), Theme_->pressedBackground()},
+            {"pressDestructive", Theme_->error(), Theme_->errorPressed()},
         };
         for (const auto& item : cases) {
             auto* button = holder->findChild<QQuickItem*>(item.Name);
@@ -363,6 +366,7 @@ private slots:
         }
         QVERIFY(Theme_->primaryPressed() != Theme_->primaryHover());
         QVERIFY(Theme_->pressedBackground() != Theme_->hoverBackground());
+        QVERIFY(Theme_->errorPressed() != Theme_->errorHover());
     }
 };
 

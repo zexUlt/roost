@@ -104,6 +104,7 @@ class Theme : public QObject {
     // control pressed.
     Q_PROPERTY(QColor primaryPressed READ primaryPressed NOTIFY changed)
     Q_PROPERTY(QColor errorHover READ errorHover NOTIFY changed)
+    Q_PROPERTY(QColor errorPressed READ errorPressed NOTIFY changed)
     Q_PROPERTY(QColor pressedBackground READ pressedBackground NOTIFY changed)
     // The border of a field or a combo box: 3:1 against its neighbour.
     Q_PROPERTY(QColor controlBorder READ controlBorder NOTIFY changed)
@@ -241,6 +242,7 @@ public:
     QColor primaryText() const { return PrimaryText_; }
     QColor primaryPressed() const { return PrimaryPressed_; }
     QColor errorHover() const { return ErrorHover_; }
+    QColor errorPressed() const { return ErrorPressed_; }
     QColor pressedBackground() const { return PressedBackground_; }
     QColor controlBorder() const { return ControlBorder_; }
     QColor shadow() const { return Shadow_; }
@@ -357,6 +359,7 @@ private:
     QColor PrimaryText_;
     QColor PrimaryPressed_;
     QColor ErrorHover_;
+    QColor ErrorPressed_;
     QColor PressedBackground_;
     QColor ControlBorder_;
     QColor Shadow_;

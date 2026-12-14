@@ -25,7 +25,7 @@
 | `focus` | кольцо фокуса | `#225fc2` |
 | `attention` | то, что ждёт пользователя | `#8b500b` |
 | `primary`, `primaryHover`, `primaryText` | главная кнопка, под мышью, её текст | `#2e66ce`, `#2658b5`, `#ffffff` |
-| `primaryPressed`, `errorHover` | главная кнопка нажатая; кнопка необратимого действия под мышью и нажатая; белый текст 4.5:1 на обоих | `#1f4c9e`, `#a32026` |
+| `primaryPressed`, `errorHover`, `errorPressed` | главная кнопка нажатая; кнопка необратимого действия под мышью; она же нажатая; белый текст 4.5:1 на всех | `#1f4c9e`, `#a32026`, `#8a1b20` |
 | `pressedBackground` | тихая кнопка и строка нажатые (темнее `hoverBackground`); `text` и `textSecondary` на нём 4.5:1 | `#e6ecf2` |
 | `controlBorder` | рамка поля ввода и списка выбора, 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
 | `shadow`, `scrim` | цвет слоёв тени всплывающего окна (прозрачность задаёт окно); затемнение под модальным окном | `#18232e`, `#66000000` |
@@ -136,7 +136,7 @@
 
 | компонент | что это | токены и размеры |
 |---|---|---|
-| `FormButton` | кнопка диалога и формы; `primary` — главная; `flat` — без заливки и рамки, пока курсор не над ней («Release page» и «Dismiss» полосы обновления) | высота 34, отступы 12, `rowFont`, `radiusControl`; тихая: `surface`, рамка `line`, под мышью `hoverBackground`, нажатая `pressedBackground`; главная: `primary`, под мышью `primaryHover`, нажатая `primaryPressed`, текст `primaryText`; необратимая: `error`, под мышью и нажатая `errorHover`; недоступная: фон `controlBackground`, текст `textMuted`, без прозрачности |
+| `FormButton` | кнопка диалога и формы; `primary` — главная; `flat` — без заливки и рамки, пока курсор не над ней («Release page» и «Dismiss» полосы обновления) | высота 34, отступы 12, `rowFont`, `radiusControl`; тихая: `surface`, рамка `line`, под мышью `hoverBackground`, нажатая `pressedBackground`; главная: `primary`, под мышью `primaryHover`, нажатая `primaryPressed`, текст `primaryText`; необратимая: `error`, под мышью `errorHover`, нажатая `errorPressed`; недоступная: фон `controlBackground`, текст `textMuted`, без прозрачности |
 | `IconButton` (окно настроек, «Add key» и «Reset» страницы Keys) | `FormButton` без слова: квадрат 28×28, рисунок Tabler Icons 16×16 (обводка 2), подсказка через 600 мс | как у `FormButton`; цвет рисунка — цвет текста `FormButton`: `textSecondary`, под мышью `text`, недоступная `textMuted`; SVG собирается в QML с этим цветом (`QtQuick.Effects` и `QtQuick.Shapes` в пакет Linux не входят); имя для читателя экрана задаёт строка |
 | клавиша-кепка (`keycap`, строка страницы Keys) | одна клавиша сочетания в рамке, между кепками «+» | `controlBackground`, рамка 1 `line`, `radiusSmall`, отступы 6 по горизонтали и 3 по вертикали, текст шрифтом окна; «+» — `textMuted`, зазор 4 с обеих сторон |
 | пояснение строки формы (`SettingHelp`, окно настроек) | одна строка под строкой формы: что настройка делает и допустимые значения | `Label`, `textMuted`, шрифт окна, перенос по словам, отступ слева на ширину подписи и зазор (172), как у проблем настройки; цвет подсказки в поле («default: 13 pt») — `placeholderText` палитры, то есть `textMuted` |

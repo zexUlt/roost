@@ -48,6 +48,7 @@
     "primaryText": "#ffffff",
     "primaryPressed": "#1f4c9e",
     "errorHover": "#a32026",
+    "errorPressed": "#8a1b20",
     "pressedBackground": "#e6ecf2",
     "controlBorder": "#7d8b99",
     "shadow": "#18232e",

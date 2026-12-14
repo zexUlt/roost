@@ -72,6 +72,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"primaryText", "#ffffff"},
     {"primaryPressed", "#1f4c9e"},
     {"errorHover", "#a32026"},
+    {"errorPressed", "#8a1b20"},
     {"pressedBackground", "#e6ecf2"},
     {"controlBorder", "#7d8b99"},
     {"shadow", "#18232e"},
@@ -397,6 +398,7 @@ private slots:
             {"primaryText", "primaryHover", 4.5},
             {"primaryText", "primaryPressed", 4.5},
             {"primaryText", "errorHover", 4.5},
+            {"primaryText", "errorPressed", 4.5},
             {"text", "pressedBackground", 4.5},
             {"textSecondary", "pressedBackground", 4.5},
             // The border of a field is found by it alone (WCAG 1.4.11).
