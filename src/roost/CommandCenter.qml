@@ -36,7 +36,6 @@ Button {
     focusPolicy: Qt.TabFocus
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
-    implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     implicitWidth: 600
     topPadding: Roost.theme.rowGap + 2
     bottomPadding: Roost.theme.rowGap + 2
@@ -50,12 +49,12 @@ Button {
     contentItem: Row {
         spacing: 8
 
-        Text {
+        // Tabler Icons, icons/outline/search.svg (THIRD_PARTY_LICENSES).
+        Icon {
             objectName: "commandCenterIcon"
             anchors.verticalCenter: parent.verticalCenter
-            text: "⌕"
-            font: Roost.theme.headingFont
             color: control.hovered ? Roost.theme.textSecondary : Roost.theme.textMuted
+            paths: '<path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/>'
         }
 
         Text {

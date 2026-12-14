@@ -9,6 +9,7 @@
 
 #include <QAccessible>
 #include <QDir>
+#include <QFontMetricsF>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
@@ -1075,6 +1076,13 @@ private slots:
         QQuickItem* const bar = Bar();
         QVERIFY(field != nullptr && bar != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(field->height() > 0, TIMEOUT_MS);
+        // As high as a line of the row font (or the 16 px icon, if higher)
+        // and the padding of a row.
+        const double line = std::max(
+            16.0, QFontMetricsF(Singleton_->theme()->rowFont()).height());
+        const double pad = 2 * (Singleton_->theme()->rowGap() + 2);
+        QVERIFY2(std::abs(field->height() - (line + pad)) <= 1,
+                 qPrintable(QString::number(field->height())));
         QVERIFY2(field->height() < 34,
                  qPrintable(QString::number(field->height())));
         // As the platform has it: the buttons are shown on Linux only.

@@ -826,8 +826,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(InRow(ops, "headerUnread") != nullptr &&
                                      InRow(ops, "headerUnread")->isVisible(),
                                  TIMEOUT_MS);
-        QCOMPARE(InRow(ops, "headerUnread")->property("text").toString(),
-                 QString("● 1"));
+        QCOMPARE(InRow(ops, "headerUnread")
+                     ->findChild<QQuickItem*>("headerUnreadCount")
+                     ->property("text")
+                     .toString(),
+                 QString("1"));
         // The uncategorized header has no colour of a category.
         const int none = ViewRowOf(ALPHA) - 1;
         QCOMPARE(Role(none, "category").toString(), QString());

@@ -520,6 +520,14 @@ private slots:
         QVERIFY(title != nullptr);
         QCOMPARE(title->property("text").toString(), QString("Log"));
         QVERIFY(FindByName(area, "bottomPanelClose") != nullptr);
+        // The close mark is the Tabler x, 16 px, with the tip and the name.
+        QQuickItem* const x = FindByName(area, "bottomPanelCloseIcon");
+        QVERIFY(x != nullptr);
+        QCOMPARE(x->width(), 16.0);
+        QVERIFY(x->property("paths").toString().contains("M18 6l-12 12"));
+        QCOMPARE(
+            FindByName(area, "bottomPanelClose")->property("text").toString(),
+            QString());
         // Under the layout and above the bottom of the window; as wide as it.
         QQuickItem* content = window->Window()->contentItem();
         QTRY_VERIFY_WITH_TIMEOUT(

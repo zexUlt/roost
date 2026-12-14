@@ -1065,6 +1065,13 @@ private slots:
         QVERIFY(button->x() + button->width() <=
                 window->List()->x() + window->List()->width());
         QCOMPARE(button->property("activeFocusOnTab").toBool(), false);
+        // The arrow is the Tabler arrow-down, not a font glyph, and the label
+        // has no arrow in it.
+        QQuickItem* arrow = button->findChild<QQuickItem*>("toEndIcon");
+        QVERIFY(arrow != nullptr);
+        QVERIFY(arrow->property("paths").toString().contains("M12 5l0 14"));
+        QVERIFY(arrow->property("paths").toString().contains("M18 13l-6 6"));
+        QCOMPARE(button->property("text").toString(), QString("To end"));
 
         // A click: the end, following, the list keeps the keyboard.
         Click(*window, button);

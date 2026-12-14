@@ -888,6 +888,12 @@ target_compile_definitions(sessions_panel_test PRIVATE
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins"
     SESSIONS_PLUGIN_DIR="${PROJECT_SOURCE_DIR}/plugins/sessions")
 add_dependencies(sessions_panel_test roostd fake_tui claude-adapter sessions_qml)
+# The raster of the fold mark at a device pixel ratio of 2 (a ratio is set per
+# process, so the case is run again with QT_SCALE_FACTOR).
+add_test(NAME sessions_panel_test_2x COMMAND sessions_panel_test
+    TheSessionsAreUnderTheHeaderOfTheirCategory)
+set_tests_properties(sessions_panel_test_2x PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QT_SCALE_FACTOR=2")
 
 # The click on a desktop notification in the window: the session opens as with
 # Enter on its row (the command sessions.open of the sessions panel).
@@ -1091,6 +1097,11 @@ target_compile_definitions(palette_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
 add_dependencies(palette_test roostd fake_tui fixture_backend claude-adapter sessions_qml)
+# The raster of the search mark at a device pixel ratio of 2 (see
+# sessions_panel_test_2x).
+add_test(NAME palette_test_2x COMMAND palette_test TheFilterIsFuzzyCaseBlindAndStable)
+set_tests_properties(palette_test_2x PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QT_SCALE_FACTOR=2")
 
 # The field of the palette in the top strip of the window (CommandCenter.qml):
 # a click and the key open the same palette, plain text finds a session, ">"

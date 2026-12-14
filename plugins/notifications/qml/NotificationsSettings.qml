@@ -615,12 +615,14 @@ Item {
             border.width: 1
             border.color: box.checked ? color : Roost.theme.textMuted
 
-            Text {
+            // Tabler Icons, icons/outline/check.svg (THIRD_PARTY_LICENSES).
+            Icon {
+                objectName: "checkMark"
                 anchors.centerIn: parent
                 visible: box.checked
-                text: "✓"
-                font: box.font
+                size: 14
                 color: Roost.theme.primaryText
+                paths: '<path d="M5 12l5 5l10 -10"/>'
             }
 
             Rectangle {
@@ -848,10 +850,21 @@ Item {
         PageLink {
             objectName: "variablesToggle"
             visible: customBox.checked
-            text: (root.variablesOpen ? "▾ " : "▸ ") + "What can I use?"
+            leftPadding: 4 + 16 + 4
+            text: "What can I use?"
             Accessible.name: "What can I use?"
             Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
             onClicked: root.variablesOpen = !root.variablesOpen
+
+            // Tabler Icons, icons/outline/chevron-down.svg and chevron-right.svg
+            // (THIRD_PARTY_LICENSES).
+            Icon {
+                objectName: "variablesFoldMark"
+                x: 4
+                anchors.verticalCenter: parent.verticalCenter
+                color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                paths: root.variablesOpen ? '<path d="M6 9l6 6l6 -6"/>' : '<path d="M9 6l6 6l-6 6"/>'
+            }
         }
 
         ColumnLayout {

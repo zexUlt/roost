@@ -7,8 +7,8 @@ import Roost.Api
 // the chat panel show. `session` is a SessionRef {agent, id} or null; the
 // button is not there while the session has no pull request. `show()` opens
 // the list (the command pulls.show); `room` is the width that the button may
-// take before it goes compact (`7 ✗` instead of `7 · 1 failing`), `maxWidth`
-// the room of the popup.
+// take before it goes compact (`7` and a `circle-x` icon instead of
+// `7 · 1 failing`), `maxWidth` the room of the popup.
 //
 // A quiet button: no fill, `hoverBackground` under the mouse, 34 high,
 // `radiusControl`. Not FormButton of the shell: a plugin does not import it,
@@ -28,7 +28,9 @@ Button {
     readonly property int count: popup.count
     readonly property var worst: popup.worst
     readonly property string full: popup.count + (worst ? " · " + worst.count + " " + worst.word : "")
-    readonly property string compact: popup.count + (worst ? " " + popup.worstGlyph : "")
+    readonly property string compact: popup.count + (worst && popup.worstGlyph !== "" ? " " + popup.worstGlyph : "")
+    // The failing mark of the narrow caption: Tabler Icons, icons/outline/circle-x.svg (THIRD_PARTY_LICENSES).
+    readonly property bool failMark: narrow && worst !== null && worst.word === "failing"
     readonly property bool narrow: room < 16 + 6 + fullMetrics.width + 20
     // What the button says: the full words, or the compact form when narrow.
     readonly property string caption: narrow ? compact : full
@@ -75,7 +77,7 @@ Button {
     }
 
     contentItem: Item {
-        implicitWidth: 16 + 6 + captionLabel.implicitWidth
+        implicitWidth: 16 + 6 + captionLabel.implicitWidth + (control.failMark ? 4 + 14 : 0)
         implicitHeight: 16
 
         Icon {
@@ -96,6 +98,17 @@ Button {
             text: control.caption
             font: control.font
             color: control.textColor
+        }
+
+        Icon {
+            objectName: "failingMark"
+            visible: control.failMark
+            anchors.left: captionLabel.right
+            anchors.leftMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            size: 14
+            color: control.textColor
+            paths: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>'
         }
     }
 

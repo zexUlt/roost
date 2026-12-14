@@ -161,10 +161,22 @@ Item {
             implicitHeight: area.headerHeight
             leftPadding: 8
             rightPadding: 8
-            text: "×"
             // A press does not take the keyboard from the panel or the layout.
             focusPolicy: Qt.NoFocus
             Accessible.name: "Close panel"
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: "Close panel"
+
+            // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
+            contentItem: Item {}
+
+            Icon {
+                objectName: "bottomPanelCloseIcon"
+                anchors.centerIn: parent
+                color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
+            }
             onClicked: area.closeRequested()
         }
     }
