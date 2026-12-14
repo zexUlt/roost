@@ -58,9 +58,16 @@ jsonrpc::Result FromResponse(const QJsonObject& response) {
     return std::unexpected(std::move(result));
 }
 
-// The session waits for a human: `waitingFor` of the listing, or `blocked`.
-bool Waits(const QString& state, const QString& waitingFor) {
-    return !waitingFor.isEmpty() || state == Key("blocked");
+// A dialog of the terminal is open: `waitingFor` of the listing, or `status:
+// waiting` without it.
+bool DialogOpen(const QString& waitingFor, const QString& status) {
+    return !waitingFor.isEmpty() || status == Key("waiting");
+}
+
+// The session waits for a human: a dialog, or `blocked`.
+bool Waits(const QString& state, const QString& waitingFor,
+           const QString& status) {
+    return DialogOpen(waitingFor, status) || state == Key("blocked");
 }
 
 // What an open dialog of the terminal is, by `waitingFor`: the person reads it
@@ -261,6 +268,7 @@ struct ChatSessions::Chat {
     QString Cwd;
     QString State;
     QString WaitingFor;
+    QString Status;
     bool Present = true;
     // Why the session is not read; empty: it is.
     QString Problem;
@@ -379,12 +387,15 @@ void ChatSessions::OnRuntime(const QJsonObject& runtime) {
 }
 
 QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
-    const QString state = !chat.Present                        ? Key("removed")
-                          : Waits(chat.State, chat.WaitingFor) ? Key("blocked")
-                                                               : chat.State;
+    const QString state = !chat.Present ? Key("removed")
+                          : Waits(chat.State, chat.WaitingFor, chat.Status)
+                              ? Key("blocked")
+                              : chat.State;
     QJsonObject status{{Key("state"), state}};
-    if (chat.Present && !chat.WaitingFor.isEmpty()) {
-        status.insert(Key("detail"), chat.WaitingFor);
+    if (chat.Present && DialogOpen(chat.WaitingFor, chat.Status)) {
+        status.insert(Key("detail"), chat.WaitingFor.isEmpty()
+                                         ? Key("dialog open")
+                                         : chat.WaitingFor);
     }
     if (!chat.Problem.isEmpty()) {
         status.insert(Key("problem"), chat.Problem);
@@ -579,7 +590,7 @@ void ChatSessions::OnFileEvent(const QString& path) {
         FindTranscript(*chat);
         ReplacedFile(*chat);
         ScheduleRead(*chat, false);
-        if (Waits(chat->State, chat->WaitingFor)) {
+        if (Waits(chat->State, chat->WaitingFor, chat->Status)) {
             // The person answered in the terminal, or the agent went on.
             Host_.PollSoon();
         }
@@ -707,7 +718,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         read.List ? std::move(read.List) : std::make_unique<ChatList>();
     next->SetQueued(queued);
     next->FlushQueued();
-    next->SetWaiting(Waits(chat.State, chat.WaitingFor));
+    next->SetWaiting(Waits(chat.State, chat.WaitingFor, chat.Status));
     next->TakeChanged();
     log(*next);
     const ItemsDiff diff = DiffItems(chat.List->Items(), next->Items());
@@ -739,6 +750,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     chat.Cwd = found->WorkingDirectory;
     chat.State = found->State;
     chat.WaitingFor = found->WaitingFor;
+    chat.Status = found->Status;
     if (changed) {
         // Another file: the cursor, the answer that is on its way and the
         // path are the old one's.
@@ -759,7 +771,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     if (chat.Loaded && !changed) {
         // The change of what the session waits for: the one `tool`, and no
         // read.
-        chat.List->SetWaiting(Waits(chat.State, chat.WaitingFor));
+        chat.List->SetWaiting(Waits(chat.State, chat.WaitingFor, chat.Status));
         PublishItems(chat, chat.List->TakeChanged());
     }
     PublishStatus(chat);
@@ -774,7 +786,14 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     }
 }
 
-void ChatSessions::OnListing(const std::vector<Session>& sessions) {
+void ChatSessions::OnListing(const std::vector<Session>& sessions,
+                             unsigned long long run) {
+    // Runs end in any order: one that started before the applied one is older
+    // news.
+    if (run < Applied_) {
+        return;
+    }
+    Applied_ = run;
     Listing_ = sessions;
     Listed_ = true;
     for (auto& [id, chat] : Chats_) {
@@ -933,7 +952,8 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
     };
     // The state is that of a run of `claude agents` that starts now, not of
     // the last poll.
-    Host_.RunListing([this, id, text = text.toString(),
+    const unsigned long long started = BeginListing();
+    Host_.RunListing([this, id, started, text = text.toString(),
                       pictures = *std::move(pictures),
                       reply = std::move(reply)](
                          std::expected<std::vector<Session>, QString> run) {
@@ -942,7 +962,7 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
             return;
         }
         // As the poll's: the status of the chat is not left to the next poll.
-        OnListing(*run);
+        OnListing(*run, started);
         const Session* session = Find(*run, id);
         if (session == nullptr) {
             reply(InvalidParams(
@@ -951,7 +971,7 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
         }
         // An open dialog only: Enter would pick its highlighted option. A
         // `blocked` without it (a question in plain text) takes a prompt.
-        if (!session->WaitingFor.isEmpty()) {
+        if (DialogOpen(session->WaitingFor, session->Status)) {
             reply(Failed(DialogText(session->WaitingFor)));
             return;
         }
@@ -1033,11 +1053,12 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                 Options_.PasteSettle, this, [this, requests, at, reply] {
                     const QString id =
                         requests[at + 1].value(Key("session")).toString();
+                    const unsigned long long started = BeginListing();
                     Host_.RunListing(
-                        [this, id, requests, at, reply](
+                        [this, id, started, requests, at, reply](
                             std::expected<std::vector<Session>, QString> run) {
                             if (run) {
-                                OnListing(*run);
+                                OnListing(*run, started);
                             }
                             const Session* session =
                                 run ? Find(*run, id) : nullptr;
@@ -1046,7 +1067,8 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                                 : session == nullptr
                                     ? QStringLiteral(
                                           "session is not in the listing")
-                                : !session->WaitingFor.isEmpty()
+                                : DialogOpen(session->WaitingFor,
+                                             session->Status)
                                     ? DialogText(session->WaitingFor)
                                     : QString();
                             if (!why.isEmpty()) {
@@ -1066,7 +1088,7 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
 void ChatSessions::Interrupt(const QString& id, Reply reply) {
     const Session* session = Find(Listing_, id);
     if (session == nullptr || session->State != Key("working") ||
-        Waits(session->State, session->WaitingFor)) {
+        Waits(session->State, session->WaitingFor, session->Status)) {
         reply(Failed(QStringLiteral("nothing to interrupt")));
         return;
     }

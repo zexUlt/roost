@@ -85,7 +85,12 @@ public:
 
     // The sessions of the last successful run of `claude agents`.
     // The files of the pictures of a session that is not in it go away.
-    void OnListing(const std::vector<Session>& sessions);
+    // `run` is the number BeginListing gave when the run started; a listing
+    // that started before the last applied one is ignored.
+    void OnListing(const std::vector<Session>& sessions,
+                   unsigned long long run);
+    // Numbers a run of `claude agents`, at its start.
+    unsigned long long BeginListing() { return ++Started_; }
 
     // `reply` gets {rev, items, more, status, runtime}, or InvalidParams for a
     // session that the last listing does not have. Counts one open on success;
@@ -148,6 +153,8 @@ private:
     QFileSystemWatcher Watcher_;
     std::vector<Session> Listing_;
     bool Listed_ = false;
+    unsigned long long Started_ = 0;
+    unsigned long long Applied_ = 0;
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
     std::set<QString> Warned_;

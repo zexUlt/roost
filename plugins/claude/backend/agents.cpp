@@ -168,6 +168,7 @@ std::expected<Listing, QString> ParseAgents(QByteArrayView output) {
             entry.value(QStringLiteral("cwd")).toString();
         session.TranscriptId =
             entry.value(QStringLiteral("sessionId")).toString();
+        session.Status = entry.value(QStringLiteral("status")).toString();
         const QJsonValue waiting = entry.value(QStringLiteral("waitingFor"));
         session.WaitingFor =
             waiting.isString()
