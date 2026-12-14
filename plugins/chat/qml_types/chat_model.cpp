@@ -1,6 +1,7 @@
 #include "chat/qml_types/chat_model.hpp"
 
 #include <QDebug>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <iterator>
@@ -157,14 +158,56 @@ void ChatModel::applyItems(const QVariantList& raw) {
     refreshLastUser();
 }
 
+QString ChatModel::modelName() const {
+    // `claude-opus-5-5`, `claude-sonnet-5`, with a date after the version.
+    static const QRegularExpression SHAPE(
+        QStringLiteral("^claude-([a-z]+)-(\\d+)(?:-(\\d{1,2}))?(?:-\\d{8})?$"));
+    const QRegularExpressionMatch match = SHAPE.match(ModelId_);
+    if (!match.hasMatch()) {
+        return ModelId_;
+    }
+    QString family = match.captured(1);
+    family[0] = family[0].toUpper();
+    const QString minor = match.captured(3);
+    return family + QLatin1Char(' ') + match.captured(2) +
+           (minor.isEmpty() ? QString() : QLatin1Char('.') + minor);
+}
+
+QString ChatModel::modeName() const {
+    if (Mode_ == QStringLiteral("default")) {
+        return {};
+    }
+    if (Mode_ == QStringLiteral("acceptEdits")) {
+        return QStringLiteral("Accept edits");
+    }
+    if (Mode_ == QStringLiteral("plan")) {
+        return QStringLiteral("Plan");
+    }
+    if (Mode_ == QStringLiteral("auto")) {
+        return QStringLiteral("Auto");
+    }
+    if (Mode_ == QStringLiteral("bypassPermissions")) {
+        return QStringLiteral("Bypass permissions");
+    }
+    if (Mode_ == QStringLiteral("dontAsk")) {
+        return QStringLiteral("Don't ask");
+    }
+    return Mode_;
+}
+
 void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString state = stringOf(payload, "state");
     const QString detail = stringOf(payload, "detail");
     const QString problem = stringOf(payload, "problem");
-    if (State_ != state || Detail_ != detail || Problem_ != problem) {
+    const QString model = stringOf(payload, "model");
+    const QString mode = stringOf(payload, "mode");
+    if (State_ != state || Detail_ != detail || Problem_ != problem ||
+        ModelId_ != model || Mode_ != mode) {
         State_ = state;
         Detail_ = detail;
         Problem_ = problem;
+        ModelId_ = model;
+        Mode_ = mode;
         emit statusChanged();
     }
 }

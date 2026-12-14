@@ -59,10 +59,24 @@ bool HasText(const QJsonValue& content) {
     });
 }
 
+// The string that follows `marker` in `line`, up to the next quote; ids and
+// mode names carry no escapes.
+QString After(QByteArrayView line, QByteArrayView marker) {
+    const qsizetype at = line.indexOf(marker);
+    if (at < 0) {
+        return {};
+    }
+    const QByteArrayView rest = line.sliced(at + marker.size());
+    return QString::fromUtf8(
+        rest.first(std::max<qsizetype>(0, rest.indexOf('"'))));
+}
+
 }  // namespace
 
 void QueuedPrompts::Reset() {
     Prompts_.clear();
+    Model_.clear();
+    Mode_.clear();
     Collecting_ = false;
     Offset_ = 0;
 }
@@ -132,6 +146,23 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
 }
 
 void QueuedPrompts::Feed(QByteArrayView line) {
+    if (line.startsWith("{\"type\":\"permission-mode\"")) {
+        if (const QString mode = After(line, "\"permissionMode\":\"");
+            !mode.isEmpty()) {
+            Mode_ = mode;
+        }
+        return;
+    }
+    // shortcut: Claude Code writes `model` first in `message`; a line with
+    // another order shows no model. A subagent's messages and the synthetic
+    // ones (`<synthetic>`, errors and interrupts) are not the session's.
+    if (line.contains("\"message\":{\"model\":\"") &&
+        !line.contains("\"isSidechain\":true")) {
+        if (const QString model = After(line, "\"message\":{\"model\":\"");
+            !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
+            Model_ = model;
+        }
+    }
     if (!Collecting_ && !line.contains("queued_command")) {
         return;
     }

@@ -12,7 +12,9 @@
 // Claude"): Claude Code writes them to the transcript as `queued_command`
 // attachments, and `_session/read` of the adapter gives nothing for them. The
 // backend reads these attachments from the file itself; every other line is
-// skipped without a parse.
+// skipped without a parse. The same scan keeps the model of the last assistant
+// message and the last `permission-mode` record, which the status of the chat
+// shows in its footer.
 namespace roost::claude {
 
 class QueuedPrompts {
@@ -28,10 +30,17 @@ public:
 
     const std::vector<QueuedPrompt>& Prompts() const { return Prompts_; }
 
+    // The `model` of the last assistant message and the `permissionMode` of
+    // the last `permission-mode` record; empty while the file has none.
+    const QString& Model() const { return Model_; }
+    const QString& Mode() const { return Mode_; }
+
 private:
     void Reset();
 
     std::vector<QueuedPrompt> Prompts_;
+    QString Model_;
+    QString Mode_;
     // The last prompt still takes the keys of the records after it.
     bool Collecting_ = false;
     unsigned long long Inode_ = 0;

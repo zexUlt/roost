@@ -1631,6 +1631,65 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
     }
 
+    // The footer under the input: the model and the mode of the status, by
+    // name, with the full id and the mode in the accessible name; a later
+    // status changes them, and `default` is no label.
+    void TheFooterShowsTheModelAndTheMode() {
+        QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
+        snapshot["status"] = QJsonObject{{"state", "idle"},
+                                         {"model", "claude-opus-5-5"},
+                                         {"mode", "acceptEdits"}};
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const auto name = [this](const char* object) {
+            QAccessibleInterface* accessible =
+                QAccessible::queryAccessibleInterface(In(object));
+            return accessible == nullptr ? QString()
+                                         : accessible->text(QAccessible::Name);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        QCOMPARE(In("chatFooterModel")->property("text").toString(),
+                 QString("Opus 5.5"));
+        QCOMPARE(name("chatFooterModel"), QString("Model claude-opus-5-5"));
+        QCOMPARE(In("chatFooterMode")->property("text").toString(),
+                 QString("Accept edits"));
+        QCOMPARE(name("chatFooterMode"),
+                 QString("Permission mode Accept edits"));
+        QVERIFY(!In("chatFooterModel")->activeFocusOnTab());
+        QVERIFY(testing::SaveSnapshot(Window(), "footer"));
+        // Later records: another model and mode; an id of another shape is
+        // shown as it is; the default mode has no label.
+        Publish(ONE + ".status", {{"rev", 2},
+                                  {"state", "idle"},
+                                  {"model", "claude-sonnet-5-5-20251001"},
+                                  {"mode", "plan"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatFooterModel")->property("text").toString(),
+            QString("Sonnet 5.5"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatFooterMode")->property("text").toString(), QString("Plan"),
+            TIMEOUT_MS);
+        Publish(ONE + ".status", {{"rev", 3},
+                                  {"state", "idle"},
+                                  {"model", "my-own-model"},
+                                  {"mode", "default"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatFooterModel")->property("text").toString(),
+            QString("my-own-model"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterMode")->isVisible(),
+                                 TIMEOUT_MS);
+        Publish(ONE + ".status",
+                {{"rev", 4}, {"state", "idle"}, {"mode", "dream"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatFooterMode")->property("text").toString(), QString("dream"),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterModel")->isVisible(),
+                                 TIMEOUT_MS);
+    }
+
     void AnswerInTerminalRunsTheCommandOfTheList() {
         QJsonArray items{Message(0, "user", "Do it"), Tool(1, "waiting")};
         Boot({{"open", Result(Snapshot(items, "blocked"))}});

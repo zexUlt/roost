@@ -50,6 +50,16 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QString state READ state NOTIFY statusChanged)
     Q_PROPERTY(QString detail READ detail NOTIFY statusChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY statusChanged)
+    // The footer of the chat, from the same `status`: the model id of the
+    // last assistant message and its short name (`claude-opus-5-5` is `Opus
+    // 5.5`, an id of another shape is its own name); the permission mode as
+    // the transcript names it and its label (empty for `default` and for none
+    // yet; a mode that is not known is its own label). All empty when the
+    // event has none.
+    Q_PROPERTY(QString modelId READ modelId NOTIFY statusChanged)
+    Q_PROPERTY(QString modelName READ modelName NOTIFY statusChanged)
+    Q_PROPERTY(QString mode READ mode NOTIFY statusChanged)
+    Q_PROPERTY(QString modeName READ modeName NOTIFY statusChanged)
     // The readiness of the reader of the agent from the last `runtime`:
     // consent, declined, installing, failed or ready; empty before the first.
     Q_PROPERTY(QString runtimeState READ runtimeState NOTIFY runtimeChanged)
@@ -73,6 +83,10 @@ public:
     QString state() const { return State_; }
     QString detail() const { return Detail_; }
     QString problem() const { return Problem_; }
+    QString modelId() const { return ModelId_; }
+    QString modelName() const;
+    QString mode() const { return Mode_; }
+    QString modeName() const;
     QString runtimeState() const { return RuntimeState_; }
     QString runtimeProblem() const { return RuntimeProblem_; }
     QString adapterVersion() const { return AdapterVersion_; }
@@ -159,6 +173,8 @@ private:
     QString State_;
     QString Detail_;
     QString Problem_;
+    QString ModelId_;
+    QString Mode_;
     QString RuntimeState_;
     QString RuntimeProblem_;
     QString AdapterVersion_;

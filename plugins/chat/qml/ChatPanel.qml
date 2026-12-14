@@ -1733,5 +1733,65 @@ FocusScope {
                 }
             }
         }
+
+        // The footer under the input: the model and the permission mode of
+        // the session, as the TUI shows them. Display only, no keyboard focus.
+        // No theme token is made for the modes: plan is the colour of a
+        // working session, auto and bypass are the warning and the error.
+        RowLayout {
+            id: footer
+
+            objectName: "chatFooter"
+            Layout.fillWidth: true
+            visible: root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "")
+            spacing: Roost.theme.panelGap
+
+            Label {
+                objectName: "chatFooterModel"
+                visible: root.chat !== null && root.chat.modelId !== ""
+                text: root.chat !== null ? root.chat.modelName : ""
+                font: Roost.theme.metaFont
+                color: Roost.theme.textSecondary
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Model " + (root.chat !== null ? root.chat.modelId : "")
+                ToolTip.visible: modelHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: root.chat !== null ? root.chat.modelId : ""
+
+                HoverHandler {
+                    id: modelHover
+                }
+            }
+
+            Label {
+                objectName: "chatFooterMode"
+                visible: root.chat !== null && root.chat.modeName !== ""
+                text: root.chat !== null ? root.chat.modeName : ""
+                font: Roost.theme.metaFont
+                color: {
+                    switch (root.chat !== null ? root.chat.mode : "") {
+                    case "plan":
+                        return Roost.theme.stateWorking;
+                    case "acceptEdits":
+                        return Roost.theme.textStrong;
+                    case "auto":
+                        return Roost.theme.warning;
+                    case "bypassPermissions":
+                        return Roost.theme.error;
+                    default:
+                        return Roost.theme.textSecondary;
+                    }
+                }
+                Accessible.role: Accessible.StaticText
+                Accessible.name: "Permission mode " + text
+                ToolTip.visible: modeHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: "Permission mode " + text
+
+                HoverHandler {
+                    id: modeHover
+                }
+            }
+        }
     }
 }

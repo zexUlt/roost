@@ -951,6 +951,56 @@ private slots:
         QCOMPARE(scanner.Scan(path).size(), 2U);
     }
 
+    // The model of the last assistant message of the session and the last
+    // `permission-mode` record, as Claude Code writes them (a subagent's
+    // message, a synthetic one and a `model` key inside a tool input are not
+    // the session's model).
+    void TheModelAndTheModeOfATranscriptAreTheLastOnes() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const auto assistant = [](const QString& model, const QString& extra) {
+            return QStringLiteral(
+                       "{\"parentUuid\":null,\"isSidechain\":%2,\"message\":{"
+                       "\"model\":\"%1\",\"id\":\"msg\",\"role\":\"assistant\","
+                       "\"content\":[{\"type\":\"tool_use\",\"id\":\"t\","
+                       "\"name\":"
+                       "\"Agent\",\"input\":{\"model\":\"haiku\"}}]},\"type\":"
+                       "\"assistant\"}\n")
+                .arg(model, extra)
+                .toUtf8();
+        };
+        const auto mode = [](const QString& name) {
+            return QStringLiteral(
+                       "{\"type\":\"permission-mode\",\"permissionMode\":\"%"
+                       "1\","
+                       "\"sessionId\":\"s\"}\n")
+                .arg(name)
+                .toUtf8();
+        };
+        WriteAll(path, mode("acceptEdits") +
+                           assistant("claude-opus-5-5", "false") +
+                           assistant("claude-haiku-5-5", "true") +
+                           assistant("<synthetic>", "false"));
+        QueuedPrompts scanner;
+        scanner.Scan(path);
+        QCOMPARE(scanner.Model(), "claude-opus-5-5");
+        QCOMPARE(scanner.Mode(), "acceptEdits");
+        // The session switches: the later ones are shown, scanned from where
+        // the last scan stopped.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(assistant("claude-sonnet-5-5", "false") + mode("plan"));
+        file.close();
+        scanner.Scan(path);
+        QCOMPARE(scanner.Model(), "claude-sonnet-5-5");
+        QCOMPARE(scanner.Mode(), "plan");
+        // A file with neither has neither.
+        WriteAll(directory.filePath("empty.jsonl"), "{}\n");
+        scanner.Scan(directory.filePath("empty.jsonl"));
+        QVERIFY(scanner.Model().isEmpty() && scanner.Mode().isEmpty());
+    }
+
     // The file that is replaced by a longer one is another file, not a
     // continuation: the size alone does not tell.
     void ANewInodeRestartsTheScan() {
