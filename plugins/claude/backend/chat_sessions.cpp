@@ -400,6 +400,13 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Problem.isEmpty()) {
         status.insert(Key("problem"), chat.Problem);
     }
+    // From the transcript, as the last read left it.
+    if (!chat.Queued.Model().isEmpty()) {
+        status.insert(Key("model"), chat.Queued.Model());
+    }
+    if (!chat.Queued.Mode().isEmpty()) {
+        status.insert(Key("mode"), chat.Queued.Mode());
+    }
     return status;
 }
 
@@ -660,6 +667,7 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
             chat.NoFile = false;
             ApplyRead(chat, read);
             SetProblem(chat, {});
+            PublishStatus(chat);
             break;
         case AcpRead::EKind::NoFile: {
             // A chat with nothing in it, for now.
@@ -667,6 +675,7 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
             AcpRead empty;
             ApplyRead(chat, empty);
             SetProblem(chat, {});
+            PublishStatus(chat);
             break;
         }
         case AcpRead::EKind::TooLarge:

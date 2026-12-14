@@ -1693,6 +1693,43 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.LastStatus(), "idle", TIMEOUT_MS);
     }
 
+    // The status carries the model of the last assistant message and the last
+    // permission mode of the transcript, from the open on and with each write
+    // that changes them.
+    void TheStatusCarriesTheModelAndTheModeOfTheTranscript() {
+        const auto assistant = [](const char* model) {
+            return QStringLiteral(
+                       "{\"message\":{\"model\":\"%1\",\"id\":\"m\",\"role\":"
+                       "\"assistant\",\"content\":[]},\"type\":\"assistant\"}"
+                       "\n")
+                .arg(QString::fromLatin1(model));
+        };
+        const auto mode = [](const char* name) {
+            return QStringLiteral(
+                       "{\"type\":\"permission-mode\",\"permissionMode\":\"%"
+                       "1\"}\n")
+                .arg(QString::fromLatin1(name));
+        };
+        Touch(SID1, mode("acceptEdits") + assistant("claude-opus-5-5") +
+                        assistant("claude-sonnet-5-5"));
+        QVERIFY(StartBackend());
+        const QJsonObject status = Backend_.Open()
+                                       .value("result")
+                                       .toObject()
+                                       .value("status")
+                                       .toObject();
+        QCOMPARE(status.value("model").toString(), "claude-sonnet-5-5");
+        QCOMPARE(status.value("mode").toString(), "acceptEdits");
+        Touch(SID1, mode("plan") + assistant("claude-opus-5-5"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.Of("claude.chat.s1.status").size() >= 1 &&
+                Backend_.Of("claude.chat.s1.status").last().value("mode") ==
+                    "plan",
+            TIMEOUT_MS);
+        const QJsonObject later = Backend_.Of("claude.chat.s1.status").last();
+        QCOMPARE(later.value("model").toString(), "claude-opus-5-5");
+    }
+
     // While the session is blocked, a write to its transcript asks for a
     // listing at once: the person has answered, or the agent went on.
     void ABlockedSessionPollsWhenItsTranscriptChanges() {

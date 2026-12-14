@@ -951,6 +951,104 @@ private slots:
         QCOMPARE(scanner.Scan(path).size(), 2U);
     }
 
+    // The model of the last assistant message of the session and the last
+    // `permission-mode` record, as Claude Code writes them (a subagent's
+    // message, a synthetic one and a `model` key inside a tool input are not
+    // the session's model).
+    void TheModelAndTheModeOfATranscriptAreTheLastOnes() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const auto assistant = [](const QString& model, const QString& extra) {
+            return QStringLiteral(
+                       "{\"parentUuid\":null,\"isSidechain\":%2,\"message\":{"
+                       "\"model\":\"%1\",\"id\":\"msg\",\"role\":\"assistant\","
+                       "\"content\":[{\"type\":\"tool_use\",\"id\":\"t\","
+                       "\"name\":"
+                       "\"Agent\",\"input\":{\"model\":\"haiku\"}}]},\"type\":"
+                       "\"assistant\"}\n")
+                .arg(model, extra)
+                .toUtf8();
+        };
+        const auto mode = [](const QString& name) {
+            return QStringLiteral(
+                       "{\"type\":\"permission-mode\",\"permissionMode\":\"%"
+                       "1\","
+                       "\"sessionId\":\"s\"}\n")
+                .arg(name)
+                .toUtf8();
+        };
+        WriteAll(path, mode("acceptEdits") +
+                           assistant("claude-opus-5-5", "false") +
+                           assistant("claude-haiku-5-5", "true") +
+                           assistant("<synthetic>", "false"));
+        QueuedPrompts scanner;
+        scanner.Scan(path);
+        QCOMPARE(scanner.Model(), "claude-opus-5-5");
+        QCOMPARE(scanner.Mode(), "acceptEdits");
+        // The session switches: the later ones are shown, scanned from where
+        // the last scan stopped.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(assistant("claude-sonnet-5-5", "false") + mode("plan"));
+        file.close();
+        scanner.Scan(path);
+        QCOMPARE(scanner.Model(), "claude-sonnet-5-5");
+        QCOMPARE(scanner.Mode(), "plan");
+        // A file with neither has neither.
+        WriteAll(directory.filePath("empty.jsonl"), "{}\n");
+        scanner.Scan(directory.filePath("empty.jsonl"));
+        QVERIFY(scanner.Model().isEmpty() && scanner.Mode().isEmpty());
+    }
+
+    // Some sessions have no `permission-mode` record: the mode is on the
+    // `user` records; the last of the two kinds wins, and a `permissionMode`
+    // in the escaped text of a tool result is nothing.
+    void TheModeIsTheLastOfTheUserAndTheModeRecords() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const auto user = [](const QString& mode, const QString& text) {
+            return QStringLiteral(
+                       "{\"parentUuid\":null,\"isSidechain\":false,\"type\":"
+                       "\"user\",\"message\":{\"role\":\"user\",\"content\":"
+                       "\"%2\"},\"permissionMode\":\"%1\"}\n")
+                .arg(mode, text)
+                .toUtf8();
+        };
+        const auto record = [](const QString& name) {
+            return QStringLiteral(
+                       "{\"type\":\"permission-mode\",\"permissionMode\":\"%"
+                       "1\","
+                       "\"sessionId\":\"s\"}\n")
+                .arg(name)
+                .toUtf8();
+        };
+        // Only `user` records.
+        WriteAll(path, user("plan", "a") + user("auto", "b"));
+        QueuedPrompts first;
+        first.Scan(path);
+        QCOMPARE(first.Mode(), "auto");
+        // A scanner per file: a rewritten file would continue from the offset.
+        // A `permission-mode` record after a `user` one wins ...
+        WriteAll(path, user("auto", "a") + record("acceptEdits"));
+        QueuedPrompts second;
+        second.Scan(path);
+        QCOMPARE(second.Mode(), "acceptEdits");
+        // ... and a `user` one after the record wins.
+        WriteAll(path, record("acceptEdits") + user("plan", "a"));
+        QueuedPrompts third;
+        third.Scan(path);
+        QCOMPARE(third.Mode(), "plan");
+        // An escaped record inside the text is not a record.
+        WriteAll(path, user("plan",
+                            "{\\\"type\\\":\\\"user\\\",\\\"permissionMode\\\":"
+                            "\\\"bypassPermissions\\\"}"));
+        QueuedPrompts fourth;
+        fourth.Scan(path);
+        QCOMPARE(fourth.Mode(), "plan");
+    }
+
     // The file that is replaced by a longer one is another file, not a
     // continuation: the size alone does not tell.
     void ANewInodeRestartsTheScan() {

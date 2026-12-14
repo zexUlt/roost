@@ -59,10 +59,24 @@ bool HasText(const QJsonValue& content) {
     });
 }
 
+// The string that follows `marker` in `line`, up to the next quote; ids and
+// mode names carry no escapes.
+QString After(QByteArrayView line, QByteArrayView marker) {
+    const qsizetype at = line.indexOf(marker);
+    if (at < 0) {
+        return {};
+    }
+    const QByteArrayView rest = line.sliced(at + marker.size());
+    return QString::fromUtf8(
+        rest.first(std::max<qsizetype>(0, rest.indexOf('"'))));
+}
+
 }  // namespace
 
 void QueuedPrompts::Reset() {
     Prompts_.clear();
+    Model_.clear();
+    Mode_.clear();
     Collecting_ = false;
     Offset_ = 0;
 }
@@ -132,6 +146,31 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
 }
 
 void QueuedPrompts::Feed(QByteArrayView line) {
+    // The mode is the last `permissionMode` of a `permission-mode` record or
+    // of a `user` one: some sessions have only the latter. `"type":"user"`
+    // with bare quotes does not occur in an escaped string of a tool result.
+    // shortcut: a `permissionMode` in a nested object of such a line would
+    // count; Claude Code writes none there.
+    const bool modeRecord = line.startsWith("{\"type\":\"permission-mode\"");
+    if (modeRecord || line.contains("\"type\":\"user\"")) {
+        if (const QString mode = After(line, "\"permissionMode\":\"");
+            !mode.isEmpty()) {
+            Mode_ = mode;
+        }
+        if (modeRecord) {
+            return;
+        }
+    }
+    // shortcut: Claude Code writes `model` first in `message`; a line with
+    // another order shows no model. A subagent's messages and the synthetic
+    // ones (`<synthetic>`, errors and interrupts) are not the session's.
+    if (line.contains("\"message\":{\"model\":\"") &&
+        !line.contains("\"isSidechain\":true")) {
+        if (const QString model = After(line, "\"message\":{\"model\":\"");
+            !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
+            Model_ = model;
+        }
+    }
     if (!Collecting_ && !line.contains("queued_command")) {
         return;
     }
