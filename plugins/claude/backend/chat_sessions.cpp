@@ -63,6 +63,18 @@ bool Waits(const QString& state, const QString& waitingFor) {
     return !waitingFor.isEmpty() || state == Key("blocked");
 }
 
+// What an open dialog of the terminal is, by `waitingFor`: the person reads it
+// in the refusal of a send.
+QString DialogText(const QString& waitingFor) {
+    if (waitingFor == Key("permission prompt")) {
+        return QStringLiteral("Claude asks for permission in the terminal");
+    }
+    if (waitingFor == Key("input needed")) {
+        return QStringLiteral("Claude asks a question in the terminal");
+    }
+    return QStringLiteral("A dialog is open in the terminal");
+}
+
 std::size_t JsonSize(const QJsonObject& item) {
     return static_cast<std::size_t>(
         QJsonDocument(item).toJson(QJsonDocument::Compact).size());
@@ -931,9 +943,10 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                 QStringLiteral("session %1 is not in the listing").arg(id)));
             return;
         }
-        if (Waits(session->State, session->WaitingFor)) {
-            reply(Failed(QStringLiteral(
-                "session is blocked; continue in the terminal")));
+        // An open dialog only: Enter would pick its highlighted option. A
+        // `blocked` without it (a question in plain text) takes a prompt.
+        if (!session->WaitingFor.isEmpty()) {
+            reply(Failed(DialogText(session->WaitingFor)));
             return;
         }
         // One paste for each picture, alone: with text in the same paste the
@@ -1024,8 +1037,8 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                                 : session == nullptr
                                     ? QStringLiteral(
                                           "session is not in the listing")
-                                : Waits(session->State, session->WaitingFor)
-                                    ? QStringLiteral("session is blocked")
+                                : !session->WaitingFor.isEmpty()
+                                    ? DialogText(session->WaitingFor)
                                     : QString();
                             if (!why.isEmpty()) {
                                 reply(Failed(

@@ -1570,10 +1570,44 @@ private slots:
         QVERIFY(!Enabled("chatInterrupt"));
         QCOMPARE(In("chatStateText")->property("text").toString(),
                  QString("Waiting for you: permission prompt"));
+        QCOMPARE(input->property("placeholderText").toString(),
+                 QString("Claude asks for permission in the terminal"));
         QVERIFY(testing::SaveSnapshot(Window(), "blocked"));
+        // The other names of the dialog.
+        Publish(ONE + ".status",
+                {{"rev", 3}, {"state", "blocked"}, {"detail", "input needed"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            input->property("placeholderText").toString(),
+            QString("Claude asks a question in the terminal"), TIMEOUT_MS);
+        Publish(
+            ONE + ".status",
+            {{"rev", 4}, {"state", "blocked"}, {"detail", "sandbox request"}});
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("placeholderText").toString(),
+                                  QString("A dialog is open in the terminal"),
+                                  TIMEOUT_MS);
         // Working again: it can be sent.
-        Publish(ONE + ".status", {{"rev", 3}, {"state", "working"}});
+        Publish(ONE + ".status", {{"rev", 5}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+    }
+
+    // `blocked` without a dialog (the agent asked in plain text): the input
+    // works, and the way to the terminal stays.
+    void ABlockedSessionWithoutADialogTakesAMessage() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        Type("answer");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        QCOMPARE(input->property("placeholderText").toString(),
+                 QString("Message"));
+        QVERIFY(Shown(In("chatStateAnswer")));
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
     }
 
     void AnswerInTerminalRunsTheCommandOfTheList() {
@@ -1676,7 +1710,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Tab);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatSend")->hasActiveFocus(), TIMEOUT_MS);
-        Publish(ONE + ".status", {{"rev", 3}, {"state", "blocked"}});
+        Publish(ONE + ".status",
+                {{"rev", 3}, {"state", "blocked"}, {"detail", "input needed"}});
         QTRY_VERIFY_WITH_TIMEOUT(!Enabled("chatSend"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
     }

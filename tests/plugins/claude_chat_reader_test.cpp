@@ -1513,13 +1513,15 @@ private slots:
                                       {"text", "hi"},
                                       {"images", QJsonArray{Image("a")}}});
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
-        Agents({Entry("s1", "needs_input", SID1)});
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1",
+                      "permission prompt")});
         Backend_.HoldSends = false;
         Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
         const QJsonObject sent = Backend_.Await(id);
-        QCOMPARE(sent.value("error").toObject().value("message").toString(),
-                 "session is blocked; the images are in the input of the "
-                 "terminal, continue there");
+        QCOMPARE(
+            sent.value("error").toObject().value("message").toString(),
+            "Claude asks for permission in the terminal; the images are in "
+            "the input of the terminal, continue there");
         QCOMPARE(Backend_.Sends.size(), 1);
     }
 
@@ -1612,21 +1614,43 @@ private slots:
                      QFileDevice::WriteUser | QFileDevice::ExeUser);
     }
 
-    // A session that is blocked now is not sent to, even if the last poll said
+    // An open dialog (`waitingFor`) is not sent to, even if the last poll said
     // otherwise: the state is of a run of `claude agents` of its own.
-    void SendIsRefusedWhileBlocked() {
+    void SendIsRefusedWhileADialogIsOpen() {
         QVERIFY(StartBackend({"--poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         const qsizetype runs = AgentsRuns();
-        Agents({Entry("s1", "needs_input", SID1)});
-        const QJsonObject refused = Backend_.Run(
-            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
-        QCOMPARE(refused.value("error").toObject().value("code").toInt(),
-                 -32603);
-        QCOMPARE(refused.value("error").toObject().value("message").toString(),
-                 "session is blocked; continue in the terminal");
+        const QList<QPair<QString, QString>> cases{
+            {"permission prompt", "Claude asks for permission in the terminal"},
+            {"input needed", "Claude asks a question in the terminal"},
+            {"sandbox request", "A dialog is open in the terminal"}};
+        qsizetype expected = runs;
+        for (const auto& [waitingFor, message] : cases) {
+            Agents({Entry("s1", "needs_input", SID1, "/work/p1", waitingFor)});
+            const QJsonObject refused =
+                Backend_.Run("claude.chat.send",
+                             QJsonObject{{"session", "s1"}, {"text", "hi"}});
+            QCOMPARE(refused.value("error").toObject().value("code").toInt(),
+                     -32603);
+            QCOMPARE(
+                refused.value("error").toObject().value("message").toString(),
+                message);
+            QCOMPARE(AgentsRuns(), ++expected);
+        }
         QVERIFY(Backend_.Sends.isEmpty());
-        QCOMPARE(AgentsRuns(), runs + 1);
+    }
+
+    // `blocked` without `waitingFor` (a question in plain text) takes a
+    // prompt like any other session.
+    void ABlockedSessionWithoutADialogTakesASend() {
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Agents({Entry("s1", "needs_input", SID1)});
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QVERIFY(!Backend_.Sends.isEmpty());
     }
 
     // `waitingFor` in the listing is a wait as much as `blocked` is.
@@ -1643,7 +1667,7 @@ private slots:
         const QJsonObject sent = Backend_.Run(
             "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", "hi"}});
         QCOMPARE(sent.value("error").toObject().value("message").toString(),
-                 "session is blocked; continue in the terminal");
+                 "Claude asks for permission in the terminal");
         const QJsonObject interrupted = Backend_.Run(
             "claude.chat.interrupt", QJsonObject{{"session", "s1"}});
         QCOMPARE(
