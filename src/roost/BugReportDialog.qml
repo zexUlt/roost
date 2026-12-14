@@ -233,12 +233,14 @@ Dialog {
                     border.width: 1
                     border.color: settingsBox.checked ? color : Roost.theme.textMuted
 
-                    Text {
+                    // Tabler Icons, icons/outline/check.svg (THIRD_PARTY_LICENSES).
+                    Icon {
+                        objectName: "settingsCheckMark"
                         anchors.centerIn: parent
                         visible: settingsBox.checked
-                        text: "✓"
-                        font: settingsBox.font
+                        size: 14
                         color: Roost.theme.primaryText
+                        paths: '<path d="M5 12l5 5l10 -10"/>'
                     }
 
                     Rectangle {

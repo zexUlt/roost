@@ -1733,8 +1733,8 @@ ApplicationWindow {
     // A square button with a picture of Tabler Icons (THIRD_PARTY_LICENSES)
     // instead of a word, 28 by 28 as the ×. The picture is an `Icon` in the
     // text of a FormButton: quiet, `text` under the mouse, `textMuted` when it
-    // is off. `paths` is the inside of the icon's 24 by 24 <svg>. The name for the reader of the screen and the
-    // tip are the caller's.
+    // is off. `paths` is the inside of the icon's 24 by 24 <svg>. The name for
+    // the reader of the screen and the tip are the caller's.
     component IconButton: FormButton {
         id: iconButton
 

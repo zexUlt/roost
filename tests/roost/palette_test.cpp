@@ -479,6 +479,15 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The mark of the search field is the Tabler search, 16 px, a raster
+        // of 16 (a ratio of 1; icon_test has 2), not a glyph of the font.
+        QQuickItem* const search = PaletteItem("paletteSearchIcon");
+        QVERIFY(search != nullptr);
+        QCOMPARE(search->width(), 16.0);
+        QTRY_COMPARE_WITH_TIMEOUT(search->property("status").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(search->property("sourceSize").toSize(), QSize(16, 16));
+        QVERIFY(search->property("paths").toString().contains("M21 21l-6 -6"));
         // The letters of a title, apart; the title or the id counts.
         const QStringList patterns = {"bta",   "BTA",  "cmd",  "pb.g", "a",
                                       "fcrsh", "zzzz", "p.al", "cmmnd"};

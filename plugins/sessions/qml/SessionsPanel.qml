@@ -2982,19 +2982,30 @@ FocusScope {
             // pinned category and of the unread sessions of a folded one,
             // then the number of its sessions. The colour of the category is
             // the tint and the bar behind.
+            // Tabler Icons, icons/outline/chevron-down.svg and chevron-right.svg
+            // (THIRD_PARTY_LICENSES).
+            Icon {
+                objectName: "foldMark"
+                visible: row.isHeader
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                color: Roost.theme.text
+                paths: row.isHeader && row.model.folded ? '<path d="M9 6l6 6l-6 6"/>' : '<path d="M6 9l6 6l6 -6"/>'
+            }
+
             Label {
                 id: headerText
 
                 objectName: "headerTitle"
                 visible: row.isHeader
-                x: 12
+                x: 12 + 16 + 4
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, Math.max(0, marks.x - 8 - x))
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: Roost.theme.text
                 font: Roost.theme.groupFont
-                text: row.isHeader ? (row.model.folded ? "▸ " : "▾ ") + (row.model.category === "" ? "Uncategorized" : root.oneLine(row.model.category)) : ""
+                text: row.isHeader ? (row.model.category === "" ? "Uncategorized" : root.oneLine(row.model.category)) : ""
             }
 
             Row {
@@ -3006,20 +3017,37 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
 
-                Label {
+                // Tabler Icons, icons/outline/pin.svg (THIRD_PARTY_LICENSES).
+                Icon {
                     objectName: "pinMark"
                     visible: row.isHeader && row.model.pinned
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 14
                     color: Roost.theme.textSecondary
-                    font: Roost.theme.metaFont
-                    text: "▲"
+                    paths: '<path d="M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4"/><path d="M9 15l-4.5 4.5"/><path d="M14.5 4l5.5 5.5"/>'
                 }
 
-                Label {
+                // The dot of an unread row and the number of such sessions.
+                Row {
                     objectName: "headerUnread"
                     visible: row.isHeader && row.model.folded && row.model.unreadCount > 0
-                    color: Roost.theme.accent
-                    font: Roost.theme.metaFont
-                    text: row.isHeader ? "● " + row.model.unreadCount : ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: Roost.theme.accent
+                    }
+
+                    Label {
+                        objectName: "headerUnreadCount"
+                        color: Roost.theme.accent
+                        font: Roost.theme.metaFont
+                        text: row.isHeader ? String(row.model.unreadCount) : ""
+                    }
                 }
 
                 // The digits of one width, so that the counts line up.
@@ -3298,10 +3326,20 @@ FocusScope {
                     objectName: "sessionsNewBack"
                     x: 16
                     y: 18
-                    text: "← Sessions"
+                    leftPadding: 4 + 16 + 4
+                    text: "Sessions"
                     KeyNavigation.tab: newTaskField
                     KeyNavigation.backtab: newCreate
                     onClicked: root.closeNewForm()
+
+                    // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
+                    Icon {
+                        objectName: "sessionsNewBackIcon"
+                        x: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                        paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
+                    }
                 }
 
                 Label {

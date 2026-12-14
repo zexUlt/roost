@@ -1580,8 +1580,19 @@ FocusScope {
                         implicitHeight: Roost.theme.rowHeight / 2
                         leftPadding: 0
                         rightPadding: 0
-                        text: "×"
                         Accessible.name: "Remove image"
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: "Remove image"
+                        // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
+                        contentItem: Item {}
+
+                        Icon {
+                            objectName: "chatImageRemoveIcon"
+                            anchors.centerIn: parent
+                            color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                            paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
+                        }
                         onClicked: root.removeImage(thumb.index)
                     }
                 }

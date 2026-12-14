@@ -1025,8 +1025,18 @@ private slots:
         QVERIFY(header != nullptr);
         auto* title = header->findChild<QQuickItem*>("headerTitle");
         QVERIFY(title != nullptr);
-        QCOMPARE(title->property("text").toString(),
-                 QString("▾ Uncategorized"));
+        QCOMPARE(title->property("text").toString(), QString("Uncategorized"));
+        // The fold mark is the Tabler chevron-down, not a glyph of the font:
+        // 16 px, a raster of 16 (a ratio of 1; icon_test has 2), left of the
+        // title.
+        auto* fold = header->findChild<QQuickItem*>("foldMark");
+        QVERIFY(fold != nullptr);
+        QCOMPARE(fold->width(), 16.0);
+        QTRY_COMPARE_WITH_TIMEOUT(fold->property("status").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(fold->property("sourceSize").toSize(), QSize(16, 16));
+        QVERIFY(fold->property("paths").toString().contains("M6 9l6 6l6 -6"));
+        QVERIFY(fold->x() + fold->width() <= title->x());
         auto* count = header->findChild<QQuickItem*>("headerCount");
         QVERIFY(count != nullptr);
         QCOMPARE(count->property("text").toString(), QString("4"));
@@ -1057,7 +1067,7 @@ private slots:
         const auto* odd = ViewItem(0)->findChild<QQuickItem*>("headerTitle");
         const auto* plain = ViewItem(2)->findChild<QQuickItem*>("headerTitle");
         QVERIFY(odd != nullptr && plain != nullptr);
-        QCOMPARE(odd->property("text").toString(), QString("▾ wo rk"));
+        QCOMPARE(odd->property("text").toString(), QString("wo rk"));
         QCOMPARE(odd->property("lineCount").toInt(), 1);
         QCOMPARE(odd->property("height").toDouble(),
                  plain->property("height").toDouble());

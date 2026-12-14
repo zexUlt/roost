@@ -67,9 +67,10 @@ Popup {
         };
     }
     readonly property color worstColor: worst === null ? Roost.theme.textSecondary : wordColor(worst.word)
-    // One mark for the narrow button, where the word does not fit.
+    // One mark for the narrow button, where the word does not fit; the
+    // failing one is the `circle-x` icon of the button, not a glyph.
     readonly property string worstGlyph: worst === null ? "" : {
-        "failing": "✗",
+        "failing": "",
         "changes": "!",
         "pending": "…"
     }[worst.word]

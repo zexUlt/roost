@@ -879,7 +879,12 @@ private slots:
         QVERIFY(Form()->isVisible());
         QVERIFY(!Part("sessionsHead")->isVisible());
         QVERIFY(!ListView()->isVisible());
-        QCOMPARE(TextOf("sessionsNewBack"), QString("← Sessions"));
+        QCOMPARE(TextOf("sessionsNewBack"), QString("Sessions"));
+        // The arrow is the Tabler arrow-left, left of the text.
+        QQuickItem* const arrow = Part("sessionsNewBackIcon");
+        QVERIFY(arrow != nullptr);
+        QCOMPARE(arrow->width(), 16.0);
+        QVERIFY(arrow->property("paths").toString().contains("M5 12l6 -6"));
         QCOMPARE(TextOf("sessionsNewTitle"), QString("New session"));
         QCOMPARE(TextOf("sessionsNewCreate"), QString("Create session"));
         QCOMPARE(TaskField()->height(), 38.0);
