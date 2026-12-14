@@ -440,6 +440,35 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // The scroll bar is always on while the list overflows, and lies over it:
+    // the text of a row stops before the bar.
+    void TheTextOfAProblemStopsBeforeTheScrollBar() {
+        QTest::failOnWarning(roost::testing::WarningFilter());
+        QVERIFY(BootWithKeymap("[]"));
+        QStringList many;
+        for (int i = 0; i < 12; ++i) {
+            many << QString("problem %1 with a text long enough to be elided")
+                        .arg(i);
+        }
+        QVERIFY(Root()->setProperty("problems", many));
+        auto* list = Root()->findChild<QQuickItem*>("problemsList");
+        QVERIFY(list != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            list->property("contentHeight").toReal() > list->height(),
+            TIMEOUT_MS);
+        QQuickItem* label = nullptr;
+        for (auto* item :
+             list->property("contentItem").value<QQuickItem*>()->childItems()) {
+            if (item->property("text").toString().startsWith("problem 0")) {
+                label = item;
+            }
+        }
+        QVERIFY(label != nullptr);
+        constexpr qreal BAR_WIDTH = 6;
+        QVERIFY2(label->width() <= list->width() - BAR_WIDTH,
+                 qPrintable(QString::number(label->width())));
+    }
+
     // A problem text that Qt::mightBeRichText takes for HTML would lose its
     // tags in a Label with the default AutoText: the strip shows it as written.
     void AProblemThatLooksLikeHtmlIsShownAsWritten() {

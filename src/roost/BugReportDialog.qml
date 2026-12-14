@@ -121,7 +121,8 @@ Dialog {
         ColumnLayout {
             id: column
 
-            width: scroll.availableWidth
+            // The bar lies over the body: its room is kept whether it shows or not.
+            width: scroll.availableWidth - scroll.ScrollBar.vertical.width
             spacing: 8
 
             Label {
