@@ -3343,7 +3343,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         color: Roost.theme.textMuted
-                                        font: Roost.theme.smallFont
+                                        font: Roost.theme.metaFont
                                         text: keyRow.modelData.command + (keyRow.modelData.when ? "  (" + keyRow.modelData.when + ")" : "")
                                     }
                                 }

@@ -546,7 +546,7 @@ Popup {
                             objectName: "paletteKey"
                             Layout.maximumWidth: Math.floor(row.availableWidth * 0.45)
                             elide: Text.ElideRight
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             color: Roost.theme.textSecondary
                             textFormat: Text.PlainText
                             text: row.key

@@ -34,8 +34,7 @@ Item {
         Text {
             objectName: "totalText"
             text: stats.loaded ? "Sessions: " + stats.total : "Sessions: unknown"
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
+            font: Roost.theme.titleFont
             color: Roost.theme.textStrong
         }
 
