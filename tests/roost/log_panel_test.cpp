@@ -1024,10 +1024,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
                                  TIMEOUT_MS);
-        constexpr qreal BAR_WIDTH = 6;
+        constexpr qreal barWidth = 6;
         QQuickItem* line = window->LineWith("row 399");
         QTRY_VERIFY2_WITH_TIMEOUT(
-            line->width() <= window->List()->width() - BAR_WIDTH,
+            line->width() <= window->List()->width() - barWidth,
             qPrintable(QString::number(line->width())), TIMEOUT_MS);
     }
 

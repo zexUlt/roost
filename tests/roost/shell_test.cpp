@@ -464,8 +464,8 @@ private slots:
             }
         }
         QVERIFY(label != nullptr);
-        constexpr qreal BAR_WIDTH = 6;
-        QVERIFY2(label->width() <= list->width() - BAR_WIDTH,
+        constexpr qreal barWidth = 6;
+        QVERIFY2(label->width() <= list->width() - barWidth,
                  qPrintable(QString::number(label->width())));
     }
 

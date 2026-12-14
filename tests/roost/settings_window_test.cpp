@@ -3529,11 +3529,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             flickable->property("contentHeight").toReal() > flickable->height(),
             TIMEOUT_MS);
-        constexpr qreal BAR_WIDTH = 6;
+        constexpr qreal barWidth = 6;
         const qreal ring = window->Object.get()->property("ringSpace").toReal();
         const qreal right =
             pages->mapRectToItem(scroll, pages->boundingRect()).right() + ring;
-        QVERIFY2(right <= scroll->width() - BAR_WIDTH,
+        QVERIFY2(right <= scroll->width() - barWidth,
                  qPrintable(QString::number(right)));
     }
 
