@@ -118,11 +118,8 @@ Item {
         }
     }
 
-    // An icon and a number. The picture is an SVG of strokes made here with
-    // the colour of the theme in it, so that it follows the theme (as the
-    // IconButton of the settings window: QtQuick.Effects and QtQuick.Shapes,
-    // which would tint a file, are not in the Linux package). `paths` is the
-    // inside of the icon's 24 by 24 <svg>.
+    // An icon and a number: an `Icon` in the colour of the count.
+    // `paths` is the inside of the icon's 24 by 24 <svg>.
     component Counter: RowLayout {
         id: counter
 
@@ -130,17 +127,14 @@ Item {
         required property color tint
         required property string paths
         readonly property color shown: count > 0 ? tint : Roost.theme.textMuted
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(shown.r * 255) + "," + Math.round(shown.g * 255) + "," + Math.round(shown.b * 255) + ')" stroke-opacity="' + shown.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
 
         spacing: 4
 
-        Image {
+        Icon {
             objectName: "logStatusIcon"
-            Layout.preferredWidth: 14
-            Layout.preferredHeight: 14
-            source: "data:image/svg+xml;utf8," + encodeURIComponent(counter.svg)
-            sourceSize: Qt.size(14 * Screen.devicePixelRatio, 14 * Screen.devicePixelRatio)
-            fillMode: Image.PreserveAspectFit
+            size: 14
+            color: counter.shown
+            paths: counter.paths
         }
 
         Label {

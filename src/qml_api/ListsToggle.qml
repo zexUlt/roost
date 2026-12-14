@@ -10,7 +10,7 @@ import QtQuick.Controls
 //
 // Tab reaches it, a click does not take the keyboard from where it was (the
 // terminal keeps its input). The icon is an SVG of strokes in the colour of the
-// text (QtQuick.Effects, which would tint a file, is not in the Linux package).
+// text (`Icon`).
 Button {
     id: control
 
@@ -19,9 +19,6 @@ Button {
     readonly property int size: 34
     readonly property int iconSize: 16
     readonly property color iconColor: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-    readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(iconColor.r * 255) + "," + Math.round(iconColor.g * 255) + "," + Math.round(iconColor.b * 255) + ')" stroke-opacity="' + iconColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/></svg>'
-
-    readonly property string iconSource: "data:image/svg+xml;utf8," + encodeURIComponent(control.svg)
 
     implicitWidth: control.size
     implicitHeight: control.size
@@ -46,17 +43,12 @@ Button {
     // The picture is 16 logical pixels in the middle of the square: an Image
     // that fills the square would stretch the 16 to its size.
     contentItem: Item {
-        Image {
+        Icon {
             objectName: "listsToggleIcon"
             anchors.centerIn: parent
-            width: control.iconSize
-            height: control.iconSize
-            source: control.iconSource
-            // The raster has a pixel for every device pixel: a sourceSize in
-            // logical pixels is rasterised once and stretched, which is blurry
-            // at a ratio above 1.
-            sourceSize: Qt.size(control.iconSize * Screen.devicePixelRatio, control.iconSize * Screen.devicePixelRatio)
-            fillMode: Image.PreserveAspectFit
+            size: control.iconSize
+            color: control.iconColor
+            paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
         }
     }
 

@@ -293,12 +293,10 @@ Popup {
                     anchors.rightMargin: 8
                     spacing: 8
 
-                    Image {
+                    Icon {
                         objectName: "pullIcon"
-                        Layout.preferredWidth: 16
-                        Layout.preferredHeight: 16
-                        sourceSize: Qt.size(16, 16)
-                        source: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(row.tint.r * 255) + "," + Math.round(row.tint.g * 255) + "," + Math.round(row.tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + root.iconPaths(row.modelData.word) + "</svg>")
+                        color: row.tint
+                        paths: root.iconPaths(row.modelData.word)
                     }
 
                     Text {

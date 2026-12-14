@@ -80,13 +80,13 @@ Rectangle {
 
     // The `>_` button: grey while no shell runs, in the accent while
     // one does, with a dot while the area is hidden and the shell wrote
-    // something. A picture of strokes with the colour in it (Tabler Icons,
-    // icons/outline/terminal-2.svg, THIRD_PARTY_LICENSES), as LogStatus.qml.
+    // something. An `Icon` (Tabler Icons, icons/outline/terminal-2.svg,
+    // THIRD_PARTY_LICENSES).
     component ShellButton: MouseArea {
         id: button
 
         readonly property color tint: bar.shellRunning ? Roost.theme.accent : Roost.theme.textMuted
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(tint.r * 255) + "," + Math.round(tint.g * 255) + "," + Math.round(tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/></svg>'
+        readonly property string paths: '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/>'
 
         objectName: "shellStatusButton"
         Layout.fillHeight: true
@@ -106,14 +106,11 @@ Rectangle {
             visible: button.containsMouse || bar.shellOpen
         }
 
-        Image {
+        Icon {
             objectName: "shellStatusIcon"
             anchors.centerIn: parent
-            width: 16
-            height: 16
-            source: "data:image/svg+xml;utf8," + encodeURIComponent(button.svg)
-            sourceSize: Qt.size(16 * Screen.devicePixelRatio, 16 * Screen.devicePixelRatio)
-            fillMode: Image.PreserveAspectFit
+            color: button.tint
+            paths: button.paths
         }
 
         Rectangle {

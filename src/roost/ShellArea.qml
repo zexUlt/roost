@@ -374,15 +374,14 @@ Item {
     }
 
     // A quiet icon button of the head: no focus (a click leaves the keyboard
-    // where it is), `hoverBackground` under the mouse, a picture of strokes
-    // (Tabler Icons, THIRD_PARTY_LICENSES) as StatusBar.qml makes it.
+    // where it is), `hoverBackground` under the mouse, an `Icon`
+    // (Tabler Icons, THIRD_PARTY_LICENSES).
     component HeadButton: Button {
         id: control
 
         property string paths: ""
         property string accessibleName: ""
         readonly property color tint: hovered ? Roost.theme.text : Roost.theme.textSecondary
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(tint.r * 255) + "," + Math.round(tint.g * 255) + "," + Math.round(tint.b * 255) + ')" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>"
 
         Layout.preferredHeight: area.headerHeight
         implicitWidth: area.headerHeight + 8
@@ -390,13 +389,10 @@ Item {
         Accessible.name: accessibleName
 
         contentItem: Item {
-            Image {
+            Icon {
                 anchors.centerIn: parent
-                width: 16
-                height: 16
-                source: "data:image/svg+xml;utf8," + encodeURIComponent(control.svg)
-                sourceSize: Qt.size(16 * Screen.devicePixelRatio, 16 * Screen.devicePixelRatio)
-                fillMode: Image.PreserveAspectFit
+                color: control.tint
+                paths: control.paths
             }
         }
 
