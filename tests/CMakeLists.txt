@@ -1906,6 +1906,10 @@ roost_add_qt_test(about_window_test roost/about_window_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
     roost_test_helpers Qt6::Qml Qt6::Quick)
 
+# The shared Icon (Icon.qml): the raster per device pixel at every size, the colour.
+roost_add_qt_test(icon_test roost/icon_test.cpp
+    roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
+
 # The icon of the lists button is rasterised per device pixel (ListsToggle.qml).
 roost_add_qt_test(lists_toggle_test roost/lists_toggle_test.cpp
     roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)

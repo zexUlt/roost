@@ -1731,12 +1731,9 @@ ApplicationWindow {
     }
 
     // A square button with a picture of Tabler Icons (THIRD_PARTY_LICENSES)
-    // instead of a word, 28 by 28 as the ×. The picture is an SVG of strokes
-    // that is made here with the colour of the theme in it (the text of a
-    // FormButton: quiet, `text` under the mouse, `textMuted` when it is off),
-    // so that it follows the theme: QtQuick.Effects and QtQuick.Shapes, which
-    // would tint a file, are not in the Linux package. `paths` is the inside of
-    // the icon's 24 by 24 <svg>. The name for the reader of the screen and the
+    // instead of a word, 28 by 28 as the ×. The picture is an `Icon` in the
+    // text of a FormButton: quiet, `text` under the mouse, `textMuted` when it
+    // is off. `paths` is the inside of the icon's 24 by 24 <svg>. The name for the reader of the screen and the
     // tip are the caller's.
     component IconButton: FormButton {
         id: iconButton
@@ -1744,7 +1741,6 @@ ApplicationWindow {
         required property string paths
         property string tip: ""
         readonly property color iconColor: !iconButton.enabled ? Roost.theme.textMuted : iconButton.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        readonly property string svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgb(' + Math.round(iconColor.r * 255) + "," + Math.round(iconColor.g * 255) + "," + Math.round(iconColor.b * 255) + ')" stroke-opacity="' + iconColor.a + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + iconButton.paths + "</svg>"
 
         implicitWidth: 28
         implicitHeight: 28
@@ -1754,11 +1750,10 @@ ApplicationWindow {
         ToolTip.delay: 600
         ToolTip.text: iconButton.tip
 
-        contentItem: Image {
+        contentItem: Icon {
             objectName: "buttonIcon"
-            source: "data:image/svg+xml;utf8," + encodeURIComponent(iconButton.svg)
-            sourceSize: Qt.size(16 * Screen.devicePixelRatio, 16 * Screen.devicePixelRatio)
-            fillMode: Image.PreserveAspectFit
+            color: iconButton.iconColor
+            paths: iconButton.paths
         }
     }
 
@@ -2809,7 +2804,7 @@ ApplicationWindow {
                                 Layout.preferredWidth: 24
                                 Layout.preferredHeight: 24
                                 source: "icons/warning.svg"
-                                sourceSize: Qt.size(24, 24)
+                                sourceSize: Qt.size(24 * Screen.devicePixelRatio, 24 * Screen.devicePixelRatio)
                                 fillMode: Image.PreserveAspectFit
                             }
 
