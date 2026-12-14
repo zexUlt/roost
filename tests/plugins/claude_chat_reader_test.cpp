@@ -1653,6 +1653,54 @@ private slots:
         QVERIFY(!Backend_.Sends.isEmpty());
     }
 
+    // The listing that a send made is the state of the chat, not only the
+    // answer of the check: the dialog that was answered in the terminal is
+    // gone from the status without waiting for the poll.
+    void TheListingOfASendUpdatesTheStatus() {
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", "input needed")});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QCOMPARE(Backend_.Open()
+                     .value("result")
+                     .toObject()
+                     .value("status")
+                     .toObject()
+                     .value("detail")
+                     .toString(),
+                 "input needed");
+        Agents({Entry("s1", "idle", SID1)});
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.s1.status")
+                     .last()
+                     .value("state")
+                     .toString(),
+                 "idle");
+    }
+
+    // While the session is blocked, a write to its transcript asks for a
+    // listing at once: the person has answered, or the agent went on.
+    void ABlockedSessionPollsWhenItsTranscriptChanges() {
+        Touch(SID1);
+        Agents({Entry("s1", "needs_input", SID1)});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const qsizetype runs = AgentsRuns();
+        Agents({Entry("s1", "working", SID1)});
+        Touch(SID1, "{}\n");
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.s1.status")
+                     .last()
+                     .value("state")
+                     .toString(),
+                 "working");
+        QVERIFY(AgentsRuns() > runs);
+    }
+
     // `waitingFor` in the listing is a wait as much as `blocked` is.
     void AWaitingForIsABlockedSession() {
         Agents({Entry("s1", "working", SID1, "/work/p1", "permission prompt")});

@@ -213,7 +213,13 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                    .RunListing =
                        [this](std::function<void(
                                   std::expected<std::vector<Session>, QString>)>
-                                  done) { RunListing(std::move(done)); }},
+                                  done) { RunListing(std::move(done)); },
+                   .PollSoon =
+                       [this] {
+                           if (!Stopping_) {
+                               PollSoon();
+                           }
+                       }},
           Options_.Reading) {
     connect(&Chat_, &ChatRuntime::Changed, this,
             [this](const QJsonObject& runtime) {

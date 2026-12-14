@@ -46,6 +46,9 @@ struct ChatHost {
     std::function<void(
         std::function<void(std::expected<std::vector<Session>, QString>)>)>
         RunListing;
+    // A listing as soon as there can be one: the transcript of a blocked
+    // session changed, so what it waits for may be gone.
+    std::function<void()> PollSoon;
 };
 
 struct ChatOptions {

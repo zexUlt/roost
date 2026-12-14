@@ -579,6 +579,10 @@ void ChatSessions::OnFileEvent(const QString& path) {
         FindTranscript(*chat);
         ReplacedFile(*chat);
         ScheduleRead(*chat, false);
+        if (Waits(chat->State, chat->WaitingFor)) {
+            // The person answered in the terminal, or the agent went on.
+            Host_.PollSoon();
+        }
     }
     // A file that was replaced is no longer watched by its name.
     SyncWatcher();
@@ -937,6 +941,8 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
             reply(Failed(run.error()));
             return;
         }
+        // As the poll's: the status of the chat is not left to the next poll.
+        OnListing(*run);
         const Session* session = Find(*run, id);
         if (session == nullptr) {
             reply(InvalidParams(
@@ -1030,6 +1036,9 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                     Host_.RunListing(
                         [this, id, requests, at, reply](
                             std::expected<std::vector<Session>, QString> run) {
+                            if (run) {
+                                OnListing(*run);
+                            }
                             const Session* session =
                                 run ? Find(*run, id) : nullptr;
                             const QString why =
