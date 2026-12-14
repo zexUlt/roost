@@ -40,7 +40,7 @@ Button {
     background: Rectangle {
         implicitWidth: 64
         radius: Roost.theme.radiusControl
-        color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.surface)
+        color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.surface)
         border.width: 1
         border.color: control.primary && control.enabled ? color : Roost.theme.line
 

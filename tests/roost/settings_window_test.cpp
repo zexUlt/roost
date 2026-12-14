@@ -6083,7 +6083,8 @@ Item {
             window->Find("keyCaptureCancel")->hasActiveFocus(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(border("border.width").toInt(), 1,
                                   TIMEOUT_MS);
-        QCOMPARE(border("border.color").value<QColor>(), theme->line());
+        QCOMPARE(border("border.color").value<QColor>(),
+                 theme->controlBorder());
         // And back: Shift+Tab from the button returns to the area.
         QTest::keyClick(window->Window(), Qt::Key_Backtab, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(window->Find("keyCapture")->hasActiveFocus(),

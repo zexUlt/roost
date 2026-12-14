@@ -48,6 +48,9 @@ Dialog {
     objectName: "bugReportDialog"
     title: "Report a Bug"
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     width: Math.min(520, (Overlay.overlay ? Overlay.overlay.width : 520) - 2 * Roost.theme.windowMargin)
     // Never higher than the window less a margin on each side.
     height: Math.min(implicitHeight, (Overlay.overlay ? Overlay.overlay.height : implicitHeight) - 2 * Roost.theme.windowMargin)
@@ -142,7 +145,7 @@ Dialog {
                     radius: Roost.theme.radiusControl
                     color: Roost.theme.inputBackground
                     border.width: descriptionField.activeFocus ? Roost.theme.cursorRingWidth : 1
-                    border.color: descriptionField.activeFocus ? Roost.theme.focus : Roost.theme.line
+                    border.color: descriptionField.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
                 }
 
                 TextArea {

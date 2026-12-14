@@ -38,6 +38,9 @@ Dialog {
     title: "Add key"
     parent: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     width: Math.min(420, parent.width - 2 * Roost.theme.windowMargin)
     anchors.centerIn: Overlay.overlay
     closePolicy: Popup.CloseOnEscape
@@ -135,7 +138,7 @@ Dialog {
                 radius: Roost.theme.radiusControl
                 color: Roost.theme.inputBackground
                 border.width: capture.activeFocus ? Roost.theme.cursorRingWidth : 1
-                border.color: capture.activeFocus ? Roost.theme.focus : Roost.theme.line
+                border.color: capture.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
             }
 
             Label {

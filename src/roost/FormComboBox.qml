@@ -40,7 +40,7 @@ ComboBox {
         radius: Roost.theme.radiusControl
         color: Roost.theme.inputBackground
         border.width: 1
-        border.color: Roost.theme.line
+        border.color: Roost.theme.controlBorder
 
         Rectangle {
             anchors.fill: parent

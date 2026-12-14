@@ -70,6 +70,13 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"primary", "#2e66ce"},
     {"primaryHover", "#2658b5"},
     {"primaryText", "#ffffff"},
+    {"primaryPressed", "#1f4c9e"},
+    {"errorHover", "#a32026"},
+    {"errorPressed", "#8a1b20"},
+    {"pressedBackground", "#e6ecf2"},
+    {"controlBorder", "#7d8b99"},
+    {"shadow", "#18232e"},
+    {"scrim", "#66000000"},
     // The states of a session.
     {"stateWorking", "#2b7a3b"},
     {"stateBlocked", "#8b500b"},
@@ -389,6 +396,16 @@ private slots:
             {"windowError", "surface", 4.5},
             {"primaryText", "primary", 4.5},
             {"primaryText", "primaryHover", 4.5},
+            {"primaryText", "primaryPressed", 4.5},
+            {"primaryText", "errorHover", 4.5},
+            {"primaryText", "errorPressed", 4.5},
+            {"text", "pressedBackground", 4.5},
+            {"textSecondary", "pressedBackground", 4.5},
+            // The border of a field is found by it alone (WCAG 1.4.11).
+            {"controlBorder", "surface", 3.0},
+            {"controlBorder", "controlBackground", 3.0},
+            {"controlBorder", "canvas", 3.0},
+            {"controlBorder", "inputBackground", 3.0},
             // The palette's hint is text in `focus` (design.md §18).
             {"focus", "surface", 4.5},
             {"focus", "canvas", 3.0},
@@ -561,7 +578,7 @@ private slots:
                      .value<QObject*>()
                      ->property("color")
                      .value<QColor>(),
-                 Given("line"));
+                 Given("controlBorder"));
         QCOMPARE(ColorOf(field->findChild<QQuickItem*>("commandCenterText")),
                  Given("textMuted"));
         // The text of a panel without a panel: `textMuted`, `metaFont`.

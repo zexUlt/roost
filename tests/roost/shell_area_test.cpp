@@ -5,6 +5,7 @@
 // HOME. The keys go through the window to whatever has the keyboard.
 
 #include <QClipboard>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -24,6 +25,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -470,7 +472,13 @@ private slots:
                     .toString()
                     .contains("Enter to start a new shell"));
         QVERIFY(ShellScreen().contains("before-exit"));
-        QVERIFY(ShellTerminal()->opacity() < 1.0);
+        // The text keeps its colour (no opacity): the bar says the state.
+        QCOMPARE(ShellTerminal()->opacity(), 1.0);
+        QCOMPARE(Area()
+                     ->findChild<QQuickItem*>("shellHeadText")
+                     ->property("color")
+                     .value<QColor>(),
+                 Singleton_->theme()->textMuted());
         QVERIFY(Area()->findChild<QQuickItem*>("shellDeadBar")->isVisible());
         QVERIFY(SaveSnapshot(Window(), "exit-code"));
 

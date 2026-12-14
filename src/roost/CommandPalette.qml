@@ -254,6 +254,9 @@ Popup {
     // (the keyboard goes back where it was), and the modal overlay takes that
     // press, so it does not act on what lies under it.
     modal: true
+    Overlay.modal: Rectangle {
+        color: Roost.theme.scrim
+    }
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     // A card: the surface, the hairline, and a soft shadow made of a few
@@ -270,7 +273,7 @@ Popup {
                 anchors.topMargin: -(index + 1) * 3 + 6
                 anchors.bottomMargin: -(index + 1) * 3 - 6
                 radius: Roost.theme.radiusControl + (index + 1) * 3
-                color: Roost.theme.text
+                color: Roost.theme.shadow
                 opacity: 0.025
             }
         }

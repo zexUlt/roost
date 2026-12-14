@@ -32,7 +32,7 @@ Menu {
                 anchors.topMargin: -(index + 1) + 2
                 anchors.bottomMargin: -(index + 1) - 2
                 radius: Roost.theme.radiusControl + index + 1
-                color: Roost.theme.text
+                color: Roost.theme.shadow
                 opacity: 0.04
             }
         }

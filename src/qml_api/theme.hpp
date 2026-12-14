@@ -100,6 +100,18 @@ class Theme : public QObject {
     Q_PROPERTY(QColor primary READ primary NOTIFY changed)
     Q_PROPERTY(QColor primaryHover READ primaryHover NOTIFY changed)
     Q_PROPERTY(QColor primaryText READ primaryText NOTIFY changed)
+    // The primary button pressed; the destructive one under the mouse; a
+    // control pressed.
+    Q_PROPERTY(QColor primaryPressed READ primaryPressed NOTIFY changed)
+    Q_PROPERTY(QColor errorHover READ errorHover NOTIFY changed)
+    Q_PROPERTY(QColor errorPressed READ errorPressed NOTIFY changed)
+    Q_PROPERTY(QColor pressedBackground READ pressedBackground NOTIFY changed)
+    // The border of a field or a combo box: 3:1 against its neighbour.
+    Q_PROPERTY(QColor controlBorder READ controlBorder NOTIFY changed)
+    // The shadow of a popup (drawn at a low opacity) and the dim under a modal
+    // one.
+    Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
+    Q_PROPERTY(QColor scrim READ scrim NOTIFY changed)
     // Sizes in logical pixels: the radii, the spaces of the window and of a
     // list, the rings of the focus. Constants of the style, not of a theme.
     Q_PROPERTY(int radiusCard READ radiusCard CONSTANT)
@@ -228,6 +240,13 @@ public:
     QColor primary() const { return Primary_; }
     QColor primaryHover() const { return PrimaryHover_; }
     QColor primaryText() const { return PrimaryText_; }
+    QColor primaryPressed() const { return PrimaryPressed_; }
+    QColor errorHover() const { return ErrorHover_; }
+    QColor errorPressed() const { return ErrorPressed_; }
+    QColor pressedBackground() const { return PressedBackground_; }
+    QColor controlBorder() const { return ControlBorder_; }
+    QColor shadow() const { return Shadow_; }
+    QColor scrim() const { return Scrim_; }
     static constexpr int radiusCard() { return 12; }
     // radiusCard * (1 - 1/sqrt(2)) rounded up, and a pixel: more than the ring.
     static constexpr int cornerInset() {
@@ -338,6 +357,13 @@ private:
     QColor Primary_;
     QColor PrimaryHover_;
     QColor PrimaryText_;
+    QColor PrimaryPressed_;
+    QColor ErrorHover_;
+    QColor ErrorPressed_;
+    QColor PressedBackground_;
+    QColor ControlBorder_;
+    QColor Shadow_;
+    QColor Scrim_;
     QVariantList Categories_;
     QColor BannerBackground_;
     QColor BannerRefusedBackground_;

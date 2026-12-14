@@ -33,7 +33,7 @@ Button {
     background: Rectangle {
         implicitWidth: 64
         radius: Roost.theme.radiusControl
-        color: !control.enabled ? Roost.theme.controlBackground : control.destructive ? (control.hovered || control.down ? Qt.darker(Roost.theme.error, 1.15) : Roost.theme.error) : control.primary ? (control.hovered || control.down ? Roost.theme.primaryHover : Roost.theme.primary) : (control.hovered || control.down ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
+        color: !control.enabled ? Roost.theme.controlBackground : control.destructive ? (control.down ? Roost.theme.errorPressed : control.hovered ? Roost.theme.errorHover : Roost.theme.error) : control.primary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.flat ? "transparent" : Roost.theme.surface)
         border.width: control.flat && control.enabled && !control.primary && !control.destructive ? 0 : 1
         border.color: (control.primary || control.destructive) && control.enabled ? color : Roost.theme.line
 

@@ -1640,7 +1640,7 @@ FocusScope {
                             radius: Roost.theme.radiusControl
                             color: Roost.theme.inputBackground
                             border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
-                            border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.line
+                            border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
                         }
 
                         // Tab leaves the field (a TextArea would type a tab).

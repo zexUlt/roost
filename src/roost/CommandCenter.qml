@@ -71,9 +71,9 @@ Button {
 
     background: Rectangle {
         radius: Roost.theme.radiusControl
-        color: control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.inputBackground
+        color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.inputBackground
         border.width: 1
-        border.color: Roost.theme.line
+        border.color: Roost.theme.controlBorder
 
         Rectangle {
             objectName: "focusRing"

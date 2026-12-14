@@ -674,7 +674,7 @@ Item {
         background: Rectangle {
             implicitWidth: 64
             radius: Roost.theme.radiusControl
-            color: !control.enabled ? Roost.theme.controlBackground : (control.hovered || control.down ? Roost.theme.hoverBackground : Roost.theme.surface)
+            color: !control.enabled ? Roost.theme.controlBackground : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.surface)
             border.width: 1
             border.color: Roost.theme.line
 
@@ -742,7 +742,7 @@ Item {
             radius: Roost.theme.radiusControl
             color: Roost.theme.inputBackground
             border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.line
+            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
         }
     }
 

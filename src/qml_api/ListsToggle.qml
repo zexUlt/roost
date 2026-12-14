@@ -62,7 +62,7 @@ Button {
 
     background: Rectangle {
         radius: Roost.theme.radiusControl
-        color: control.hovered || control.down ? Roost.theme.hoverBackground : "transparent"
+        color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
         border.width: control.visualFocus ? Roost.theme.cursorRingWidth : 0
         border.color: Roost.theme.focus
     }

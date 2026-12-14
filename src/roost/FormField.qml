@@ -16,6 +16,6 @@ TextField {
         radius: Roost.theme.radiusControl
         color: Roost.theme.inputBackground
         border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-        border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.line
+        border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
     }
 }
