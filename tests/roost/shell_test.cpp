@@ -791,7 +791,7 @@ private slots:
         QCOMPARE(Connection(), QString("connecting"));
         QVERIFY(banner->isVisible());
         QCOMPARE(text->property("text").toString(),
-                 QString("Connecting to roostd..."));
+                 QString("Connecting to roostd…"));
         QVERIFY(!retry->isVisible());
 
         QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("disconnected"),
@@ -835,7 +835,7 @@ private slots:
             announced.Texts().contains(text->property("text").toString()),
             TIMEOUT_MS);
 
-        QVERIFY(!announced.Texts().contains("Connecting to roostd..."));
+        QVERIFY(!announced.Texts().contains("Connecting to roostd…"));
     }
 
     // One text twice in a list of the strip is said once.

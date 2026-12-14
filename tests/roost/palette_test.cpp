@@ -1315,6 +1315,10 @@ private slots:
         QVERIFY(title != nullptr && key != nullptr && overridden != nullptr &&
                 captures != nullptr);
         QVERIFY(overridden->isVisible() && captures->isVisible());
+        // The key carries the meaning of the row: metaFont, not smallFont
+        // (the font of paletteCaptures).
+        QCOMPARE(key->property("font").value<QFont>(),
+                 captures->property("font").value<QFont>());
         QTRY_VERIFY_WITH_TIMEOUT(key->property("truncated").toBool(),
                                  TIMEOUT_MS);
         const qreal inner = Card()->width() - 16;

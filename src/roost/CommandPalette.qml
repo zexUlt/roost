@@ -108,9 +108,7 @@ Popup {
 
     // A font of the scale at the weight of the prototype's titles.
     function demiBold(base) {
-        const font = base;
-        font.weight = Font.DemiBold;
-        return font;
+        return Roost.theme.withWeight(base, Font.DemiBold);
     }
 
     // The key of the row: the id of a command, "agent/id" of a session.
@@ -548,7 +546,7 @@ Popup {
                             objectName: "paletteKey"
                             Layout.maximumWidth: Math.floor(row.availableWidth * 0.45)
                             elide: Text.ElideRight
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             color: Roost.theme.textSecondary
                             textFormat: Text.PlainText
                             text: row.key
@@ -586,7 +584,7 @@ Popup {
                         Label {
                             objectName: "paletteCaptures"
                             visible: row.capturesInput
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             color: Roost.theme.warning
                             text: "captures input"
                         }
@@ -602,7 +600,7 @@ Popup {
                         Layout.fillWidth: true
                         visible: row.conflict !== ""
                         wrapMode: Text.Wrap
-                        font: Roost.theme.smallFont
+                        font: Roost.theme.metaFont
                         color: Roost.theme.warning
                         text: row.conflict
                     }
@@ -613,7 +611,7 @@ Popup {
                         Layout.fillWidth: true
                         visible: row.shadowed !== ""
                         wrapMode: Text.Wrap
-                        font: Roost.theme.smallFont
+                        font: Roost.theme.metaFont
                         color: Roost.theme.warning
                         text: row.shadowed
                     }

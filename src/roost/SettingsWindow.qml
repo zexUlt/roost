@@ -2663,7 +2663,7 @@ ApplicationWindow {
 
                     // The check, under both switches: a round asks for the
                     // release and, with "Beta builds" on, for the beta too. On
-                    // its left what the round found; "Checking..." while one
+                    // its left what the round found; "Checking…" while one
                     // runs. The line is always in the layout, empty when there
                     // is nothing to say, so that the page does not jump.
                     RowLayout {
@@ -2674,12 +2674,12 @@ ApplicationWindow {
                         SettingHelp {
                             objectName: "updatesCheckResult"
                             textFormat: Text.PlainText
-                            text: Roost.updates.checking ? "Checking..." : Roost.updates.checkResult
+                            text: Roost.updates.checking ? "Checking…" : Roost.updates.checkResult
 
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
                             // The result of a round is heard when it comes;
-                            // "Checking..." is not a result, and one that the
+                            // "Checking…" is not a result, and one that the
                             // page was made with is not news.
                             property bool announcing: false
 
@@ -3216,7 +3216,7 @@ ApplicationWindow {
                                 visible: keyEntry.modelData.heading !== ""
                                 elide: Text.ElideRight
                                 color: Roost.theme.text
-                                font: Roost.theme.headingFont
+                                font: Roost.theme.groupFont
                                 text: keyEntry.modelData.heading
                                 Accessible.role: Accessible.Heading
                                 Accessible.name: text
@@ -3343,7 +3343,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         color: Roost.theme.textMuted
-                                        font: Roost.theme.smallFont
+                                        font: Roost.theme.metaFont
                                         text: keyRow.modelData.command + (keyRow.modelData.when ? "  (" + keyRow.modelData.when + ")" : "")
                                     }
                                 }
@@ -3465,7 +3465,7 @@ ApplicationWindow {
                                             width: Math.min(implicitWidth, keysFlow.width)
                                             wrapMode: Text.Wrap
                                             color: Roost.theme.textMuted
-                                            font: Roost.theme.smallFont
+                                            font: Roost.theme.metaFont
                                             text: modelData.key + " is held by " + root.titleOf(modelData.command)
                                         }
                                     }
@@ -3482,7 +3482,7 @@ ApplicationWindow {
                                             width: Math.min(implicitWidth, keysFlow.width)
                                             wrapMode: Text.Wrap
                                             color: Roost.theme.warning
-                                            font: Roost.theme.smallFont
+                                            font: Roost.theme.metaFont
                                             text: modelData.key + " is shadowed in " + modelData.when + " by " + root.titleOf(modelData.command)
                                         }
                                     }

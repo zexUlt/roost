@@ -276,7 +276,7 @@ Item {
                 textFormat: Text.PlainText
                 text: area.headText
                 color: area.dead ? Roost.theme.textMuted : Roost.theme.textSecondary
-                font.bold: true
+                font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
                 elide: Text.ElideMiddle
             }
 

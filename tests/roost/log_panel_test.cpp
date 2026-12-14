@@ -738,6 +738,13 @@ private slots:
         QCOMPARE(numbers.size(), 2);
         QCOMPARE(numbers[0]->property("color").value<QColor>(),
                  theme.textMuted());
+        // The counts change in place: tabular figures, so the item does not
+        // jump.
+        for (const QQuickItem* number : numbers) {
+            QCOMPARE(number->property("font").value<QFont>().featureValue(
+                         QFont::Tag("tnum")),
+                     1U);
+        }
 
         QTest::ignoreMessage(QtWarningMsg, "a warning for the item");
         qWarning("a warning for the item");

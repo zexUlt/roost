@@ -2132,7 +2132,7 @@ FocusScope {
         header: Label {
             objectName: "sessionsTrustTitle"
             text: trustDialog.title
-            font: Roost.theme.headingFont
+            font: Roost.theme.groupFont
             elide: Text.ElideRight
             padding: Roost.theme.panelPadding
             bottomPadding: 0
@@ -2222,7 +2222,7 @@ FocusScope {
         header: Label {
             objectName: "sessionsQuestionTitle"
             text: questionDialog.title
-            font: Roost.theme.headingFont
+            font: Roost.theme.groupFont
             textFormat: Text.PlainText
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             padding: Roost.theme.panelPadding
@@ -2593,7 +2593,7 @@ FocusScope {
                         rightPadding: 4
                         verticalAlignment: Text.AlignVCenter
                         color: current ? Roost.theme.focus : Roost.theme.textSecondary
-                        font: current ? Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold) : Roost.theme.metaFont
+                        font: Roost.theme.withWeight(Roost.theme.metaFont, current ? Font.DemiBold : Roost.theme.metaFont.weight, true)
                         text: modelData.label + " " + (sessionsList.counts[modelData.name] ?? 0)
                         background: Rectangle {
                             radius: Roost.theme.radiusSmall
@@ -3123,7 +3123,7 @@ FocusScope {
                 anchors.rightMargin: row.isUnread ? 26 : 12
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 textFormat: Text.PlainText
-                font: Roost.theme.smallFont
+                font: Roost.theme.metaFont
                 color: row.pull === null ? Roost.theme.textSecondary : row.pull.color
                 text: row.pull === null ? "" : row.pull.text
                 Accessible.name: "Pull requests " + text

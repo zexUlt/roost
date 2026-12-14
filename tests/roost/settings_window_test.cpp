@@ -2430,6 +2430,12 @@ private slots:
             keysFor("sessions.next", "sessions.list"),
             (QStringList{"Down", "sessions.next  (sessions.list)"}),
             TIMEOUT_MS);
+        // The command id is the only text of the command: metaFont, not
+        // smallFont.
+        QQuickItem* const commandLabel = window->Find("keymapCommand");
+        QVERIFY(commandLabel != nullptr);
+        QCOMPARE(commandLabel->property("font").value<QFont>(),
+                 window->Singleton->theme()->metaFont());
         // The remove command has the key of the window only, no key of the
         // list; respawn all has no key.
         const QStringList windowKey = keysFor("claude.remove", "");
@@ -4676,6 +4682,12 @@ private slots:
                               "adapter. roost downloads it once from GitHub "
                               "(184 MB). The terminal works without it."),
             TIMEOUT_MS);
+        // The share of a download changes in place: tabular figures.
+        QCOMPARE(window->Find("chatAdapterText")
+                     ->property("font")
+                     .value<QFont>()
+                     .featureValue(QFont::Tag("tnum")),
+                 1U);
         QCOMPARE(window->Find("chatAdapterPrimary")->property("text"),
                  QVariant("Download"));
         QCOMPARE(window->Find("chatAdapterDecline")->property("text"),

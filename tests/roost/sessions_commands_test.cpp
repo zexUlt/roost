@@ -395,6 +395,9 @@ private:
             return;
         }
         QCOMPARE(AskButton(), question.Button);
+        // The title of a dialog card is the group font, not the heading font.
+        QCOMPARE(Part("sessionsQuestionTitle")->property("font").value<QFont>(),
+                 Singleton_->theme()->groupFont());
         QVERIFY2(Confirm().contains(question.Heading), qPrintable(Confirm()));
         Decline(Qt::Key_Return);
         if (QTest::currentTestFailed()) {

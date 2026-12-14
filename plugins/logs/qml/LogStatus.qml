@@ -146,6 +146,7 @@ Item {
         Label {
             objectName: "logStatusNumber"
             text: counter.count
+            font: Roost.theme.withWeight(Roost.theme.uiFont, Roost.theme.uiFont.weight, true)
             color: counter.shown
         }
     }

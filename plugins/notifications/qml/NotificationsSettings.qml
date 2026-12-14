@@ -698,7 +698,7 @@ Item {
         implicitHeight: Math.max(28, implicitContentHeight + topPadding + bottomPadding)
         leftPadding: 4
         rightPadding: 4
-        font: Roost.theme.smallFont
+        font: Roost.theme.metaFont
 
         Keys.onReturnPressed: link.clicked()
         Keys.onEnterPressed: link.clicked()
@@ -840,7 +840,7 @@ Item {
             Layout.fillWidth: true
             visible: customBox.checked
             text: "A command is a line you would type in Terminal. roost runs it when a session needs you, is done or fails. Put the session into it with the variables below, e.g. \"$ROOST_MESSAGE\"."
-            font: Roost.theme.smallFont
+            font: Roost.theme.metaFont
             color: Roost.theme.textMuted
             wrapMode: Text.Wrap
         }
@@ -883,7 +883,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignTop
                         text: modelData.help + " — e.g. " + modelData.sample
-                        font: Roost.theme.smallFont
+                        font: Roost.theme.metaFont
                         color: Roost.theme.textSecondary
                         wrapMode: Text.Wrap
                     }
@@ -895,8 +895,8 @@ Item {
             objectName: "variablesJson"
             Layout.fillWidth: true
             visible: root.variablesOpen && customBox.checked
-            text: "The same values go to the command on stdin as one JSON object (event, title, cwd, ...), for scripts and webhooks."
-            font: Roost.theme.smallFont
+            text: "The same values go to the command on stdin as one JSON object (event, title, cwd, …), for scripts and webhooks."
+            font: Roost.theme.metaFont
             color: Roost.theme.textSecondary
             wrapMode: Text.Wrap
         }
@@ -906,7 +906,7 @@ Item {
             Layout.fillWidth: true
             visible: customBox.checked
             text: "Session values reach the command only through the variables. Keep them in double quotes and never paste a session's text into the command itself."
-            font: Roost.theme.smallFont
+            font: Roost.theme.metaFont
             color: Roost.theme.textMuted
             wrapMode: Text.Wrap
         }
@@ -1232,7 +1232,7 @@ Item {
                             visible: !row.saved && row.run === ""
                             text: !visible ? "" : runField.text === "" ? "Not saved until it has a command" : "Saved when you leave the field"
                             color: Roost.theme.textMuted
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                         }
 
                         // The refusal and the error of a test are heard at each
@@ -1248,7 +1248,7 @@ Item {
                             text: row.problem
                             color: Roost.theme.error
                             wrapMode: Text.Wrap
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             Accessible.role: Accessible.AlertMessage
                             Accessible.name: text
 
@@ -1269,7 +1269,7 @@ Item {
                             text: row.testError
                             color: Roost.theme.error
                             wrapMode: Text.Wrap
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             Accessible.role: Accessible.AlertMessage
                             Accessible.name: text
 
@@ -1287,7 +1287,7 @@ Item {
                             textFormat: Text.PlainText
                             text: root.resultLine(row.result)
                             color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
-                            font: Roost.theme.smallFont
+                            font: Roost.theme.metaFont
                             // The result of a test run, heard when it comes; a
                             // result that the page was made with is not news.
                             property bool announcing: false

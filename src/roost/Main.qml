@@ -1050,7 +1050,7 @@ ApplicationWindow {
                     text: {
                         switch (root.connection) {
                         case "connecting":
-                            return "Connecting to roostd...";
+                            return "Connecting to roostd…";
                         case "starting":
                             return "Starting roostd…";
                         case "restarting":
