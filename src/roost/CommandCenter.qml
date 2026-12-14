@@ -36,13 +36,6 @@ Button {
     focusPolicy: Qt.TabFocus
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
-    // The height the field had with a glyph of the heading font in it; the
-    // 16 px icon and the row font alone would make it lower.
-    FontMetrics {
-        id: headingMetrics
-        font: Roost.theme.headingFont
-    }
-    implicitHeight: Math.max(contentItem.implicitHeight, headingMetrics.height) + topPadding + bottomPadding
     implicitWidth: 600
     topPadding: Roost.theme.rowGap + 2
     bottomPadding: Roost.theme.rowGap + 2

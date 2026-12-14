@@ -1076,12 +1076,10 @@ private slots:
         QQuickItem* const bar = Bar();
         QVERIFY(field != nullptr && bar != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(field->height() > 0, TIMEOUT_MS);
-        // As high as a line of the heading font and the padding of a row, as
-        // it was with a glyph in the field (the icon is 16 and the text is the
-        // row font, which alone would make it 3 px lower). The fallback font
-        // of that glyph made it a pixel more, so the bound is 1 px.
-        const double line =
-            QFontMetricsF(Singleton_->theme()->headingFont()).height();
+        // As high as a line of the row font (or the 16 px icon, if higher)
+        // and the padding of a row.
+        const double line = std::max(
+            16.0, QFontMetricsF(Singleton_->theme()->rowFont()).height());
         const double pad = 2 * (Singleton_->theme()->rowGap() + 2);
         QVERIFY2(std::abs(field->height() - (line + pad)) <= 1,
                  qPrintable(QString::number(field->height())));
