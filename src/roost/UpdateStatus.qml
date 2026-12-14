@@ -14,13 +14,14 @@ Label {
     text: {
         const updates = Roost.updates;
         if (updates.installState === "installing")
-            return "Installing roost v" + updates.installVersion + "...";
+            return "Installing roost v" + updates.installVersion + "…";
         if (updates.installBusy)
             return "Downloading roost v" + updates.installVersion + ": " + Math.round(updates.downloadProgress * 100) + "%";
         if (updates.installError !== "")
             return updates.installError;
         return "roost v" + updates.newest + " is out";
     }
+    font: Roost.theme.withWeight(Roost.theme.uiFont, Roost.theme.uiFont.weight, true)
     color: failed ? Roost.theme.error : Roost.theme.attention
     // Not announced here: the text is on the strip and on the Updates page at
     // once, and each would say it. The error of the install is announced once

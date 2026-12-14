@@ -226,7 +226,7 @@ Item {
                 objectName: "chatAdapterText"
                 Layout.fillWidth: true
                 text: root.known ? root.adapterText(root.runtime) : ""
-                font: Roost.theme.metaFont
+                font: Roost.theme.withWeight(Roost.theme.metaFont, Roost.theme.metaFont.weight, true)
                 color: root.runtimeState === "failed" ? Roost.theme.error : Roost.theme.textSecondary
                 wrapMode: Text.Wrap
             }

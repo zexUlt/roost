@@ -43,7 +43,7 @@ Dialog {
     header: Label {
         objectName: "confirmTitle"
         text: root.title
-        font: Roost.theme.headingFont
+        font: Roost.theme.groupFont
         elide: Text.ElideRight
         padding: Roost.theme.panelPadding
         bottomPadding: 0

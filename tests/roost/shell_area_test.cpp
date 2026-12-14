@@ -479,6 +479,13 @@ private slots:
                      ->property("color")
                      .value<QColor>(),
                  Singleton_->theme()->textMuted());
+        // The head is the row font at DemiBold, not a bold set by hand.
+        QCOMPARE(
+            Area()
+                ->findChild<QQuickItem*>("shellHeadText")
+                ->property("font")
+                .value<QFont>(),
+            Theme::withWeight(Singleton_->theme()->rowFont(), QFont::DemiBold));
         QVERIFY(Area()->findChild<QQuickItem*>("shellDeadBar")->isVisible());
         QVERIFY(SaveSnapshot(Window(), "exit-code"));
 

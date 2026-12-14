@@ -1458,7 +1458,11 @@ private slots:
         QCOMPARE(FontOf(chips[0]).pixelSize(), theme->metaFont().pixelSize());
         QCOMPARE(FontOf(chips[0]).weight(), QFont::DemiBold);
         QCOMPARE(FontOf(chips[1]).pixelSize(), theme->metaFont().pixelSize());
-        QCOMPARE(FontOf(chips[1]), theme->metaFont());
+        // The counts in the chips change in place: tabular figures.
+        QCOMPARE(FontOf(chips[1]).featureValue(QFont::Tag("tnum")), 1U);
+        QCOMPARE(FontOf(chips[1]),
+                 Theme::withWeight(theme->metaFont(),
+                                   theme->metaFont().weight(), true));
 
         const QQuickItem* count =
             InRow(FirstHeader(), QStringLiteral("headerCount"));

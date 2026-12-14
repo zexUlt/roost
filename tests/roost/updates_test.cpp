@@ -791,6 +791,10 @@ private slots:
         QVERIFY(text != nullptr);
         QCOMPARE(text->property("color").value<QColor>(),
                  Singleton_->theme()->attention());
+        // The share of a download changes in place: tabular figures.
+        QCOMPARE(text->property("font").value<QFont>().featureValue(
+                     QFont::Tag("tnum")),
+                 1U);
         QCOMPARE(Strip()->property("color").value<QColor>(),
                  Singleton_->theme()->controlBackground());
         QVERIFY(testing::SaveSnapshot(Window(), "offer"));
@@ -1070,7 +1074,7 @@ private slots:
         QCOMPARE(CheckResultText(page), QString());
     }
 
-    // With nothing newer the page says so, and says "Checking..." while the
+    // With nothing newer the page says so, and says "Checking…" while the
     // request is out; the button stays on for that time (a press then asks for
     // nothing), so that it keeps the keyboard focus.
     void CheckNowSaysUpToDate() {
@@ -1091,7 +1095,7 @@ private slots:
         Server_->Hold(true);
         ClickInSettings(button);
         QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking..."),
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking…"),
                                   TIMEOUT_MS);
         QVERIFY(button->isEnabled());
 
@@ -1432,7 +1436,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 2, TIMEOUT_MS);
         QQuickItem* const page = OpenUpdatesPage();
         QVERIFY(page != nullptr);
-        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking..."),
+        QTRY_COMPARE_WITH_TIMEOUT(CheckResultText(page), QString("Checking…"),
                                   TIMEOUT_MS);
 
         QSignalSpy checked(Singleton_->updates(), &Updates::checked);
@@ -1711,7 +1715,7 @@ private slots:
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
         // The install ended the window: the row says so, as the strip does.
         QCOMPARE(find("updatesOfferText")->property("text").toString(),
-                 QString("Installing roost v9.9.9..."));
+                 QString("Installing roost v9.9.9…"));
         // The button stays on while the install runs (a disabled one would
         // drop the keyboard); a press is ignored by install().
         QVERIFY(find("updatesInstallButton")->isEnabled());
@@ -2852,7 +2856,7 @@ private slots:
         QCOMPARE(QDir(Dir_->filePath("Applications")).entryList(QDir::Files),
                  QStringList{"roost.AppImage"});
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
-        QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
+        QCOMPARE(StripText(), QString("Installing roost v9.9.9…"));
     }
 
     // A directory that is not writable: the strip says where and what to do
@@ -2924,7 +2928,7 @@ private slots:
                      .entryList(QDir::Dirs | QDir::NoDotAndDotDot),
                  QStringList{"roost.app"});
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 1);
-        QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
+        QCOMPARE(StripText(), QString("Installing roost v9.9.9…"));
         // A package the window downloads itself has no quarantine attribute,
         // so the installer has no xattr step (design.md §17).
         QVERIFY(!Attributes(Dir_->filePath("cache/updates"))
@@ -2949,8 +2953,7 @@ private slots:
         QCOMPARE(InstalledMarker(), QByteArray("new"));
         QCOMPARE(Relaunched_, QStringList{Installed()});
         QCOMPARE(Trashed_.size(), 1);
-        QCOMPARE(StripText(),
-                 QString("Installing roost v%1...").arg(BETA_BUILD));
+        QCOMPARE(StripText(), QString("Installing roost v%1…").arg(BETA_BUILD));
         QCOMPARE(
             Server_->AskedFor(AssetPath("beta", packageAssetName(BETA_BUILD))),
             1);
@@ -3264,7 +3267,7 @@ private slots:
         SetCheck(true);
         QTRY_COMPARE_WITH_TIMEOUT(Available(), QString("9.9.10"), TIMEOUT_MS);
         QCOMPARE(InstallState(), QString("installing"));
-        QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
+        QCOMPARE(StripText(), QString("Installing roost v9.9.9…"));
         QCOMPARE(DownloadState(), QString("ready"));
 
         QTest::ignoreMessage(
@@ -3324,7 +3327,7 @@ private slots:
         // The setting is off, and the install is still shown.
         QVERIFY(StripShown());
         QCOMPARE(InstallState(), QString("installing"));
-        QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
+        QCOMPARE(StripText(), QString("Installing roost v9.9.9…"));
         QVERIFY(!Root()
                      ->findChild<QQuickItem*>("updateDismissButton")
                      ->isEnabled());
@@ -3345,7 +3348,7 @@ private slots:
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, TIMEOUT_MS);
             QVERIFY(StripShown());
-            QCOMPARE(StripText(), QString("Installing roost v9.9.9..."));
+            QCOMPARE(StripText(), QString("Installing roost v9.9.9…"));
         }
         QCOMPARE(InstalledMarker(), QByteArray("new"));
     }
