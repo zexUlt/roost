@@ -7,8 +7,8 @@ import Roost.Api
 // the chat panel show. `session` is a SessionRef {agent, id} or null; the
 // button is not there while the session has no pull request. `show()` opens
 // the list (the command pulls.show); `room` is the width that the button may
-// take before it goes compact (`7` and a `circle-x` icon instead of `7 · 1 failing`), `maxWidth`
-// the room of the popup.
+// take before it goes compact (`7` and a `circle-x` icon instead of
+// `7 · 1 failing`), `maxWidth` the room of the popup.
 //
 // A quiet button: no fill, `hoverBackground` under the mouse, 34 high,
 // `radiusControl`. Not FormButton of the shell: a plugin does not import it,

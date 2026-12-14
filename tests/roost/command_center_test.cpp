@@ -9,6 +9,7 @@
 
 #include <QAccessible>
 #include <QDir>
+#include <QFontMetricsF>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
@@ -1075,6 +1076,15 @@ private slots:
         QQuickItem* const bar = Bar();
         QVERIFY(field != nullptr && bar != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(field->height() > 0, TIMEOUT_MS);
+        // As high as a line of the heading font and the padding of a row, as
+        // it was with a glyph in the field (the icon is 16 and the text is the
+        // row font, which alone would make it 3 px lower). The fallback font
+        // of that glyph made it a pixel more, so the bound is 1 px.
+        const double line =
+            QFontMetricsF(Singleton_->theme()->headingFont()).height();
+        const double pad = 2 * (Singleton_->theme()->rowGap() + 2);
+        QVERIFY2(std::abs(field->height() - (line + pad)) <= 1,
+                 qPrintable(QString::number(field->height())));
         QVERIFY2(field->height() < 34,
                  qPrintable(QString::number(field->height())));
         // As the platform has it: the buttons are shown on Linux only.
