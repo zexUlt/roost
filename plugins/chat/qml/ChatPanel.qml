@@ -1103,6 +1103,21 @@ FocusScope {
                                 cursorVisible: false
                                 selectionColor: Roost.theme.selection
                                 selectedTextColor: Roost.theme.textStrong
+                                // A link of the answer opens in the
+                                // browser; the scheme of the text is not the
+                                // text's to choose, so only these three open.
+                                onLinkActivated: link => {
+                                    if (/^(https?|mailto):/i.test(link)) {
+                                        Qt.openUrlExternally(link);
+                                    } else {
+                                        console.info("chat: a link is not opened: " + link);
+                                    }
+                                }
+
+                                HoverHandler {
+                                    cursorShape: assistantText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                }
+
                                 onSelectedTextChanged: {
                                     root.noteSelection(assistantText);
                                     if (selectedText !== "") {
