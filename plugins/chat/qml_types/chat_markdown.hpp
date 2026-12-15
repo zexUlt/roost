@@ -12,17 +12,17 @@
 
 namespace roost::chat {
 
-// The markdown of the assistant as the parts that the panel lays out, with no
-// way to a fetch: the parser takes no raw HTML (MarkdownNoHTML) and every
-// picture, in any form of markdown, is cut out of the document. The window
-// would otherwise load the address of a picture that an agent wrote.
+// The markdown of the assistant as HTML for Text.RichText, with no way to a
+// fetch: the parser takes no raw HTML (MarkdownNoHTML) and every picture, in
+// any form of markdown, is cut out of the document. The window would otherwise
+// load the address of a picture that an agent wrote.
 class ChatMarkdown : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
     // Grows once when the queue of the colours of code has run empty and
     // there is news (a block was coloured, or a job was dropped for room). A
-    // binding that calls `segments` reads it, and is run again.
+    // binding that calls `html` reads it, and is run again.
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
@@ -30,19 +30,32 @@ public:
 
     int revision() const { return Highlighter_.Revision(); }
 
-    // The message as a list of parts in order, each a map: `code` (false for
-    // prose, true for a fenced block), `html` (for a TextEdit), and for code
-    // `language` (as written, or "") and `text` (the lines of the block with
-    // no markup: what Copy puts on the clipboard). `font` is the font of the
-    // text, `codeFont` that of code. `colors` are the colours of the code of a
-    // fence that names a language, by the keys comment, keyword, string,
-    // number, deleted and inserted; a key that is missing leaves that kind
-    // uncoloured. `link` is the colour of links. Returns at once: a block of
-    // code that has not been coloured yet is in the text with no colour, and
-    // when it is done `revision` grows and the caller asks again.
-    Q_INVOKABLE QVariantList segments(const QString& markdown,
-                                      const QFont& font, const QFont& codeFont,
-                                      const QVariantMap& colors);
+    // `font` is the font of the text, `codeFont` that of code. `colors` are
+    // the colours of the code of a fence that names a language, by the keys
+    // comment, keyword, string, number, deleted and inserted; a key that is
+    // missing leaves that kind uncoloured. `link` is the colour of links.
+    // Returns at once: a block of code that has not been coloured yet is in the
+    // text with no colour, and when it is done `revision` grows and the caller
+    // asks again.
+    // `padding` is the room around a block of code (the card is drawn by the
+    // caller over it), `labelHeight` that of the line with its language and
+    // Copy, which a block with a language has above its code.
+    Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
+                             const QFont& codeFont, const QVariantMap& colors,
+                             qreal padding, qreal labelHeight);
+
+    // The blocks of code of the document of a message, each {language, code,
+    // x, y, width, height}: the language and the lines as the agent wrote them,
+    // and the card (the lines with the padding and the header that `html` left
+    // around them) in the coordinates of the document. A card may reach out of
+    // the document (y < 0, or past its height), where a layout drops the margin
+    // of the first or the last block. `text` and the size of the content are
+    // only what makes a binding that passes them run again when the message or
+    // its layout changes.
+    Q_INVOKABLE QVariantList codeBlocks(QQuickTextDocument* document,
+                                        const QString& text, qreal width,
+                                        qreal height, qreal padding,
+                                        qreal labelHeight) const;
 
     // The range [start, end) of a message as a Markdown quote ("> " lines,
     // code kept as fences); `document` is the textDocument of its TextEdit.

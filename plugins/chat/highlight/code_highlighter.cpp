@@ -115,8 +115,6 @@ std::vector<int> FenceLines(const QString& markdown) {
     return fences;
 }
 
-}  // namespace
-
 // By block number: whether the block is the first non-blank line of a fence of
 // the markdown. Empty when the fences of the text and those of the document do
 // not add up, and then the blocks are grouped by the language alone.
@@ -150,6 +148,8 @@ std::vector<bool> FenceStarts(const QTextDocument& document,
                ? starts
                : std::vector<bool>();
 }
+
+}  // namespace
 
 // Interrupts the engine when a run lasts longer than the time of Arm. Only
 // std primitives: the mutex orders the interrupt against Disarm, so that an

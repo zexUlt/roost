@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 
 class QTextDocument;
 
@@ -13,6 +14,19 @@ namespace roost::chat {
 // fence. Two fences in a row stay two when their languages differ; with the
 // same language (or none) they read as one.
 void markCodeBlocks(QTextDocument& document);
+
+// The language of the fence that a block marked by markCodeBlocks has, from the
+// state of the block.
+QString languageOfState(int state);
+
+// The room above the code of a fence: `padding` and the `header` (the height of
+// the line of the language and Copy) under it; a fence with no language has
+// no line of its own, only room for Copy in the corner.
+qreal codeTopMargin(const QString& language, qreal padding, qreal header);
+
+// Leaves room around the marked code of `document`: `padding` at the sides and
+// below, and codeTopMargin above. For the card that the caller draws over it.
+void reserveCodeChrome(QTextDocument& document, qreal padding, qreal header);
 
 // The range [start, end) of the document of a message as a Markdown quote:
 // the Markdown of the range, each line behind `> ` (an empty one is `>`),
