@@ -19,7 +19,10 @@ Item {
     // What ChatMarkdown.html was given: the room around the lines, and the height
     // of the line of the language and Copy.
     property int padding: 12
-    property real labelHeight: 16
+    property real labelHeight: 24
+    // The step of the grid of the card (a third of the padding, as in
+    // codeGap of chat_quote.hpp): the gap in the header, and from the corner.
+    readonly property real gap: padding / 3
 
     // The count is the model: a block that opens or closes while the message
     // streams does not remake the cards of the others (and the "Copied" of one).
@@ -57,7 +60,7 @@ Item {
                 objectName: root.chrome ? "chatCodeLanguage" : ""
                 x: root.padding
                 y: root.padding
-                width: copyButton.x - x - 8
+                width: copyButton.x - x - root.gap
                 height: root.labelHeight
                 verticalAlignment: Text.AlignVCenter
                 text: card.block.language
@@ -80,11 +83,12 @@ Item {
                 id: copyButton
 
                 objectName: root.chrome ? "chatCodeCopy" : ""
+                // The whole line of the header is the target (24 high at the least).
                 // A block with no language has no line of its own: Copy is in the
                 // corner, over the padding.
                 x: card.width - width - root.padding
-                y: card.block.language !== "" ? root.padding : 3
-                width: row.implicitWidth + 8
+                y: card.block.language !== "" ? root.padding : root.gap
+                width: row.implicitWidth + 2 * root.gap
                 height: root.labelHeight
                 visible: root.chrome
 
@@ -107,7 +111,7 @@ Item {
 
                     Icon {
                         objectName: root.chrome ? "chatCodeCopyIcon" : ""
-                        size: root.labelHeight - 2
+                        size: Math.round(root.labelHeight * 2 / 3)
                         anchors.verticalCenter: parent.verticalCenter
                         // Tabler Icons, icons/outline/copy.svg (THIRD_PARTY_LICENSES).
                         paths: '<path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/>'

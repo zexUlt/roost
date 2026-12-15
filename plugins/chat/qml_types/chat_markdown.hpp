@@ -49,13 +49,14 @@ public:
     // and the card (the lines with the padding and the header that `html` left
     // around them) in the coordinates of the document. A card may reach out of
     // the document (y < 0, or past its height), where a layout drops the margin
-    // of the first or the last block. `text` and the size of the content are
-    // only what makes a binding that passes them run again when the message or
-    // its layout changes.
+    // of the first or the last block. `text`, the width of the TextEdit and the
+    // size of the content are only what makes a binding that passes them run
+    // again when the message or its layout changes (a narrower TextEdit may
+    // leave the size of a short message as it was).
     Q_INVOKABLE QVariantList codeBlocks(QQuickTextDocument* document,
-                                        const QString& text, qreal width,
-                                        qreal height, qreal padding,
-                                        qreal labelHeight) const;
+                                        const QString& text, qreal itemWidth,
+                                        qreal width, qreal height,
+                                        qreal padding, qreal labelHeight) const;
 
     // The range [start, end) of a message as a Markdown quote ("> " lines,
     // code kept as fences); `document` is the textDocument of its TextEdit.

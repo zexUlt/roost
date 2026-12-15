@@ -1153,11 +1153,79 @@ private slots:
                  QString("Intro"));
     }
 
+    // The card is as wide as the message: a short message keeps the size of
+    // its content when the TextEdit narrows, and the card still follows it, in
+    // both directions.
+    void TheCardOfACodeBlockFollowsTheWidthOfAShortMessage() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Before.\n\n```cpp\nint x;\n```"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        WaitForCards(1, assistant);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto cardFollows = [&] {
+            QQuickItem* const plate = Named("chatCodeBackground");
+            return plate != nullptr &&
+                   qAbs(PlaceIn(assistant, plate).right() -
+                        assistant->width()) < 1.0 &&
+                   qAbs(PlaceIn(assistant, Named("chatCodeCopy")).right() +
+                        Theme()->property("panelGap").toReal() -
+                        assistant->width()) < 1.0;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+        const qreal wide = assistant->width();
+        Window()->resize(Window()->width() - 200, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() < wide - 100, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+        Window()->resize(Window()->width() + 200, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() > wide - 10, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+    }
+
+    // A delta of a streaming message puts the selection back, and does not take
+    // the keyboard from the input for it.
+    void ADeltaOfAStreamingMessageDoesNotTakeTheKeyboardFromTheInput() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Intro line.\n\nSecond"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Intro")) != nullptr, TIMEOUT_MS);
+        Select(assistant, 0, 5, "Intro");
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus(Qt::MouseFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items", QJsonArray{Message(1, "assistant",
+                                              "Intro line.\n\nSecond part")}}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DocumentOf(assistant)->toPlainText().contains("Second part"),
+            TIMEOUT_MS);
+        // The selection is back (the text is set again in the same call), and
+        // the keyboard is where the person put it.
+        QCOMPARE(assistant->property("selectedText").toString(),
+                 QString("Intro"));
+        QVERIFY(input->hasActiveFocus());
+    }
+
     void TheCodeBlocksAreDrawnInTheLightAndTheDarkTheme_data() {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<QString>("scene");
         for (const char* scene :
-             {"mixed", "list", "plain", "long", "narrow", "bigfont"}) {
+             {"mixed", "list", "plain", "long", "narrow", "bigfont", "resized",
+              "longline", "longlang", "quote"}) {
             QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
                 << false << QString(scene);
             QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
@@ -1215,6 +1283,24 @@ private slots:
                 "CXX_FLAGS=-Wall,-Wextra,-Werror,-Wno-unused "
                 "LD_FLAGS=-fuse-ld=lld ctest --preset dev --output-on-failure "
                 "--timeout 600\n```\n\nDone."));
+        } else if (scene == "longline") {
+            items.append(Message(1, "assistant",
+                                 "An unbroken line:\n\n```\n" +
+                                     QString(160, 'x') +
+                                     "\nshort\n```\n\nAfter it."));
+        } else if (scene == "longlang") {
+            items.append(Message(
+                1, "assistant",
+                "A long name:\n\n```a-language-with-a-name-that-is-much-"
+                "longer-than-the-card-of-a-short-line-and-it-goes-on-and-on-"
+                "and-on-and-on-and-on-and-on\nx\n```\n\nAfter "
+                "it."));
+        } else if (scene == "quote") {
+            items.append(
+                Message(1, "assistant",
+                        "> Quoted:\n>\n> ```sh\n> make -j4\n> ```\n>\n> and "
+                        "text.\n\nA nested list:\n\n- one\n  - two:\n\n    "
+                        "```cpp\n    int x;\n    ```\n\n  - three\n\nEnd."));
         } else {
             items.append(
                 Message(1, "assistant",
@@ -1222,7 +1308,7 @@ private slots:
                         "defined(__APPLE__)\n#include <util.h>  // openpty on "
                         "macOS\n#else\n#include <pty.h>\n#endif\n```\n\nThen "
                         "rebuild."));
-            if (scene != "bigfont") {
+            if (scene != "bigfont" && scene != "resized") {
                 items.append(Message(2, "assistant",
                                      "```\nsrc/core/pty.cpp:12:10: fatal "
                                      "error: 'pty.h' file not "
@@ -1243,19 +1329,31 @@ private slots:
             // and that.
             Window()->resize(480, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "resized") {
+            // Narrower than it was made: the card follows.
+            const qreal before = Panel()->width();
+            QTRY_VERIFY_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size() >= 1,
+                                     TIMEOUT_MS);
+            Window()->resize(Window()->width() - 200, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < before - 100,
+                                     TIMEOUT_MS);
         } else if (scene == "bigfont") {
+            // As wide as the screen of the machine lets it: a window of CI
+            // may stay narrower than 1500, so the panel is only waited to grow.
+            const qreal before = Panel()->width();
             Window()->resize(1500, 1100);
-            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > 1000, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > before, TIMEOUT_MS);
         }
         QTRY_VERIFY_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size() >= 1,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& html) {
                                      return html.contains("color:#") ||
                                             html.contains("cmake") ||
-                                            html.contains("pty.h");
+                                            html.contains("pty.h") ||
+                                            html.contains("xxxxxxxx") ||
+                                            html.contains("After it");
                                  }),
                                  TIMEOUT_MS);
-        QTest::qWait(500);
         QVERIFY(SaveCapture(
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }

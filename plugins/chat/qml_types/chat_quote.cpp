@@ -64,8 +64,8 @@ void markCodeBlocks(QTextDocument& document) {
 qreal codeTopMargin(const QString& language, qreal padding, qreal header) {
     // Without a language there is no line of its own, but Copy still stands in
     // the corner and the first line must not run under it.
-    return language.isEmpty() ? std::max(padding, header + 6)
-                              : padding + header;
+    return language.isEmpty() ? header + codeGap(padding)
+                              : padding + header + codeGap(padding);
 }
 
 QString languageOfState(int state) { return knownLanguages().value(state - 1); }
@@ -84,11 +84,12 @@ void reserveCodeChrome(QTextDocument& document, qreal padding, qreal header) {
         format.setTopMargin(
             block.previous().isValid() && block.previous().userState() == state
                 ? 0
-                : codeTopMargin(languageOfState(state), padding, header));
+                : codeTopMargin(languageOfState(state), padding, header) +
+                      2 * codeGap(padding));
         format.setBottomMargin(block.next().isValid() &&
                                        block.next().userState() == state
                                    ? 0
-                                   : padding);
+                                   : padding + 2 * codeGap(padding));
         cursor.setPosition(block.position());
         cursor.mergeBlockFormat(format);
     }

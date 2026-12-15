@@ -102,11 +102,12 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
 }
 
 QVariantList ChatMarkdown::codeBlocks(QQuickTextDocument* document,
-                                      const QString& text, qreal width,
-                                      qreal height, qreal padding,
+                                      const QString& text, qreal itemWidth,
+                                      qreal width, qreal height, qreal padding,
                                       qreal labelHeight) const {
     // Only what makes a binding run again: the layout is done when they change.
     Q_UNUSED(text)
+    Q_UNUSED(itemWidth)
     Q_UNUSED(width)
     Q_UNUSED(height)
     QVariantList result;

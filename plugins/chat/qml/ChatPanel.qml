@@ -444,8 +444,16 @@ FocusScope {
 
     // The room around a block of code (ChatCodeBlocks draws its card over it)
     // and the height of the line of its language and Copy.
-    readonly property int codePadding: Roost.theme.panelGap
-    readonly property real codeLabelHeight: Math.ceil(Math.max(codeLabelMetrics.height, 16))
+    // The padding grows with the font of the text (12 at the base size, always
+    // on the 4-grid); the line is the target of Copy, 24 at the least.
+    readonly property int codePadding: 12 * Math.max(1, Math.round(codeTextMetrics.height / 16))
+    readonly property real codeLabelHeight: 4 * Math.ceil(Math.max(codeLabelMetrics.height, 24) / 4)
+
+    FontMetrics {
+        id: codeTextMetrics
+
+        font: Roost.theme.rowFont
+    }
 
     FontMetrics {
         id: codeLabelMetrics
@@ -1168,7 +1176,7 @@ FocusScope {
 
                                 // The cards of the blocks of code: the plate behind
                                 // the text, the language and Copy over it.
-                                readonly property var codeBlocks: ChatMarkdown.codeBlocks(assistantText.textDocument, assistantText.text, assistantText.contentWidth, assistantText.contentHeight, root.codePadding, root.codeLabelHeight)
+                                readonly property var codeBlocks: ChatMarkdown.codeBlocks(assistantText.textDocument, assistantText.text, assistantText.width, assistantText.contentWidth, assistantText.contentHeight, root.codePadding, root.codeLabelHeight)
                                 // A layout drops the margin of the first block and the last one: the
                                 // card that reaches out of the document gets the room as padding.
                                 topPadding: codeBlocks.reduce((most, block) => Math.max(most, -block.y), 0)
@@ -1197,7 +1205,7 @@ FocusScope {
 
                                 onSelectedTextChanged: {
                                     root.noteSelection(assistantText);
-                                    if (selectedText !== "") {
+                                    if (selectedText !== "" && !restoring) {
                                         forceActiveFocus();
                                     }
                                 }
