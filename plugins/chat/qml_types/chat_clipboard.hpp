@@ -2,6 +2,7 @@
 
 #include <QtQml/qqmlregistration.h>
 #include <QObject>
+#include <QString>
 #include <QVariantMap>
 
 namespace roost::chat {
@@ -24,6 +25,8 @@ public:
     // when there is no picture or it cannot be encoded. A side over 2048 px is
     // scaled down to it first.
     Q_INVOKABLE QVariantMap takeImage() const;
+    // `text` as plain text on the system clipboard (Copy of a block of code).
+    Q_INVOKABLE void setText(const QString& text) const;
 };
 
 }  // namespace roost::chat

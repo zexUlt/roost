@@ -442,6 +442,25 @@ FocusScope {
         return whole.length > limit ? whole.slice(0, limit) + "…" : whole;
     }
 
+    // The room around a block of code (ChatCodeBlocks draws its card over it)
+    // and the height of the line of its language and Copy.
+    // The padding grows with the font of the text (12 at the base size, always
+    // on the 4-grid); the line is the target of Copy, 24 at the least.
+    readonly property int codePadding: 12 * Math.max(1, Math.round(codeTextMetrics.height / 16))
+    readonly property real codeLabelHeight: 4 * Math.ceil(Math.max(codeLabelMetrics.height, 24) / 4)
+
+    FontMetrics {
+        id: codeTextMetrics
+
+        font: Roost.theme.rowFont
+    }
+
+    FontMetrics {
+        id: codeLabelMetrics
+
+        font: Roost.theme.metaFont
+    }
+
     // The colours of the code of a fence that names a language, from the
     // theme, so that they follow its light and dark.
     readonly property var codeColors: ({
@@ -460,7 +479,7 @@ FocusScope {
     // in the background, so the colours come with a later run of the binding:
     // `revision` is its argument for that, and is not read here.
     function safeMarkdown(text, revision) {
-        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
+        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors, codePadding, codeLabelHeight);
     }
 
     // The selection of a message's TextEdit (chat.quote, the context menu
@@ -1103,12 +1122,28 @@ FocusScope {
                                 // re-serialised document, find a difference,
                                 // rebuild the document and drop the selection.
                                 property string html: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
+                                // A selection that the new HTML still has at the same place is put
+                                // back (a streaming message sets its text again at every delta),
+                                // and does not take the keyboard for it.
+                                property bool restoring: false
+                                function setHtml() {
+                                    const from = selectionStart;
+                                    const to = selectionEnd;
+                                    const selected = selectedText;
+                                    text = html;
+                                    if (selected !== "" && getText(from, to) === selected) {
+                                        restoring = true;
+                                        select(from, to);
+                                        restoring = false;
+                                    }
+                                }
+                                onHtmlChanged: setHtml()
+                                Component.onCompleted: setHtml()
 
                                 objectName: "chatRowText"
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: html
                                 textFormat: TextEdit.RichText
                                 wrapMode: TextEdit.Wrap
                                 font: Roost.theme.rowFont
@@ -1139,13 +1174,38 @@ FocusScope {
                                     }
                                 }
 
+                                // The cards of the blocks of code: the plate behind
+                                // the text, the language and Copy over it.
+                                readonly property var codeBlocks: ChatMarkdown.codeBlocks(assistantText.textDocument, assistantText.text, assistantText.width, assistantText.contentWidth, assistantText.contentHeight, root.codePadding, root.codeLabelHeight)
+                                // A layout drops the margin of the first block and the last one: the
+                                // card that reaches out of the document gets the room as padding.
+                                topPadding: codeBlocks.reduce((most, block) => Math.max(most, -block.y), 0)
+                                bottomPadding: codeBlocks.reduce((most, block) => Math.max(most, block.y + block.height - contentHeight), 0)
+
+                                ChatCodeBlocks {
+                                    padding: root.codePadding
+                                    labelHeight: root.codeLabelHeight
+                                    originY: assistantText.topPadding
+                                    blocks: assistantText.codeBlocks
+                                    z: -1
+                                }
+
+                                ChatCodeBlocks {
+                                    padding: root.codePadding
+                                    labelHeight: root.codeLabelHeight
+                                    originY: assistantText.topPadding
+                                    blocks: assistantText.codeBlocks
+                                    chrome: true
+                                    z: 1
+                                }
+
                                 HoverHandler {
                                     cursorShape: assistantText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                                 }
 
                                 onSelectedTextChanged: {
                                     root.noteSelection(assistantText);
-                                    if (selectedText !== "") {
+                                    if (selectedText !== "" && !restoring) {
                                         forceActiveFocus();
                                     }
                                 }

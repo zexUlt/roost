@@ -13,6 +13,7 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -22,14 +23,19 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QMimeData>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextList>
 
 #include <algorithm>
 #include <memory>
@@ -132,6 +138,27 @@ QtObject {
 
 QJsonObject Result(const QJsonValue& value) { return {{"result", value}}; }
 
+// The dark theme for the pictures of the panel: the test theme of ResolveTheme
+// lays these tokens over the default ones.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
+
 QJsonObject Failure(const QString& message) {
     return {{"error", QJsonObject{{"code", -32603}, {"message", message}}}};
 }
@@ -165,6 +192,25 @@ private:
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
+    // A picture of the chat panel in ROOST_TEST_SNAPSHOTS, for a person to
+    // look at; without it nothing is saved.
+    bool SaveCapture(const QString& step) {
+        const QString directory = qEnvironmentVariable("ROOST_TEST_SNAPSHOTS");
+        if (directory.isEmpty()) {
+            return true;
+        }
+        if (!QDir().mkpath(directory)) {
+            return false;
+        }
+        // The window, cropped to the panel: the panel has no fill of its own.
+        const QImage image = Window()->grabWindow();
+        const QRectF area = Panel()->mapRectToScene(
+            QRectF(0, 0, Panel()->width(), Panel()->height()));
+        return image.copy(area.toRect().intersected(image.rect()))
+            .save(QDir(directory).filePath(
+                QStringLiteral("%1-%2.png")
+                    .arg(QTest::currentTestFunction(), step)));
+    }
 
     QString PluginDir(const QString& agent = "fixchat") const {
         return Dir_->filePath("plugins/" + agent);
@@ -218,6 +264,12 @@ private:
     QObject* Model() {
         return Panel() == nullptr ? nullptr
                                   : Panel()->property("chat").value<QObject*>();
+    }
+    // The first item of that name, also one that a Loader made (findChild
+    // follows the QObject parents, which a Loader's item does not have).
+    QQuickItem* Named(const QString& name) {
+        const QList<QQuickItem*> items = ItemsNamed(name);
+        return items.isEmpty() ? nullptr : items.first();
     }
     QQuickItem* In(const char* name) {
         return Panel() == nullptr ? nullptr
@@ -953,6 +1005,491 @@ private slots:
                                             !text.contains("color:#5a6a7a");
                                  }),
                                  TIMEOUT_MS);
+    }
+
+    // The document of a message's TextEdit.
+    static QTextDocument* DocumentOf(QQuickItem* assistant) {
+        auto* const document =
+            assistant->property("textDocument").value<QQuickTextDocument*>();
+        return document == nullptr ? nullptr : document->textDocument();
+    }
+
+    // The text of the item of that name, or "<missing>".
+    QString TextOfNamed(const QString& name) {
+        QQuickItem* const item = Named(name);
+        return item == nullptr ? QStringLiteral("<missing>")
+                               : item->property("text").toString();
+    }
+
+    // The place of `item` in `base`, in the coordinates of `base`.
+    static QRectF PlaceIn(QQuickItem* base, QQuickItem* item) {
+        return base->mapRectFromItem(
+            item, QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // The TextEdit of the first message, once it has `count` cards of code.
+    void WaitForCards(int count, QQuickItem*& assistant) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = ShownAssistant("Before")) != nullptr &&
+                ItemsNamed("chatCodeCopy").size() == count,
+            TIMEOUT_MS);
+    }
+
+    // The card of code is the plate behind the text, the language and Copy over
+    // it, each inside the padding, and the lines under the header.
+    void ACodeBlockHasItsPlateItsLanguageAndCopyInsideItsPadding() {
+        QJsonArray items;
+        items.append(
+            Message(1, "assistant",
+                    "Before.\n\n```cpp\nint x;  // note\n```\n\nAfter."));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        WaitForCards(1, assistant);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* plate = Named("chatCodeBackground");
+        QQuickItem* language = Named("chatCodeLanguage");
+        QQuickItem* copy = Named("chatCodeCopy");
+        QQuickItem* icon = Named("chatCodeCopyIcon");
+        QVERIFY(plate != nullptr && language != nullptr && copy != nullptr &&
+                icon != nullptr);
+        QCOMPARE(plate->property("color").value<QColor>(),
+                 Theme()->property("codeBackground").value<QColor>());
+        QCOMPARE(language->property("text").toString(), QString("cpp"));
+        QCOMPARE(TextOfNamed("chatCodeCopyLabel"), QString("Copy"));
+        const qreal padding = Theme()->property("panelGap").toReal();
+        QCOMPARE(padding, 12.0);
+        // The language and Copy: 12 from the top of the plate, and from its
+        // sides.
+        QVERIFY2(PlaceIn(plate, language).top() >= padding,
+                 qPrintable(QString::number(PlaceIn(plate, language).top())));
+        QVERIFY2(PlaceIn(plate, copy).top() >= padding,
+                 qPrintable(QString::number(PlaceIn(plate, copy).top())));
+        QVERIFY(PlaceIn(plate, language).left() >= padding);
+        QVERIFY(PlaceIn(plate, copy).right() <= plate->width() - padding + 0.5);
+        // The lines start under the header: the first character of the code.
+        const int at = static_cast<int>(
+            DocumentOf(assistant)->toPlainText().indexOf("int x"));
+        QVERIFY(at >= 0);
+        QRectF first;
+        QMetaObject::invokeMethod(assistant, "positionToRectangle",
+                                  Q_RETURN_ARG(QRectF, first), Q_ARG(int, at));
+        const qreal code = assistant->mapRectToItem(plate, first).top();
+        QVERIFY2(code >= PlaceIn(plate, language).bottom(),
+                 qPrintable(QString::number(code)));
+        QVERIFY2(code >= PlaceIn(plate, copy).bottom(),
+                 qPrintable(QString::number(code)));
+        // The text is inside the padding at the sides, the prose outside the
+        // plate.
+        QVERIFY(assistant->mapRectToItem(plate, first).left() >= padding);
+        const QRectF plateInText = PlaceIn(assistant, plate);
+        QRectF before;
+        QMetaObject::invokeMethod(assistant, "positionToRectangle",
+                                  Q_RETURN_ARG(QRectF, before), Q_ARG(int, 0));
+        QVERIFY(before.bottom() <= plateInText.top());
+        QRectF after;
+        QMetaObject::invokeMethod(
+            assistant, "positionToRectangle", Q_RETURN_ARG(QRectF, after),
+            Q_ARG(int, DocumentOf(assistant)->characterCount() - 2));
+        QVERIFY(after.top() >= plateInText.bottom());
+    }
+
+    // A fence with no language has the plate and Copy in its corner, and no
+    // line of the header: the lines start at the padding.
+    void ABlockWithoutALanguageHasNoHeader() {
+        QJsonArray items;
+        items.append(Message(1, "assistant",
+                             "Before.\n\n```\nplain text\n```\n\n```cpp\nint "
+                             "y;\n```"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        WaitForCards(2, assistant);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QList<QQuickItem*> plates = ItemsNamed("chatCodeBackground");
+        QCOMPARE(plates.size(), 2);
+        const qreal padding = Theme()->property("panelGap").toReal();
+        const auto codeTop = [&](QQuickItem* plate, const QString& word) {
+            const int at = static_cast<int>(
+                DocumentOf(assistant)->toPlainText().indexOf(word));
+            QRectF rect;
+            QMetaObject::invokeMethod(assistant, "positionToRectangle",
+                                      Q_RETURN_ARG(QRectF, rect),
+                                      Q_ARG(int, at));
+            return assistant->mapRectToItem(plate, rect).top();
+        };
+        const qreal plain = codeTop(plates.at(0), "plain");
+        const qreal named = codeTop(plates.at(1), "int y");
+        // The first line is under Copy (in the corner), and the block with a
+        // language is taller above its code by the line of the language.
+        QQuickItem* plainCopy = ItemsNamed("chatCodeCopy").at(0);
+        QVERIFY2(plain >= padding &&
+                     plain >= PlaceIn(plates.at(0), plainCopy).bottom(),
+                 qPrintable(QString::number(plain)));
+        QVERIFY2(PlaceIn(plates.at(0), plainCopy).top() < padding,
+                 qPrintable(QString::number(plain)));
+        QVERIFY2(named > plain + 4, qPrintable(QString::number(named)));
+        // One label, for the block that has a language; both have Copy.
+        int labels = 0;
+        for (QQuickItem* item : ItemsNamed("chatCodeLanguage")) {
+            labels += item->isVisible() ? 1 : 0;
+        }
+        QCOMPARE(labels, 1);
+        QCOMPARE(ItemsNamed("chatCodeCopy").size(), 2);
+        QVERIFY(Shown(ItemsNamed("chatCodeCopy").first()));
+    }
+
+    // Copy puts the code on the clipboard as it is, not the HTML of the block
+    // and not the text of the message, and does not take the keyboard from
+    // the input.
+    void CopyPutsTheCodeAndNothingElseOnTheClipboard() {
+        QJsonArray items;
+        items.append(Message(
+            1, "assistant",
+            "Before.\n\n```cpp\n#include <a>\n  if (a && b) {}\n```\n"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        {
+            QQuickItem* assistant = nullptr;
+            WaitForCards(1, assistant);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QGuiApplication::clipboard()->setText("old");
+        Click(Named("chatCodeCopy"));
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
+                                  QString("#include <a>\n  if (a && b) {}"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOfNamed("chatCodeCopyLabel"),
+                                  QString("Copied"), TIMEOUT_MS);
+        QVERIFY(input->hasActiveFocus());
+    }
+
+    // A code block inside the first item of a list does not cut the list: one
+    // list, numbered 1, 2, 3.
+    void AListWithACodeBlockInItemOneKeepsItsNumbers() {
+        QJsonArray items;
+        items.append(
+            Message(1, "assistant",
+                    "Before the steps:\n\n1. Build it:\n\n   ```sh\n   "
+                    "cmake --build build\n   ```\n\n2. Test it.\n3. "
+                    "Ship it."));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Ship it")) != nullptr &&
+                ItemsNamed("chatCodeCopy").size() == 1,
+            TIMEOUT_MS);
+        QSet<QTextList*> lists;
+        QList<int> numbers;
+        for (QTextBlock block = DocumentOf(assistant)->begin(); block.isValid();
+             block = block.next()) {
+            if (QTextList* list = block.textList()) {
+                lists.insert(list);
+                numbers.append(list->itemNumber(block));
+            }
+        }
+        QCOMPARE(lists.size(), 1);
+        // The items are 1, 2, 3 (counted from 0): the block of code is in the
+        // first and is no item of its own.
+        QVERIFY2((numbers == QList<int>{0, 1, 2}) ||
+                     (numbers == QList<int>{0, 0, 1, 2}),
+                 qPrintable(QString::number(numbers.size())));
+    }
+
+    // Selecting across the prose and the block and copying gives both.
+    void ASelectionAcrossTheProseAndABlockCopiesBoth() {
+        QJsonArray items;
+        items.append(
+            Message(1, "assistant",
+                    "Before.\n\n```cpp\nint x;  // note\n```\n\nAfter."));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        WaitForCards(1, assistant);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QMetaObject::invokeMethod(assistant, "selectAll");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            assistant->property("selectedText").toString().contains("After."),
+            TIMEOUT_MS);
+        QGuiApplication::clipboard()->setText("old");
+        QMetaObject::invokeMethod(assistant, "copy");
+        const QString copied = QGuiApplication::clipboard()->text();
+        QVERIFY2(copied.contains("Before.") && copied.contains("int x;") &&
+                     copied.contains("After."),
+                 qPrintable(copied));
+    }
+
+    // A block that opens while the message streams does not make the TextEdit
+    // again: it is the same item, and a selection made before stays.
+    void ABlockOpeningWhileTheMessageStreamsKeepsTheTextEditAndTheSelection() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Intro line.\n\nSecond"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QPointer<QQuickItem> assistant;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Intro")) != nullptr, TIMEOUT_MS);
+        Select(assistant, 0, 5, "Intro");
+        QVERIFY(ItemsNamed("chatCodeCopy").isEmpty());
+        int rev = 2;
+        const QList<QPair<QString, QString>> steps{
+            {"Intro line.\n\nSecond paragraph\n\n```cpp\nint", "int"},
+            {"Intro line.\n\nSecond paragraph\n\n```cpp\nint x;\n```\n\nAfter",
+             "After"},
+            {"Intro line.\n\nSecond paragraph\n\n```cpp\nint x;\n```\n\nAfter "
+             "and more.\n\n```sh\nls\n```",
+             "ls"}};
+        for (const auto& [text, tail] : steps) {
+            Publish(ONE + ".items",
+                    {{"rev", rev++},
+                     {"items", QJsonArray{Message(1, "assistant", text)}}});
+            QTRY_VERIFY_WITH_TIMEOUT(
+                assistant.isNull() ||
+                    DocumentOf(assistant)->toPlainText().contains(tail),
+                TIMEOUT_MS);
+            QVERIFY2(!assistant.isNull(), "the TextEdit was made again");
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size(), 2,
+                                  TIMEOUT_MS);
+        QCOMPARE(AssistantText("Intro"), assistant);
+        QCOMPARE(assistant->property("selectedText").toString(),
+                 QString("Intro"));
+    }
+
+    // The card is as wide as the message: a short message keeps the size of
+    // its content when the TextEdit narrows, and the card still follows it, in
+    // both directions.
+    void TheCardOfACodeBlockFollowsTheWidthOfAShortMessage() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Before.\n\n```cpp\nint x;\n```"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        WaitForCards(1, assistant);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto cardFollows = [&] {
+            QQuickItem* const plate = Named("chatCodeBackground");
+            return plate != nullptr &&
+                   qAbs(PlaceIn(assistant, plate).right() -
+                        assistant->width()) < 1.0 &&
+                   qAbs(PlaceIn(assistant, Named("chatCodeCopy")).right() +
+                        Theme()->property("panelGap").toReal() -
+                        assistant->width()) < 1.0;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+        const qreal wide = assistant->width();
+        Window()->resize(Window()->width() - 200, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() < wide - 100, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+        Window()->resize(Window()->width() + 200, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() > wide - 10, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+    }
+
+    // A delta of a streaming message puts the selection back, and does not take
+    // the keyboard from the input for it.
+    void ADeltaOfAStreamingMessageDoesNotTakeTheKeyboardFromTheInput() {
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Intro line.\n\nSecond"));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (assistant = AssistantText("Intro")) != nullptr, TIMEOUT_MS);
+        Select(assistant, 0, 5, "Intro");
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus(Qt::MouseFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items", QJsonArray{Message(1, "assistant",
+                                              "Intro line.\n\nSecond part")}}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DocumentOf(assistant)->toPlainText().contains("Second part"),
+            TIMEOUT_MS);
+        // The selection is back (the text is set again in the same call), and
+        // the keyboard is where the person put it.
+        QCOMPARE(assistant->property("selectedText").toString(),
+                 QString("Intro"));
+        QVERIFY(input->hasActiveFocus());
+    }
+
+    void TheCodeBlocksAreDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene :
+             {"mixed", "list", "plain", "long", "narrow", "bigfont", "resized",
+              "longline", "longlang", "quote"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // The blocks of code of a message, for a person to look at
+    // (ROOST_TEST_SNAPSHOTS names the directory).
+    void TheCodeBlocksAreDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 32.5;
+            settings["terminalFont"] = QJsonObject{{"size", 32.5}};
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        QJsonArray items;
+        if (scene == "list") {
+            items.append(
+                Message(1, "assistant",
+                        "To build it:\n\n1. Configure:\n\n   ```sh\n   cmake "
+                        "--preset dev\n   ```\n\n2. Build the test:\n\n   "
+                        "```sh\n   cmake --build build/dev --target "
+                        "chat_panel_test\n   ```\n\n3. Run it with no "
+                        "language on the block:\n\n   ```\n   ctest --preset "
+                        "dev\n   ```\n\nThen look at the output."));
+        } else if (scene == "plain") {
+            items.append(
+                Message(1, "assistant",
+                        "```\nsrc/core/pty.cpp:12:10: fatal error: "
+                        "'pty.h' file not found\n1 error "
+                        "generated.\n```\n\nA second block, short:\n\n```\n"
+                        "x\n```"));
+        } else if (scene == "long") {
+            items.append(Message(
+                1, "assistant",
+                "A line that wraps:\n\n```sh\ncmake --build build/dev --target "
+                "chat_panel_test --parallel 4 -- VERBOSE=1 "
+                "CXX_FLAGS=-Wall,-Wextra,-Werror,-Wno-unused "
+                "LD_FLAGS=-fuse-ld=lld ctest --preset dev --output-on-failure "
+                "--timeout 600\n```\n\nDone."));
+        } else if (scene == "longline") {
+            items.append(Message(1, "assistant",
+                                 "An unbroken line:\n\n```\n" +
+                                     QString(160, 'x') +
+                                     "\nshort\n```\n\nAfter it."));
+        } else if (scene == "longlang") {
+            items.append(Message(
+                1, "assistant",
+                "A long name:\n\n```a-language-with-a-name-that-is-much-"
+                "longer-than-the-card-of-a-short-line-and-it-goes-on-and-on-"
+                "and-on-and-on-and-on-and-on\nx\n```\n\nAfter "
+                "it."));
+        } else if (scene == "quote") {
+            items.append(
+                Message(1, "assistant",
+                        "> Quoted:\n>\n> ```sh\n> make -j4\n> ```\n>\n> and "
+                        "text.\n\nA nested list:\n\n- one\n  - two:\n\n    "
+                        "```cpp\n    int x;\n    ```\n\n  - three\n\nEnd."));
+        } else {
+            items.append(
+                Message(1, "assistant",
+                        "Guard the include by platform:\n\n```cpp\n#if "
+                        "defined(__APPLE__)\n#include <util.h>  // openpty on "
+                        "macOS\n#else\n#include <pty.h>\n#endif\n```\n\nThen "
+                        "rebuild."));
+            if (scene != "bigfont" && scene != "resized") {
+                items.append(Message(2, "assistant",
+                                     "```\nsrc/core/pty.cpp:12:10: fatal "
+                                     "error: 'pty.h' file not "
+                                     "found\n1 error generated.\n```"));
+                items.append(Message(
+                    3, "assistant",
+                    "```sh\ncmake --build build/dev --target chat_panel_test "
+                    "--parallel 4\nctest --preset dev\n```"));
+            }
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene == "narrow") {
+            // The panel is 260 wide at the least: the window is the sidebar
+            // and that.
+            Window()->resize(480, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "resized") {
+            // Narrower than it was made: the card follows.
+            const qreal before = Panel()->width();
+            QTRY_VERIFY_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size() >= 1,
+                                     TIMEOUT_MS);
+            Window()->resize(Window()->width() - 200, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < before - 100,
+                                     TIMEOUT_MS);
+        } else if (scene == "bigfont") {
+            // As wide as the screen of the machine lets it: a window of CI
+            // may stay narrower than 1500, so the panel is only waited to grow.
+            const qreal before = Panel()->width();
+            Window()->resize(1500, 1100);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > before, TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size() >= 1,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& html) {
+                                     return html.contains("color:#") ||
+                                            html.contains("cmake") ||
+                                            html.contains("pty.h") ||
+                                            html.contains("xxxxxxxx") ||
+                                            html.contains("After it");
+                                 }),
+                                 TIMEOUT_MS);
+        QVERIFY(SaveCapture(
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
     void ScrollingUpAsksForOlderHistory() {

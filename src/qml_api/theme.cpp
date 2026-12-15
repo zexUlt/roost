@@ -361,6 +361,7 @@ bool Theme::load(const QJsonObject& tokens) {
         Token{"errorHover", &Theme::ErrorHover_},
         Token{"errorPressed", &Theme::ErrorPressed_},
         Token{"pressedBackground", &Theme::PressedBackground_},
+        Token{"codeBackground", &Theme::CodeBackground_},
         Token{"controlBorder", &Theme::ControlBorder_},
         Token{"shadow", &Theme::Shadow_},
         Token{"scrim", &Theme::Scrim_},

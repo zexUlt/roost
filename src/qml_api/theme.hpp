@@ -106,6 +106,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor errorHover READ errorHover NOTIFY changed)
     Q_PROPERTY(QColor errorPressed READ errorPressed NOTIFY changed)
     Q_PROPERTY(QColor pressedBackground READ pressedBackground NOTIFY changed)
+    Q_PROPERTY(QColor codeBackground READ codeBackground NOTIFY changed)
     // The border of a field or a combo box: 3:1 against its neighbour.
     Q_PROPERTY(QColor controlBorder READ controlBorder NOTIFY changed)
     // The shadow of a popup (drawn at a low opacity) and the dim under a modal
@@ -244,6 +245,7 @@ public:
     QColor errorHover() const { return ErrorHover_; }
     QColor errorPressed() const { return ErrorPressed_; }
     QColor pressedBackground() const { return PressedBackground_; }
+    QColor codeBackground() const { return CodeBackground_; }
     QColor controlBorder() const { return ControlBorder_; }
     QColor shadow() const { return Shadow_; }
     QColor scrim() const { return Scrim_; }
@@ -361,6 +363,7 @@ private:
     QColor ErrorHover_;
     QColor ErrorPressed_;
     QColor PressedBackground_;
+    QColor CodeBackground_;
     QColor ControlBorder_;
     QColor Shadow_;
     QColor Scrim_;
