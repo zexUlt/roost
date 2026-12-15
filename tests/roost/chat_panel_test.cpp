@@ -793,6 +793,140 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
+    // The plan is a card: its counts, a row for each entry with its state, no
+    // marks in the text; a new plan goes to the end of the feed and the card
+    // of the old one is gone.
+    void ThePlanIsACardWithARowForEachEntry() {
+        const auto plan = [](int seq, const QString& second) {
+            return QJsonObject{
+                {"id", "plan"},
+                {"seq", seq},
+                {"kind", "plan"},
+                {"entries",
+                 QJsonArray{QJsonObject{{"content", "Find why"},
+                                        {"status", "completed"}},
+                            QJsonObject{{"content", "Guard the include"},
+                                        {"status", second}},
+                            QJsonObject{{"content", "Run the tests"},
+                                        {"status", "pending"}}}}};
+        };
+        Boot({{"open", Result(Snapshot(QJsonArray{Message(0, "user", "Fix it"),
+                                                  plan(1, "in_progress")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatPlanEntry").size(), 3,
+                                  TIMEOUT_MS);
+        const auto states = [this] {
+            QStringList states;
+            for (QQuickItem* row : ItemsNamed("chatPlanEntry")) {
+                states.append(row->property("entryText").toString() + ":" +
+                              row->property("entryStatus").toString());
+            }
+            return states;
+        };
+        QCOMPARE(states(), (QStringList{"Find why:completed",
+                                        "Guard the include:in_progress",
+                                        "Run the tests:pending"}));
+        QCOMPARE(ItemsNamed("chatPlanTitle").size(), 1);
+        QCOMPARE(ItemsNamed("chatPlanTitle")[0]->property("text").toString(),
+                 "Plan 1/3");
+        // No marks of the old text form anywhere.
+        for (QQuickItem* item : Panel()->findChildren<QQuickItem*>()) {
+            const QString text = item->property("text").toString();
+            QVERIFY2(!text.contains("[x]") && !text.contains("[~]"),
+                     qPrintable(text));
+        }
+        QVERIFY(testing::SaveSnapshot(Window(), "plan"));
+
+        // The gap to the item above is the spacing of the feed; the icons are
+        // a line of the text high; a pending box is `textSecondary`.
+        QQuickItem* card = RowItem(1);
+        QVERIFY(card != nullptr);
+        QCOMPARE(card->y() - (RowItem(0)->y() + RowItem(0)->height()),
+                 Feed()->property("spacing").toReal());
+        const QList<QQuickItem*> rows = ItemsNamed("chatPlanEntry");
+        QCOMPARE(rows[2]->property("iconColor").value<QColor>(),
+                 Theme()->property("textSecondary").value<QColor>());
+        QVERIFY(qAbs(rows[2]->property("iconSize").toReal() -
+                     rows[2]->height()) <= 1);
+
+        // A later item, then the update: the plan is the last row, once.
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items", QJsonArray{Message(2, "assistant", "Later.")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QJsonObject emptied = plan(1, "in_progress");
+        emptied["entries"] = QJsonArray{};
+        QJsonObject moved = plan(3, "completed");
+        moved["id"] = "plan3";
+        Publish(ONE + ".items",
+                {{"rev", 3}, {"items", QJsonArray{emptied, moved}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Described().endsWith("3:plan:plan3"), true,
+                                  TIMEOUT_MS);
+        // The last row is the card (the feed keeps a delegate that left in
+        // its pool, so the whole window has more titles than the feed shows).
+        const auto lastTitle = [this] {
+            QQuickItem* row = RowItem(2);
+            QQuickItem* title =
+                row == nullptr ? nullptr
+                               : row->findChild<QQuickItem*>("chatPlanTitle");
+            return title == nullptr ? QString()
+                                    : title->property("text").toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(lastTitle(), QString("Plan 2/3"), TIMEOUT_MS);
+        QVERIFY(RowItem(1)->findChild<QQuickItem*>("chatPlanTitle") == nullptr);
+        QCOMPARE(Rows(), 3);
+        QVERIFY(Described().endsWith("3:plan:plan3"));
+        QVERIFY(testing::SaveSnapshot(Window(), "plan_last"));
+    }
+
+    // An empty plan is no card; a long entry wraps in a narrow panel and is
+    // not cut.
+    void AnEmptyPlanIsNoCardAndALongEntryWraps() {
+        const auto plan = [](int seq, const QJsonArray& entries) {
+            return QJsonObject{{"id", QString("plan%1").arg(seq)},
+                               {"seq", seq},
+                               {"kind", "plan"},
+                               {"entries", entries}};
+        };
+        const QString longText =
+            "Guard the include by platform so that both builds find the right "
+            "header, and keep the macOS path as it was before the merge";
+        Boot(
+            {{"open",
+              Result(Snapshot(QJsonArray{
+                  Message(0, "user", "Fix it"), plan(1, QJsonArray{}),
+                  plan(2, QJsonArray{QJsonObject{{"content", longText},
+                                                 {"status", "in_progress"}},
+                                     QJsonObject{{"content", "Short"},
+                                                 {"status", "pending"}}})}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatPlanEntry").size(), 2,
+                                  TIMEOUT_MS);
+        QCOMPARE(ItemsNamed("chatPlanTitle").size(), 1);
+        QCOMPARE(Rows(), 2);
+        Window()->resize(360, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ItemsNamed("chatPlanEntry")[0]->height() >
+                ItemsNamed("chatPlanEntry")[1]->height() * 1.5,
+            TIMEOUT_MS);
+        QQuickItem* row = ItemsNamed("chatPlanEntry")[0];
+        QQuickItem* text = row->childItems().last();
+        QCOMPARE(text->property("text").toString(), longText);
+        QVERIFY(!text->property("truncated").toBool());
+        QVERIFY(text->property("lineCount").toInt() >= 2);
+        QVERIFY(text->height() <= row->height());
+        // The card holds the last row.
+        QVERIFY(RowItem(1)->height() >=
+                row->parentItem()->y() + row->parentItem()->height());
+        QVERIFY(testing::SaveSnapshot(Window(), "plan_narrow"));
+    }
+
     // The code of a fence with a language gets the colours of the theme in the
     // HTML of the message (the default theme: accent, text secondary); the
     // code of a fence with none stays as it was.
