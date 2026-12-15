@@ -95,6 +95,8 @@ private slots:
                 readonly property color lineToken: Roost.theme.line
                 readonly property color borderToken: Roost.theme.controlBorder
                 readonly property color textToken: Roost.theme.text
+                readonly property bool longTipShown: longBox.ToolTip.visible
+                readonly property string longTipText: longBox.ToolTip.text
                 readonly property int ringToken: Roost.theme.cursorRingWidth
                 readonly property real controlRadius: Roost.theme.radiusControl
                 width: 600
@@ -122,8 +124,14 @@ private slots:
                     model: ["info"]
                 }
                 RoostComboBox {
-                    objectName: "comboLong"; x: 400; y: 200; width: 90
+                    id: longBox
+                    objectName: "comboLong"; x: 400; y: 200; width: 90; hoverEnabled: true
                     model: ["a very long choice of the list"]
+                }
+                RoostComboBox {
+                    objectName: "comboEditOff"; x: 400; y: 250; width: 150; enabled: false
+                    editable: true
+                    model: ["info"]
                 }
                 RoostMenu {
                     objectName: "menu"
@@ -327,6 +335,30 @@ private slots:
              {field, fieldBackground, combo, comboBackground, box, indicator}) {
             QCOMPARE(item->opacity(), 1.0);
         }
+    }
+
+    // The box that cuts its choice says the whole of it in a tooltip after
+    // 600 ms of the pointer and to the assistive technology; a box that cuts
+    // nothing has no tooltip. The stock field of a disabled editable box is
+    // muted.
+    void ACutChoiceHasATooltipAndADescriptionWithTheWholeText() {
+        QQuickItem* const combo = Find("comboLong");
+        const QString whole = "a very long choice of the list";
+        QCOMPARE(combo->property("displayText").toString(), whole);
+        QCOMPARE(Created_->property("longTipText").toString(), whole);
+        QCOMPARE(Accessible(combo)->text(QAccessible::Description), whole);
+        QVERIFY(!Created_->property("longTipShown").toBool());
+        QTest::mouseMove(Window_, combo->mapToScene(QPointF(10, 10)).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(Created_->property("longTipShown").toBool(),
+                                 TIMEOUT_MS);
+        QTest::mouseMove(Window_, QPoint(590, 390));
+        QTRY_VERIFY_WITH_TIMEOUT(!Created_->property("longTipShown").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!Part(Find("combo"), "contentItem")
+                     ->property("truncated")
+                     .toBool());
+        QCOMPARE(ColorOf(Part(Find("comboEditOff"), "contentItem")),
+                 Token("mutedToken"));
     }
 
     // Down and Up move the choice of a closed box; Space opens the list,

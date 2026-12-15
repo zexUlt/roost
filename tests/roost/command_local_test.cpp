@@ -179,6 +179,19 @@ private slots:
         Daemon_.reset();
     }
 
+    // A binding of keyOf read before the API is set reads the table again
+    // when it is.
+    void TheKeymapRevisionBumpsWhenTheApiIsSet() {
+        Api_ = std::make_unique<api::Api>();
+        Engine_ = std::make_unique<QQmlEngine>();
+        Singleton_ =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(Singleton_ != nullptr);
+        QSignalSpy bumped(Singleton_, &RoostSingleton::keymapRevisionChanged);
+        Singleton_->setApi(*Api_);
+        QCOMPARE(bumped.count(), 1);
+    }
+
     void ALocalCommandRunsWithoutRoostd() {
         QVERIFY(Boot());
         QObject owner;

@@ -20,6 +20,12 @@ ComboBox {
     leftPadding: 12
     font: Roost.theme.uiFont
     Accessible.name: control.label !== "" ? control.label : control.displayText
+    // The whole choice for the assistive technology and, when the box cuts it
+    // with an ellipsis, in a tooltip (21-ui.md: nothing is cut for good).
+    Accessible.description: control.displayText
+    ToolTip.visible: control.hovered && control.contentItem.truncated === true
+    ToolTip.delay: 600
+    ToolTip.text: control.displayText
 
     // A closed box shows its choice in this Text. An editable box keeps the
     // stock text field, which the box needs to edit with: it is not replaced.
@@ -36,6 +42,15 @@ ComboBox {
             verticalAlignment: Text.AlignVCenter
         }
     }
+    // The disabled text of the stock field of an editable box is muted too.
+    Binding {
+        target: control.contentItem
+        property: "color"
+        value: control.enabled ? Roost.theme.text : Roost.theme.textMuted
+        when: control.editable
+    }
+    // contentItem is chosen once, here, by `editable`: switching `editable`
+    // at runtime is not supported.
     Component.onCompleted: {
         if (!control.editable) {
             control.contentItem = choiceText.createObject(control);

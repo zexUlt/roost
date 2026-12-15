@@ -246,6 +246,21 @@ private:
         CheckBounds(item, down);
     }
 
+    // An elided text is fine when an owner above it says the whole of it in
+    // a tooltip (21-ui.md: ElideRight with the full text in a tooltip).
+    bool HasTooltipOfItsText(QQuickItem* item) {
+        for (QQuickItem* up = item; up != nullptr; up = up->parentItem()) {
+            for (QObject* child : up->children()) {
+                if (QByteArray(child->metaObject()->className()) ==
+                        "QQuickToolTipAttached" &&
+                    child->property("text").toString() == TextOf(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     void CheckText(QQuickItem* item) {
         if (item->width() <= 0) {
             return;
@@ -254,7 +269,8 @@ private:
         const double contentWidth = item->property("contentWidth").toDouble();
         const int wrap = item->property("wrapMode").toInt();
         const int lines = item->property("lineCount").toInt();
-        if (item->property("truncated").toBool()) {
+        if (item->property("truncated").toBool() &&
+            !HasTooltipOfItsText(item)) {
             Add("truncated", item,
                 QStringLiteral("width %1, the text needs %2")
                     .arg(Num(width), Num(item->implicitWidth())));

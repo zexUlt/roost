@@ -3122,6 +3122,19 @@ private slots:
         QVERIFY(assistant != nullptr);
         Select(assistant, 8, 14, "number");
         const QString before = PaletteKeyOf("chat.quote");
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* quote = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(
+            menu, "itemAt", Q_RETURN_ARG(QQuickItem*, quote), Q_ARG(int, 1)));
+        const auto shownKey = [quote] {
+            return quote->findChild<QQuickItem*>("menuRowKey")
+                ->property("text")
+                .toString();
+        };
+        QCOMPARE(shownKey(), before);
         const QFuture<rpc::Result> set = Api_->Keymap().SetCommand(
             "chat.quote", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Q"},
                                                  {"mac", "Cmd+Alt+Q"}}});
@@ -3130,13 +3143,6 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PaletteKeyOf("chat.quote") != before &&
                                      !PaletteKeyOf("chat.quote").isEmpty(),
                                  TIMEOUT_MS);
-        RightClick(assistant);
-        QObject* menu = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
-                                 TIMEOUT_MS);
-        QQuickItem* quote = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(
-            menu, "itemAt", Q_RETURN_ARG(QQuickItem*, quote), Q_ARG(int, 1)));
         QTRY_COMPARE_WITH_TIMEOUT(quote->findChild<QQuickItem*>("menuRowKey")
                                       ->property("text")
                                       .toString(),

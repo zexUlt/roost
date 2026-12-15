@@ -174,6 +174,9 @@ void RoostSingleton::setApi(api::Api& api) {
         UpdateKeymapProblems();
     });
     UpdateKeymapProblems();
+    // A binding read before the API was set reads the table again.
+    ++KeymapRevision_;
+    emit keymapRevisionChanged();
 }
 
 void RoostSingleton::call(const QString& method, const QJSValue& params,

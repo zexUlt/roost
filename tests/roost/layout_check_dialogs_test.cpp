@@ -752,15 +752,7 @@ private slots:
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
                    (problem.Text == firstTitle || problem.Text == longTitle);
         };
-        // The box of the choice elides its text with an ellipsis, by design
-        // (RoostComboBox.qml): the choice is longer than the box at the
-        // least width.
-        Defect choice;
-        choice.ByDesign = [longName](const LayoutProblem& problem) {
-            return problem.Kind == "truncated" &&
-                   problem.Text.startsWith(longName);
-        };
-        Judge(problems, QList<Defect>{defect, choice});
+        Judge(problems, QList<Defect>{defect});
     }
 
     // The dialog that a refused start opens (sessions_trust_test: the form,
