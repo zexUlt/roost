@@ -1302,6 +1302,13 @@ private slots:
         const auto pageHeight = [page] {
             return page->property("implicitHeight").toReal();
         };
+        // The layout has caught up with the page: the rows have its width less
+        // the hairline of their card on each side.
+        QQuickItem* const checkRow =
+            page->findChild<QQuickItem*>("updatesCheckRow");
+        QVERIFY(checkRow != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(checkRow->width() == page->width() - 2,
+                                 TIMEOUT_MS);
         const qreal filledPageHeight = pageHeight();
         const qreal filledHeight = line->height();
         QVERIFY(filledHeight > 0);
@@ -1762,8 +1769,8 @@ private slots:
 
         const auto check = [&](const char* where) {
             // The layout has caught up with the window: the row has the
-            // width of the page.
-            QTRY_VERIFY2_WITH_TIMEOUT(row->width() == page->width() &&
+            // width of the page less the hairline of its card on each side.
+            QTRY_VERIFY2_WITH_TIMEOUT(row->width() == page->width() - 2 &&
                                           text->width() > 0 &&
                                           install->width() > 0,
                                       where, TIMEOUT_MS);

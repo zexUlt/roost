@@ -105,6 +105,7 @@ private slots:
                 RoostSwitch { objectName: "switchOff"; x: 200; y: 0; text: "Beta"; enabled: false }
                 RoostSwitch { objectName: "switchBare"; x: 400; y: 0; Accessible.name: "Gamma" }
                 RoostCheckBox { objectName: "box"; x: 0; y: 50; text: "Delta" }
+                RoostCheckBox { objectName: "boxBare"; x: 400; y: 50; Accessible.name: "Zeta" }
                 RoostCheckBox { objectName: "boxOff"; x: 200; y: 50; text: "Epsilon"; enabled: false }
                 RoostField { objectName: "field"; x: 0; y: 100; width: 150; label: "Name" }
                 RoostField { objectName: "fieldHint"; x: 200; y: 100; width: 150; placeholderText: "Filter" }
@@ -425,6 +426,18 @@ private slots:
                      bare->property("rightPadding").toDouble());
         QVERIFY(Find("box")->implicitWidth() < 200);
         QVERIFY(Find("box")->implicitWidth() > 20);
+    }
+
+    // A control with no text is a hit target of at least 24 and keeps the
+    // room for its ring on the left (the right edge is the row's line).
+    void ABareControlHasAHitTargetOfAtLeast24() {
+        for (const char* name : {"switchBare", "boxBare"}) {
+            QQuickItem* const control = Find(name);
+            QVERIFY(control->width() >= 24);
+            QVERIFY(control->property("leftPadding").toDouble() >=
+                    2 + Created_->property("ringToken").toInt());
+            QCOMPARE(control->property("rightPadding").toDouble(), 0.0);
+        }
     }
 
     // A row of the menu shows its key muted at the right edge; a row with no
