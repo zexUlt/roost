@@ -579,6 +579,29 @@ FocusScope {
         return rows;
     }
 
+    // How many lines a tool added and removed over all its diffs, for the pill
+    // of an edit (not the rows of diffRows, which stop at diffRowLimit).
+    function diffCounts(diffs) {
+        let added = 0;
+        let removed = 0;
+        for (const diff of diffs ?? []) {
+            for (const hunk of diff.hunks ?? []) {
+                for (const line of hunk.lines ?? []) {
+                    added += line.kind === "add" ? 1 : 0;
+                    removed += line.kind === "del" ? 1 : 0;
+                }
+            }
+        }
+        return {
+            "added": added,
+            "removed": removed
+        };
+    }
+
+    // The width of the column of text (message, request, plan, pill): its
+    // readableColumns characters of the row font and the 8 of room at each side.
+    readonly property real columnWidth: Math.round(Roost.theme.readableColumns * codeTextMetrics.averageCharacterWidth) + 16
+
     function diffColor(kind) {
         return kind === "add" ? Roost.theme.stateWorking : kind === "del" ? Roost.theme.error : Roost.theme.textSecondary;
     }
@@ -843,6 +866,8 @@ FocusScope {
                 // The row at the top of the view; kept when the point falls
                 // between two rows.
                 property int topRow: 0
+                // The column of text at the left edge: as wide as the feed, up to readableColumns.
+                readonly property real column: Math.min(width, root.columnWidth)
 
                 function updateTopRow() {
                     const row = indexAt(0, contentY + 1);
@@ -1021,54 +1046,71 @@ FocusScope {
                     DelegateChoice {
                         roleValue: "user"
 
-                        Rectangle {
+                        // A request is a bubble at the right edge of the column.
+                        Item {
                             id: userRow
 
                             required property string text
                             // The local file of the picture of the message;
                             // missing when the backend has no path.
                             required property var imagePath
+                            required property int index
 
                             readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
+                            // The room above a request: a new turn starts.
+                            readonly property real gap: index > 0 ? Roost.theme.panelPadding : 0
 
                             width: ListView.view.width
-                            implicitHeight: (hasImage ? userImage.height + 8 : userText.implicitHeight) + 16
-                            radius: Roost.theme.radiusControl
-                            color: Roost.theme.selectedBackground
+                            implicitHeight: bubble.height + gap
 
-                            Image {
-                                id: userImage
+                            Rectangle {
+                                id: bubble
 
-                                objectName: "chatRowImage"
-                                visible: userRow.hasImage
-                                x: 8
-                                y: 8
-                                // A box of its own size, so the row does not
-                                // change its height when the file is read.
-                                width: Roost.theme.rowHeight * 3
-                                height: Roost.theme.rowHeight * 3
-                                asynchronous: true
-                                fillMode: Image.PreserveAspectFit
-                                horizontalAlignment: Image.AlignLeft
-                                sourceSize.width: width * 2
-                                sourceSize.height: height * 2
-                                source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
-                                Accessible.name: "Image in the message"
-                            }
+                                objectName: "chatRequestBubble"
 
-                            Text {
-                                id: userText
+                                // The text of the column ends at its edge less 8: so does the bubble.
+                                readonly property real most: (feed.column - 16) * 0.85
+                                y: userRow.gap
+                                x: feed.column - 8 - width
+                                width: Math.min(most, (userRow.hasImage ? userImage.width : userText.implicitWidth) + 16)
+                                height: (userRow.hasImage ? userImage.height : userText.implicitHeight) + 16
+                                radius: Roost.theme.bubbleRadius
+                                color: Roost.theme.promptBackground
 
-                                objectName: "chatRowText"
-                                visible: !userRow.hasImage
-                                x: 8
-                                y: 8
-                                width: parent.width - 16
-                                text: root.clip(userRow.text, root.shownTextCharacters)
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                font: Roost.theme.rowFont
-                                color: Roost.theme.text
+                                Image {
+                                    id: userImage
+
+                                    objectName: "chatRowImage"
+                                    visible: userRow.hasImage
+                                    x: 8
+                                    y: 8
+                                    // A box of its own size, so the row does not
+                                    // change its height when the file is read.
+                                    width: Roost.theme.rowHeight * 3
+                                    height: Roost.theme.rowHeight * 3
+                                    asynchronous: true
+                                    fillMode: Image.PreserveAspectFit
+                                    horizontalAlignment: Image.AlignLeft
+                                    sourceSize.width: width * 2
+                                    sourceSize.height: height * 2
+                                    source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
+                                    Accessible.name: "Image in the message"
+                                }
+
+                                Text {
+                                    id: userText
+
+                                    objectName: "chatRowText"
+                                    visible: !userRow.hasImage
+                                    x: 8
+                                    y: 8
+                                    width: Math.min(implicitWidth, bubble.most - 16)
+                                    text: root.clip(userRow.text, root.shownTextCharacters)
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    font: Roost.theme.rowFont
+                                    color: Roost.theme.text
+                                }
                             }
                         }
                     }
@@ -1098,7 +1140,7 @@ FocusScope {
                                 x: 2
                                 y: 0
                                 // The always-on bar lies over the feed's right edge: the ring stops before it.
-                                width: parent.width - 2 - Math.max(2, feed.contentHeight > feed.height ? feed.ScrollBar.vertical.width : 0)
+                                width: Math.min(feed.column, parent.width) - 2 - Math.max(2, feed.contentHeight > feed.height && feed.column >= parent.width ? feed.ScrollBar.vertical.width : 0)
                                 height: assistantRow.textHeight
                                 visible: assistantText.activeFocus
                                 radius: Roost.theme.radiusControl
@@ -1143,7 +1185,7 @@ FocusScope {
                                 objectName: "chatRowText"
                                 x: 8
                                 y: 4
-                                width: parent.width - 16
+                                width: feed.column - 16
                                 textFormat: TextEdit.RichText
                                 wrapMode: TextEdit.Wrap
                                 font: Roost.theme.rowFont
@@ -1260,6 +1302,7 @@ FocusScope {
                         }
                     }
 
+                    // One muted line with the bulb.
                     DelegateChoice {
                         roleValue: "thinking"
 
@@ -1269,22 +1312,37 @@ FocusScope {
                             required property string text
 
                             width: ListView.view.width
-                            implicitHeight: thinkingText.implicitHeight + 8
+                            implicitHeight: thinkingLine.implicitHeight + 8
 
-                            Text {
-                                id: thinkingText
+                            RowLayout {
+                                id: thinkingLine
 
-                                objectName: "chatRowText"
                                 x: 8
                                 y: 4
-                                width: parent.width - 16
-                                text: thinkingRow.text !== "" ? root.clip(thinkingRow.text) : "Thinking…"
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 4
-                                elide: Text.ElideRight
-                                font: Roost.theme.metaFont
-                                color: Roost.theme.textMuted
+                                width: feed.column - 16
+                                spacing: 8
+
+                                Icon {
+                                    Layout.alignment: Qt.AlignVCenter
+                                    size: Math.round(codeLabelMetrics.height)
+                                    color: Roost.theme.textMuted
+                                    // Tabler Icons, icons/outline/bulb.svg (THIRD_PARTY_LICENSES).
+                                    paths: '<path d="M3 12h1m8 -9v1m8 8h1m-15.4 -6.4l.7 .7m12.1 -.7l-.7 .7"/><path d="M9 16a5 5 0 1 1 6 0a3.5 3.5 0 0 0 -1 3a2 2 0 0 1 -4 0a3.5 3.5 0 0 0 -1 -3"/><path d="M9.7 17l4.6 0"/>'
+                                }
+
+                                Text {
+                                    id: thinkingText
+
+                                    objectName: "chatRowText"
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: thinkingRow.text !== "" ? "Thought: " + root.oneLine(root.clip(thinkingRow.text)) : "Thinking…"
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                    elide: Text.ElideRight
+                                    font: Roost.theme.metaFont
+                                    color: Roost.theme.textMuted
+                                }
                             }
                         }
                     }
@@ -1307,7 +1365,7 @@ FocusScope {
                                 objectName: "chatRowText"
                                 x: 8
                                 y: 4
-                                width: parent.width - 16
+                                width: feed.column - 16
                                 text: (noticeRow.level === "error" ? "Error: " : "") + root.clip(noticeRow.text, root.shownTextCharacters)
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
@@ -1320,7 +1378,7 @@ FocusScope {
                     DelegateChoice {
                         roleValue: "plan"
 
-                        Rectangle {
+                        Item {
                             id: planRow
 
                             // [{content, status}]: the whole plan.
@@ -1329,70 +1387,79 @@ FocusScope {
                             readonly property int doneCount: entries.filter(entry => entry.status === "completed").length
 
                             width: ListView.view.width
-                            implicitHeight: planColumn.implicitHeight + 24
-                            radius: Roost.theme.radiusCard
-                            color: "transparent"
-                            border.width: 1
-                            border.color: Roost.theme.line
+                            implicitHeight: planCard.height
 
-                            Column {
-                                id: planColumn
+                            // In the column, as the text is.
+                            Rectangle {
+                                id: planCard
 
-                                x: 16
-                                y: 12
-                                width: parent.width - 32
-                                spacing: 6
+                                x: 8
+                                width: feed.column - 16
+                                height: planColumn.implicitHeight + 24
+                                radius: Roost.theme.radiusCard
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Roost.theme.line
 
-                                Text {
-                                    objectName: "chatPlanTitle"
-                                    width: parent.width
-                                    text: "Plan " + planRow.doneCount + "/" + planRow.entries.length
-                                    textFormat: Text.PlainText
-                                    font: Roost.theme.groupFont
-                                    color: Roost.theme.text
-                                }
+                                Column {
+                                    id: planColumn
 
-                                Repeater {
-                                    model: planRow.entries
+                                    x: 16
+                                    y: 12
+                                    width: parent.width - 32
+                                    spacing: 6
 
-                                    Row {
-                                        id: planEntry
+                                    Text {
+                                        objectName: "chatPlanTitle"
+                                        width: parent.width
+                                        text: "Plan " + planRow.doneCount + "/" + planRow.entries.length
+                                        textFormat: Text.PlainText
+                                        font: Roost.theme.groupFont
+                                        color: Roost.theme.text
+                                    }
 
-                                        required property var modelData
+                                    Repeater {
+                                        model: planRow.entries
 
-                                        objectName: "chatPlanEntry"
-                                        // pending, in_progress or completed.
-                                        property string entryStatus: modelData.status
-                                        property string entryText: modelData.content
-                                        readonly property color iconColor: planIcon.color
-                                        readonly property real iconSize: planIcon.size
+                                        Row {
+                                            id: planEntry
 
-                                        width: planColumn.width
-                                        spacing: 8
+                                            required property var modelData
 
-                                        FontMetrics {
-                                            id: planMetrics
+                                            objectName: "chatPlanEntry"
+                                            // pending, in_progress or completed.
+                                            property string entryStatus: modelData.status
+                                            property string entryText: modelData.content
+                                            readonly property color iconColor: planIcon.color
+                                            readonly property real iconSize: planIcon.size
 
-                                            font: Roost.theme.rowFont
-                                        }
+                                            width: planColumn.width
+                                            spacing: 8
 
-                                        Icon {
-                                            id: planIcon
+                                            FontMetrics {
+                                                id: planMetrics
 
-                                            // The height of a line of the entry text.
-                                            size: Math.round(planMetrics.height)
-                                            color: planEntry.entryStatus === "completed" ? Roost.theme.stateWorking : planEntry.entryStatus === "in_progress" ? Roost.theme.accent : Roost.theme.textSecondary
-                                            // Tabler Icons, icons/outline/circle-check.svg, loader-2.svg and square.svg (THIRD_PARTY_LICENSES).
-                                            paths: planEntry.entryStatus === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : planEntry.entryStatus === "in_progress" ? '<path d="M12 3a9 9 0 1 0 9 9"/>' : '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -14"/>'
-                                        }
+                                                font: Roost.theme.rowFont
+                                            }
 
-                                        Text {
-                                            width: planEntry.width - planIcon.width - planEntry.spacing
-                                            text: root.clip(planEntry.entryText, root.shownTextCharacters)
-                                            textFormat: Text.PlainText
-                                            wrapMode: Text.Wrap
-                                            font: Roost.theme.rowFont
-                                            color: planEntry.entryStatus === "pending" ? Roost.theme.textMuted : Roost.theme.text
+                                            Icon {
+                                                id: planIcon
+
+                                                // The height of a line of the entry text.
+                                                size: Math.round(planMetrics.height)
+                                                color: planEntry.entryStatus === "completed" ? Roost.theme.stateWorking : planEntry.entryStatus === "in_progress" ? Roost.theme.accent : Roost.theme.textSecondary
+                                                // Tabler Icons, icons/outline/circle-check.svg, loader-2.svg and square.svg (THIRD_PARTY_LICENSES).
+                                                paths: planEntry.entryStatus === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : planEntry.entryStatus === "in_progress" ? '<path d="M12 3a9 9 0 1 0 9 9"/>' : '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -14"/>'
+                                            }
+
+                                            Text {
+                                                width: planEntry.width - planIcon.width - planEntry.spacing
+                                                text: root.clip(planEntry.entryText, root.shownTextCharacters)
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.Wrap
+                                                font: Roost.theme.rowFont
+                                                color: planEntry.entryStatus === "pending" ? Roost.theme.textMuted : Roost.theme.text
+                                            }
                                         }
                                     }
                                 }
@@ -1400,10 +1467,13 @@ FocusScope {
                         }
                     }
 
+                    // A tool is a pill as wide as its content. A failed one (and one that
+                    // waits for the person) shows its output under the pill; a successful
+                    // one is folded, an edit to its counts; a click unfolds it.
                     DelegateChoice {
                         roleValue: "tool"
 
-                        Rectangle {
+                        Item {
                             id: toolRow
 
                             required property string name
@@ -1415,103 +1485,196 @@ FocusScope {
                             required property bool truncated
 
                             readonly property var rows: root.diffRows(diffs, title)
+                            readonly property var counts: root.diffCounts(diffs)
+                            readonly property bool forcedOpen: status === "failed" || status === "waiting"
+                            readonly property bool hasBody: rows.length > 0 || !!output
+                            // The person unfolded it with a click.
+                            property bool unfolded: false
+                            readonly property bool open: forcedOpen || unfolded
                             readonly property string statusWord: status === "pending" ? "running" : status === "completed" ? "" : status
+                            readonly property color statusColor: status === "failed" ? Roost.theme.error : status === "waiting" ? Roost.theme.attention : status === "completed" ? Roost.theme.stateWorking : Roost.theme.textSecondary
+
+                            // A pooled row is reused for another tool: it is folded again.
+                            ListView.onPooled: unfolded = false
 
                             width: ListView.view.width
-                            implicitHeight: toolColumn.implicitHeight + 16
-                            radius: Roost.theme.radiusControl
-                            color: Roost.theme.surface
-                            border.width: 1
-                            border.color: toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.line
+                            implicitHeight: toolColumn.implicitHeight + 8
 
                             Column {
                                 id: toolColumn
 
                                 x: 8
-                                y: 8
+                                y: 4
                                 width: parent.width - 16
                                 spacing: 4
 
-                                Row {
-                                    width: parent.width
-                                    spacing: 8
+                                Rectangle {
+                                    id: pill
 
-                                    Text {
-                                        id: toolName
+                                    objectName: "chatToolPill"
+                                    width: Math.min(pillRow.implicitWidth + 24, feed.column - 16)
+                                    height: 4 * Math.ceil((pillRow.implicitHeight + 8) / 4)
+                                    radius: height / 2
+                                    color: Roost.theme.surface
+                                    border.width: 1
+                                    border.color: toolRow.status === "failed" ? Roost.theme.error : toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.line
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: toolRow.name + " " + root.oneLine(toolRow.title) + (toolRow.statusWord !== "" ? ", " + toolRow.statusWord : "")
+                                    Accessible.onPressAction: pillClick.clicked(null)
 
-                                        objectName: "chatToolName"
-                                        width: Math.min(implicitWidth, toolColumn.width / 2)
-                                        text: toolRow.name
-                                        textFormat: Text.PlainText
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 1
-                                        font: Roost.theme.groupFont
-                                        color: Roost.theme.text
-                                    }
+                                    RowLayout {
+                                        id: pillRow
 
-                                    Text {
-                                        width: Math.max(0, parent.width - toolName.width - toolStatus.width - 2 * parent.spacing)
-                                        text: root.oneLine(toolRow.title)
-                                        textFormat: Text.PlainText
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 1
-                                        font: Roost.theme.terminalFont
-                                        color: Roost.theme.textSecondary
-                                    }
+                                        x: 12
+                                        width: pill.width - 24
+                                        height: pill.height
+                                        spacing: 8
 
-                                    // A word, as the colour is not the only carrier.
-                                    Text {
-                                        id: toolStatus
+                                        Icon {
+                                            id: statusIcon
 
-                                        text: toolRow.statusWord
-                                        font: Roost.theme.metaFont
-                                        color: toolRow.status === "failed" ? Roost.theme.error : toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.textMuted
-                                    }
-                                }
-
-                                Column {
-                                    width: parent.width
-                                    visible: toolRow.rows.length > 0
-
-                                    Repeater {
-                                        model: toolRow.rows
+                                            Layout.alignment: Qt.AlignVCenter
+                                            // A line of the meta text high: grows with the font.
+                                            size: Math.round(codeLabelMetrics.height)
+                                            color: toolRow.statusColor
+                                            // Tabler Icons, icons/outline/circle-check.svg, circle-x.svg, alert-triangle.svg and loader-2.svg (THIRD_PARTY_LICENSES).
+                                            paths: toolRow.status === "failed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>' : toolRow.status === "waiting" ? '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>' : toolRow.status === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : '<path d="M12 3a9 9 0 1 0 9 9"/>'
+                                        }
 
                                         Text {
-                                            required property var modelData
+                                            id: toolName
 
-                                            objectName: "chatDiffRow"
-                                            width: toolColumn.width
-                                            text: modelData.text
+                                            objectName: "chatToolName"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.maximumWidth: feed.column / 2
+                                            Layout.minimumWidth: Math.min(implicitWidth, Layout.maximumWidth)
+                                            text: toolRow.name
                                             textFormat: Text.PlainText
-                                            wrapMode: Text.WrapAnywhere
-                                            maximumLineCount: 2
                                             elide: Text.ElideRight
-                                            font: Roost.theme.terminalFont
-                                            color: modelData.kind === "header" ? Roost.theme.textSecondary : root.diffColor(modelData.kind)
+                                            maximumLineCount: 1
+                                            font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
+                                            color: Roost.theme.text
                                         }
+
+                                        // The path or the command: it gives way first, the middle goes so that the file name stays.
+                                        Text {
+                                            id: toolTitle
+
+                                            objectName: "chatToolTitle"
+                                            Layout.fillWidth: true
+                                            Layout.alignment: Qt.AlignVCenter
+                                            text: root.oneLine(toolRow.title)
+                                            textFormat: Text.PlainText
+                                            elide: Text.ElideMiddle
+                                            maximumLineCount: 1
+                                            font: Roost.theme.terminalFont
+                                            color: Roost.theme.textSecondary
+                                        }
+
+                                        Text {
+                                            objectName: "chatToolAdded"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.minimumWidth: implicitWidth
+                                            visible: toolRow.counts.added + toolRow.counts.removed > 0
+                                            text: "+" + toolRow.counts.added
+                                            font: Roost.theme.metaFont
+                                            color: Roost.theme.stateWorking
+                                        }
+
+                                        Text {
+                                            objectName: "chatToolRemoved"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.minimumWidth: implicitWidth
+                                            visible: toolRow.counts.added + toolRow.counts.removed > 0
+                                            text: "\u2212" + toolRow.counts.removed
+                                            font: Roost.theme.metaFont
+                                            color: Roost.theme.error
+                                        }
+
+                                        // A word, as the colour is not the only carrier.
+                                        Text {
+                                            objectName: "chatToolStatus"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.minimumWidth: implicitWidth
+                                            visible: toolRow.statusWord !== ""
+                                            text: toolRow.statusWord
+                                            font: Roost.theme.metaFont
+                                            color: toolRow.statusColor
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: pillClick
+
+                                        anchors.fill: parent
+                                        enabled: toolRow.hasBody && !toolRow.forcedOpen
+                                        onClicked: toolRow.unfolded = !toolRow.unfolded
                                     }
                                 }
 
-                                Text {
-                                    objectName: "chatToolOutput"
-                                    width: parent.width
-                                    visible: !!toolRow.output
-                                    text: root.clip(toolRow.output ?? "")
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.WrapAnywhere
-                                    maximumLineCount: 12
-                                    elide: Text.ElideRight
-                                    font: Roost.theme.terminalFont
-                                    color: Roost.theme.text
-                                }
+                                Rectangle {
+                                    id: toolBody
 
-                                Text {
-                                    objectName: "chatToolCut"
+                                    objectName: "chatToolBody"
                                     width: parent.width
-                                    visible: !!toolRow.output && toolRow.truncated
-                                    text: "(output cut)"
-                                    font: Roost.theme.metaFont
-                                    color: Roost.theme.textMuted
+                                    height: bodyColumn.implicitHeight + 16
+                                    visible: toolRow.open && toolRow.hasBody
+                                    radius: Roost.theme.radiusControl
+                                    color: Roost.theme.codeBackground
+
+                                    Column {
+                                        id: bodyColumn
+
+                                        x: 8
+                                        y: 8
+                                        width: parent.width - 16
+                                        spacing: 4
+
+                                        Column {
+                                            width: parent.width
+                                            visible: toolRow.rows.length > 0
+
+                                            Repeater {
+                                                model: toolRow.rows
+
+                                                Text {
+                                                    required property var modelData
+
+                                                    objectName: "chatDiffRow"
+                                                    width: bodyColumn.width
+                                                    text: modelData.text
+                                                    textFormat: Text.PlainText
+                                                    wrapMode: Text.WrapAnywhere
+                                                    maximumLineCount: 2
+                                                    elide: Text.ElideRight
+                                                    font: Roost.theme.terminalFont
+                                                    color: modelData.kind === "header" ? Roost.theme.textSecondary : root.diffColor(modelData.kind)
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            objectName: "chatToolOutput"
+                                            width: parent.width
+                                            visible: !!toolRow.output
+                                            text: root.clip(toolRow.output ?? "")
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.WrapAnywhere
+                                            maximumLineCount: 12
+                                            elide: Text.ElideRight
+                                            font: Roost.theme.terminalFont
+                                            color: Roost.theme.text
+                                        }
+
+                                        Text {
+                                            objectName: "chatToolCut"
+                                            width: parent.width
+                                            visible: !!toolRow.output && toolRow.truncated
+                                            text: "(output cut)"
+                                            font: Roost.theme.metaFont
+                                            color: Roost.theme.textSecondary
+                                        }
+                                    }
                                 }
 
                                 RoostButton {

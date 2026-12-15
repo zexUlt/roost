@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
@@ -27,6 +28,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -153,7 +155,7 @@ const QByteArray DARK_THEME = R"({
     "line": "#2b3540", "selectedBackground": "#1c2f4d",
     "focus": "#7fb0ff", "primary": "#3d78d8",
     "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
-    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38", "promptBackground": "#1c2f4d",
     "stateWorking": "#6fcf8a",
     "primaryText": "#ffffff", "terminalBackground": "#11161c",
     "terminalForeground": "#d6dde4"
@@ -537,6 +539,43 @@ private:
         QSignalSpy swapped(Window(), SIGNAL(frameSwapped()));
         Window()->update();
         QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
+    }
+
+    // settings.json of the case, before Boot: a small font keeps the column of
+    // the feed (80 characters of it) narrower than any window of CI.
+    bool WriteSettings(const QJsonObject& settings) {
+        if (!QDir().mkpath(Dir_->filePath("config"))) {
+            return false;
+        }
+        QFile file(Dir_->filePath("config/settings.json"));
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(QJsonDocument(settings).toJson());
+        return true;
+    }
+
+    // The width of the text of the column: 80 characters of the row font.
+    qreal ColumnText() {
+        return 80 * QFontMetricsF(Theme()->property("rowFont").value<QFont>())
+                        .averageCharWidth();
+    }
+
+    // The panel is wider than the column, with room to spare.
+    void WaitForAWidePanel() {
+        Window()->resize(1400, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > ColumnText() + 200,
+                                 TIMEOUT_MS);
+    }
+
+    // The tool pill of the tool with this title.
+    QQuickItem* PillOf(const QString& title) {
+        for (QQuickItem* item : ItemsNamed("chatToolTitle")) {
+            if (item->property("text").toString() == title) {
+                return item->parentItem()->parentItem();
+            }
+        }
+        return nullptr;
     }
 
     // 150 messages, the first 40 tall: the feed at its top, with the focus.
@@ -3208,8 +3247,10 @@ private slots:
             }
         }
         QVERIFY(testing::SaveSnapshot(Window(), "tools"));
-        // The mark of a cut output is a line of its own, shown.
-        // Only the card with a cut output shows the mark.
+        // The mark of a cut output is a line of its own, shown once the
+        // successful tool is unfolded. Only the card with a cut output shows
+        // the mark.
+        Click(PillOf("a title that is long as well"));
         const auto shownCut = [this] {
             QList<QQuickItem*> shown;
             for (QQuickItem* item : ItemsNamed("chatToolCut")) {
@@ -3223,6 +3264,386 @@ private slots:
         QCOMPARE(shownCut().first()->property("text").toString(),
                  QString("(output cut)"));
         QVERIFY(testing::SaveSnapshot(Window(), "tools"));
+    }
+
+    // The text of the feed stops at 80 characters of the row font, at the left
+    // edge, however wide the window is; tool output keeps the whole width.
+    void TheTextStopsAtTheColumnOnAWideWindow() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        const QString words = QString("word ").repeated(60);
+        QJsonObject bash = Tool(4, "failed");
+        bash["title"] = "a very long command " + QString("x").repeated(300);
+        bash["output"] = QString("output ").repeated(40);
+        Boot({{"open",
+               Result(Snapshot(
+                   {Message(0, "user", words), Message(1, "assistant", words),
+                    QJsonObject{{"id", "plan"},
+                                {"seq", 2},
+                                {"kind", "plan"},
+                                {"entries", QJsonArray{QJsonObject{
+                                                {"content", words},
+                                                {"status", "pending"}}}}},
+                    Message(3, "notice", words), bash}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        const qreal column = ColumnText();
+        // The message is rich text (HTML), the request plain.
+        QQuickItem* assistant = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((assistant = AssistantText("<p")) != nullptr &&
+                                     assistant->width() > column - 2 &&
+                                     !ItemsNamed("chatToolOutput").isEmpty() &&
+                                     !ItemsNamed("chatPlanEntry").isEmpty(),
+                                 TIMEOUT_MS);
+        for (QQuickItem* text : ItemsNamed("chatRowText")) {
+            QVERIFY2(
+                text->width() <= column + 1,
+                qPrintable(QString("%1 > %2").arg(text->width()).arg(column)));
+        }
+        QVERIFY(assistant->width() <= column + 1);
+        for (QQuickItem* entry : ItemsNamed("chatPlanEntry")) {
+            QVERIFY(entry->width() <= column + 1);
+        }
+        QQuickItem* pill = Named("chatToolPill");
+        QVERIFY(pill != nullptr);
+        QVERIFY(pill->width() <= column + 17);
+        // The output is the width of the feed, not of the column.
+        QQuickItem* output = Named("chatToolOutput");
+        QVERIFY(output != nullptr);
+        QVERIFY(output->width() > column + 50);
+    }
+
+    // A request is a bubble that ends at the right edge of the column; a long
+    // one is at most 85 % of it; the colour and the radius are the tokens.
+    void ARequestIsABubbleAtTheRightOfTheColumn() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        Boot({{"open",
+               Result(Snapshot(
+                   {Message(0, "user", "Fix it"),
+                    Message(1, "assistant", "Done."),
+                    Message(2, "user", QString("word ").repeated(60))}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRequestBubble").size(), 2,
+                                  TIMEOUT_MS);
+        const qreal column = ColumnText() + 16;
+        QList<QQuickItem*> bubbles = ItemsNamed("chatRequestBubble");
+        std::sort(bubbles.begin(), bubbles.end(),
+                  [](QQuickItem* a, QQuickItem* b) {
+                      return a->width() < b->width();
+                  });
+        QQuickItem* shortOne = bubbles.first();
+        QQuickItem* longOne = bubbles.last();
+        for (QQuickItem* bubble : bubbles) {
+            const qreal right =
+                bubble->mapToItem(Feed(), QPointF(bubble->width(), 0)).x();
+            QTRY_VERIFY_WITH_TIMEOUT(
+                qAbs(
+                    bubble->mapToItem(Feed(), QPointF(bubble->width(), 0)).x() -
+                    (column - 8)) <= 1.5,
+                TIMEOUT_MS);
+            QVERIFY2(right < Feed()->width() - 100, "not at the feed's edge");
+            QCOMPARE(bubble->property("color").value<QColor>(),
+                     Theme()->property("promptBackground").value<QColor>());
+            QCOMPARE(bubble->property("radius").toReal(),
+                     Theme()->property("bubbleRadius").toReal());
+        }
+        QVERIFY(shortOne->width() < column / 2);
+        QVERIFY(longOne->width() <= (column - 16) * 0.85 + 1);
+        QVERIFY(longOne->width() > (column - 16) * 0.8);
+        QVERIFY(testing::SaveSnapshot(Window(), "bubble"));
+    }
+
+    // A tool is a pill as wide as its content; a long path gives way in the
+    // middle and the pill stays inside the column.
+    void AToolPillIsAsWideAsItsContent() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        QJsonObject read = Tool(1, "completed");
+        read["name"] = "Read";
+        read["title"] = "src/a.cpp";
+        QJsonObject longOne = Tool(2, "completed");
+        longOne["name"] = "Read";
+        longOne["title"] = "/very/long/path/" +
+                           QString("directory/").repeated(20) + "file_name.cpp";
+        Boot({{"open",
+               Result(Snapshot({Message(0, "user", "go"), read, longOne}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PillOf("src/a.cpp") != nullptr &&
+                PillOf(longOne["title"].toString()) != nullptr,
+            TIMEOUT_MS);
+        QQuickItem* shortPill = PillOf("src/a.cpp");
+        QQuickItem* longPill = PillOf(longOne["title"].toString());
+        const qreal column = ColumnText() + 16;
+        QVERIFY(shortPill->width() < column / 2);
+        QTRY_VERIFY_WITH_TIMEOUT(longPill->width() > column * 0.9 &&
+                                     longPill->width() <= column - 16 + 1,
+                                 TIMEOUT_MS);
+        // The title is cut to the pill and the name stays whole.
+        QQuickItem* title = longPill->findChild<QQuickItem*>("chatToolTitle");
+        QVERIFY(title->property("truncated").toBool());
+        QVERIFY(title
+                    ->mapRectToItem(
+                        longPill, QRectF(0, 0, title->width(), title->height()))
+                    .right() <= longPill->width());
+        QVERIFY(testing::SaveSnapshot(Window(), "pills"));
+    }
+
+    // An edit is folded to its counts; a click unfolds the diff, another one
+    // folds it again.
+    void AnEditShowsItsCountsFolded() {
+        QJsonObject edit = Tool(1, "completed");
+        edit["name"] = "Edit";
+        edit["title"] = "a.txt";
+        edit["diffs"] =
+            QJsonArray{QJsonObject{{"path", "a.txt"},
+                                   {"oldText", "one\ntwo\nfour\n"},
+                                   {"newText", "one\nthree\nfive\nsix\n"}}};
+        Boot({{"open", Result(Snapshot({Message(0, "user", "go"), edit}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Named("chatToolAdded") != nullptr && Shown(Named("chatToolAdded")),
+            TIMEOUT_MS);
+        QCOMPARE(Named("chatToolAdded")->property("text").toString(), "+3");
+        QCOMPARE(Named("chatToolRemoved")->property("text").toString(),
+                 QString::fromUtf8("\u22122"));
+        QVERIFY(!Shown(Named("chatToolBody")));
+        QVERIFY(testing::SaveSnapshot(Window(), "edit_folded"));
+        Click(Named("chatToolPill"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(Named("chatToolBody")), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "edit_open"));
+        Click(Named("chatToolPill"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(Named("chatToolBody")), TIMEOUT_MS);
+    }
+
+    // A failed tool shows its output without a click, in an error outline; a
+    // successful one keeps its output folded until the pill is clicked.
+    void AFailedToolShowsItsOutputUnfolded() {
+        QJsonObject failed = Tool(1, "failed");
+        failed["title"] = "make fail";
+        failed["output"] = "fatal error: 'pty.h' file not found";
+        QJsonObject fine = Tool(2, "completed");
+        fine["title"] = "make ok";
+        fine["output"] = "all fine here";
+        Boot({{"open",
+               Result(Snapshot({Message(0, "user", "go"), failed, fine}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const auto outputOf = [this](const QString& text) -> QQuickItem* {
+            for (QQuickItem* item : ItemsNamed("chatToolOutput")) {
+                if (item->property("text").toString() == text) {
+                    return item;
+                }
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            outputOf("fatal error: 'pty.h' file not found") != nullptr &&
+                Shown(outputOf("fatal error: 'pty.h' file not found")),
+            TIMEOUT_MS);
+        QVERIFY(PillOf("make fail") != nullptr && PillOf("make ok") != nullptr);
+        QCOMPARE(QQmlProperty(PillOf("make fail"), "border.color")
+                     .read()
+                     .value<QColor>(),
+                 Theme()->property("error").value<QColor>());
+        QVERIFY(!Shown(outputOf("all fine here")));
+        // A click on a failed pill folds nothing.
+        Click(PillOf("make fail"));
+        QVERIFY(Shown(outputOf("fatal error: 'pty.h' file not found")));
+        QVERIFY(testing::SaveSnapshot(Window(), "failed"));
+        Click(PillOf("make ok"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(outputOf("all fine here")), TIMEOUT_MS);
+    }
+
+    // Thinking is one line, not a block of text, and starts with its mark.
+    void ThinkingIsOneMutedLine() {
+        const QString thought =
+            QString("A long thought that goes on ").repeated(40);
+        Boot({{"open", Result(Snapshot({Message(0, "user", "go"),
+                                        Message(1, "thinking", thought)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(AnyText([](const QString& text) {
+                                     return text.startsWith("Thought: A long");
+                                 }),
+                                 TIMEOUT_MS);
+        QQuickItem* line = AssistantText("Thought: A long");
+        QCOMPARE(line->property("lineCount").toInt(), 1);
+        QVERIFY(line->property("truncated").toBool());
+        QVERIFY(testing::SaveSnapshot(Window(), "thinking"));
+    }
+
+    void TheFeedIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene : {"mixed", "narrow", "bigfont", "longrequest",
+                                  "longpath", "failed", "edit", "thinking"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // The feed for a person to look at (ROOST_TEST_SNAPSHOTS names the
+    // directory); it checks only that the scene is there.
+    void TheFeedIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 32.5;
+            settings["terminalFont"] = QJsonObject{{"size", 32.5}};
+        }
+        QVERIFY(WriteSettings(settings));
+        const auto tool = [](int seq, const QString& status,
+                             const QString& name, const QString& title,
+                             const QString& output = QString()) {
+            QJsonObject item = Tool(seq, status);
+            item["name"] = name;
+            item["title"] = title;
+            if (!output.isEmpty()) {
+                item["output"] = output;
+            }
+            return item;
+        };
+        const QString error =
+            "src/core/pty.cpp:12:10: fatal error: 'pty.h' file not found\n"
+            "   12 | #include <pty.h>\n"
+            "      |          ^~~~~~~\n"
+            "1 error generated.";
+        QJsonObject edit = tool(4, "completed", "Edit", "src/core/pty.cpp");
+        edit["diffs"] = QJsonArray{
+            QJsonObject{{"path", "src/core/pty.cpp"},
+                        {"oldText", "#include <pty.h>\nint a;\n"},
+                        {"newText",
+                         "#if defined(__APPLE__)\n#include <util.h>\n#else\n"
+                         "#include <pty.h>\n#endif\nint a;\n"}}};
+        const QJsonObject plan{
+            {"id", "plan"},
+            {"seq", 6},
+            {"kind", "plan"},
+            {"entries",
+             QJsonArray{
+                 QJsonObject{{"content", "Find why the Linux build fails"},
+                             {"status", "completed"}},
+                 QJsonObject{{"content", "Guard the include by platform"},
+                             {"status", "in_progress"}},
+                 QJsonObject{{"content", "Run the pty tests"},
+                             {"status", "pending"}}}}};
+        QJsonArray items;
+        if (scene == "longrequest") {
+            items = {Message(0, "user",
+                             "The build fails on Linux after the last merge. "
+                             "Find why, fix it, then run the pty tests, and "
+                             "also check that the macOS build still works "
+                             "with the guard, and write down in the commit "
+                             "message why the header differs between the two "
+                             "platforms, so that nobody removes the guard "
+                             "later by mistake."),
+                     Message(1, "assistant", "On it."),
+                     Message(2, "user", "Short one.")};
+        } else if (scene == "longpath") {
+            items = {Message(0, "user", "Read it"),
+                     tool(1, "completed", "Read",
+                          "/Users/someone/work/project/src/core/platform/"
+                          "linux/terminal/pty_support/pty_open_helpers.cpp"),
+                     tool(2, "completed", "Read", "src/a.cpp"),
+                     tool(3, "failed", "Bash",
+                          "cmake --build build/dev --target chat_panel_test "
+                          "--parallel 4 -- VERBOSE=1 CXX_FLAGS=-Wall",
+                          error)};
+        } else if (scene == "failed") {
+            items = {
+                Message(0, "user", "Build it"),
+                tool(1, "failed", "Bash", "cmake --build build/dev -j4", error),
+                Message(2, "assistant", "The header is missing.")};
+        } else if (scene == "edit") {
+            items = {Message(0, "user", "Guard the include"), edit,
+                     Message(2, "assistant", "Guarded.")};
+        } else if (scene == "thinking") {
+            items = {Message(0, "user", "Why does it fail?"),
+                     Message(1, "thinking",
+                             "The error is a missing header: pty.h is "
+                             "Linux-only, macOS has openpty in util.h, so the "
+                             "include needs a guard by platform before "
+                             "anything else is touched in this file."),
+                     Message(2, "thinking", "")};
+        } else {
+            items = {
+                Message(0, "user",
+                        "The build fails on Linux after the last merge. Find "
+                        "why, fix it, then run the pty tests."),
+                Message(1, "thinking",
+                        "The error is a missing header: pty.h is Linux-only, "
+                        "macOS has openpty in util.h."),
+                tool(2, "completed", "Read", "src/core/pty.cpp",
+                     "#include <pty.h>"),
+                tool(3, "failed", "Bash", "cmake --build build/dev -j4", error),
+                Message(4, "assistant",
+                        "The Linux build fails because `pty.cpp` includes "
+                        "`<pty.h>`, which exists only on Linux; macOS "
+                        "declares `openpty` in `<util.h>`. I'll guard the "
+                        "include by platform:\n\n```cpp\n#if "
+                        "defined(__APPLE__)\n#include <util.h>  // openpty on "
+                        "macOS\n#else\n#include <pty.h>\n#endif\n```\n\n"
+                        "Then I'll rebuild and run the **pty** tests."),
+                edit,
+                plan,
+                tool(7, "pending", "Bash", "ctest --preset dev -R pty")};
+            edit["seq"] = 5;
+            items[5] = edit;
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const int count = static_cast<int>(items.size());
+        if (scene == "narrow") {
+            Window()->resize(480, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "bigfont") {
+            const qreal before = Panel()->width();
+            Window()->resize(1500, 1100);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > before, TIMEOUT_MS);
+        } else {
+            Window()->resize(1240, 800);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > 700, TIMEOUT_MS);
+        }
+        QTRY_VERIFY2_WITH_TIMEOUT(Rows() == count, qPrintable(Described()),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(count - 1)), TIMEOUT_MS);
+        NextFrame();
+        NextFrame();
+        QVERIFY(SaveCapture(
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
     void AReconnectClosesTheStaleOneAndOpensAgain() {
