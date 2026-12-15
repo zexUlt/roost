@@ -1,0 +1,98 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// A titled group of settings (21-ui.md, "Настройки"): the title in `groupFont`,
+// an optional line of help under it, and a card with the rows (SettingsRow) one
+// under another, a hairline between them. Built-in pages and the pages of
+// plugins are made of these groups. Whatever is put inside goes into the card.
+ColumnLayout {
+    id: group
+
+    property string title: ""
+    property string help: ""
+    default property alias rows: card.data
+    readonly property alias titleLabel: heading
+    readonly property alias helpLabel: helpText
+    readonly property alias card: frame
+    // Where the card starts, from the top of the group: the heading and the
+    // help over it with the gaps. Not read from the layout, so it holds for a
+    // group that is not shown.
+    readonly property real cardTop: (title !== "" ? heading.implicitHeight + spacing : 0) + (help !== "" ? helpText.implicitHeight + spacing : 0)
+
+    Layout.fillWidth: true
+    Layout.topMargin: 8
+    spacing: 8
+
+    Label {
+        id: heading
+
+        Layout.fillWidth: true
+        visible: group.title !== ""
+        elide: Text.ElideRight
+        color: Roost.theme.text
+        font: Roost.theme.groupFont
+        text: group.title
+        Accessible.role: Accessible.Heading
+        Accessible.name: text
+    }
+
+    Label {
+        id: helpText
+
+        // At most 80 characters wide (21-ui.md, "Шрифт").
+        Layout.fillWidth: true
+        Layout.maximumWidth: Math.ceil(80 * helpMetrics.averageCharacterWidth)
+        visible: text !== ""
+        wrapMode: Text.Wrap
+        color: Roost.theme.textMuted
+        font: Roost.theme.metaFont
+        text: group.help
+    }
+
+    FontMetrics {
+        id: helpMetrics
+
+        font: Roost.theme.metaFont
+    }
+
+    Rectangle {
+        id: frame
+
+        Layout.fillWidth: true
+        implicitHeight: card.implicitHeight + 2
+        // The card is no layout item of its own: the least width of the group
+        // is the widest least width of its rows, else a narrow window clips them.
+        Layout.minimumWidth: {
+            let least = 0;
+            for (const row of card.children) {
+                if (row.visible && row.leastWidth !== undefined) {
+                    least = Math.max(least, row.leastWidth);
+                }
+            }
+            return least + 2;
+        }
+        radius: Roost.theme.radiusCard
+        color: Roost.theme.surface
+        border.width: 1
+        border.color: Roost.theme.line
+
+        ColumnLayout {
+            id: card
+
+            // Whether a row of the card must go narrow: all rows then do.
+            readonly property bool groupNarrow: {
+                for (const row of card.children) {
+                    if (row.visible && row.wantsNarrow === true) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            anchors.fill: parent
+            anchors.margins: 1
+            spacing: 0
+        }
+    }
+}

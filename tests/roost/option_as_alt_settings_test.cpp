@@ -168,8 +168,10 @@ private:
         if (!window->Read->isValid()) {
             return nullptr;
         }
+        // Option as Alt is on the Keys page.
+        const QVariantMap keysPage{{"category", "keys"}};
         QMetaObject::invokeMethod(window->Object.get(), "open",
-                                  Q_ARG(QVariant, QVariant()));
+                                  Q_ARG(QVariant, keysPage));
         return QTest::qWaitFor([&] { return !window->Read->isEmpty(); },
                                TIMEOUT_MS)
                    ? std::move(window)
@@ -221,6 +223,11 @@ private slots:
 #ifdef Q_OS_MACOS
         QVERIFY(window->Find("optionAsAltRow")->isVisible());
 #endif
+        // The row is on the Keys page, not on Appearance.
+        QVERIFY(window->Find("keysPage")
+                    ->isAncestorOf(window->Find("optionAsAltRow")));
+        QVERIFY(!window->Find("appearancePage")
+                     ->isAncestorOf(window->Find("optionAsAltRow")));
         window->Snapshot("left");
     }
 

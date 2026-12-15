@@ -44,6 +44,7 @@ qt_add_qml_module(roost_qml_api
         ListsToggle.qml
         MenuRow.qml
         MenuSeparatorRow.qml
+        ResetButton.qml
         RoostButton.qml
         RoostCheckBox.qml
         RoostComboBox.qml
@@ -52,6 +53,8 @@ qt_add_qml_module(roost_qml_api
         RoostMenu.qml
         RoostSwitch.qml
         ScrollBar.qml
+        SettingsGroup.qml
+        SettingsRow.qml
         ToEndButton.qml
     NO_CACHEGEN
 )

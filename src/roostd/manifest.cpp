@@ -454,7 +454,7 @@ Checked CheckWindowParts(const QJsonObject& contributes,
     if (!panels.isUndefined() && !panels.isArray()) {
         return Fail(QStringLiteral("\"contributes.panels\" must be an array"));
     }
-    // The path of the page, or an object {qml, title}.
+    // The path of the page, or an object {qml, title, icon}.
     const QJsonValue settings = contributes.value("settings");
     if (settings.isUndefined()) {
         return {};
@@ -471,6 +471,13 @@ Checked CheckWindowParts(const QJsonObject& contributes,
         if (!title.isUndefined() && !title.isString()) {
             return Fail(QStringLiteral(
                 "\"contributes.settings.title\" must be a string"));
+        }
+        // The name of a Tabler icon for the list of the categories; the window
+        // takes a name it does not have as the default.
+        const QJsonValue icon = page.value("icon");
+        if (!icon.isUndefined() && !icon.isString()) {
+            return Fail(QStringLiteral(
+                "\"contributes.settings.icon\" must be a string"));
         }
         return {};
     }

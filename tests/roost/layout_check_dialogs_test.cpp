@@ -897,12 +897,13 @@ private slots:
         QVERIFY(settings != nullptr);
         QQuickItem* box = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
-            (box = Named(settings, "themeBox")) != nullptr && box->width() > 0,
+            (box = Named(settings, "uiFamilyBox")) != nullptr &&
+                box->width() > 0,
             TIMEOUT_MS);
         QVERIFY(!OpenedRowTexts(settings, box, 1, TIMEOUT_MS).isEmpty());
         auto* const popup = box->property("popup").value<QObject*>();
         QVERIFY(popup != nullptr);
-        Judge(PopupProblems(settings, popup, {}, "themeBoxList"));
+        Judge(PopupProblems(settings, popup, {}, "uiFamilyBoxList"));
     }
 
     // The lists of the filters of the log panel (log_panel_test: the command

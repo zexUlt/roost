@@ -20,6 +20,9 @@ Switch {
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     font: Roost.theme.uiFont
+    // The right edge stays on the row's line; the left keeps room for the ring and a hit target of 24.
+    padding: 0
+    leftPadding: 2 + Roost.theme.cursorRingWidth
     spacing: control.text !== "" ? 12 : 0
     Accessible.name: control.text
 
