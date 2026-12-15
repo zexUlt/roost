@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArrayView>
+#include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -43,6 +44,9 @@ struct WorkItem {
     bool Failed = false;
     // The last tool call of a subagent, from its own transcript.
     QString Step;
+    // The `session_context` of a new process that came while the subagent
+    // ran, ms; 0 when none. It lives on if its own file was written since.
+    qint64 UnverifiedSince = 0;
 };
 
 class BackgroundWork {
@@ -84,6 +88,9 @@ private:
     // Subagent transcripts: call id to the file, and the metas read so far.
     QHash<QString, QString> StepFiles_;
     QSet<QString> ReadMetas_;
+    // Subagents with no meta at the last look, and the directory's mtime then.
+    QSet<QString> MissedAgents_;
+    QDateTime DirectoryStamp_;
     // A `compact_boundary` was seen and its `session_context` is to come.
     bool CompactPending_ = false;
 };

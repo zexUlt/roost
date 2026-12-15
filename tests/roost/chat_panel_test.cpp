@@ -1902,6 +1902,65 @@ private slots:
         QVERIFY(!In("chatFooter")->isVisible());
     }
 
+    static QJsonObject EndedShell(const QString& id, qint64 endedAgo,
+                                  const QString& outcome, bool failed) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        return QJsonObject{{"id", id},
+                           {"kind", "shell"},
+                           {"background", true},
+                           {"title", id},
+                           {"startedAt", now - 60'000},
+                           {"endedAt", now - endedAgo},
+                           {"outcome", outcome},
+                           {"failed", failed}};
+    }
+
+    // The words of finished shells tell how many failed, were stopped and
+    // are done, not "all failed" when one did.
+    void TheFooterTellsHowTheFinishedShellsEnded() {
+        Boot({{"open", Result(WorkSnapshot(
+                           {EndedShell("a", 1'000, "exit 2", true),
+                            EndedShell("b", 1'000, "ended", false)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("2 shells: 1 failed, 1 done"),
+                                  TIMEOUT_MS);
+        Publish(
+            ONE + ".status",
+            {{"rev", 2},
+             {"state", "working"},
+             {"work", QJsonArray{EndedShell("a", 1'000, "stopped", false)}}});
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("1 shell stopped"), TIMEOUT_MS);
+    }
+
+    // An entry that crosses the end of its stay while the list is open leaves
+    // the list at the next tick of the clock.
+    void AFinishedEntryLeavesTheOpenListWhenItsStayEnds() {
+        Boot({{"open", Result(WorkSnapshot(
+                           {EndedShell("a", 28'500, "ended", false),
+                            EndedShell("b", 1'000, "ended", false)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        OpenWorkList("chatFooterTasks");
+        // Published with the list open: 1.5 s of its stay are left.
+        Publish(ONE + ".status",
+                {{"rev", 2},
+                 {"state", "working"},
+                 {"work", QJsonArray{EndedShell("a", 28'500, "ended", false),
+                                     EndedShell("b", 1'000, "ended", false)}}});
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(WorkOpen());
+    }
+
     // In a narrow panel the texts of the footer elide: the model, the mode and
     // the buttons keep their order and none of them leaves the row.
     void TheFooterTextsElideInANarrowPanel() {

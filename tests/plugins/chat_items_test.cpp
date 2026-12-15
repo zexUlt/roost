@@ -5,12 +5,17 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include <deque>
 
@@ -1371,6 +1376,40 @@ private slots:
         QVERIFY(!WorkOf(other, t0, "fg").contains("step"));
     }
 
+    // A subagent with no meta is looked for again only when the directory
+    // changes, not at every refresh.
+    void ASubagentWithoutAMetaIsNotSoughtAtEveryRefresh() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const qint64 t0 = 1'800'000'000'000;
+        const QString path = directory.filePath("sess.jsonl");
+        const QString subagents = directory.filePath("sess/subagents");
+        QVERIFY(QDir(directory.path()).mkpath("sess/subagents"));
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Use("Agent", "fg", {{"description", "L"}}, t0)});
+        scanner.Work().RefreshSteps(path);
+        const QDateTime before = QFileInfo(subagents).lastModified();
+        WriteAll(directory.filePath("sess/subagents/agent-a1.meta.json"),
+                 R"({"toolUseId":"fg"})");
+        WriteAll(directory.filePath("sess/subagents/agent-a1.jsonl"),
+                 Use("Read", "x", {{"file_path", "/a"}}, 0, true) + "\n");
+        // The directory looks as it did at the miss: no new look.
+        const auto setTime = [&](const QDateTime& time) {
+            const qint64 ms = time.toMSecsSinceEpoch();
+            const timespec at{static_cast<time_t>(ms / 1000),
+                              static_cast<long>(ms % 1000) * 1'000'000};
+            const timespec both[2] = {at, at};
+            QVERIFY(utimensat(AT_FDCWD, subagents.toUtf8().constData(), both,
+                              0) == 0);
+        };
+        setTime(before);
+        scanner.Work().RefreshSteps(path);
+        QVERIFY(!WorkOf(scanner, t0, "fg").contains("step"));
+        setTime(before.addSecs(5));
+        scanner.Work().RefreshSteps(path);
+        QCOMPARE(WorkOf(scanner, t0, "fg").value("step").toString(), "Read /a");
+    }
+
     // A request blob repeats the calls that were sent before, after their
     // results: it starts nothing.
     void ARequestBlobStartsNothing() {
@@ -1440,6 +1479,44 @@ private slots:
         QCOMPARE(Work(scanner, t0 + 1001), (QStringList{}));
         FeedAll(scanner, sleep("b", t0 + 1010));
         QCOMPARE(Work(scanner, t0 + 1020), (QStringList{"shell:b"}));
+    }
+
+    // Subagents may outlive the process that started them (an update restarts
+    // it): one stays while its own file was written after the new process
+    // began, and goes when it was not.
+    void ASubagentOfTheOldProcessLivesWhileItsFileIsWritten() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const qint64 t0 = 1'800'000'000'000;
+        const QString path = directory.filePath("sess.jsonl");
+        QVERIFY(QDir(directory.path()).mkpath("sess/subagents"));
+        for (const QString id : {"alive", "dead"}) {
+            WriteAll(
+                directory.filePath("sess/subagents/agent-" + id + ".meta.json"),
+                "{\"toolUseId\":\"" + id.toUtf8() + "\"}");
+            WriteAll(
+                directory.filePath("sess/subagents/agent-" + id + ".jsonl"),
+                "\n");
+            QFile file(
+                directory.filePath("sess/subagents/agent-" + id + ".jsonl"));
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::fromMSecsSinceEpoch(
+                                         id == "alive" ? t0 + 2000 : t0 + 500),
+                                     QFileDevice::FileModificationTime));
+        }
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Context(t0),
+             Use("Agent", "alive", {{"description", "A"}}, t0 + 10),
+             Result("alive", {{"status", "async_launched"}, {"agentId", "a1"}},
+                    t0 + 11),
+             Use("Agent", "dead", {{"description", "D"}}, t0 + 12),
+             Result("dead", {{"status", "async_launched"}, {"agentId", "a2"}},
+                    t0 + 13),
+             Context(t0 + 1000)});
+        scanner.Work().RefreshSteps(path);
+        QCOMPARE(Work(scanner, t0 + 1001), (QStringList{"agent:alive"}));
     }
 
     // Ghosts do not push live work out of the list, and what ended is not

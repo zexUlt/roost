@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 
@@ -130,6 +131,8 @@ void BackgroundWork::Clear() {
     Stops_.clear();
     StepFiles_.clear();
     ReadMetas_.clear();
+    MissedAgents_.clear();
+    DirectoryStamp_ = {};
 }
 
 WorkItem* BackgroundWork::Find(const QString& toolUseId,
@@ -186,16 +189,27 @@ void BackgroundWork::Feed(QByteArrayView line) {
     if (line.startsWith("{\"type\":\"api-request-blob\"")) {
         return;
     }
-    // A new Claude Code process writes a `session_context` of its own; one
+    // A new Claude Code process writes a `session_context` with its first
+    // prompt (0-36 s after its start, none for a launch without a prompt); one
     // after a compaction follows its `compact_boundary`. A process that ended
-    // took its tasks with it and sends no notification.
+    // took its shells and monitors with it and sends no notification. A
+    // subagent may outlive it: it stays until its own file is seen not to have
+    // been written since (RefreshSteps).
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
         CompactPending_ = true;
         return;
     }
     if (line.contains("\"type\":\"session_context\"")) {
         if (!CompactPending_) {
-            Items_.clear();
+            const qint64 at = std::max<qint64>(
+                1,
+                TimeOf(QJsonDocument::fromJson(line.toByteArray()).object()));
+            std::erase_if(Items_, [](const WorkItem& item) {
+                return item.Kind != QStringLiteral("agent");
+            });
+            for (WorkItem& item : Items_) {
+                item.UnverifiedSince = at;
+            }
             Stops_.clear();
         }
         CompactPending_ = false;
@@ -396,9 +410,17 @@ void BackgroundWork::RefreshSteps(const QString& transcriptPath) {
     const auto running = [](const WorkItem& item) {
         return item.Kind == QStringLiteral("agent") && !item.Ended;
     };
+    // A subagent with no meta is looked for again only when the directory
+    // changes, not at every refresh.
+    const QDateTime stamp = QFileInfo(directory).lastModified();
+    if (stamp != DirectoryStamp_) {
+        DirectoryStamp_ = stamp;
+        MissedAgents_.clear();
+    }
     // One look at the directory serves every subagent that has no file yet.
     if (std::ranges::any_of(Items_, [&](const WorkItem& item) {
-            return running(item) && !StepFiles_.contains(item.Id);
+            return running(item) && !StepFiles_.contains(item.Id) &&
+                   !MissedAgents_.contains(item.Id);
         })) {
         // The meta of a subagent names the call that started it. Each meta is
         // read once.
@@ -425,13 +447,37 @@ void BackgroundWork::RefreshSteps(const QString& transcriptPath) {
                                   dir.filePath(meta.chopped(10) + ".jsonl"));
             }
         }
+        for (const WorkItem& item : Items_) {
+            if (running(item) && !StepFiles_.contains(item.Id)) {
+                MissedAgents_.insert(item.Id);
+            }
+        }
     }
     for (WorkItem& item : Items_) {
-        if (const auto file = StepFiles_.constFind(item.Id);
-            running(item) && file != StepFiles_.constEnd()) {
+        if (!running(item)) {
+            continue;
+        }
+        const auto file = StepFiles_.constFind(item.Id);
+        // Not written since the new process began: its work died with the
+        // old one.
+        if (item.UnverifiedSince > 0) {
+            if (file != StepFiles_.constEnd() &&
+                QFileInfo(file.value()).lastModified().toMSecsSinceEpoch() >=
+                    item.UnverifiedSince) {
+                item.UnverifiedSince = 0;
+            } else {
+                item.Ended = true;
+                item.Outcome = QStringLiteral("gone");
+                continue;
+            }
+        }
+        if (file != StepFiles_.constEnd()) {
             item.Step = LastStep(file.value());
         }
     }
+    std::erase_if(Items_, [](const WorkItem& item) {
+        return item.Ended && item.Outcome == QStringLiteral("gone");
+    });
 }
 
 QJsonArray BackgroundWork::ToJson(qint64 nowMs) const {

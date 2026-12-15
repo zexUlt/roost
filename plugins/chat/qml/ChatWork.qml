@@ -56,9 +56,17 @@ RowLayout {
         return shown.filter(entry => entry.kind === kind && (entry.endedAt !== undefined) === ended).length;
     }
 
-    // "2 shells" while some run, else "1 shell failed" or "1 shell done".
-    function words(running, ended, failed, noun) {
-        return running > 0 ? plural(running, noun) : plural(ended, noun) + (failed ? " failed" : " done");
+    // "2 shells" while some run; else how the finished ones ended, "1 shell
+    // failed", "1 shell stopped", "2 shells: 1 failed, 1 done".
+    function words(running, noun) {
+        if (running > 0) {
+            return plural(running, noun);
+        }
+        const ended = shown.filter(entry => entry.kind === noun && entry.endedAt !== undefined);
+        const failed = ended.filter(entry => entry.failed === true).length;
+        const stopped = ended.filter(entry => entry.failed !== true && entry.outcome === "stopped").length;
+        const parts = [[failed, "failed"], [stopped, "stopped"], [ended.length - failed - stopped, "done"]].filter(part => part[0] > 0);
+        return parts.length === 1 ? plural(ended.length, noun) + " " + parts[0][1] : plural(ended.length, noun) + ": " + parts.map(part => part[0] + " " + part[1]).join(", ");
     }
 
     function plural(number, word) {
@@ -219,7 +227,7 @@ RowLayout {
 
                 wordsName: "chatFooterShellsText"
                 visible: root.shells + root.shellsEnded > 0
-                words: root.words(root.shells, root.shellsEnded, root.shellsFailed, "shell")
+                words: root.words(root.shells, "shell")
                 tint: root.shells === 0 && root.shellsFailed ? Roost.theme.error : Roost.theme.textSecondary
                 paths: '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"/>'
             }
@@ -239,7 +247,7 @@ RowLayout {
 
                 wordsName: "chatFooterMonitorsText"
                 visible: root.monitors + root.monitorsEnded > 0
-                words: root.words(root.monitors, root.monitorsEnded, root.monitorsFailed, "monitor")
+                words: root.words(root.monitors, "monitor")
                 tint: root.monitors === 0 && root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
                 paths: '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'
             }
