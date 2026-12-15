@@ -628,7 +628,8 @@ void StatusLine::SetSession(const StatusLineSession& session) {
             return;
         }
     }
-    if (trigger && Setting_) {
+    // Also with no setting: the trust given since is seen at the pause's end.
+    if (trigger) {
         DebounceTimer_.start();
     }
 }
