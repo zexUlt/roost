@@ -105,6 +105,18 @@ QUrl latestPageUrl(const QString& override) {
     return url;
 }
 
+// The version a trusted comment "roost v<version> SHA256SUMS" names.
+std::optional<ReleaseVersion> signedVersionOf(const QString& comment) {
+    const QString head = QStringLiteral("roost v");
+    const QString tail = QStringLiteral(" SHA256SUMS");
+    if (!comment.startsWith(head) || !comment.endsWith(tail) ||
+        comment.size() <= head.size() + tail.size()) {
+        return std::nullopt;
+    }
+    return parseReleaseVersion(
+        comment.mid(head.size(), comment.size() - head.size() - tail.size()));
+}
+
 bool isNewer(const QString& candidate, const QString& than) {
     const auto first = parseReleaseVersion(candidate);
     if (!first) {
@@ -313,7 +325,9 @@ void Updates::follow(const QJsonObject& settings) {
             endsRound = Reply_ == nullptr;
         }
         Beta_ = {};
+        MovedTo_.clear();
         LastBetaFailure_.clear();
+        BetaLimitWarned_ = false;
         const bool wasLimited = BetaLimited_;
         BetaLimited_ = false;
         chooseOffer();
@@ -519,19 +533,63 @@ void Updates::install() {
     emit changed();
 }
 
+// The files of the offer (a beta) are signed as a newer beta: that beta is the
+// offer, its assets are at the known addresses (as readLatestPage has them),
+// and the next click installs it. Releases have distinct tags: a stale release
+// offer cannot meet newer files under its own tag.
+void Updates::moveOfferTo(const ReleaseVersion& version) {
+    const QString text = versionText(version);
+    const QString prefix = assetUrlPrefix(QString::fromLatin1(BETA_TAG));
+    QList<UpdateAsset> assets;
+    for (const QString& name :
+         {packageAssetName(text), QStringLiteral("SHA256SUMS"),
+          QStringLiteral("SHA256SUMS.minisig")}) {
+        if (!name.isEmpty()) {
+            assets.append({.Name = name, .Url = prefix + name});
+        }
+    }
+    const bool waiting = Phase_ == EInstall::Waiting;
+    betaSucceeded(text, Url_, assets);
+    MovedTo_ = text;
+    if (waiting) {
+        Phase_ = EInstall::Failed;
+        InstallError_ = QStringLiteral(
+                            "A newer build was found: roost v%1. Click again "
+                            "to install it")
+                            .arg(text);
+        emit changed();
+    }
+}
+
 void Updates::onDownloadChanged() {
     // `beta` is a rolling tag: the offer may be of a release that a newer push
     // has replaced, and then its files fail on the signature, the sums or a
     // 404, and would fail the same until the daily check. One failed download
     // of a beta offer is one new check: the offer moves to the new beta, or is
     // withdrawn. Not a retry: nothing is downloaded again by it.
+    // Files signed as a newer release of the offer's channel are that case
+    // for certain, and the signature is good: the offer moves to that version
+    // at once, without the API (it may be rate-limited, or still show the old
+    // one, and a check on top would only ask it for what the signature says).
+    // Files signed as anything else (older, the other channel) are an error
+    // that no check mends; a failure that says no release (a 404, a bad
+    // signature) gets one check per offer.
     const auto state = Download_.state();
     const bool failedNow = state == UpdateDownload::EState::Failed &&
                            DownloadState_ != UpdateDownload::EState::Failed;
     DownloadState_ = state;
     if (failedNow) {
         const auto offered = parseReleaseVersion(Latest_);
-        if (offered && offered->Beta) {
+        const QString comment = Download_.signedComment();
+        const auto signedVersion = signedVersionOf(comment);
+        if (offered && offered->Beta && signedVersion && signedVersion->Beta &&
+            *signedVersion > *offered) {
+            moveOfferTo(*signedVersion);
+            return;
+        }
+        if (offered && offered->Beta && comment.isEmpty() &&
+            RecheckedOffer_ != Latest_) {
+            RecheckedOffer_ = Latest_;
             startCheck();
         }
     }
@@ -879,14 +937,23 @@ void Updates::readAnswer(QNetworkReply& reply) {
 void Updates::readBetaAnswer(QNetworkReply& reply) {
     const int status =
         reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status == 404) {
-        betaSucceeded({}, {}, {});
-        return;
-    }
     // The beta release is only in the API (its version is in `name`): while
-    // the limit lasts the answer stays as it was, until the next check.
+    // the limit lasts the answer stays as it was, until the next check. Said
+    // once per stretch of limited answers.
     if (rateLimited(reply, status)) {
         BetaLimited_ = true;
+        if (!BetaLimitWarned_) {
+            qWarning(
+                "roost: the check for a beta build is rate-limited by the "
+                "GitHub API; the offer stays as it was and the check runs "
+                "again on its timer");
+            BetaLimitWarned_ = true;
+        }
+        return;
+    }
+    BetaLimitWarned_ = false;
+    if (status == 404) {
+        betaSucceeded({}, {}, {});
         return;
     }
     if (const QString reason = failureOf(reply, status); !reason.isEmpty()) {
@@ -952,6 +1019,12 @@ void Updates::succeeded(const QString& version, const QString& url,
 void Updates::betaSucceeded(const QString& version, const QString& url,
                             const QList<UpdateAsset>& assets) {
     LastBetaFailure_.clear();
+    // A lagging API may still answer the beta the offer was moved from.
+    if (!MovedTo_.isEmpty() && !version.isEmpty() &&
+        isNewer(MovedTo_, version)) {
+        return;
+    }
+    MovedTo_.clear();
     Beta_ = {.Version = version, .Url = url, .Assets = assets};
     chooseOffer();
 }

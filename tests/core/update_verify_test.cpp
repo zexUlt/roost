@@ -208,6 +208,23 @@ private slots:
                      .isEmpty());
     }
 
+    // The comment of a good signature is given back, the signed files are of
+    // another release; a bad signature gives none.
+    void TheSignedCommentIsGivenOnlyForGoodSignatures() {
+        QString comment;
+        const auto other =
+            VerifySums(Key(), Read("SHA256SUMS"), Read("SHA256SUMS.minisig"),
+                       "roost v9.9.8 SHA256SUMS", &comment);
+        QVERIFY(!other);
+        QCOMPARE(comment, QString("roost v9.9.9 SHA256SUMS"));
+        comment.clear();
+        const auto forged =
+            VerifySums(Key("other.pub"), Read("SHA256SUMS"),
+                       Read("SHA256SUMS.minisig"), TAG_COMMENT, &comment);
+        QVERIFY(!forged);
+        QVERIFY(comment.isEmpty());
+    }
+
     void AFileThatIsNoSignatureIsRefused_data() {
         QTest::addColumn<QByteArray>("signature");
         const QByteArray good = Read("SHA256SUMS.minisig");
