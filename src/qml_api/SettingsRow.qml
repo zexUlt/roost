@@ -1,0 +1,180 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// The one row of a settings page (21-ui.md, "Настройки"): the name and the help
+// on the left (the help is at most 80 characters wide), the control or controls
+// of the row, each of its own width, on the right, and after them the slot of
+// the reset button. The slot has its width whether the button shows or not, so
+// the controls of all rows end on one line and do not move when a value
+// changes. A changed row (`modified`) shows the word "Modified" after its name
+// and the button; the button emits `reset`. Narrower than the row needs, the
+// control goes under the text. What is put inside is the control; `footer` is
+// whatever goes under the whole row (a problem of the theme, swatches).
+Item {
+    id: row
+
+    property string title: ""
+    property string help: ""
+    // The value differs from the default: the word and the button show.
+    property bool modified: false
+    // The control that the keyboard goes to when the button has it and goes.
+    property Item returnTo: null
+    property string resetTip: "Reset to default"
+    property color helpColor: Roost.theme.textMuted
+    property font helpFont: Roost.theme.metaFont
+    property bool resetEnabled: true
+    property string resetLabel: "Reset " + title
+    // The names that a test or a screen reader finds the parts by.
+    property string titleName: "settingTitle"
+    property string helpName: "settingHelp"
+    property string modifiedName: "settingModified"
+    property string slotName: "settingResetSlot"
+    property string resetName: "settingReset"
+    default property alias control: controlBox.data
+    property alias footer: footerBox.data
+    readonly property alias titleLabel: titleText
+    readonly property alias helpLabel: helpText
+    readonly property alias modifiedLabel: modifiedText
+    readonly property alias resetSlot: slot
+    readonly property alias resetButton: resetButton_
+    // The least width of the text, the width of the reset slot, the room round
+    // the row and between its parts.
+    readonly property real textMinimum: 160
+    readonly property real slotWidth: 28
+    readonly property real padding: 12
+    readonly property real gap: 16
+    // What a row of one line needs besides the control: for a caller that
+    // works out how much a control may have.
+    readonly property real chrome: 2 * padding + textMinimum + gap + controlBox.spacing + slotWidth
+    readonly property bool narrow: width < chrome + controlBox.implicitWidth
+    readonly property real controlMinimum: controlBox.Layout.minimumWidth
+
+    signal reset
+    // The keyboard was taken from the button by `returnTo`.
+    signal focusReturned
+
+    Layout.fillWidth: true
+    // Narrow, the control is under the text: the row is as wide as the wider.
+    Layout.minimumWidth: 2 * padding + Math.max(textMinimum, controlMinimum + controlBox.spacing + slotWidth)
+    implicitHeight: grid.implicitHeight + 2 * padding
+
+    Rectangle {
+        objectName: "settingSeparator"
+        width: parent.width
+        height: 1
+        // Not above the first row of its group.
+        visible: row.y > 0
+        color: Roost.theme.line
+    }
+
+    FontMetrics {
+        id: helpMetrics
+
+        font: row.helpFont
+    }
+
+    GridLayout {
+        id: grid
+
+        anchors.fill: parent
+        anchors.margins: row.padding
+        columns: row.narrow ? 1 : 2
+        columnSpacing: row.gap
+        rowSpacing: 8
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: row.textMinimum
+            Layout.alignment: Qt.AlignVCenter | Qt.AlignLeft
+            spacing: 2
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    id: titleText
+
+                    objectName: row.titleName
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    wrapMode: Text.Wrap
+                    text: row.title
+                }
+
+                // The word, not only the colour or the button: a changed value
+                // is told in text.
+                Label {
+                    id: modifiedText
+
+                    objectName: row.modifiedName
+                    visible: row.modified
+                    color: Roost.theme.textMuted
+                    font: Roost.theme.metaFont
+                    text: "Modified"
+                }
+            }
+
+            Label {
+                id: helpText
+
+                objectName: row.helpName
+                // At most 80 characters wide (21-ui.md, "Шрифт").
+                Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(80 * helpMetrics.averageCharacterWidth)
+                visible: text !== ""
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                color: row.helpColor
+                font: row.helpFont
+                text: row.help
+            }
+        }
+
+        RowLayout {
+            Layout.alignment: row.narrow ? (Qt.AlignLeft | Qt.AlignVCenter) : (Qt.AlignRight | Qt.AlignVCenter)
+            spacing: controlBox.spacing
+
+            RowLayout {
+                id: controlBox
+
+                spacing: 8
+            }
+
+            // The place of the button, kept while it is not shown. What is not
+            // visible takes no click and no Tab and is not announced.
+            Item {
+                id: slot
+
+                objectName: row.slotName
+                Layout.preferredWidth: row.slotWidth
+                Layout.minimumWidth: row.slotWidth
+                Layout.preferredHeight: row.slotWidth
+                Layout.alignment: Qt.AlignVCenter
+
+                ResetButton {
+                    id: resetButton_
+
+                    objectName: row.resetName
+                    width: parent.width
+                    visible: row.modified
+                    returnTo: row.returnTo
+                    tip: row.resetTip
+                    enabled: row.resetEnabled
+                    Accessible.name: row.resetLabel
+                    onClicked: row.reset()
+                    onFocusReturned: row.focusReturned()
+                }
+            }
+        }
+
+        ColumnLayout {
+            id: footerBox
+
+            Layout.columnSpan: row.narrow ? 1 : 2
+            Layout.fillWidth: true
+            visible: implicitHeight > 0
+            spacing: 4
+        }
+    }
+}

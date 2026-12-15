@@ -75,6 +75,11 @@ Item {
     // banner on, the sound off, the commands on, the events blocked and failed,
     // no commands. A command without `events` runs for every event, the page
     // shows it so.
+    readonly property var eventHelps: ({
+            "blocked": "A session waits for an answer or a permission.",
+            "done": "A session finished its work.",
+            "failed": "A session ended with an error."
+        })
     readonly property bool defaultDesktop: true
     readonly property bool defaultSound: false
     readonly property bool defaultCustom: true
@@ -563,609 +568,669 @@ Item {
         width: parent.width
         spacing: 8
 
-        Label {
-            text: "Notify when a session"
-            font: Roost.theme.rowFont
-            color: Roost.theme.textSecondary
-        }
-
-        Repeater {
-            id: eventSwitches
-
-            model: root.eventNames
-
-            delegate: RoostSwitch {
-                required property string modelData
-
-                objectName: modelData + "Switch"
-                text: root.eventTitles[modelData]
-                checked: root.defaultEvents.includes(modelData)
-                onToggled: root.write({
-                    "events": root.eventsOfSwitches()
-                })
-            }
-        }
-
-        Label {
-            Layout.topMargin: 8
-            text: "How"
-            font: Roost.theme.rowFont
-            color: Roost.theme.textSecondary
-        }
-
-        // The defaults until the document is read; showDocument() sets them.
-        RoostCheckBox {
-            id: bannerBox
-
-            objectName: "bannerBox"
-            text: "Banner"
-            checked: root.defaultDesktop
-            onToggled: root.write({
-                "desktop": checked
-            })
-        }
-
-        RoostCheckBox {
-            id: soundBox
-
-            objectName: "soundBox"
-            text: "Sound"
-            checked: root.defaultSound
-            onToggled: root.write({
-                "sound": checked
-            })
-        }
-
-        RoostCheckBox {
-            id: customBox
-
-            objectName: "customBox"
-            text: "Custom commands"
-            checked: root.defaultCustom
-            onToggled: root.write({
-                "custom": checked
-            })
-        }
-
-        Label {
-            objectName: "commandsHeading"
-            Layout.topMargin: 16
-            visible: customBox.checked
-            text: "Commands"
-            font: Roost.theme.titleFont
-        }
-
-        Label {
-            objectName: "commandsHelp"
-            Layout.fillWidth: true
-            visible: customBox.checked
-            text: "A command is a line you would type in Terminal. roost runs it when a session needs you, is done or fails. Put the session into it with the variables below, e.g. \"$ROOST_MESSAGE\"."
-            font: Roost.theme.metaFont
-            color: Roost.theme.textMuted
-            wrapMode: Text.Wrap
-        }
-
-        RoostButton {
-            variant: "link"
-            font: Roost.theme.metaFont
-            objectName: "variablesToggle"
-            visible: customBox.checked
-            leftPadding: 4 + 16 + 4
-            text: "What can I use?"
-            Accessible.name: "What can I use?"
-            Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
-            onClicked: root.variablesOpen = !root.variablesOpen
-
-            // Tabler Icons, icons/outline/chevron-down.svg and chevron-right.svg
-            // (THIRD_PARTY_LICENSES).
-            Icon {
-                objectName: "variablesFoldMark"
-                x: 4
-                anchors.verticalCenter: parent.verticalCenter
-                color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                paths: root.variablesOpen ? '<path d="M6 9l6 6l6 -6"/>' : '<path d="M9 6l6 6l-6 6"/>'
-            }
-        }
-
-        ColumnLayout {
-            objectName: "variablesList"
-            Layout.fillWidth: true
-            visible: root.variablesOpen && customBox.checked
-            spacing: 4
+        SettingsGroup {
+            title: "Notify when a session"
 
             Repeater {
-                model: root.variables
+                id: eventSwitches
 
-                delegate: RowLayout {
-                    required property var modelData
+                model: root.eventNames
 
-                    Layout.fillWidth: true
-                    spacing: 16
+                delegate: SettingsRow {
+                    id: eventRow
 
-                    Label {
-                        objectName: "variableName"
-                        Layout.preferredWidth: root.variableNameWidth
-                        Layout.alignment: Qt.AlignTop
-                        text: modelData.name
-                        font: Roost.theme.terminalFont
-                        color: Roost.theme.text
+                    required property string modelData
+                    property alias checked: eventSwitch.checked
+                    // The default is on for the events of defaultEvents.
+                    readonly property bool byDefault: root.defaultEvents.includes(modelData)
+
+                    title: root.eventTitles[modelData]
+                    help: root.eventHelps[modelData]
+                    modified: eventSwitch.checked !== byDefault
+                    returnTo: eventSwitch
+                    resetName: modelData + "Reset"
+                    onReset: {
+                        eventSwitch.checked = byDefault;
+                        root.write({
+                            "events": root.eventsOfSwitches()
+                        });
                     }
 
-                    Label {
-                        objectName: "variableHelp"
+                    RoostSwitch {
+                        id: eventSwitch
+
+                        objectName: eventRow.modelData + "Switch"
+                        Accessible.name: eventRow.title
+                        checked: eventRow.byDefault
+                        onToggled: root.write({
+                            "events": root.eventsOfSwitches()
+                        })
+                    }
+                }
+            }
+        }
+
+        SettingsGroup {
+            title: "How"
+
+            // The defaults until the document is read; showDocument() sets them.
+            SettingsRow {
+                id: bannerRow
+
+                title: "Banner"
+                help: "The notification of the desktop."
+                modified: bannerBox.checked !== root.defaultDesktop
+                returnTo: bannerBox
+                resetName: "bannerReset"
+                onReset: {
+                    bannerBox.checked = root.defaultDesktop;
+                    root.write({
+                        "desktop": root.defaultDesktop
+                    });
+                }
+
+                RoostCheckBox {
+                    id: bannerBox
+
+                    objectName: "bannerBox"
+                    Accessible.name: bannerRow.title
+                    checked: root.defaultDesktop
+                    onToggled: root.write({
+                        "desktop": checked
+                    })
+                }
+            }
+
+            SettingsRow {
+                id: soundRow
+
+                title: "Sound"
+                help: "A sound with each notification."
+                modified: soundBox.checked !== root.defaultSound
+                returnTo: soundBox
+                resetName: "soundReset"
+                onReset: {
+                    soundBox.checked = root.defaultSound;
+                    root.write({
+                        "sound": root.defaultSound
+                    });
+                }
+
+                RoostCheckBox {
+                    id: soundBox
+
+                    objectName: "soundBox"
+                    Accessible.name: soundRow.title
+                    checked: root.defaultSound
+                    onToggled: root.write({
+                        "sound": checked
+                    })
+                }
+            }
+
+            SettingsRow {
+                id: customRow
+
+                title: "Custom commands"
+                help: "Run the commands below for the events above."
+                modified: customBox.checked !== root.defaultCustom
+                returnTo: customBox
+                resetName: "customReset"
+                onReset: {
+                    customBox.checked = root.defaultCustom;
+                    root.write({
+                        "custom": root.defaultCustom
+                    });
+                }
+
+                RoostCheckBox {
+                    id: customBox
+
+                    objectName: "customBox"
+                    Accessible.name: customRow.title
+                    checked: root.defaultCustom
+                    onToggled: root.write({
+                        "custom": checked
+                    })
+                }
+            }
+        }
+
+        SettingsGroup {
+            id: commandsGroup
+
+            visible: customBox.checked
+            title: "Commands"
+            titleLabel.objectName: "commandsHeading"
+            help: "A command is a line you would type in Terminal. roost runs it when a session needs you, is done or fails. Put the session into it with the variables below, e.g. \"$ROOST_MESSAGE\"."
+            helpLabel.objectName: "commandsHelp"
+
+            SettingsRow {
+                id: variablesRow
+
+                title: "Variables"
+                help: "Session values reach the command only through the variables. Keep them in double quotes and never paste a session's text into the command itself."
+                helpName: "variablesSafety"
+                footer: [
+                    ColumnLayout {
+                        objectName: "variablesList"
                         Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        text: modelData.help + " — e.g. " + modelData.sample
+                        visible: root.variablesOpen && customBox.checked
+                        spacing: 4
+
+                        Repeater {
+                            model: root.variables
+
+                            delegate: RowLayout {
+                                required property var modelData
+
+                                Layout.fillWidth: true
+                                spacing: 16
+
+                                Label {
+                                    objectName: "variableName"
+                                    Layout.preferredWidth: root.variableNameWidth
+                                    Layout.alignment: Qt.AlignTop
+                                    text: modelData.name
+                                    font: Roost.theme.terminalFont
+                                    color: Roost.theme.text
+                                }
+
+                                Label {
+                                    objectName: "variableHelp"
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
+                                    text: modelData.help + " — e.g. " + modelData.sample
+                                    font: Roost.theme.metaFont
+                                    color: Roost.theme.textSecondary
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    },
+                    Label {
+                        objectName: "variablesJson"
+                        Layout.fillWidth: true
+                        visible: root.variablesOpen && customBox.checked
+                        text: "The same values go to the command on stdin as one JSON object (event, title, cwd, …), for scripts and webhooks."
                         font: Roost.theme.metaFont
                         color: Roost.theme.textSecondary
                         wrapMode: Text.Wrap
                     }
-                }
-            }
-        }
-
-        Label {
-            objectName: "variablesJson"
-            Layout.fillWidth: true
-            visible: root.variablesOpen && customBox.checked
-            text: "The same values go to the command on stdin as one JSON object (event, title, cwd, …), for scripts and webhooks."
-            font: Roost.theme.metaFont
-            color: Roost.theme.textSecondary
-            wrapMode: Text.Wrap
-        }
-
-        Label {
-            objectName: "variablesSafety"
-            Layout.fillWidth: true
-            visible: customBox.checked
-            text: "Session values reach the command only through the variables. Keep them in double quotes and never paste a session's text into the command itself."
-            font: Roost.theme.metaFont
-            color: Roost.theme.textMuted
-            wrapMode: Text.Wrap
-        }
-
-        // The outcome of "Remove", which cannot be taken back otherwise: the
-        // line stays (it does not fade, it is the only way back) until the
-        // next change of the page or the closing of the window. It stands where
-        // the command was (design.md §19, "Сообщения"): under the row that was
-        // above it, at the head of the list for the first. One is made at a
-        // time, so that there is one line to find.
-        Component {
-            id: undoLine
-
-            RowLayout {
-                objectName: "commandUndoLine"
-                spacing: 8
-
-                Component.onCompleted: root.undoItem = this
-
-                Label {
-                    objectName: "commandUndoText"
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: Roost.theme.textSecondary
-                    text: root.removed === null ? "" : "Command \"" + root.removed.row.name + "\" removed"
-                }
+                ]
 
                 RoostButton {
-                    objectName: "commandUndo"
-                    text: "Undo"
-                    Accessible.name: root.removed === null ? "Undo" : "Undo removing " + root.removed.row.name
-                    onClicked: root.undoRemove()
+                    variant: "link"
+                    font: Roost.theme.metaFont
+                    objectName: "variablesToggle"
+                    leftPadding: 4 + 16 + 4
+                    text: "What can I use?"
+                    Accessible.name: "What can I use?"
+                    Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
+                    onClicked: root.variablesOpen = !root.variablesOpen
+
+                    // Tabler Icons, icons/outline/chevron-down.svg and chevron-right.svg
+                    // (THIRD_PARTY_LICENSES).
+                    Icon {
+                        objectName: "variablesFoldMark"
+                        x: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                        paths: root.variablesOpen ? '<path d="M6 9l6 6l6 -6"/>' : '<path d="M9 6l6 6l-6 6"/>'
+                    }
                 }
             }
-        }
 
-        Loader {
-            Layout.fillWidth: true
-            active: root.removed !== null && root.removed.index === 0 && customBox.checked
-            visible: active
-            sourceComponent: undoLine
-        }
+            // The outcome of "Remove", which cannot be taken back otherwise: the
+            // line stays (it does not fade, it is the only way back) until the
+            // next change of the page or the closing of the window. It stands where
+            // the command was (design.md §19, "Сообщения"): under the row that was
+            // above it, at the head of the list for the first. One is made at a
+            // time, so that there is one line to find.
+            Component {
+                id: undoLine
 
-        Repeater {
-            id: commands
+                RowLayout {
+                    objectName: "commandUndoLine"
+                    spacing: 8
 
-            model: rows
+                    Component.onCompleted: root.undoItem = this
 
-            delegate: ColumnLayout {
-                id: entry
-
-                required property int index
-                required property int rowId
-                required property bool saved
-                required property string name
-                required property string run
-                required property bool blocked
-                required property bool done
-                required property bool failed
-                required property bool isEnabled
-
-                function focusName() {
-                    row.focusName();
-                }
-
-                Layout.fillWidth: true
-                visible: customBox.checked
-                spacing: column.spacing
-
-                Rectangle {
-                    id: row
-
-                    objectName: "commandRow"
-                    readonly property int index: entry.index
-                    readonly property int rowId: entry.rowId
-                    readonly property bool saved: entry.saved
-                    readonly property string name: entry.name
-                    readonly property string run: entry.run
-                    readonly property bool blocked: entry.blocked
-                    readonly property bool done: entry.done
-                    readonly property bool failed: entry.failed
-                    readonly property bool isEnabled: entry.isEnabled
-                    // The refusal of the last edit of the name, "" for none.
-                    property string problem: ""
-                    // The error of the last Test, "" for none.
-                    property string testError: ""
-                    // A test is under way: asked, and its result is not here yet.
-                    property bool testing: false
-                    property real testedAfter: 0
-                    property bool showAll: false
-                    // The user has typed in the field and not finished: only then
-                    // the field is the user's, otherwise it follows the document,
-                    // focus or not.
-                    property bool nameEdited: false
-                    property bool runEdited: false
-                    readonly property var result: root.results[name]
-
-                    function focusName() {
-                        nameField.forceActiveFocus(Qt.TabFocusReason);
-                        nameField.selectAll();
+                    Label {
+                        objectName: "commandUndoText"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: Roost.theme.textSecondary
+                        text: root.removed === null ? "" : "Command \"" + root.removed.row.name + "\" removed"
                     }
 
-                    function runTest() {
-                        // The button stays on while a test runs (it would drop the
-                        // keyboard), so a press then is ignored here.
-                        if (testing) {
-                            return;
-                        }
-                        testError = "";
-                        testedAfter = root.isObject(result) && typeof result.at === "number" ? result.at : 0;
-                        testing = true;
-                        testTimeout.restart();
-                        Roost.commands.run("notifications.test", {
-                            "name": name
-                        }, (error, reply) => {
-                            if (error) {
-                                testError = error.message;
-                                testErrorLine.announce(testError);
-                                testing = false;
-                            } else if (!reply.ran.includes(name)) {
-                                testError = "The command was not started.";
-                                testErrorLine.announce(testError);
-                                testing = false;
-                            }
-                        });
+                    RoostButton {
+                        objectName: "commandUndo"
+                        text: "Undo"
+                        Accessible.name: root.removed === null ? "Undo" : "Undo removing " + root.removed.row.name
+                        onClicked: root.undoRemove()
+                    }
+                }
+            }
+
+            Loader {
+                Layout.fillWidth: true
+                Layout.margins: 12
+                active: root.removed !== null && root.removed.index === 0 && customBox.checked
+                visible: active
+                sourceComponent: undoLine
+            }
+
+            Repeater {
+                id: commands
+
+                model: rows
+
+                delegate: ColumnLayout {
+                    id: entry
+
+                    required property int index
+                    required property int rowId
+                    required property bool saved
+                    required property string name
+                    required property string run
+                    required property bool blocked
+                    required property bool done
+                    required property bool failed
+                    required property bool isEnabled
+
+                    function focusName() {
+                        row.focusName();
                     }
 
                     Layout.fillWidth: true
                     visible: customBox.checked
-                    implicitHeight: rowColumn.implicitHeight + 24
-                    radius: Roost.theme.radiusCard
-                    color: Roost.theme.surface
-                    border.width: 1
-                    border.color: Roost.theme.line
+                    spacing: column.spacing
 
-                    // A field that the user is typing in keeps what is typed.
-                    onNameChanged: {
-                        problem = "";
-                        if (!nameEdited) {
+                    Rectangle {
+                        id: row
+
+                        objectName: "commandRow"
+                        readonly property int index: entry.index
+                        readonly property int rowId: entry.rowId
+                        readonly property bool saved: entry.saved
+                        readonly property string name: entry.name
+                        readonly property string run: entry.run
+                        readonly property bool blocked: entry.blocked
+                        readonly property bool done: entry.done
+                        readonly property bool failed: entry.failed
+                        readonly property bool isEnabled: entry.isEnabled
+                        // The refusal of the last edit of the name, "" for none.
+                        property string problem: ""
+                        // The error of the last Test, "" for none.
+                        property string testError: ""
+                        // A test is under way: asked, and its result is not here yet.
+                        property bool testing: false
+                        property real testedAfter: 0
+                        property bool showAll: false
+                        // The user has typed in the field and not finished: only then
+                        // the field is the user's, otherwise it follows the document,
+                        // focus or not.
+                        property bool nameEdited: false
+                        property bool runEdited: false
+                        readonly property var result: root.results[name]
+
+                        function focusName() {
+                            nameField.forceActiveFocus(Qt.TabFocusReason);
+                            nameField.selectAll();
+                        }
+
+                        function runTest() {
+                            // The button stays on while a test runs (it would drop the
+                            // keyboard), so a press then is ignored here.
+                            if (testing) {
+                                return;
+                            }
+                            testError = "";
+                            testedAfter = root.isObject(result) && typeof result.at === "number" ? result.at : 0;
+                            testing = true;
+                            testTimeout.restart();
+                            Roost.commands.run("notifications.test", {
+                                "name": name
+                            }, (error, reply) => {
+                                if (error) {
+                                    testError = error.message;
+                                    testErrorLine.announce(testError);
+                                    testing = false;
+                                } else if (!reply.ran.includes(name)) {
+                                    testError = "The command was not started.";
+                                    testErrorLine.announce(testError);
+                                    testing = false;
+                                }
+                            });
+                        }
+
+                        Layout.fillWidth: true
+                        visible: customBox.checked
+                        implicitHeight: rowColumn.implicitHeight + 24
+                        color: "transparent"
+
+                        // The line between the rows of the card.
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Roost.theme.line
+                        }
+
+                        // A field that the user is typing in keeps what is typed.
+                        onNameChanged: {
+                            problem = "";
+                            if (!nameEdited) {
+                                nameField.text = name;
+                            }
+                        }
+                        onRunChanged: {
+                            if (!runEdited) {
+                                runField.text = run;
+                            }
+                        }
+                        onBlockedChanged: blockedBox.checked = blocked
+                        onDoneChanged: doneBox.checked = done
+                        onFailedChanged: failedBox.checked = failed
+                        onIsEnabledChanged: enabledSwitch.checked = isEnabled
+                        // The result of the test is there: it is a run later than the
+                        // one that was last seen.
+                        onResultChanged: {
+                            if (testing && root.isObject(result) && result.at !== testedAfter) {
+                                testing = false;
+                            }
+                        }
+                        Component.onCompleted: {
                             nameField.text = name;
-                        }
-                    }
-                    onRunChanged: {
-                        if (!runEdited) {
                             runField.text = run;
+                            blockedBox.checked = blocked;
+                            doneBox.checked = done;
+                            failedBox.checked = failed;
+                            enabledSwitch.checked = isEnabled;
                         }
-                    }
-                    onBlockedChanged: blockedBox.checked = blocked
-                    onDoneChanged: doneBox.checked = done
-                    onFailedChanged: failedBox.checked = failed
-                    onIsEnabledChanged: enabledSwitch.checked = isEnabled
-                    // The result of the test is there: it is a run later than the
-                    // one that was last seen.
-                    onResultChanged: {
-                        if (testing && root.isObject(result) && result.at !== testedAfter) {
-                            testing = false;
+
+                        // A test that never gets its result must not leave the button
+                        // off for ever. It is longer than the 10 s the backend lets a
+                        // command run, so that the result of a command that timed out
+                        // is there before this one fires.
+                        Timer {
+                            id: testTimeout
+
+                            interval: 30000
+                            onTriggered: row.testing = false
                         }
-                    }
-                    Component.onCompleted: {
-                        nameField.text = name;
-                        runField.text = run;
-                        blockedBox.checked = blocked;
-                        doneBox.checked = done;
-                        failedBox.checked = failed;
-                        enabledSwitch.checked = isEnabled;
-                    }
 
-                    // A test that never gets its result must not leave the button
-                    // off for ever. It is longer than the 10 s the backend lets a
-                    // command run, so that the result of a command that timed out
-                    // is there before this one fires.
-                    Timer {
-                        id: testTimeout
+                        ColumnLayout {
+                            id: rowColumn
 
-                        interval: 30000
-                        onTriggered: row.testing = false
-                    }
-
-                    ColumnLayout {
-                        id: rowColumn
-
-                        anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 8
-
-                        RowLayout {
-                            Layout.fillWidth: true
+                            anchors.fill: parent
+                            anchors.margins: 12
                             spacing: 8
 
-                            RoostField {
-                                id: nameField
-
-                                objectName: "commandName"
-                                Layout.preferredWidth: 160
-                                placeholderText: "Name"
-                                Accessible.name: "Name of command " + (row.index + 1)
-                                onTextEdited: row.nameEdited = true
-                                onEditingFinished: {
-                                    if (!row.nameEdited) {
-                                        return;
-                                    }
-                                    row.nameEdited = false;
-                                    const text = nameField.text.trim();
-                                    row.problem = root.nameProblem(row.index, text);
-                                    if (row.problem !== "") {
-                                        problemLine.announce(row.problem);
-                                        nameField.text = row.name;
-                                        return;
-                                    }
-                                    nameField.text = text;
-                                    if (text !== row.name) {
-                                        rows.setProperty(row.index, "name", text);
-                                        if (root.isWritten(row.index)) {
-                                            root.writeCommands();
-                                        }
-                                    }
-                                }
-                            }
-
-                            RoostField {
-                                id: runField
-
-                                objectName: "commandRun"
+                            RowLayout {
                                 Layout.fillWidth: true
-                                font: Roost.theme.terminalFont
-                                placeholderText: root.placeholderCommand
-                                Accessible.name: "Command line of " + row.name
-                                onTextEdited: row.runEdited = true
-                                onEditingFinished: {
-                                    if (!row.runEdited) {
-                                        return;
+                                spacing: 8
+
+                                RoostField {
+                                    id: nameField
+
+                                    objectName: "commandName"
+                                    Layout.preferredWidth: 160
+                                    placeholderText: "Name"
+                                    Accessible.name: "Name of command " + (row.index + 1)
+                                    onTextEdited: row.nameEdited = true
+                                    onEditingFinished: {
+                                        if (!row.nameEdited) {
+                                            return;
+                                        }
+                                        row.nameEdited = false;
+                                        const text = nameField.text.trim();
+                                        row.problem = root.nameProblem(row.index, text);
+                                        if (row.problem !== "") {
+                                            problemLine.announce(row.problem);
+                                            nameField.text = row.name;
+                                            return;
+                                        }
+                                        nameField.text = text;
+                                        if (text !== row.name) {
+                                            rows.setProperty(row.index, "name", text);
+                                            if (root.isWritten(row.index)) {
+                                                root.writeCommands();
+                                            }
+                                        }
                                     }
-                                    row.runEdited = false;
-                                    if (runField.text !== row.run) {
-                                        rows.setProperty(row.index, "run", runField.text);
+                                }
+
+                                RoostField {
+                                    id: runField
+
+                                    objectName: "commandRun"
+                                    Layout.fillWidth: true
+                                    font: Roost.theme.terminalFont
+                                    placeholderText: root.placeholderCommand
+                                    Accessible.name: "Command line of " + row.name
+                                    onTextEdited: row.runEdited = true
+                                    onEditingFinished: {
+                                        if (!row.runEdited) {
+                                            return;
+                                        }
+                                        row.runEdited = false;
+                                        if (runField.text !== row.run) {
+                                            rows.setProperty(row.index, "run", runField.text);
+                                            if (root.isWritten(row.index)) {
+                                                root.writeCommands();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                RoostCheckBox {
+                                    id: blockedBox
+
+                                    objectName: "commandBlocked"
+                                    text: root.eventTitles["blocked"]
+                                    onToggled: {
+                                        rows.setProperty(row.index, "blocked", checked);
                                         if (root.isWritten(row.index)) {
                                             root.writeCommands();
                                         }
                                     }
                                 }
+
+                                RoostCheckBox {
+                                    id: doneBox
+
+                                    objectName: "commandDone"
+                                    text: root.eventTitles["done"]
+                                    onToggled: {
+                                        rows.setProperty(row.index, "done", checked);
+                                        if (root.isWritten(row.index)) {
+                                            root.writeCommands();
+                                        }
+                                    }
+                                }
+
+                                RoostCheckBox {
+                                    id: failedBox
+
+                                    objectName: "commandFailed"
+                                    text: root.eventTitles["failed"]
+                                    onToggled: {
+                                        rows.setProperty(row.index, "failed", checked);
+                                        if (root.isWritten(row.index)) {
+                                            root.writeCommands();
+                                        }
+                                    }
+                                }
+
+                                RoostSwitch {
+                                    id: enabledSwitch
+
+                                    objectName: "commandEnabled"
+                                    text: "Enabled"
+                                    onToggled: {
+                                        rows.setProperty(row.index, "isEnabled", checked);
+                                        if (root.isWritten(row.index)) {
+                                            root.writeCommands();
+                                        }
+                                    }
+                                }
+
+                                RoostButton {
+                                    objectName: "commandTest"
+                                    // The button stays on while the command runs (it
+                                    // would drop the keyboard): the word says it runs.
+                                    text: row.testing ? "Testing\u2026" : "Test"
+                                    // Not before the command is written: the backend
+                                    // runs what it has read.
+                                    enabled: root.writing === 0 && row.run !== ""
+                                    Accessible.name: "Test " + row.name
+                                    onClicked: row.runTest()
+                                }
+
+                                RoostButton {
+                                    objectName: "commandRemove"
+                                    text: "Remove"
+                                    Accessible.name: "Remove " + row.name
+                                    onClicked: root.removeCommand(row.index)
+                                }
                             }
-                        }
 
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: 8
+                            Label {
+                                objectName: "commandUnsaved"
+                                Layout.fillWidth: true
+                                visible: !row.saved && row.run === ""
+                                text: !visible ? "" : runField.text === "" ? "Not saved until it has a command" : "Saved when you leave the field"
+                                color: Roost.theme.textMuted
+                                font: Roost.theme.metaFont
+                            }
 
-                            RoostCheckBox {
-                                id: blockedBox
+                            // The refusal and the error of a test are heard at each
+                            // failure (`announce`, called where it is set), also one
+                            // with the words of the one before.
+                            Label {
+                                id: problemLine
 
-                                objectName: "commandBlocked"
-                                text: root.eventTitles["blocked"]
-                                onToggled: {
-                                    rows.setProperty(row.index, "blocked", checked);
-                                    if (root.isWritten(row.index)) {
-                                        root.writeCommands();
+                                objectName: "commandProblem"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText
+                                text: row.problem
+                                color: Roost.theme.error
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.metaFont
+                                Accessible.role: Accessible.AlertMessage
+                                Accessible.name: text
+
+                                function announce(message) {
+                                    if (message !== "") {
+                                        Accessible.announce(message, Accessible.Assertive);
                                     }
                                 }
                             }
 
-                            RoostCheckBox {
-                                id: doneBox
+                            Label {
+                                id: testErrorLine
 
-                                objectName: "commandDone"
-                                text: root.eventTitles["done"]
-                                onToggled: {
-                                    rows.setProperty(row.index, "done", checked);
-                                    if (root.isWritten(row.index)) {
-                                        root.writeCommands();
+                                objectName: "commandTestError"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText
+                                text: row.testError
+                                color: Roost.theme.error
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.metaFont
+                                Accessible.role: Accessible.AlertMessage
+                                Accessible.name: text
+
+                                function announce(message) {
+                                    if (message !== "") {
+                                        Accessible.announce(message, Accessible.Assertive);
                                     }
                                 }
                             }
 
-                            RoostCheckBox {
-                                id: failedBox
+                            Label {
+                                objectName: "commandResult"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText
+                                text: root.resultLine(row.result)
+                                color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
+                                font: Roost.theme.metaFont
+                                // The result of a test run, heard when it comes; a
+                                // result that the page was made with is not news.
+                                property bool announcing: false
 
-                                objectName: "commandFailed"
-                                text: root.eventTitles["failed"]
-                                onToggled: {
-                                    rows.setProperty(row.index, "failed", checked);
-                                    if (root.isWritten(row.index)) {
-                                        root.writeCommands();
+                                Component.onCompleted: announcing = true
+                                onTextChanged: shown => {
+                                    if (announcing && shown !== "") {
+                                        Accessible.announce(shown, Accessible.Polite);
                                     }
                                 }
                             }
 
-                            RoostSwitch {
-                                id: enabledSwitch
-
-                                objectName: "commandEnabled"
-                                text: "Enabled"
-                                onToggled: {
-                                    rows.setProperty(row.index, "isEnabled", checked);
-                                    if (root.isWritten(row.index)) {
-                                        root.writeCommands();
-                                    }
-                                }
+                            Label {
+                                objectName: "commandStderr"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText
+                                text: root.stderrTail(row.result, row.showAll)
+                                color: Roost.theme.textSecondary
+                                font: Roost.theme.terminalFont
+                                wrapMode: Text.Wrap
                             }
 
                             RoostButton {
-                                objectName: "commandTest"
-                                // The button stays on while the command runs (it
-                                // would drop the keyboard): the word says it runs.
-                                text: row.testing ? "Testing\u2026" : "Test"
-                                // Not before the command is written: the backend
-                                // runs what it has read.
-                                enabled: root.writing === 0 && row.run !== ""
-                                Accessible.name: "Test " + row.name
-                                onClicked: row.runTest()
+                                variant: "link"
+                                font: Roost.theme.metaFont
+                                objectName: "commandStderrToggle"
+                                visible: root.stderrIsCut(row.result)
+                                text: row.showAll ? "Show less" : "Show all"
+                                onClicked: row.showAll = !row.showAll
                             }
-
-                            RoostButton {
-                                objectName: "commandRemove"
-                                text: "Remove"
-                                Accessible.name: "Remove " + row.name
-                                onClicked: root.removeCommand(row.index)
-                            }
-                        }
-
-                        Label {
-                            objectName: "commandUnsaved"
-                            Layout.fillWidth: true
-                            visible: !row.saved && row.run === ""
-                            text: !visible ? "" : runField.text === "" ? "Not saved until it has a command" : "Saved when you leave the field"
-                            color: Roost.theme.textMuted
-                            font: Roost.theme.metaFont
-                        }
-
-                        // The refusal and the error of a test are heard at each
-                        // failure (`announce`, called where it is set), also one
-                        // with the words of the one before.
-                        Label {
-                            id: problemLine
-
-                            objectName: "commandProblem"
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            textFormat: Text.PlainText
-                            text: row.problem
-                            color: Roost.theme.error
-                            wrapMode: Text.Wrap
-                            font: Roost.theme.metaFont
-                            Accessible.role: Accessible.AlertMessage
-                            Accessible.name: text
-
-                            function announce(message) {
-                                if (message !== "") {
-                                    Accessible.announce(message, Accessible.Assertive);
-                                }
-                            }
-                        }
-
-                        Label {
-                            id: testErrorLine
-
-                            objectName: "commandTestError"
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            textFormat: Text.PlainText
-                            text: row.testError
-                            color: Roost.theme.error
-                            wrapMode: Text.Wrap
-                            font: Roost.theme.metaFont
-                            Accessible.role: Accessible.AlertMessage
-                            Accessible.name: text
-
-                            function announce(message) {
-                                if (message !== "") {
-                                    Accessible.announce(message, Accessible.Assertive);
-                                }
-                            }
-                        }
-
-                        Label {
-                            objectName: "commandResult"
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            textFormat: Text.PlainText
-                            text: root.resultLine(row.result)
-                            color: root.isObject(row.result) && row.result.exitCode === 0 ? Roost.theme.textSecondary : Roost.theme.warning
-                            font: Roost.theme.metaFont
-                            // The result of a test run, heard when it comes; a
-                            // result that the page was made with is not news.
-                            property bool announcing: false
-
-                            Component.onCompleted: announcing = true
-                            onTextChanged: shown => {
-                                if (announcing && shown !== "") {
-                                    Accessible.announce(shown, Accessible.Polite);
-                                }
-                            }
-                        }
-
-                        Label {
-                            objectName: "commandStderr"
-                            Layout.fillWidth: true
-                            visible: text !== ""
-                            textFormat: Text.PlainText
-                            text: root.stderrTail(row.result, row.showAll)
-                            color: Roost.theme.textSecondary
-                            font: Roost.theme.terminalFont
-                            wrapMode: Text.Wrap
-                        }
-
-                        RoostButton {
-                            variant: "link"
-                            font: Roost.theme.metaFont
-                            objectName: "commandStderrToggle"
-                            visible: root.stderrIsCut(row.result)
-                            text: row.showAll ? "Show less" : "Show all"
-                            onClicked: row.showAll = !row.showAll
                         }
                     }
-                }
 
-                // The place of the command that was removed, if it was below this row.
-                Loader {
-                    Layout.fillWidth: true
-                    active: root.removed !== null && root.removed.index === entry.index + 1
-                    visible: active
-                    sourceComponent: undoLine
-                }
-            }
-        }
-
-        Connections {
-            target: root.Window.window
-
-            function onFrameSwapped() {
-                root.revealUndo();
-            }
-
-            function onVisibleChanged() {
-                if (root.Window.window && !root.Window.window.visible) {
-                    root.removed = null;
+                    // The place of the command that was removed, if it was below this row.
+                    Loader {
+                        Layout.fillWidth: true
+                        Layout.margins: 12
+                        active: root.removed !== null && root.removed.index === entry.index + 1
+                        visible: active
+                        sourceComponent: undoLine
+                    }
                 }
             }
-        }
 
-        RoostButton {
-            id: addButton
+            Connections {
+                target: root.Window.window
 
-            objectName: "addCommand"
-            visible: customBox.checked
-            text: "Add command"
-            onClicked: root.addCommand()
+                function onFrameSwapped() {
+                    root.revealUndo();
+                }
+
+                function onVisibleChanged() {
+                    if (root.Window.window && !root.Window.window.visible) {
+                        root.removed = null;
+                    }
+                }
+            }
+
+            RoostButton {
+                id: addButton
+
+                objectName: "addCommand"
+                Layout.margins: 12
+                visible: customBox.checked
+                text: "Add command"
+                onClicked: root.addCommand()
+            }
         }
     }
 

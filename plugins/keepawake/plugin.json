@@ -5,7 +5,7 @@
   "api": "0",
   "backend": { "command": ["backend/keepawake-backend"] },
   "contributes": {
-    "settings": { "qml": "qml/KeepAwakeSettings.qml", "title": "Keep awake" },
+    "settings": { "qml": "qml/KeepAwakeSettings.qml", "title": "Keep awake", "icon": "coffee" },
     "statusItems": [
       { "id": "mark", "align": "right", "qml": "qml/KeepAwakeStatus.qml" }
     ]
