@@ -20,6 +20,8 @@ Switch {
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     font: Roost.theme.uiFont
+    // The style's own padding would put the mark inside its row's edge.
+    padding: 0
     spacing: control.text !== "" ? 12 : 0
     Accessible.name: control.text
 

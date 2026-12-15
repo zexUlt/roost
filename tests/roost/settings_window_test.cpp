@@ -198,6 +198,24 @@ bool AddPlugin(testing::RoostdProcess& daemon, const QString& id,
                               files, native, name, experimental);
 }
 
+// The test theme of the dark pages (a raw string stays out of the class: moc
+// loses the class when it meets one in a member).
+const char* const DARK_THEME = R"({
+            "windowBackground": "#11161c", "windowText": "#e6edf3",
+            "controlBackground": "#1b222a", "inputBackground": "#151b22",
+            "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+            "text": "#e6edf3", "textStrong": "#e6edf3",
+            "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+            "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+            "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+            "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+            "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+            "line": "#2b3540", "selectedBackground": "#1c2f4d",
+            "focus": "#7fb0ff", "primary": "#3d78d8",
+            "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+            "primaryText": "#ffffff", "terminalBackground": "#11161c",
+            "terminalForeground": "#d6dde4"})";
+
 // The built plugin `id` in the plugins directory of the daemon, as built: its
 // directory linked, but for `claude`: its manifest is copied and its backend
 // is a script that only reads its input (no adapter is run, and no `claude`).
@@ -1038,6 +1056,84 @@ private:
     // The window finds keymap.json by ROOST_CONFIG, as roostd does.
     std::unique_ptr<testing::ScopedEnv> Config_;
 
+    // Stops roostd and writes the dark theme file; the path is for the
+    // ROOST_TEST_THEME_FILE of the caller.
+    QString WriteDarkTheme() {
+        if (!Daemon_->Stop()) {
+            return {};
+        }
+        const QString themeFile = Daemon_->ConfigPath() + "/dark-theme.json";
+        if (!WriteFile(themeFile, DARK_THEME)) {
+            return {};
+        }
+        return themeFile;
+    }
+
+    static QList<std::tuple<QString, QString, QString>> DrawnPages() {
+        return {{"appearance", "appearancePage", "appearance"},
+                {"keys", "keymapRow", "keys"},
+                {"updates", "updatesCheckSwitch", "updates"},
+                {"plugins", "pluginRow", "plugins"},
+                {"plugin:chat", "openInChatSwitch", "chat"},
+                {"plugin:notifications", "customBox", "notifications"},
+                {"plugin:keepawake", "enabledSwitch", "keepawake"}};
+    }
+
+    bool StartWithTheDrawnPlugins() {
+        return AddBuiltIn(*Daemon_, "chat") &&
+               AddBuiltIn(*Daemon_, "notifications") &&
+               AddBuiltIn(*Daemon_, "keepawake") && StartDaemon();
+    }
+
+    // Every page at one size, for a person to look at (ROOST_TEST_SNAPSHOTS
+    // names the directory; without it nothing is saved).
+    void DrawPages(SettingsWindow& window, const QString& prefix) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(window).contains("Keep awake") &&
+                CategoryTitles(window).contains("Notifications"),
+            TIMEOUT_MS);
+        window.Window()->resize(800, 900);
+        for (const auto& [key, probe, step] : DrawnPages()) {
+            Choose(window, key);
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(window, probe), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(window.Find(probe)->width() > 0,
+                                     TIMEOUT_MS);
+            // Every page, built-in or a plugin's, is built from the groups
+            // and the rows of Roost.Api, and keeps no label column of its own
+            // (the Plugins page lists its own rows, with no settings in it).
+            if (key != "plugins") {
+                int groups = 0;
+                int rows = 0;
+                QList<QQuickItem*> todo{window.Window()->contentItem()};
+                while (!todo.isEmpty()) {
+                    const QQuickItem* item = todo.takeLast();
+                    todo.append(item->childItems());
+                    // A page may have its own type on top of the shared one.
+                    const auto is = [&](const char* name) {
+                        for (const QMetaObject* meta = item->metaObject();
+                             meta != nullptr; meta = meta->superClass()) {
+                            if (QByteArray(meta->className())
+                                    .startsWith(name)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    if (item->isVisible() && is("SettingsGroup")) {
+                        ++groups;
+                    }
+                    if (item->isVisible() && is("SettingsRow")) {
+                        ++rows;
+                    }
+                }
+                QVERIFY2(groups > 0 && rows > 0, qPrintable(step));
+                QVERIFY2(window.FindAll("fieldLabel").isEmpty(),
+                         qPrintable(step));
+            }
+            QVERIFY(testing::SaveSnapshot(window.Window(), prefix + step));
+        }
+    }
+
 private slots:
     // The style of the window, as main() selects it, before the first engine.
     void initTestCase() { roost::SelectControlsStyle(); }
@@ -1580,23 +1676,8 @@ private slots:
         QVERIFY(testing::SaveSnapshot(light->Window(), "light"));
         light.reset();
 
-        QVERIFY(Daemon_->Stop());
-        const QString themeFile = Daemon_->ConfigPath() + "/dark-theme.json";
-        QVERIFY(WriteFile(themeFile, R"({
-            "windowBackground": "#11161c", "windowText": "#e6edf3",
-            "controlBackground": "#1b222a", "inputBackground": "#151b22",
-            "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
-            "text": "#e6edf3", "textStrong": "#e6edf3",
-            "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
-            "accent": "#7fb0ff", "accentTint": "#1c2f4d",
-            "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
-            "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
-            "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
-            "line": "#2b3540", "selectedBackground": "#1c2f4d",
-            "focus": "#7fb0ff", "primary": "#3d78d8",
-            "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
-            "primaryText": "#ffffff", "terminalBackground": "#11161c",
-            "terminalForeground": "#d6dde4"})"));
+        const QString themeFile = WriteDarkTheme();
+        QVERIFY(!themeFile.isEmpty());
         testing::ScopedEnv theme("ROOST_TEST_THEME_FILE", themeFile.toUtf8());
         QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
                           R"({"theme": "test"})"));
@@ -1614,60 +1695,166 @@ private slots:
         QVERIFY(testing::SaveSnapshot(dark->Window(), "dark"));
     }
 
-    // Appearance, Keys, Plugins and the Chat page at one size, for a person to
-    // look at (ROOST_TEST_SNAPSHOTS names the directory; without it nothing is
-    // saved).
-    void ThePagesAreDrawnForAPerson() {
+    // The visible rows of the shown page (SettingsRow or a type made on it).
+    static QList<QQuickItem*> ShownSettingsRows(const SettingsWindow& window) {
+        QList<QQuickItem*> rows;
+        QList<QQuickItem*> todo{window.Window()->contentItem()};
+        while (!todo.isEmpty()) {
+            QQuickItem* item = todo.takeLast();
+            todo.append(item->childItems());
+            for (const QMetaObject* meta = item->metaObject(); meta != nullptr;
+                 meta = meta->superClass()) {
+                if (QByteArray(meta->className()).startsWith("SettingsRow")) {
+                    // The rows of the keymap have their own columns (keys and
+                    // buttons), tested in their own place.
+                    if (item->isVisible() && item->width() > 0 &&
+                        item->objectName() != "keymapRow") {
+                        rows.append(item);
+                    }
+                    break;
+                }
+            }
+        }
+        return rows;
+    }
+
+    // The left and the right edge of what the eye takes for the control of a
+    // row: the track of a switch and the box of a check box, not the item with
+    // its padding; the item for the rest.
+    static std::optional<std::pair<qreal, qreal>> ControlEdges(
+        const QQuickItem* row) {
+        const auto* area = row->property("controlArea").value<QQuickItem*>();
+        std::optional<std::pair<qreal, qreal>> edges;
+        for (const QQuickItem* control : area->childItems()) {
+            if (!control->isVisible() || control->width() <= 0) {
+                continue;
+            }
+            const auto* mark =
+                control->property("text").toString().isEmpty()
+                    ? control->property("indicator").value<QQuickItem*>()
+                    : nullptr;
+            const QQuickItem* shown = mark != nullptr ? mark : control;
+            const qreal left = shown->mapToScene(QPointF(0, 0)).x();
+            const qreal right = left + shown->width();
+            edges = edges ? std::pair{std::min(edges->first, left),
+                                      std::max(edges->second, right)}
+                          : std::pair{left, right};
+        }
+        return edges;
+    }
+
+    // At the default width the control of every row stands right of the text
+    // of its row (a long help wraps, the control does not drop under it), and
+    // the controls of the page end on one line.
+    void TheControlsStandRightOfTheTextOnEveryPage() {
         QVERIFY(Daemon_->Stop());
-        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(AddBuiltIn(*Daemon_, "notifications"));
+        QVERIFY(AddBuiltIn(*Daemon_, "keepawake"));
         QVERIFY(StartDaemon());
         auto window = OpenWindow();
         QVERIFY(window);
-        window->Window()->resize(800, 900);
-        const QList<std::tuple<QString, QString, QString>> pages{
-            {"appearance", "appearancePage", "appearance"},
-            {"keys", "keymapRow", "keys"},
-            {"plugins", "pluginRow", "plugins"},
-            {"plugin:chat", "openInChatSwitch", "chat"}};
-        for (const auto& [key, probe, step] : pages) {
+        QCOMPARE(window->Window()->width(), 800);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Notifications") &&
+                CategoryTitles(*window).contains("Keep awake"),
+            TIMEOUT_MS);
+        for (const QString& key :
+             {"appearance", "keys", "updates", "plugin:notifications",
+              "plugin:keepawake"}) {
             Choose(*window, key);
-            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, probe), TIMEOUT_MS);
-            QTRY_VERIFY_WITH_TIMEOUT(window->Find(probe)->width() > 0,
+            QTRY_VERIFY_WITH_TIMEOUT(!ShownSettingsRows(*window).isEmpty(),
                                      TIMEOUT_MS);
-            // Every page, built-in or a plugin's, is built from the groups
-            // and the rows of Roost.Api, and keeps no label column of its own
-            // (the Plugins page lists its own rows, with no settings in it).
-            if (key != "plugins") {
-                int groups = 0;
-                int rows = 0;
-                QList<QQuickItem*> todo{window->Window()->contentItem()};
-                while (!todo.isEmpty()) {
-                    const QQuickItem* item = todo.takeLast();
-                    todo.append(item->childItems());
-                    // A page may have its own type on top of the shared one.
-                    const auto is = [&](const char* name) {
-                        for (const QMetaObject* meta = item->metaObject();
-                             meta != nullptr; meta = meta->superClass()) {
-                            if (QByteArray(meta->className())
-                                    .startsWith(name)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    };
-                    if (item->isVisible() && is("SettingsGroup")) {
-                        ++groups;
-                    }
-                    if (item->isVisible() && is("SettingsRow")) {
-                        ++rows;
-                    }
+            // The rows are laid out after the page is shown.
+            QTest::qWait(100);
+            std::optional<qreal> lineX;
+            int checked = 0;
+            for (const QQuickItem* row : ShownSettingsRows(*window)) {
+                const auto edges = ControlEdges(row);
+                if (!edges) {
+                    continue;
                 }
-                QVERIFY2(groups > 0 && rows > 0, qPrintable(step));
-                QVERIFY2(window->FindAll("fieldLabel").isEmpty(),
-                         qPrintable(step));
+                const QString title = row->property("title").toString();
+                const auto* titleLabel =
+                    row->property("titleLabel").value<QQuickItem*>();
+                const auto* helpLabel =
+                    row->property("helpLabel").value<QQuickItem*>();
+                qreal textRight =
+                    titleLabel->mapToScene(QPointF(titleLabel->width(), 0)).x();
+                if (helpLabel->isVisible()) {
+                    textRight = std::max(
+                        textRight,
+                        helpLabel->mapToScene(QPointF(helpLabel->width(), 0))
+                            .x());
+                }
+                QVERIFY2(edges->first >= textRight,
+                         qPrintable(key + ": " + title +
+                                    ": the control is not right of the text"));
+                const qreal right = edges->second;
+                if (!lineX) {
+                    lineX = right;
+                }
+                QVERIFY2(std::abs(right - *lineX) <= 1,
+                         qPrintable(key + ": " + title +
+                                    ": the right edge is off the line, " +
+                                    QString::number(right) + " against " +
+                                    QString::number(*lineX)));
+                ++checked;
             }
-            QVERIFY(testing::SaveSnapshot(window->Window(), step));
+            QVERIFY2(checked > 0, qPrintable(key));
         }
+        // At the least width of the window no control is cut off at the right
+        // of its card (the group asks for the width of its widest row).
+        ResizeWindow(*window, QSize(MinimumWidth(*window), 900));
+        for (const QString& key : {"appearance", "updates"}) {
+            Choose(*window, key);
+            QTRY_VERIFY_WITH_TIMEOUT(!ShownSettingsRows(*window).isEmpty(),
+                                     TIMEOUT_MS);
+            QTest::qWait(100);
+            for (const QQuickItem* row : ShownSettingsRows(*window)) {
+                const auto edges = ControlEdges(row);
+                // The card of the group, which the row may not outgrow.
+                const QQuickItem* card = row->parentItem();
+                QVERIFY2(
+                    !edges ||
+                        edges->second <=
+                            card->mapToScene(QPointF(card->width(), 0)).x(),
+                    qPrintable(key + ": " + row->property("title").toString() +
+                               ": the control is cut off"));
+            }
+        }
+    }
+
+    void ThePagesAreDrawnForAPerson() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartWithTheDrawnPlugins());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        DrawPages(*window, "");
+        QVERIFY(!QTest::currentTestFailed());
+        // The narrowest window the page allows.
+        Choose(*window, "appearance");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "appearancePage"),
+                                 TIMEOUT_MS);
+        ResizeWindow(*window, QSize(MinimumWidth(*window), 900));
+        QTest::qWait(200);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "narrow-appearance"));
+    }
+
+    // The same pages in the dark theme.
+    void ThePagesAreDrawnInTheDarkTheme() {
+        const QString themeFile = WriteDarkTheme();
+        QVERIFY(!themeFile.isEmpty());
+        testing::ScopedEnv theme("ROOST_TEST_THEME_FILE", themeFile.toUtf8());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"theme": "test"})"));
+        QVERIFY(StartWithTheDrawnPlugins());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Singleton->theme()->property("canvas").value<QColor>(),
+            QColor("#11161c"), TIMEOUT_MS);
+        DrawPages(*window, "dark-");
+        QVERIFY(!QTest::currentTestFailed());
     }
 
     void TheSectionOfThePluginIsShown() {
@@ -2633,7 +2820,8 @@ private slots:
         QCOMPARE(reset->property("tip").toString(),
                  QString("Reset to default keys"));
         // The word stands right after the title's text, not at the far end of
-        // the title's column.
+        // the title's column: the row's own gap of 8 px between them, and up
+        // to 4 px for the rounding of the two widths and the placement.
         QQuickItem* title = ButtonOf(*window, HELLO, "keymapTitle");
         QVERIFY(title);
         QVERIFY2(
@@ -4616,6 +4804,41 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window->Window(), "plugins-page"));
     }
 
+    // A row with only a name (no id under it, no note) is as high as its least:
+    // the taller of the title line and the reset slot, and the padding of the
+    // row. The switch, the empty help and the empty footer take no more.
+    void ANameOnlyPluginRowIsAsHighAsItsLeast() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "plugins");
+        QTRY_VERIFY_WITH_TIMEOUT(!PluginRows(*window).isEmpty(), TIMEOUT_MS);
+        int checked = 0;
+        for (QQuickItem* row : window->FindAll("pluginRow")) {
+            if (!row->isVisible() ||
+                !FindItem(row, "pluginId")
+                     ->property("text")
+                     .toString()
+                     .isEmpty() ||
+                !FindItem(row, "pluginNote")
+                     ->property("text")
+                     .toString()
+                     .isEmpty()) {
+                continue;
+            }
+            // The least: the taller of the title line and the slot of the reset
+            // button (kept while the button is not shown), with the padding.
+            const QQuickItem* title = FindItem(row, "pluginName");
+            const QQuickItem* slot = FindItem(row, "settingResetSlot");
+            QTRY_COMPARE_WITH_TIMEOUT(
+                row->height(),
+                std::ceil(std::max(title->height(), slot->height()) +
+                          2 * row->property("padding").toReal()),
+                TIMEOUT_MS);
+            ++checked;
+        }
+        QVERIFY(checked > 0);
+    }
+
     // A row shows the name of the manifest and, under it in the muted style,
     // the id when it differs; a plugin with no name shows the id alone. The
     // rows are sorted by name, a skipped plugin by the name that its manifest
@@ -4774,6 +4997,53 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             !other->Find("openInChatSwitch")->property("checked").toBool(),
             TIMEOUT_MS);
+    }
+
+    // The reset of a plugin's page: "Modified" shows with the change, the reset
+    // brings the default back (the document too), and the keyboard goes to the
+    // control of the row when the button had it.
+    void TheResetOfAPluginPageReturnsTheDefaultAndTheKeyboard() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains("Chat"),
+                                 TIMEOUT_MS);
+        Choose(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("openInChatSwitch") != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* check = window->Find("openInChatSwitch");
+        QQuickItem* reset = window->Find("openInChatReset");
+        QVERIFY(reset);
+        // The row of the switch: its "Modified" is the one that is shown.
+        const auto modifiedShown = [&] {
+            for (const QQuickItem* mark : window->FindAll("settingModified")) {
+                if (mark->isVisible() &&
+                    mark->property("text").toString() == "Modified") {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(!modifiedShown());
+        QVERIFY(!reset->isVisible());
+
+        Click(*window, check);
+        QTRY_VERIFY_WITH_TIMEOUT(check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(modifiedShown() && reset->isVisible(),
+                                 TIMEOUT_MS);
+
+        Click(*window, reset);
+        QTRY_VERIFY_WITH_TIMEOUT(!check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("chat").value("settings").toObject(),
+                                  (QJsonObject{{"openInChat", false}}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!modifiedShown() && !reset->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Focused(*window), check);
     }
 
     // The section "Claude ACP adapter" of the page Chat asks the question of

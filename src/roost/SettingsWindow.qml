@@ -3001,6 +3001,9 @@ ApplicationWindow {
                                     id: pluginSwitch
 
                                     objectName: "pluginSwitch"
+                                    // As high as the reset button of the row, not as a
+                                    // switch of a form: a row of a name is not taller.
+                                    minHeight: 28
                                     // A plugin that the window needs cannot be switched
                                     // off; one that a hand edit already switched off can
                                     // be switched on.

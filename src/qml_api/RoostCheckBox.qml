@@ -8,7 +8,7 @@ import QtQuick.Controls
 // `primaryText`. The ring of the keyboard is outside with a gap of 2 px. `text`
 // is the label on the right, in `text` (`textMuted` when disabled). Disabled: the box on `controlBackground` with
 // a frame of `line` and the tick in `textMuted`, no opacity. The
-// width is the box and the label; the height is `minHeight` or more.
+// width is the box and the label (the box alone with no text); the height is `minHeight` or more.
 CheckBox {
     id: control
 
@@ -17,7 +17,9 @@ CheckBox {
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     font: Roost.theme.rowFont
-    spacing: 8
+    // The style's own padding would put the mark inside its row's edge.
+    padding: 0
+    spacing: control.text !== "" ? 8 : 0
     Accessible.name: control.text
 
     indicator: Rectangle {

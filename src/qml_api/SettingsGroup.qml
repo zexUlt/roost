@@ -57,6 +57,17 @@ ColumnLayout {
 
         Layout.fillWidth: true
         implicitHeight: card.implicitHeight + 2
+        // The card is no layout item of its own: the least width of the group
+        // is the widest least width of its rows, else a narrow window clips them.
+        Layout.minimumWidth: {
+            let least = 0;
+            for (const row of card.children) {
+                if (row.visible && row.leastWidth !== undefined) {
+                    least = Math.max(least, row.leastWidth);
+                }
+            }
+            return least + 2;
+        }
         radius: Roost.theme.radiusCard
         color: Roost.theme.surface
         border.width: 1

@@ -38,9 +38,12 @@ Item {
     readonly property alias modifiedLabel: modifiedText
     readonly property alias resetSlot: slot
     readonly property alias resetButton: resetButton_
-    // The least width of the text, the width of the reset slot, the room round
-    // the row and between its parts.
-    readonly property real textMinimum: 160
+    // The box of the control or controls, for a caller that measures them.
+    readonly property alias controlArea: controlBox
+    // The least width of the text: 24 average characters of the help font (a
+    // few words a line; the font sets it, not a number of pixels). The width of
+    // the reset slot, the room round the row and between its parts.
+    readonly property real textMinimum: Math.ceil(24 * helpMetrics.averageCharacterWidth)
     readonly property real slotWidth: 28
     readonly property real padding: 12
     readonly property real gap: 16
@@ -48,9 +51,10 @@ Item {
     // works out how much a control may have.
     readonly property real chrome: 2 * padding + textMinimum + gap + controlBox.spacing + slotWidth
     // A help of one short line stays on one line: the row goes narrow before
-    // it wraps (a longer one wraps beside the control).
+    // it wraps. A longer help takes what is left after the control and wraps
+    // beside it, down to `textMinimum`.
     readonly property real shortHelp: 250
-    readonly property real textNeed: Math.max(textMinimum, Math.ceil(titleText.implicitWidth) + 8 + Math.ceil(modifiedText.implicitWidth), Math.min(Math.ceil(helpText.implicitWidth), shortHelp))
+    readonly property real textNeed: Math.max(textMinimum, Math.ceil(titleText.implicitWidth) + 8 + Math.ceil(modifiedText.implicitWidth), helpText.implicitWidth <= shortHelp ? Math.ceil(helpText.implicitWidth) : 0)
     readonly property bool narrow: width < chrome - textMinimum + textNeed + controlBox.implicitWidth
     // The least width of the control, when it can be narrower than its
     // preferred one (-1: it cannot). Not read from the attached `Layout` of
@@ -91,7 +95,9 @@ Item {
         anchors.margins: row.padding
         columns: row.narrow ? 1 : 2
         columnSpacing: row.gap
-        rowSpacing: 8
+        // The gaps under the text and above the footer are the margins of
+        // those, so that what is empty takes no gap.
+        rowSpacing: 0
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -142,6 +148,7 @@ Item {
         }
 
         RowLayout {
+            Layout.topMargin: row.narrow ? 8 : 0
             Layout.alignment: row.narrow ? (Qt.AlignLeft | Qt.AlignVCenter) : (Qt.AlignRight | Qt.AlignVCenter)
             spacing: controlBox.spacing
 
@@ -185,7 +192,7 @@ Item {
             Layout.fillWidth: true
             // Always shown: what is put in is hidden by its own `visible`, and
             // a hidden box would never show it again. Empty, it takes no room.
-            Layout.topMargin: implicitHeight > 0 ? 0 : -grid.rowSpacing
+            Layout.topMargin: implicitHeight > 0 ? 8 : 0
             spacing: 4
         }
     }
