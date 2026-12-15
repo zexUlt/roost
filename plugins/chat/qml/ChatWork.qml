@@ -1,0 +1,443 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Roost.Api
+
+// The background work of the session in the footer of the chat (ChatPanel.qml):
+// a count of the running subagents, and of the background shell commands and
+// monitors, and one list of them in a popup (07-agent-adapters.md, "Фоновая
+// работа"). `chat.work` is what the backend sends in `status`: the running
+// entries and those that ended a moment ago. A subagent that is done is gone
+// from it; a shell or a monitor stays for `keepFinishedMs` with how it ended,
+// and is counted until it leaves.
+//
+// Each count is a button that takes the focus; Enter or Space opens the list.
+// Up and Down move the cursor, Enter or a click on a row asks the panel to show
+// its call (`callRequested(id)`) and closes, Escape or a press outside closes;
+// the keyboard goes back to the button.
+RowLayout {
+    id: root
+
+    objectName: "chatWork"
+
+    // The ChatModel of the session, or null.
+    property var chat: null
+    // The room the popup may take: the panel's width less its margins.
+    property real maxWidth: 480
+
+    // The panel shows the call of the entry `id` in the feed.
+    signal callRequested(string id)
+
+    readonly property int keepFinishedMs: 30000
+    readonly property int rowHeight: 48
+    readonly property int maxRows: 8
+
+    // The clock of the durations and of the end of a finished entry's stay: it
+    // runs only while the list is open or an entry has ended.
+    property double nowMs: Date.now()
+    // The entries to show: the running ones and the recently finished, sorted
+    // as the list shows them (subagents, shells, monitors). Replaced only when
+    // the content changes, so the cursor of the list is not lost on a tick.
+    property var shown: []
+    property string shownSignature: "[]"
+
+    readonly property int agents: count("agent")
+    readonly property int shells: count("shell")
+    readonly property int monitors: count("monitor")
+    readonly property bool hasEnded: shown.some(entry => entry.endedAt !== undefined)
+
+    function count(kind) {
+        return shown.filter(entry => entry.kind === kind).length;
+    }
+
+    function plural(number, word) {
+        return number + " " + word + (number === 1 ? "" : "s");
+    }
+
+    function refresh() {
+        nowMs = Date.now();
+        const kinds = ["agent", "shell", "monitor"];
+        const next = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
+        const signature = JSON.stringify(next);
+        if (signature !== shownSignature) {
+            shownSignature = signature;
+            shown = next;
+        }
+    }
+
+    // 42s, 3m 05s, 1h 02m.
+    function duration(ms) {
+        const seconds = Math.max(0, Math.floor(ms / 1000));
+        const pad = number => (number < 10 ? "0" : "") + number;
+        if (seconds < 60) {
+            return seconds + "s";
+        }
+        if (seconds < 3600) {
+            return Math.floor(seconds / 60) + "m " + pad(seconds % 60) + "s";
+        }
+        return Math.floor(seconds / 3600) + "h " + pad(Math.floor(seconds / 60) % 60) + "m";
+    }
+
+    Component.onCompleted: refresh()
+    onChatChanged: refresh()
+
+    Connections {
+        target: root.chat
+
+        function onStatusChanged() {
+            root.refresh();
+        }
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.hasEnded || popup.opened
+        onTriggered: root.refresh()
+    }
+
+    // A count in the footer: the icon and the words, flat; the ring of the
+    // focus is the one of the buttons of the chat.
+    component FooterButton: Button {
+        id: control
+
+        flat: true
+        padding: 4
+        leftPadding: 8
+        rightPadding: 8
+        font: Roost.theme.metaFont
+        focusPolicy: Qt.StrongFocus
+        onClicked: popup.open()
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+
+        background: Rectangle {
+            radius: Roost.theme.radiusSmall
+            color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                visible: control.visualFocus
+                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
+                color: "transparent"
+                border.width: Roost.theme.cursorRingWidth
+                border.color: Roost.theme.focus
+            }
+        }
+    }
+
+    // A group of a button: the icon and its words.
+    component Group: RowLayout {
+        id: group
+
+        property string paths
+        property string words
+        // The objectName of the words, for tests.
+        property string wordsName
+        property color tint: Roost.theme.textSecondary
+
+        spacing: 4
+
+        Icon {
+            size: 14
+            color: group.tint
+            paths: group.paths
+        }
+
+        Text {
+            objectName: group.wordsName
+            text: group.words
+            textFormat: Text.PlainText
+            font: Roost.theme.metaFont
+            color: group.tint
+        }
+    }
+
+    Item {
+        Layout.fillWidth: true
+    }
+
+    FooterButton {
+        objectName: "chatFooterAgents"
+        visible: root.agents > 0
+        Accessible.name: root.plural(root.agents, "agent") + ", show the list"
+        ToolTip.visible: hovered
+        ToolTip.delay: 600
+        ToolTip.text: "Running subagents"
+
+        // Tabler Icons, icons/outline/robot.svg (THIRD_PARTY_LICENSES).
+        contentItem: Group {
+            wordsName: "chatFooterAgentsText"
+            words: root.plural(root.agents, "agent")
+            paths: '<path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/>'
+        }
+    }
+
+    FooterButton {
+        objectName: "chatFooterTasks"
+        visible: root.shells + root.monitors > 0
+        Accessible.name: [root.shells > 0 ? root.plural(root.shells, "shell") : "", root.monitors > 0 ? root.plural(root.monitors, "monitor") : ""].filter(part => part !== "").join(", ") + ", show the list"
+        ToolTip.visible: hovered
+        ToolTip.delay: 600
+        ToolTip.text: "Background shells and monitors"
+
+        contentItem: RowLayout {
+            spacing: 4
+
+            // Tabler Icons, icons/outline/terminal-2.svg.
+            Group {
+                wordsName: "chatFooterShellsText"
+                visible: root.shells > 0
+                words: root.plural(root.shells, "shell")
+                paths: '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"/>'
+            }
+
+            Text {
+                visible: root.shells > 0 && root.monitors > 0
+                text: "·"
+                font: Roost.theme.metaFont
+                color: Roost.theme.textSecondary
+            }
+
+            // Tabler Icons, icons/outline/eye.svg.
+            Group {
+                wordsName: "chatFooterMonitorsText"
+                visible: root.monitors > 0
+                words: root.plural(root.monitors, "monitor")
+                paths: '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'
+            }
+        }
+    }
+
+    Popup {
+        id: popup
+
+        // Rows of the list: {id, kind, section, title, meta, startedAt,
+        // endedAt, failed}.
+        readonly property var rows: root.shown.map(entry => {
+            const section = {
+                "agent": "Subagents",
+                "shell": "Shells",
+                "monitor": "Monitors"
+            }[entry.kind];
+            let meta;
+            if (entry.kind === "agent") {
+                meta = [entry.type || "agent", entry.background ? "background" : "foreground", entry.step || ""];
+            } else {
+                meta = [entry.endedAt === undefined ? "running" : entry.outcome];
+            }
+            return {
+                "id": entry.id,
+                "kind": entry.kind,
+                "section": section,
+                "title": entry.title,
+                "meta": meta.filter(part => part !== "").join(" · "),
+                "startedAt": entry.startedAt,
+                "endedAt": entry.endedAt,
+                "failed": entry.failed === true
+            };
+        })
+        property string cursorId: ""
+
+        // Tabler Icons: robot, terminal-2, eye (as in the buttons).
+        function iconPaths(kind) {
+            return {
+                "agent": '<path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/>',
+                "shell": '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"/>',
+                "monitor": '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'
+            }[kind];
+        }
+
+        objectName: "chatWorkPopup"
+        parent: root
+        width: Math.min(480, root.maxWidth)
+        x: root.width - width
+        y: -height - 4
+        padding: 4
+        focus: true
+        // Modal as the list of the pull requests: a press outside closes and
+        // does not act on what lies under it.
+        modal: true
+        Overlay.modal: Rectangle {
+            color: Roost.theme.scrim
+        }
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: {
+            list.currentIndex = rows.length > 0 ? 0 : -1;
+            list.forceActiveFocus();
+        }
+        onClosed: cursorId = ""
+        onRowsChanged: {
+            if (rows.length === 0) {
+                close();
+                return;
+            }
+            // The cursor stays on its entry.
+            const at = rows.findIndex(row => row.id === cursorId);
+            list.currentIndex = at >= 0 ? at : Math.min(Math.max(list.currentIndex, 0), rows.length - 1);
+        }
+
+        background: Item {
+            Repeater {
+                model: 3
+
+                Rectangle {
+                    required property int index
+
+                    anchors.fill: parent
+                    anchors.margins: -(index + 1)
+                    anchors.topMargin: -(index + 1) + 2
+                    anchors.bottomMargin: -(index + 1) - 2
+                    radius: Roost.theme.radiusControl + index + 1
+                    color: Roost.theme.shadow
+                    opacity: 0.04
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.surface
+                border.width: 1
+                border.color: Roost.theme.line
+            }
+        }
+
+        contentItem: ListView {
+            id: list
+
+            objectName: "chatWorkList"
+            implicitHeight: Math.max(1, Math.min(contentHeight, root.maxRows * root.rowHeight))
+            model: popup.rows
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            keyNavigationEnabled: false
+            highlightMoveDuration: 0
+            ScrollBar.vertical: ScrollBar {}
+            Accessible.role: Accessible.List
+            Accessible.name: "Background work"
+            onCurrentIndexChanged: popup.cursorId = currentIndex >= 0 && currentIndex < popup.rows.length ? popup.rows[currentIndex].id : ""
+
+            Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
+            Keys.onDownPressed: currentIndex = Math.min(count - 1, currentIndex + 1)
+            Keys.onReturnPressed: accept()
+            Keys.onEnterPressed: accept()
+
+            function accept() {
+                if (currentIndex < 0 || currentIndex >= popup.rows.length) {
+                    return;
+                }
+                const id = popup.rows[currentIndex].id;
+                popup.close();
+                root.callRequested(id);
+            }
+
+            section.property: "section"
+            section.criteria: ViewSection.FullString
+            section.delegate: Text {
+                required property string section
+
+                width: ListView.view.width
+                height: 24
+                leftPadding: 8
+                verticalAlignment: Text.AlignVCenter
+                text: section
+                textFormat: Text.PlainText
+                font: Roost.theme.metaFont
+                color: Roost.theme.textMuted
+            }
+
+            delegate: Item {
+                id: row
+
+                required property int index
+                required property var modelData
+                readonly property bool ended: modelData.endedAt !== undefined
+                readonly property color tint: modelData.failed ? Roost.theme.error : Roost.theme.textSecondary
+                readonly property string time: modelData.startedAt > 0 ? root.duration((ended ? modelData.endedAt : root.nowMs) - modelData.startedAt) : ""
+
+                objectName: "chatWorkRow"
+                width: ListView.view.width
+                height: root.rowHeight
+                Accessible.role: Accessible.ListItem
+                Accessible.name: [modelData.title, modelData.meta, time].filter(part => part !== "").join(", ")
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Roost.theme.radiusControl
+                    color: row.ListView.isCurrentItem ? Roost.theme.hoverBackground : "transparent"
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 8
+
+                    Icon {
+                        objectName: "chatWorkIcon"
+                        color: row.tint
+                        paths: popup.iconPaths(row.modelData.kind)
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 0
+
+                        Text {
+                            objectName: "chatWorkTitle"
+                            Layout.fillWidth: true
+                            text: row.modelData.title
+                            textFormat: Text.PlainText
+                            font: Roost.theme.rowFont
+                            color: Roost.theme.text
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            objectName: "chatWorkMeta"
+                            Layout.fillWidth: true
+                            text: row.modelData.meta
+                            textFormat: Text.PlainText
+                            font: Roost.theme.metaFont
+                            color: row.tint
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Text {
+                        objectName: "chatWorkTime"
+                        visible: row.time !== ""
+                        text: row.time
+                        textFormat: Text.PlainText
+                        font: Roost.theme.withWeight(Roost.theme.metaFont, Font.Normal, true)
+                        color: Roost.theme.textSecondary
+                    }
+                }
+
+                HoverHandler {
+                    id: hover
+
+                    onHoveredChanged: {
+                        if (hovered) {
+                            list.currentIndex = row.index;
+                        }
+                    }
+                }
+
+                TapHandler {
+                    onTapped: {
+                        list.currentIndex = row.index;
+                        list.accept();
+                    }
+                }
+
+                ToolTip.visible: hover.hovered && row.modelData.title !== ""
+                ToolTip.text: row.modelData.title
+                ToolTip.delay: 600
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 #include "claude/backend/chat_sessions.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -407,6 +408,18 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Queued.Mode().isEmpty()) {
         status.insert(Key("mode"), chat.Queued.Mode());
     }
+    // A session that is over runs nothing, though a call in its transcript
+    // may have no end.
+    // shortcut: that a live session with a background task is neither `done`
+    // nor `failed` in the listing is not verified.
+    if (state != QStringLiteral("done") && state != QStringLiteral("failed") &&
+        state != QStringLiteral("removed")) {
+        if (const QJsonArray work =
+                chat.Queued.Work().ToJson(QDateTime::currentMSecsSinceEpoch());
+            !work.isEmpty()) {
+            status.insert(Key("work"), work);
+        }
+    }
     return status;
 }
 
@@ -782,6 +795,12 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
         // read.
         chat.List->SetWaiting(Waits(chat.State, chat.WaitingFor, chat.Status));
         PublishItems(chat, chat.List->TakeChanged());
+    }
+    // The steps of the subagents move in their own files, which no read of
+    // this one sees; the listing is what comes every few seconds. Not while a
+    // read scans: it is on another thread.
+    if (!chat.Reading && !chat.Path.isEmpty()) {
+        chat.Queued.Work().RefreshSteps(chat.Path);
     }
     PublishStatus(chat);
     if (!IsTranscriptId(chat.TranscriptId)) {

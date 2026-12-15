@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "claude/backend/background_work.hpp"
 #include "claude/backend/chat_items.hpp"
 
 // The prompts that the person sent during a turn (design.md §7, "Chat
@@ -13,8 +14,9 @@
 // attachments, and `_session/read` of the adapter gives nothing for them. The
 // backend reads these attachments from the file itself; every other line is
 // skipped without a parse. The same scan keeps the model of the last assistant
-// message and the last `permission-mode` record, which the status of the chat
-// shows in its footer.
+// message, the last `permission-mode` record and the background work
+// (subagents, shells, monitors), which the status of the chat shows in its
+// footer.
 namespace roost::claude {
 
 class QueuedPrompts {
@@ -35,12 +37,18 @@ public:
     const QString& Model() const { return Model_; }
     const QString& Mode() const { return Mode_; }
 
+    // The subagents, background shells and monitors that the file shows
+    // running (BackgroundWork), from the same scan.
+    BackgroundWork& Work() { return Work_; }
+    const BackgroundWork& Work() const { return Work_; }
+
 private:
     void Reset();
 
     std::vector<QueuedPrompt> Prompts_;
     QString Model_;
     QString Mode_;
+    BackgroundWork Work_;
     // The last prompt still takes the keys of the records after it.
     bool Collecting_ = false;
     unsigned long long Inode_ = 0;

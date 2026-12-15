@@ -2,6 +2,7 @@
 // on the streams the pinned claude-agent-acp gave for the transcripts of
 // tests/fixtures/claude_acp/, and on synthetic updates for what no stream has.
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -9,6 +10,7 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 #include <deque>
 
@@ -135,6 +137,122 @@ void WriteAll(const QString& path, const QByteArray& content) {
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write(content);
+}
+
+// The records of a transcript that start and end background work, in the
+// shape Claude Code writes them (checked against ~/.claude/projects). Ids are
+// made up.
+QString Iso(qint64 ms) {
+    return QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::utc())
+        .toString(Qt::ISODateWithMs);
+}
+
+QByteArray Compact(const QJsonObject& record) {
+    return QJsonDocument(record).toJson(QJsonDocument::Compact);
+}
+
+QByteArray Use(const QString& name, const QString& id, const QJsonObject& input,
+               qint64 at, bool sidechain = false) {
+    return Compact(
+        {{"type", "assistant"},
+         {"isSidechain", sidechain},
+         {"timestamp", Iso(at)},
+         {"message", QJsonObject{{"model", "claude-opus-5-5"},
+                                 {"role", "assistant"},
+                                 {"content", QJsonArray{QJsonObject{
+                                                 {"type", "tool_use"},
+                                                 {"id", id},
+                                                 {"name", name},
+                                                 {"input", input}}}}}}});
+}
+
+QByteArray Result(const QString& id, const QJsonObject& named, qint64 at,
+                  bool error = false) {
+    return Compact(
+        {{"type", "user"},
+         {"isSidechain", false},
+         {"timestamp", Iso(at)},
+         {"toolUseResult", named},
+         {"message",
+          QJsonObject{{"role", "user"},
+                      {"content", QJsonArray{QJsonObject{
+                                      {"type", "tool_result"},
+                                      {"tool_use_id", id},
+                                      {"is_error", error},
+                                      {"content", QJsonArray{QJsonObject{
+                                                      {"type", "text"},
+                                                      {"text", "ok"}}}}}}}}}});
+}
+
+// A `<task-notification>` as the `user` record that Claude Code writes; empty
+// `toolUseId` and `status` leave their tags out.
+QByteArray Notice(const QString& taskId, const QString& toolUseId,
+                  const QString& status, const QString& summary, qint64 at,
+                  const QString& event = {}) {
+    QString text = "<task-notification>\n<task-id>" + taskId + "</task-id>\n";
+    if (!toolUseId.isEmpty()) {
+        text += "<tool-use-id>" + toolUseId + "</tool-use-id>\n";
+    }
+    if (!status.isEmpty()) {
+        text += "<status>" + status + "</status>\n";
+    }
+    text += "<summary>" + summary + "</summary>\n";
+    if (!event.isEmpty()) {
+        text += "<event>" + event + "</event>\n";
+    }
+    text += "</task-notification>";
+    return Compact(
+        {{"type", "user"},
+         {"isSidechain", false},
+         {"timestamp", Iso(at)},
+         {"message", QJsonObject{{"role", "user"}, {"content", text}}}});
+}
+
+// The same notification as the `queued_command` attachment.
+QByteArray QueuedNotice(const QString& taskId, const QString& toolUseId,
+                        const QString& status, const QString& summary,
+                        qint64 at) {
+    const QJsonObject user =
+        QJsonDocument::fromJson(Notice(taskId, toolUseId, status, summary, at))
+            .object();
+    return Compact(
+        {{"type", "attachment"},
+         {"isSidechain", false},
+         {"timestamp", Iso(at)},
+         {"attachment", QJsonObject{{"type", "queued_command"},
+                                    {"commandMode", "task-notification"},
+                                    {"prompt", user.value("message")
+                                                   .toObject()
+                                                   .value("content")
+                                                   .toString()}}}});
+}
+
+void FeedAll(QueuedPrompts& scanner, const QList<QByteArray>& lines) {
+    for (const QByteArray& line : lines) {
+        scanner.Feed(line);
+    }
+}
+
+// The entries of the work as `kind:id` in order, `*` after the one that ended.
+QStringList Work(const QueuedPrompts& scanner, qint64 now) {
+    QStringList entries;
+    for (const QJsonValue entry : scanner.Work().ToJson(now)) {
+        const QJsonObject object = entry.toObject();
+        entries.append(object.value("kind").toString() + ":" +
+                       object.value("id").toString() +
+                       (object.contains("endedAt") ? "*" : ""));
+    }
+    return entries;
+}
+
+QJsonObject WorkOf(const QueuedPrompts& scanner, qint64 now,
+                   const QString& id) {
+    for (const QJsonValue entry : scanner.Work().ToJson(now)) {
+        if (entry.toObject().value("id").toString() == id) {
+            return entry.toObject();
+        }
+    }
+    return {};
 }
 
 QStringList TextsOf(const std::deque<QJsonObject>& items) {
@@ -1047,6 +1165,177 @@ private slots:
         QueuedPrompts fourth;
         fourth.Scan(path);
         QCOMPARE(fourth.Mode(), "plan");
+    }
+
+    // A foreground and a background subagent, two background shells (one that
+    // exits with an error, one stopped with `TaskStop`) and a monitor are the
+    // work of the session while they have not ended; each ends where the
+    // transcript ends it, and a finished shell or monitor leaves after a while.
+    void TheBackgroundWorkIsWhatHasNotEnded() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Use("Agent", "fg",
+                 {{"description", "Review the diff"},
+                  {"subagent_type", "reviewer"}},
+                 t0),
+             Use("Agent", "bg",
+                 {{"description", "Write the tests"},
+                  {"run_in_background", true}},
+                 t0 + 1000),
+             Result("bg", {{"isAsync", true}, {"agentId", "agent-bg"}},
+                    t0 + 1100),
+             Use("Bash", "sh",
+                 {{"command", "make all"},
+                  {"description", "Build everything"},
+                  {"run_in_background", true}},
+                 t0 + 2000),
+             Result("sh", {{"backgroundTaskId", "task-sh"}}, t0 + 2100),
+             Use("Monitor", "mon",
+                 {{"description", "CI of the PR"},
+                  {"command", "gh pr checks --watch"}},
+                 t0 + 3000),
+             Result("mon", {{"taskId", "task-mon"}}, t0 + 3100),
+             Use("Bash", "sh2",
+                 {{"command", "sleep 600"}, {"run_in_background", true}},
+                 t0 + 4000),
+             Result("sh2", {{"backgroundTaskId", "task-sh2"}}, t0 + 4100),
+             // A foreground command and a call of a subagent are no work.
+             Use("Bash", "plain", {{"command", "ls"}}, t0 + 4200),
+             Use("Agent", "inner", {{"description", "of a subagent"}},
+                 t0 + 4300, true),
+             Use("TaskStop", "stop", {{"task_id", "task-sh2"}}, t0 + 5000)});
+        // The stop has no result yet.
+        QCOMPARE(Work(scanner, t0 + 6000),
+                 (QStringList{"agent:fg", "agent:bg", "shell:sh", "monitor:mon",
+                              "shell:sh2"}));
+        const QJsonObject fg = WorkOf(scanner, t0 + 6000, "fg");
+        QCOMPARE(fg.value("title").toString(), "Review the diff");
+        QCOMPARE(fg.value("type").toString(), "reviewer");
+        QVERIFY(!fg.value("background").toBool());
+        QCOMPARE(fg.value("startedAt").toDouble(), double(t0));
+        QVERIFY(WorkOf(scanner, t0, "bg").value("background").toBool());
+        // The description is the title, else the command.
+        QCOMPARE(WorkOf(scanner, t0, "sh").value("title").toString(),
+                 "Build everything");
+        QCOMPARE(WorkOf(scanner, t0, "sh2").value("title").toString(),
+                 "sleep 600");
+
+        FeedAll(scanner,
+                {Result("stop", {{"message", "Successfully stopped task"}},
+                        t0 + 7000),
+                 // The foreground subagent ends with its result.
+                 Result("fg", {{"agentId", "agent-fg"}}, t0 + 8000)});
+        QCOMPARE(
+            Work(scanner, t0 + 9000),
+            (QStringList{"agent:bg", "shell:sh", "monitor:mon", "shell:sh2*"}));
+        const QJsonObject stopped = WorkOf(scanner, t0 + 9000, "sh2");
+        QCOMPARE(stopped.value("outcome").toString(), "stopped");
+        QVERIFY(!stopped.value("failed").toBool());
+
+        FeedAll(
+            scanner,
+            {// An event of the monitor does not end it.
+             Notice("task-mon", "", "", "Monitor event: \"CI of the PR\"",
+                    t0 + 10000, "check 1 passed"),
+             // The shell exits with an error; the notification is also
+             // written as an attachment, which changes nothing.
+             Notice("task-sh", "sh", "failed",
+                    "Background command \"make all\" failed with exit code 2",
+                    t0 + 11000),
+             QueuedNotice(
+                 "task-sh", "sh", "failed",
+                 "Background command \"make all\" failed with exit code 2",
+                 t0 + 11000),
+             // The subagent has finished its turn but waits for its own
+             // background work: it runs.
+             Notice("agent-bg", "bg", "completed",
+                    "Agent \"Write the tests\" is waiting on its own "
+                    "background work",
+                    t0 + 12000)});
+        QCOMPARE(Work(scanner, t0 + 13000),
+                 (QStringList{"agent:bg", "shell:sh*", "monitor:mon",
+                              "shell:sh2*"}));
+        const QJsonObject failed = WorkOf(scanner, t0 + 13000, "sh");
+        QCOMPARE(failed.value("outcome").toString(), "exit 2");
+        QVERIFY(failed.value("failed").toBool());
+        QCOMPARE(failed.value("endedAt").toDouble(), double(t0 + 11000));
+
+        // A notification of a task that is not known by its call id is found
+        // by the task id.
+        FeedAll(scanner,
+                {Notice("agent-bg", "", "completed",
+                        "Agent \"Write the tests\" finished", t0 + 14000),
+                 Notice("task-mon", "", "completed",
+                        "Monitor \"CI of the PR\" stream ended", t0 + 15000)});
+        QCOMPARE(Work(scanner, t0 + 16000),
+                 (QStringList{"shell:sh*", "monitor:mon*", "shell:sh2*"}));
+        QCOMPARE(WorkOf(scanner, t0 + 16000, "mon").value("outcome").toString(),
+                 "ended");
+        // A finished shell or monitor stays for 30 s after its end.
+        QCOMPARE(Work(scanner, t0 + 11000 + 30'000),
+                 (QStringList{"shell:sh*", "monitor:mon*"}));
+        QCOMPARE(Work(scanner, t0 + 15000 + 30'001), (QStringList{}));
+    }
+
+    // A call that did not start anything (its result is an error) is not work;
+    // the notice of a monitor's expiry ends it, the other notices of it do not.
+    void ACallThatFailedAndAMonitorThatExpired() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        FeedAll(scanner,
+                {Use("Bash", "bad",
+                     {{"command", "x"}, {"run_in_background", true}}, t0),
+                 Result("bad", {}, t0 + 100, true),
+                 Use("Monitor", "mon", {{"description", "watch"}}, t0 + 200),
+                 Result("mon", {{"taskId", "task-mon"}}, t0 + 300)});
+        QCOMPARE(Work(scanner, t0 + 400), (QStringList{"monitor:mon"}));
+        FeedAll(
+            scanner,
+            {Notice("task-mon", "", "", "Monitor event: \"watch\"", t0 + 500,
+                    "[Monitor expired after 30m with no events delivered.]")});
+        QCOMPARE(Work(scanner, t0 + 600), (QStringList{"monitor:mon*"}));
+        QCOMPARE(WorkOf(scanner, t0 + 600, "mon").value("outcome").toString(),
+                 "expired");
+    }
+
+    // The last step of a subagent is the last tool call in its own transcript,
+    // `<session>/subagents/agent-<id>.jsonl`, which its `.meta.json` ties to
+    // the call that started it; it follows the file at each scan.
+    void TheLastStepOfASubagentIsFromItsOwnTranscript() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const qint64 t0 = 1'800'000'000'000;
+        const QString path = directory.filePath("sess.jsonl");
+        WriteAll(
+            path,
+            Use("Agent", "fg", {{"description", "Look around"}}, t0) + "\n");
+        QVERIFY(QDir(directory.path()).mkpath("sess/subagents"));
+        WriteAll(directory.filePath("sess/subagents/agent-a1.meta.json"),
+                 R"({"agentType":"general-purpose","toolUseId":"fg"})");
+        const auto step = [](const QString& tool, const QJsonObject& input) {
+            return Use(tool, "x", input, 0, true) + "\n";
+        };
+        const QString own = directory.filePath("sess/subagents/agent-a1.jsonl");
+        WriteAll(own, step("Read", {{"file_path", "/src/main.cpp"}}));
+        QueuedPrompts scanner;
+        scanner.Scan(path);
+        QCOMPARE(WorkOf(scanner, t0, "fg").value("step").toString(),
+                 "Read /src/main.cpp");
+        // Another step: seen at the next scan, though `path` did not change.
+        QFile file(own);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(step("Grep", {{"pattern", "TODO"}, {"path", "/src"}}));
+        file.close();
+        scanner.Scan(path);
+        QCOMPARE(WorkOf(scanner, t0, "fg").value("step").toString(),
+                 "Grep TODO");
+        // A subagent with no transcript yet has no step.
+        QFile::remove(own);
+        QueuedPrompts other;
+        other.Scan(path);
+        QVERIFY(!WorkOf(other, t0, "fg").contains("step"));
     }
 
     // The file that is replaced by a longer one is another file, not a
