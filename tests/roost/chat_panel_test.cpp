@@ -1368,12 +1368,18 @@ private slots:
                         assistant->width()) < 1.0;
         };
         QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
-        const qreal wide = assistant->width();
-        Window()->resize(Window()->width() - 200, Window()->height());
-        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() < wide - 100, TIMEOUT_MS);
+        // The text stops at its column on a wide window: start from a panel
+        // narrower than the column, where the width follows the window.
+        Window()->resize(480, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
-        Window()->resize(Window()->width() + 200, Window()->height());
-        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() > wide - 10, TIMEOUT_MS);
+        const qreal narrow = assistant->width();
+        Window()->resize(Window()->width() + 300, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() > narrow + 50, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
+        const qreal wide = assistant->width();
+        Window()->resize(Window()->width() - 300, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(assistant->width() < wide - 50, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(cardFollows(), TIMEOUT_MS);
     }
 
@@ -1618,6 +1624,18 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
         QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
                  QString("Fix the build please"));
+        // The feed does not show through the rounded corners of the strip:
+        // the panel's colour is under all of it.
+        QQuickItem* strip = In("chatPinnedPrompt");
+        QQuickItem* backing = In("chatPinnedBacking");
+        QVERIFY(backing != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(backing), TIMEOUT_MS);
+        QCOMPARE(backing->property("color").value<QColor>(),
+                 Theme()->property("panelBackground").value<QColor>());
+        QCOMPARE(backing->mapRectToScene(
+                     QRectF(0, 0, backing->width(), backing->height())),
+                 strip->mapRectToScene(
+                     QRectF(0, 0, strip->width(), strip->height())));
 
         // Back at the top the prompt is in view and the strip is gone.
         QQuickItem* feed = Feed();
@@ -3228,7 +3246,7 @@ private slots:
             "mcp__some_server__a_tool_with_a_name_that_cannot_fit_a_card";
         QJsonObject edit = Tool(1, "completed");
         edit["name"] = "Edit";
-        edit["title"] = "a.txt";
+        edit["title"] = "Edit a.txt";
         edit["diffs"] = QJsonArray{QJsonObject{{"path", "a.txt"},
                                                {"oldText", "one\ntwo\n"},
                                                {"newText", "one\nthree\n"}}};
@@ -3381,11 +3399,14 @@ private slots:
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         QJsonObject read = Tool(1, "completed");
         read["name"] = "Read";
-        read["title"] = "src/a.cpp";
+        read["title"] = "Read src/a.cpp";
+        const QString longPath = "/very/long/path/" +
+                                 QString("directory/").repeated(20) +
+                                 "file_name.cpp";
         QJsonObject longOne = Tool(2, "completed");
         longOne["name"] = "Read";
-        longOne["title"] = "/very/long/path/" +
-                           QString("directory/").repeated(20) + "file_name.cpp";
+        // The title as the agent gives it: the verb, then the path.
+        longOne["title"] = "Read " + longPath;
         Boot({{"open",
                Result(Snapshot({Message(0, "user", "go"), read, longOne}))}});
         if (QTest::currentTestFailed()) {
@@ -3394,11 +3415,10 @@ private slots:
         Open();
         WaitForAWidePanel();
         QTRY_VERIFY_WITH_TIMEOUT(
-            PillOf("src/a.cpp") != nullptr &&
-                PillOf(longOne["title"].toString()) != nullptr,
+            PillOf("src/a.cpp") != nullptr && PillOf(longPath) != nullptr,
             TIMEOUT_MS);
         QQuickItem* shortPill = PillOf("src/a.cpp");
-        QQuickItem* longPill = PillOf(longOne["title"].toString());
+        QQuickItem* longPill = PillOf(longPath);
         const qreal column = ColumnText() + 16;
         QVERIFY(shortPill->width() < column / 2);
         QTRY_VERIFY_WITH_TIMEOUT(longPill->width() > column * 0.9 &&
@@ -3410,8 +3430,9 @@ private slots:
         QVERIFY(title->property("truncated").toBool());
         const QString shown = title->property("text").toString();
         QVERIFY2(shown.endsWith("file_name.cpp"), qPrintable(shown));
-        QVERIFY2(shown.size() < longOne["title"].toString().size(),
-                 qPrintable(shown));
+        QVERIFY2(shown.size() < longPath.size(), qPrintable(shown));
+        // The verb is in the name of the tool only.
+        QVERIFY2(!shown.contains("Read"), qPrintable(shown));
         QVERIFY(title
                     ->mapRectToItem(
                         longPill, QRectF(0, 0, title->width(), title->height()))
@@ -3424,7 +3445,7 @@ private slots:
     void AnEditShowsItsCountsFolded() {
         QJsonObject edit = Tool(1, "completed");
         edit["name"] = "Edit";
-        edit["title"] = "a.txt";
+        edit["title"] = "Edit a.txt";
         edit["diffs"] =
             QJsonArray{QJsonObject{{"path", "a.txt"},
                                    {"oldText", "one\ntwo\nfour\n"},
@@ -3516,6 +3537,8 @@ private slots:
         QQuickItem* ring = pill->findChild<QQuickItem*>("chatToolRing");
         QVERIFY(ring != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        // One ring at a time: the feed has none while a pill has the keyboard.
+        QVERIFY(!Shown(In("chatFeedRing")));
         QCOMPARE(ring->property("color").value<QColor>(),
                  QColor(Qt::transparent));
         QCOMPARE(QQmlProperty(ring, "border.color").read().value<QColor>(),
@@ -3666,7 +3689,7 @@ private slots:
                              "file_name.cpp";
         QJsonObject read = Tool(1, "completed");
         read["name"] = "Read";
-        read["title"] = path;
+        read["title"] = "Read " + path;
         Boot({{"open", Result(Snapshot({Message(0, "user", "go"), read}))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -3728,9 +3751,15 @@ private slots:
             QFontMetricsF(Theme()->property("metaFont").value<QFont>())
                 .height();
         QCOMPARE(std::fmod(pill->height(), 4.0), 0.0);
-        QVERIFY2(
-            pill->height() >= 1.8 * line,
-            qPrintable(QString("%1 < 1.8 * %2").arg(pill->height()).arg(line)));
+        // The pill is the line and 40 % of it above and below, rounded to the
+        // grid of 4 upwards: the numbers of the product, from its own metrics.
+        const qreal padY = std::round(line * 0.4);
+        QCOMPARE(pill->height(), 4.0 * std::ceil((line + 2 * padY) / 4.0));
+        QVERIFY2(pill->height() >= line + 2 * padY,
+                 qPrintable(QString("%1 < %2 + 2 * %3")
+                                .arg(pill->height())
+                                .arg(line)
+                                .arg(padY)));
         QQuickItem* status = Named("chatToolStatus");
         const QRectF last = status->mapRectToItem(
             pill, QRectF(0, 0, status->width(), status->height()));
@@ -3743,6 +3772,155 @@ private slots:
                  qPrintable(QString("%1 vs %2").arg(left).arg(right)));
         QVERIFY2(left >= 0.6 * line,
                  qPrintable(QString("%1 < 0.6 * %2").arg(left).arg(line)));
+    }
+
+    // A tool that is folded with a body, named by the number of its seq.
+    static QJsonObject FoldedRead(int seq) {
+        QJsonObject read = Tool(seq, "completed");
+        read["name"] = "Read";
+        read["title"] = QString("Read file_%1.cpp").arg(seq);
+        read["output"] = "text";
+        return read;
+    }
+
+    // The seq of the pill that has the keyboard, -1 when it is not a pill.
+    int FocusedPill() {
+        QQuickItem* item = Window()->activeFocusItem();
+        if (item == nullptr || item->objectName() != "chatToolPill") {
+            return -1;
+        }
+        return ToolRowOf(item)
+            ->property("line")
+            .toString()
+            .section('_', 1)
+            .section('.', 0, 0)
+            .toInt();
+    }
+
+    // Tab goes through the folded pills in the order of the feed, also when
+    // the history came in above them, and leaves the feed after the last one.
+    void TabGoesThroughThePillsInTheOrderOfTheFeed() {
+        QJsonArray items;
+        for (int seq = 100; seq < 130; ++seq) {
+            items.append(FoldedRead(seq));
+        }
+        Boot({{"open", Result(Snapshot(items, "idle", "ready", true))},
+              {"history:100",
+               Result(QJsonObject{{"rev", 1},
+                                  {"items",
+                                   [] {
+                                       QJsonArray older;
+                                       for (int seq = 0; seq < 100; ++seq) {
+                                           older.append(FoldedRead(seq));
+                                       }
+                                       return older;
+                                   }()},
+                                  {"more", false}})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 30, TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 130, TIMEOUT_MS);
+        // Page up and down a little, so that rows are made and pooled.
+        QTest::keyClick(Window(), Qt::Key_PageDown);
+        QTest::keyClick(Window(), Qt::Key_PageUp);
+        const auto topRow = [&] {
+            int top = -1;
+            QMetaObject::invokeMethod(
+                Feed(), "indexAt", Q_RETURN_ARG(int, top), Q_ARG(double, 0),
+                Q_ARG(double, Feed()->property("contentY").toDouble() + 1));
+            return top;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(topRow() >= 0, TIMEOUT_MS);
+        // Tab from the feed: the pills in the order of their rows, none twice.
+        QList<int> seen;
+        for (int tab = 0; tab < 40; ++tab) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+            QTRY_VERIFY_WITH_TIMEOUT(Window()->activeFocusItem() != feed,
+                                     TIMEOUT_MS);
+            const int pill = FocusedPill();
+            if (pill < 0) {
+                break;
+            }
+            seen.append(pill);
+        }
+        QVERIFY2(seen.size() >= 2, "Tab reached no pill");
+        for (int at = 1; at < seen.size(); ++at) {
+            QVERIFY2(seen.at(at) == seen.at(at - 1) + 1,
+                     qPrintable(QString("%1 after %2")
+                                    .arg(seen.at(at))
+                                    .arg(seen.at(at - 1))));
+        }
+    }
+
+    // The keyboard of a pill that scrolls out of view and goes back to the
+    // pool lands on the feed, not nowhere.
+    void AFocusedPillThatScrollsOutLeavesTheKeyboardOnTheFeed() {
+        QJsonArray items;
+        for (int seq = 0; seq < 60; ++seq) {
+            items.append(FoldedRead(seq));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 60, TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        feed->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(FocusedPill() >= 0, TIMEOUT_MS);
+        const int first = FocusedPill();
+        QPointer<QQuickItem> pill = Window()->activeFocusItem();
+        // Away: the end of the feed, a page of rows later.
+        QTest::keyClick(Window(), Qt::Key_End);
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pill.isNull() || !Shown(pill) || FocusedPill() != first,
+            TIMEOUT_MS);
+        // The keyboard is on the feed, deliberately, not on nothing.
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->activeFocusItem() == feed,
+                                 TIMEOUT_MS);
+    }
+
+    // The room around the text of a request grows with the font, on the grid
+    // of 4: the big text does not touch the edge of the bubble.
+    void TheRoomInARequestBubbleFollowsTheFont_data() {
+        QTest::addColumn<double>("size");
+        QTest::newRow("base") << 13.0;
+        QTest::newRow("double") << 26.0;
+    }
+    void TheRoomInARequestBubbleFollowsTheFont() {
+        QFETCH(double, size);
+        QVERIFY(WriteSettings({{"uiFontSize", size}}));
+        Boot({{"open", Result(Snapshot({Message(0, "user", "Fix it")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* text = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (text = Named("chatRowText")) != nullptr && Shown(text),
+            TIMEOUT_MS);
+        QQuickItem* bubble = Named("chatRequestBubble");
+        QVERIFY(bubble != nullptr);
+        const qreal line =
+            QFontMetricsF(Theme()->property("rowFont").value<QFont>()).height();
+        const qreal left = text->x();
+        QCOMPARE(std::fmod(left, 4.0), 0.0);
+        QVERIFY2(left >= 0.5 * line - 2,
+                 qPrintable(QString("%1 < 0.5 * %2").arg(left).arg(line)));
+        // The same room on the right and below the text.
+        QTRY_COMPARE_WITH_TIMEOUT(bubble->width(), text->width() + 2 * left,
+                                  TIMEOUT_MS);
+        QCOMPARE(bubble->height(), text->height() + 2 * left);
     }
 
     // A pill is as wide as its content also when the command is cut: the
@@ -3790,7 +3968,7 @@ private slots:
         }
         QJsonObject edit = Tool(1, "completed");
         edit["name"] = "Edit";
-        edit["title"] = "a.txt";
+        edit["title"] = "Edit a.txt";
         edit["diffs"] = QJsonArray{QJsonObject{
             {"path", "a.txt"}, {"oldText", "gone\n"}, {"newText", added}}};
         Boot({{"open", Result(Snapshot({Message(0, "user", "go"), edit}))}});
@@ -3919,7 +4097,8 @@ private slots:
             "   12 | #include <pty.h>\n"
             "      |          ^~~~~~~\n"
             "1 error generated.";
-        QJsonObject edit = tool(4, "completed", "Edit", "src/core/pty.cpp");
+        QJsonObject edit =
+            tool(4, "completed", "Edit", "Edit src/core/pty.cpp");
         edit["diffs"] = QJsonArray{
             QJsonObject{{"path", "src/core/pty.cpp"},
                         {"oldText", "#include <pty.h>\nint a;\n"},
@@ -3953,9 +4132,9 @@ private slots:
         } else if (scene == "longpath") {
             items = {Message(0, "user", "Read it"),
                      tool(1, "completed", "Read",
-                          "/Users/someone/work/project/src/core/platform/"
+                          "Read /Users/someone/work/project/src/core/platform/"
                           "linux/terminal/pty_support/pty_open_helpers.cpp"),
-                     tool(2, "completed", "Read", "src/a.cpp"),
+                     tool(2, "completed", "Read", "Read src/a.cpp"),
                      tool(3, "failed", "Bash",
                           "cmake --build build/dev --target chat_panel_test "
                           "--parallel 4 -- VERBOSE=1 CXX_FLAGS=-Wall",
@@ -3974,7 +4153,7 @@ private slots:
                      tool(1, "completed", "Bash", "ctest --preset dev -R pty",
                           "1/1 Test #1: pty_test ........ Passed  0.42 sec\n"
                           "100% tests passed, 0 tests failed out of 1"),
-                     tool(2, "completed", "Read", "src/core/pty.cpp",
+                     tool(2, "completed", "Read", "Read src/core/pty.cpp",
                           "#include <pty.h>"),
                      Message(3, "assistant", "The pty test passes.")};
         } else if (scene == "editopen") {
@@ -3987,7 +4166,7 @@ private slots:
                           "Remove build/dev and everything in it?")};
         } else if (scene == "focused") {
             items = {Message(0, "user", "Read it"),
-                     tool(1, "completed", "Read", "src/core/pty.cpp",
+                     tool(1, "completed", "Read", "Read src/core/pty.cpp",
                           "#include <pty.h>"),
                      tool(2, "completed", "Bash", "ctest --preset dev",
                           "100% tests passed")};
@@ -4033,7 +4212,7 @@ private slots:
                 Message(1, "thinking",
                         "The error is a missing header: pty.h is Linux-only, "
                         "macOS has openpty in util.h."),
-                tool(2, "completed", "Read", "src/core/pty.cpp",
+                tool(2, "completed", "Read", "Read src/core/pty.cpp",
                      "#include <pty.h>"),
                 tool(3, "failed", "Bash", "cmake --build build/dev -j4", error),
                 Message(4, "assistant",

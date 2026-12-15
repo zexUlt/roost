@@ -933,6 +933,40 @@ FocusScope {
                     }
                 }
 
+                // The folded pills take Tab from here, in the order of the rows: left
+                // to the focus chain they would be ordered by the delegates' creation,
+                // which is not the order of the feed once rows are reused or history
+                // comes in above. After the last one Tab goes on to the input.
+                function pillAfter(row, step) {
+                    for (let at = row + step; at >= 0 && at < count; at += step) {
+                        const item = itemAtIndex(at);
+                        if (item && item.foldable === true) {
+                            return item.pillItem;
+                        }
+                    }
+                    return null;
+                }
+                function stepPill(step, event) {
+                    // A key handler accepts by default: what is not taken here goes on to the focus chain.
+                    event.accepted = false;
+                    const current = Window.activeFocusItem;
+                    const row = current === feed ? (step > 0 ? topRow - 1 : -1) : current?.objectName === "chatToolPill" ? current.parent.parent.index : -2;
+                    if (row === -2) {
+                        return;
+                    }
+                    const next = pillAfter(row, step);
+                    if (next) {
+                        next.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                        event.accepted = true;
+                    } else if (step < 0 && current !== feed) {
+                        // Back from the first pill: to the feed.
+                        feed.forceActiveFocus(Qt.BacktabFocusReason);
+                        event.accepted = true;
+                    }
+                }
+                Keys.onTabPressed: event => stepPill(1, event)
+                Keys.onBacktabPressed: event => stepPill(-1, event)
+
                 Keys.onPressed: event => {
                     if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) {
                         return;
@@ -1070,10 +1104,12 @@ FocusScope {
 
                                 // The text of the column ends at its edge less 8: so does the bubble.
                                 readonly property real most: (feed.column - 16) * 0.85
+                                // The room around the text grows with the font, on the 4-grid: 8 at the base size.
+                                readonly property int pad: 4 * Math.max(2, Math.round(codeTextMetrics.height / 8))
                                 y: userRow.gap
                                 x: feed.column - 8 - width
-                                width: Math.min(most, (userRow.hasImage ? userImage.width : userText.implicitWidth) + 16)
-                                height: (userRow.hasImage ? userImage.height : userText.implicitHeight) + 16
+                                width: Math.min(most, (userRow.hasImage ? userImage.width : userText.implicitWidth) + 2 * pad)
+                                height: (userRow.hasImage ? userImage.height : userText.implicitHeight) + 2 * pad
                                 radius: Roost.theme.bubbleRadius
                                 color: Roost.theme.promptBackground
 
@@ -1082,8 +1118,8 @@ FocusScope {
 
                                     objectName: "chatRowImage"
                                     visible: userRow.hasImage
-                                    x: 8
-                                    y: 8
+                                    x: bubble.pad
+                                    y: bubble.pad
                                     // A box of its own size, so the row does not
                                     // change its height when the file is read.
                                     width: Roost.theme.rowHeight * 3
@@ -1102,9 +1138,9 @@ FocusScope {
 
                                     objectName: "chatRowText"
                                     visible: !userRow.hasImage
-                                    x: 8
-                                    y: 8
-                                    width: Math.min(implicitWidth, bubble.most - 16)
+                                    x: bubble.pad
+                                    y: bubble.pad
+                                    width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad)
                                     text: root.clip(userRow.text, root.shownTextCharacters)
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
@@ -1484,8 +1520,10 @@ FocusScope {
                             required property var output
                             required property var diffs
                             required property bool truncated
+                            required property int index
 
-                            readonly property var rows: root.diffRows(diffs, title)
+                            readonly property Item pillItem: pill
+                            readonly property var rows: root.diffRows(diffs, line)
                             readonly property var counts: root.diffCounts(diffs)
                             // What the person has to see, or watch grow: not folded.
                             readonly property bool forcedOpen: status === "failed" || status === "waiting" || status === "pending"
@@ -1501,7 +1539,12 @@ FocusScope {
                             readonly property int padX: 4 * Math.round(lineHeight * 0.2)
                             readonly property int gap: 4 * Math.max(1, Math.round(lineHeight / 8))
                             readonly property int padY: Math.round(lineHeight * 0.4)
-                            readonly property string line: root.oneLine(title)
+                            // The title as the agent gives it starts with the name of the tool
+                            // ("Edit a.txt"); the pill shows the name once.
+                            readonly property string line: {
+                                const one = root.oneLine(title);
+                                return one.startsWith(name + " ") ? one.slice(name.length + 1) : one;
+                            }
                             // A path gives way at its start, so that the file name stays; a
                             // command at its middle.
                             readonly property bool isPath: line.indexOf("/") >= 0 && !/\s/.test(line)
@@ -1510,7 +1553,22 @@ FocusScope {
                             readonly property color statusColor: status === "failed" ? Roost.theme.error : status === "waiting" ? Roost.theme.attention : status === "completed" ? Roost.theme.stateWorking : Roost.theme.textSecondary
 
                             // A pooled row is reused for another tool: it is folded again.
-                            ListView.onPooled: unfolded = false
+                            ListView.onPooled: {
+                                unfolded = false;
+                                leaveTheKeyboard();
+                            }
+                            // The pool keeps the item as it was: a pill that had the keyboard
+                            // would have it again for another row.
+                            ListView.onReused: leaveTheKeyboard()
+
+                            // The keyboard of a pill that left the view goes to the feed, not
+                            // nowhere (nor to the row that took the pill over).
+                            function leaveTheKeyboard() {
+                                if (pill.focus) {
+                                    pill.focus = false;
+                                    feed.forceActiveFocus();
+                                }
+                            }
 
                             function toggle() {
                                 if (foldable) {
@@ -1553,8 +1611,8 @@ FocusScope {
                                     color: pillHover.hovered && toolRow.foldable ? Roost.theme.hoverBackground : Roost.theme.surface
                                     border.width: 1
                                     border.color: toolRow.status === "failed" ? Roost.theme.error : toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.line
-                                    // A button only while it can unfold; the keyboard takes it then.
-                                    activeFocusOnTab: toolRow.foldable
+                                    // A button only while it can unfold: the keyboard takes it then,
+                                    // by Tab of the feed (the pill is not in the focus chain, see the feed).
                                     Accessible.role: toolRow.foldable ? Accessible.Button : Accessible.StaticText
                                     Accessible.name: toolRow.name + " " + toolRow.line + (toolRow.statusWord !== "" ? ", " + toolRow.statusWord : "")
                                     Accessible.focusable: toolRow.foldable
@@ -1860,6 +1918,17 @@ FocusScope {
                 }
             }
 
+            // The panel's colour under the strip, so that the feed does not show
+            // through the corners the rounded strip leaves.
+            Rectangle {
+                objectName: "chatPinnedBacking"
+                x: pinnedPrompt.x
+                width: pinnedPrompt.width
+                height: pinnedPrompt.height
+                visible: pinnedPrompt.visible
+                color: Roost.theme.panelBackground
+            }
+
             // The last prompt of the user, once it has scrolled out above the
             // feed. A click scrolls to it; the strip does not take the keyboard.
             // It is declared before the ring, so the ring stays over its edge,
@@ -1941,7 +2010,7 @@ FocusScope {
             Rectangle {
                 objectName: "chatFeedRing"
                 anchors.fill: feed
-                visible: feed.visible && feed.activeFocus
+                visible: feed.visible && Window.activeFocusItem === feed
                 radius: Roost.theme.radiusControl
                 color: "transparent"
                 border.width: Roost.theme.cursorRingWidth
