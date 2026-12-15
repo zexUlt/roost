@@ -327,6 +327,7 @@ void Updates::follow(const QJsonObject& settings) {
         Beta_ = {};
         MovedTo_.clear();
         LastBetaFailure_.clear();
+        BetaLimitWarned_ = false;
         const bool wasLimited = BetaLimited_;
         BetaLimited_ = false;
         chooseOffer();
