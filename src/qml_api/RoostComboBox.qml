@@ -18,6 +18,9 @@ ComboBox {
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     leftPadding: 12
+    // As the text field of RoostField: a large font grows the box past 38.
+    topPadding: 4
+    bottomPadding: 4
     font: Roost.theme.uiFont
     Accessible.name: control.label !== "" ? control.label : control.displayText
     // The whole choice for the assistive technology and, when the box cuts it
