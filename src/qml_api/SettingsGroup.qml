@@ -15,6 +15,10 @@ ColumnLayout {
     readonly property alias titleLabel: heading
     readonly property alias helpLabel: helpText
     readonly property alias card: frame
+    // Where the card starts, from the top of the group: the heading and the
+    // help over it with the gaps. Not read from the layout, so it holds for a
+    // group that is not shown.
+    readonly property real cardTop: (title !== "" ? heading.implicitHeight + spacing : 0) + (help !== "" ? helpText.implicitHeight + spacing : 0)
 
     Layout.fillWidth: true
     Layout.topMargin: 8

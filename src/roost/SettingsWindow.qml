@@ -1719,9 +1719,17 @@ ApplicationWindow {
     function categoryTextWidth(category) {
         return categoryIconSize + categoryGap + categoryMetrics.advanceWidth(category.title) + (category.experimental ? categoryGap + experimentalMetrics.advanceWidth("experimental") : 0);
     }
-    // The least height of the page: the title of a page, the head of the first
-    // group and one row of it, as the Appearance page has them, with the padding of the scroll area.
-    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + fontsGroup.Layout.topMargin + fontsGroup.card.y + 1 + fontRow.controlBottom + fontRow.padding + scroll.topPadding + scroll.bottomPadding
+    // The bottom of the first control of a page, from the top of the scroll
+    // area: the title of the page, the head of the group and the first row of
+    // it (its text wrapped at the least width of the row), with the padding.
+    // The width of a row of the card, whether its page is shown or not.
+    readonly property real rowWidth: pages.width - 2 * cardBorder
+    function firstControlBottom(title, group, row) {
+        return title.Layout.topMargin + title.implicitHeight + title.parent.spacing + group.Layout.topMargin + group.cardTop + 1 + row.leastBottom + row.padding + scroll.topPadding + scroll.bottomPadding;
+    }
+    // The least height of the page: the first control of each page that has
+    // text above it stays in sight, whatever the font wraps to.
+    readonly property real pageLeastHeight: Math.max(firstControlBottom(appearanceTitle, fontsGroup, fontRow), Qt.platform.os === "osx" ? firstControlBottom(keysTitle, optionAsAltGroup, optionAsAltRow) : firstControlBottom(keysTitle, keymapGroup, keymapRow))
     // The room between the edge of the window and the card (design.md §18).
     readonly property real cardMargin: 8
     // The room around the list of categories, inside the card: the ring of a
@@ -2122,6 +2130,7 @@ ApplicationWindow {
                         SettingRow {
                             id: fontRow
 
+                            measureWidth: root.rowWidth
                             controlLeast: root.comboLeast
                             title: "Terminal font"
                             help: "Used in every terminal. Monospace families are listed; any name can be typed."
@@ -3143,11 +3152,15 @@ ApplicationWindow {
                     spacing: 8
 
                     SectionTitle {
+                        id: keysTitle
+
                         text: "Keys"
                     }
 
                     // Option as Alt is a key setting, on macOS only.
                     SettingsGroup {
+                        id: optionAsAltGroup
+
                         objectName: "optionAsAltGroup"
                         visible: Qt.platform.os === "osx"
                         title: "Terminal"
@@ -3155,6 +3168,7 @@ ApplicationWindow {
                         SettingRow {
                             id: optionAsAltRow
 
+                            measureWidth: root.rowWidth
                             controlLeast: root.comboLeast
                             objectName: "optionAsAltRow"
                             title: "Option as Alt"
@@ -3189,9 +3203,14 @@ ApplicationWindow {
                     }
 
                     SettingsGroup {
+                        id: keymapGroup
+
                         title: "Keymap file"
 
                         SettingRow {
+                            id: keymapRow
+
+                            measureWidth: root.rowWidth
                             title: "keymap.json"
                             help: "Add a key to a command, take one off, or reset the command to the keys of its plugin. The window asks roostd to write the file: it is rewritten as indented JSON, so its formatting is not kept, and a file that is not valid JSON is left alone."
 

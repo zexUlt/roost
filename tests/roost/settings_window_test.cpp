@@ -6435,6 +6435,50 @@ private slots:
         }
     }
 
+    // The least height follows the text above the first control of the Keys
+    // page, not only the Appearance page: at a UI font that wraps the help
+    // more, the button of the page is still inside the visible part at the
+    // least size.
+    void TheLeastHeightKeepsTheFirstControlOfKeysInSightWithALargeFont() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QVERIFY(window->Edit("uiSizeField", "30"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Singleton->theme()->uiFont().pointSizeF(), 30.0,
+            TIMEOUT_MS);
+        WaitForLeastSize(*window);
+        Choose(*window, "keys");
+        ResizeWindow(*window,
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+        QQuickItem* scroll = window->Find("settingsScroll");
+        // On macOS the Keys page starts with the group of Option as Alt.
+        QQuickItem* control = window->Find("openKeymapButton");
+        if (window->Find("optionAsAltBox") != nullptr &&
+            window->Find("optionAsAltBox")->isVisible()) {
+            control = window->Find("optionAsAltBox");
+        }
+        QVERIFY(scroll != nullptr && control != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Window()->height() >= MinimumHeight(*window) &&
+                control->isVisible() && control->height() > 0,
+            TIMEOUT_MS);
+        // The least height may grow as the page is laid out: ask again, at
+        // the least height.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QRectF at = control->mapRectToScene(
+                    QRectF(0, 0, control->width(), control->height()));
+                const QRectF area = scroll->mapRectToScene(
+                    QRectF(0, 0, scroll->width(), scroll->height()));
+                // The area has its size at the least height, not the one from
+                // before.
+                return window->Window()->height() == MinimumHeight(*window) &&
+                       area.bottom() <= window->Window()->height() &&
+                       at.top() >= area.top() && at.bottom() <= area.bottom();
+            }(),
+            TIMEOUT_MS);
+    }
+
     // The list and the page are told apart by a line of `line`, 1 px wide,
     // the inner height of the card, between the right edge of the list and the
     // page, which starts the padding of a panel after it. The text of a

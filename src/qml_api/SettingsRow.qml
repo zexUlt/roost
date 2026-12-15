@@ -70,9 +70,18 @@ Item {
     property real controlLeast: -1
     readonly property real controlMinimum: controlLeast >= 0 ? controlLeast : controlBox.implicitWidth
 
-    // The bottom of the control, from the top of the row: under the text when
-    // narrow. For a caller that keeps the first control in sight.
-    readonly property real controlBottom: padding + (narrow ? textBox.implicitHeight + 8 : 0) + controlBox.implicitHeight
+    // The width the row has, or would have if it were shown: a caller that
+    // asks `leastBottom` of a row of a page that is not shown sets it.
+    property real measureWidth: width
+    // The bottom of the control, from the top of the row, at `measureWidth`:
+    // beside the text or under it, as the row would go, and the help wrapped at
+    // that width (`measuredHelp`). For a caller that keeps the first control in
+    // sight; it does not depend on the row being laid out or shown.
+    readonly property bool measuredNarrow: measureWidth < chrome - textMinimum + textNeed + controlBox.implicitWidth || (row.parent?.groupNarrow ?? false)
+    readonly property real leastBottom: {
+        const text = titleText.implicitHeight + (help !== "" ? textBox.spacing + measuredHelp.implicitHeight : 0);
+        return padding + (measuredNarrow ? text + 8 + controlBox.implicitHeight : Math.max(text, controlBox.implicitHeight));
+    }
 
     signal reset
     // The keyboard was taken from the button by `returnTo`.
@@ -97,6 +106,17 @@ Item {
         id: helpMetrics
 
         font: row.helpFont
+    }
+
+    // Not shown: the help as it wraps in the text column of `measureWidth`.
+    Label {
+        id: measuredHelp
+
+        visible: false
+        width: Math.min(Math.ceil(80 * helpMetrics.averageCharacterWidth), row.measureWidth - 2 * row.padding - (row.measuredNarrow ? 0 : row.gap + controlBox.implicitWidth + controlBox.spacing + row.slotWidth))
+        wrapMode: helpText.wrapMode
+        font: row.helpFont
+        text: row.help
     }
 
     GridLayout {
