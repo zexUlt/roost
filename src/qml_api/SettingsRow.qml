@@ -70,6 +70,10 @@ Item {
     property real controlLeast: -1
     readonly property real controlMinimum: controlLeast >= 0 ? controlLeast : controlBox.implicitWidth
 
+    // The bottom of the control, from the top of the row: under the text when
+    // narrow. For a caller that keeps the first control in sight.
+    readonly property real controlBottom: padding + (narrow ? textBox.implicitHeight + 8 : 0) + controlBox.implicitHeight
+
     signal reset
     // The keyboard was taken from the button by `returnTo`.
     signal focusReturned
@@ -107,6 +111,8 @@ Item {
         rowSpacing: 0
 
         ColumnLayout {
+            id: textBox
+
             Layout.fillWidth: true
             Layout.minimumWidth: row.textMinimum
             Layout.alignment: Qt.AlignVCenter | Qt.AlignLeft
@@ -155,6 +161,9 @@ Item {
         }
 
         RowLayout {
+            // Narrow, the control may be squeezed down to its least width (a
+            // combo box) when the column is narrower than it prefers.
+            Layout.fillWidth: row.narrow
             Layout.topMargin: row.narrow ? 8 : 0
             Layout.alignment: row.narrow ? (Qt.AlignLeft | Qt.AlignVCenter) : (Qt.AlignRight | Qt.AlignVCenter)
             spacing: controlBox.spacing

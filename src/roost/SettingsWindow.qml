@@ -218,6 +218,10 @@ ApplicationWindow {
     }
     // The width of a combo box and of a short field in a row of a page.
     readonly property real comboWidth: 280
+    // The least width of a combo box when the window is narrow: the page shown
+    // asks no more than the Keys page does, so the least size of the window
+    // does not change with the page.
+    readonly property real comboLeast: 120
     readonly property real fieldWidth: 120
     // The row the capture dialog is for, null when it is closed; and what a
     // key that another command holds waits with until "Move key".
@@ -1717,7 +1721,7 @@ ApplicationWindow {
     }
     // The least height of the page: the title of a page, the head of the first
     // group and one row of it, as the Appearance page has them, with the padding of the scroll area.
-    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + fontsGroup.Layout.topMargin + fontsGroup.card.y + 1 + terminalFamilyBox.implicitHeight + 2 * fontRow.padding + scroll.topPadding + scroll.bottomPadding
+    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + fontsGroup.Layout.topMargin + fontsGroup.card.y + 1 + fontRow.controlBottom + fontRow.padding + scroll.topPadding + scroll.bottomPadding
     // The room between the edge of the window and the card (design.md §18).
     readonly property real cardMargin: 8
     // The room around the list of categories, inside the card: the ring of a
@@ -2118,6 +2122,7 @@ ApplicationWindow {
                         SettingRow {
                             id: fontRow
 
+                            controlLeast: root.comboLeast
                             title: "Terminal font"
                             help: "Used in every terminal. Monospace families are listed; any name can be typed."
                             returnTo: terminalFamilyBox
@@ -2145,6 +2150,10 @@ ApplicationWindow {
                                 objectName: "terminalFamilyBox"
                                 Accessible.name: fontRow.title
                                 Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
                                 editable: true
                                 onActivated: index => root.commitFamily(textAt(index))
                                 Keys.onEscapePressed: event => {
@@ -2227,6 +2236,7 @@ ApplicationWindow {
                         SettingRow {
                             id: uiFamilyRow
 
+                            controlLeast: root.comboLeast
                             title: "Window font"
                             help: "Lists, menus and settings. The terminals keep their own."
                             returnTo: uiFamilyBox
@@ -2254,6 +2264,10 @@ ApplicationWindow {
                                 objectName: "uiFamilyBox"
                                 Accessible.name: uiFamilyRow.title
                                 Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
                                 onActivated: index => root.commitUiFamily(index)
                                 Component.onCompleted: root.showUiFamily()
 
@@ -2404,6 +2418,7 @@ ApplicationWindow {
                         SettingRow {
                             id: themeRow
 
+                            controlLeast: root.comboLeast
                             objectName: "themeRow"
                             // One theme is no choice.
                             visible: root.themeIds.length > 1
@@ -2422,6 +2437,10 @@ ApplicationWindow {
                                 objectName: "themeBox"
                                 Accessible.name: themeRow.title
                                 Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
                                 model: root.themeIds
                                 onActivated: root.patchSettings({
                                     "theme": currentText
@@ -3136,6 +3155,7 @@ ApplicationWindow {
                         SettingRow {
                             id: optionAsAltRow
 
+                            controlLeast: root.comboLeast
                             objectName: "optionAsAltRow"
                             title: "Option as Alt"
                             help: "Which Option keys type Alt in the terminal: Option+B sends Alt+B. Off types the characters of the layout."
@@ -3156,6 +3176,10 @@ ApplicationWindow {
                                 objectName: "optionAsAltBox"
                                 Accessible.name: optionAsAltRow.title
                                 Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
                                 model: ["Off", "Left Option", "Right Option", "Both"]
                                 onActivated: index => root.patchSettings({
                                         "macosOptionAsAlt": root.optionAsAltModes[index]
