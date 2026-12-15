@@ -731,12 +731,12 @@ FocusScope {
 
                 // One element that changes its text and its action, so that a
                 // change of the runtime does not take the keyboard from it.
-                ChatButton {
+                RoostButton {
                     id: linePrimary
 
                     objectName: "chatLinePrimary"
                     visible: !root.noChat
-                    primary: true
+                    variant: "primary"
                     focus: !root.noChat
                     text: root.openError !== "" ? "Retry" : "Open Settings"
                     onClicked: {
@@ -750,7 +750,7 @@ FocusScope {
                     }
                 }
 
-                ChatButton {
+                RoostButton {
                     id: lineAnswer
 
                     objectName: "chatLineAnswer"
@@ -1365,7 +1365,7 @@ FocusScope {
                                     color: Roost.theme.textMuted
                                 }
 
-                                ChatButton {
+                                RoostButton {
                                     objectName: "chatToolAnswer"
                                     visible: toolRow.status === "waiting"
                                     text: "Answer in terminal"
@@ -1384,7 +1384,7 @@ FocusScope {
             // of Tab. Below the end of the selection; above its start when
             // there is no room below; kept inside the feed; gone while the
             // selection is out of view.
-            ChatButton {
+            RoostButton {
                 id: quoteButton
 
                 objectName: "chatQuoteButton"
@@ -1470,7 +1470,6 @@ FocusScope {
                     id: pinnedMouse
 
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
                     onClicked: pinnedPrompt.scrollTo()
                 }
             }
@@ -1538,7 +1537,7 @@ FocusScope {
                 color: root.state === "blocked" ? Roost.theme.attention : root.state === "failed" ? Roost.theme.error : Roost.theme.textSecondary
             }
 
-            ChatButton {
+            RoostButton {
                 objectName: "chatStateAnswer"
                 visible: root.state === "blocked"
                 text: "Answer in terminal"
@@ -1585,29 +1584,19 @@ FocusScope {
                         Accessible.name: "Pasted image"
                     }
 
-                    ChatButton {
+                    RoostIconButton {
                         objectName: "chatImageRemove"
                         anchors.top: parent.top
                         anchors.right: parent.right
                         // At least 24 px, the smallest target of WCAG 2.5.8.
                         width: Roost.theme.rowHeight / 2
                         height: Roost.theme.rowHeight / 2
-                        implicitHeight: Roost.theme.rowHeight / 2
-                        leftPadding: 0
-                        rightPadding: 0
-                        Accessible.name: "Remove image"
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 600
-                        ToolTip.text: "Remove image"
+                        minHeight: Roost.theme.rowHeight / 2
+                        // Over the picture: with the fill and the border.
+                        variant: "normal"
+                        tip: "Remove image"
                         // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
-                        contentItem: Item {}
-
-                        Icon {
-                            objectName: "chatImageRemoveIcon"
-                            anchors.centerIn: parent
-                            color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                            paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
-                        }
+                        paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
                         onClicked: root.removeImage(thumb.index)
                     }
                 }
@@ -1721,12 +1710,12 @@ FocusScope {
                     Layout.maximumWidth: Layout.preferredWidth
                     spacing: Roost.theme.rowGap
 
-                    ChatButton {
+                    RoostButton {
                         id: sendButton
 
                         objectName: "chatSend"
                         Layout.fillWidth: true
-                        primary: true
+                        variant: "primary"
                         text: root.sending ? "Sending…" : "Send"
                         enabled: root.canSend
                         onClicked: root.send()
@@ -1740,7 +1729,7 @@ FocusScope {
                         }
                     }
 
-                    ChatButton {
+                    RoostButton {
                         id: interruptButton
 
                         objectName: "chatInterrupt"

@@ -83,8 +83,6 @@ Dialog {
                 root.confirmed();
                 root.close();
             }
-            Keys.onReturnPressed: clicked()
-            Keys.onEnterPressed: clicked()
             // Explicit: on macOS Tab skips buttons unless Full Keyboard Access is on.
             KeyNavigation.tab: cancelButton
             KeyNavigation.backtab: cancelButton
@@ -97,9 +95,6 @@ Dialog {
             text: "Cancel"
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
-            // The style's button answers Space only: Enter on Cancel declines.
-            Keys.onReturnPressed: clicked()
-            Keys.onEnterPressed: clicked()
             KeyNavigation.tab: confirmButton
             KeyNavigation.backtab: confirmButton
         }

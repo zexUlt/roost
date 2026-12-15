@@ -4347,7 +4347,8 @@ private slots:
             QCOMPARE(add->height(), 28.0);
             QCOMPARE(add->property("tip").toString(), QString("Add key"));
             QVERIFY(NameOf(add).startsWith("Add a key to "));
-            const QList<QQuickItem*> pictures = FindAll(add, "buttonIcon");
+            const QList<QQuickItem*> pictures =
+                FindAll(add, "addKeyButtonIcon");
             QVERIFY(pictures.size() == 1);
             QTRY_COMPARE_WITH_TIMEOUT(
                 pictures.first()->property("status").toInt(), 1, TIMEOUT_MS);
@@ -4359,7 +4360,8 @@ private slots:
         QCOMPARE(reset->property("tip").toString(),
                  QString("Reset to default keys"));
         QVERIFY(NameOf(reset).startsWith("Reset the keys of "));
-        const QList<QQuickItem*> pictures = FindAll(reset, "buttonIcon");
+        const QList<QQuickItem*> pictures =
+            FindAll(reset, "resetKeysButtonIcon");
         QVERIFY(pictures.size() == 1);
         QTRY_COMPARE_WITH_TIMEOUT(pictures.first()->property("status").toInt(),
                                   1, TIMEOUT_MS);

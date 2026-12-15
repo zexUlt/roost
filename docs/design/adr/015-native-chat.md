@@ -117,7 +117,7 @@
 | разбор `session/update` в элементы | `plugins/claude/backend/chat_items.{hpp,cpp}` | #374 |
 | согласие, установка архива, блокировка | `plugins/claude/backend/chat_runtime.{hpp,cpp}`, `claude-acp.json` | #374 |
 | процесс адаптера, `_session/read`, слежка, команды `claude.chat.*` | `plugins/claude/backend/acp_reader.{hpp,cpp}`, `chat.{hpp,cpp}` | #374 |
-| панель `chat.view`, страница настроек, кнопка | `plugins/chat/qml/` (`ChatPanel.qml`, `ChatSettings.qml`, `ChatButton.qml`) | #371, #826 |
+| панель `chat.view`, страница настроек, кнопка | `plugins/chat/qml/` (`ChatPanel.qml`, `ChatSettings.qml`; кнопка — `RoostButton` из `Roost.Api`) | #371, #826 |
 
 Порядок и критерии — 13-plan.md, «M10». Обе стороны контракта встречаются на двух файлах: `tests/fixtures/chat/claude_plain_turn.items.json` и `claude_tool_call.items.json`. В них лежат элементы, в которые разбор обязан превратить `tests/fixtures/claude_acp/plain_turn.updates.ndjson` и `tool_call.updates.ndjson` (пример в 07-agent-adapters.md). Фикстуры #790 в `tests/fixtures/claude_sdk/` сняты в формате `SDKMessage` и для этого не годятся: их снимают заново как поток `session/update` адаптера, без запуска `claude` (рецепт — 07-agent-adapters.md, «Фикстуры»). #370 строит на файлах элементов последовательности событий для модели, #374 сверяет с ними свой разбор. Кто приходит первым, тот и кладёт файлы, второй берёт их как есть. Расхождение с таблицей в §7 правится по таблице.
 

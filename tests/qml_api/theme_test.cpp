@@ -728,10 +728,14 @@ private slots:
         QList<QQuickItem*> tabs;
         Collect(panel, "sessionsTab", tabs);
         QCOMPARE(tabs.size(), 3);
+        // A chip is a button: the colour is on its text.
         for (const QQuickItem* tab : tabs) {
-            QCOMPARE(ColorOf(tab), tab->property("current").toBool()
-                                       ? Given("focus")
-                                       : Given("textSecondary"));
+            const auto* text =
+                tab->property("contentItem").value<QQuickItem*>();
+            QVERIFY(text != nullptr);
+            QCOMPARE(ColorOf(text), tab->property("current").toBool()
+                                        ? Given("focus")
+                                        : Given("textSecondary"));
         }
     }
 };

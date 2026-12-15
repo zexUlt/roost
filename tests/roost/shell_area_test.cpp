@@ -4,6 +4,7 @@
 // /bin/sh (the window's `shellCommand`), never the user's, in a temporary
 // HOME. The keys go through the window to whatever has the keyboard.
 
+#include <QAccessible>
 #include <QClipboard>
 #include <QColor>
 #include <QDir>
@@ -14,6 +15,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -274,6 +276,64 @@ private slots:
             return;
         }
         ExpectDirectory(HomeDirectory());
+    }
+
+    // The buttons of the shell are real buttons: a role, a name and a press
+    // action for the assistive technology, the arrow under the mouse (not the
+    // hand), and a tooltip on every one that has a picture only.
+    void TheButtonsOfTheShellAreButtonsWithTooltips() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenShellFromTheSession();
+        WaitForShell();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const std::pair<QQuickItem*, QString> buttons[] = {
+            {Area()->findChild<QQuickItem*>("shellHide"), "Hide the shell"},
+            {Area()->findChild<QQuickItem*>("shellKill"), "Kill the shell"},
+            {StatusBar()->findChild<QQuickItem*>("shellStatusButton"),
+             "Shell: running"}};
+        for (const auto& [item, name] : buttons) {
+            QVERIFY(item != nullptr);
+            QAccessibleInterface* const accessible =
+                QAccessible::queryAccessibleInterface(item);
+            QVERIFY2(accessible != nullptr, qPrintable(name));
+            QCOMPARE(accessible->role(), QAccessible::Button);
+            QCOMPARE(accessible->text(QAccessible::Name), name);
+            QVERIFY2(accessible->actionInterface() != nullptr &&
+                         accessible->actionInterface()->actionNames().contains(
+                             QAccessibleActionInterface::pressAction()),
+                     qPrintable(name));
+            // The tooltip starts with the name; the arrow, no hand.
+            const QString tip =
+                QQmlProperty(item, "ToolTip.text", qmlContext(item))
+                    .read()
+                    .toString();
+            QVERIFY2(tip.startsWith(name.split(':').first()), qPrintable(name));
+            QCOMPARE(QQmlProperty(item, "ToolTip.delay", qmlContext(item))
+                         .read()
+                         .toInt(),
+                     600);
+            QVERIFY2(item->cursor().shape() != Qt::PointingHandCursor,
+                     qPrintable(name));
+            for (QObject* const part : item->findChildren<QObject*>()) {
+                // A handler that is off asks for nothing.
+                QVERIFY2(part->property("cursorShape").toInt() !=
+                                 Qt::PointingHandCursor ||
+                             !part->property("enabled").toBool(),
+                         qPrintable(name));
+            }
+        }
+        // The press of the assistive technology is a click: the hide button
+        // hides the area.
+        QAccessibleInterface* const hide =
+            QAccessible::queryAccessibleInterface(buttons[0].first);
+        hide->actionInterface()->doAction(
+            QAccessibleActionInterface::pressAction());
+        QTRY_VERIFY_WITH_TIMEOUT(!AreaIs("open"), TIMEOUT_MS);
     }
 
     void HidingKeepsTheShellRunningAndTheButtonTellsOfOutput() {

@@ -4,6 +4,7 @@
 // layouts. The window, the daemon and the fake `claude` are
 // helpers/sessions_window.hpp; the panel and the model are the real ones.
 
+#include <QAccessible>
 #include <QColor>
 #include <QDir>
 #include <QFont>
@@ -248,6 +249,36 @@ private slots:
         QVERIFY(Part("sessionsSearchInput") == nullptr);
         QVERIFY(!Part("sessionsProblem")->isVisible());
         QVERIFY(!HelpOpen());
+    }
+
+    // A filter chip is a button for the assistive technology: the role, the
+    // name (its words and count) and a press that selects it as a tap does.
+    void ATabIsAButtonThatAPressSelects() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto tabs = TabItems();
+        QCOMPARE(tabs.size(), 3);
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(tabs[1]);
+        QVERIFY(accessible != nullptr);
+        QCOMPARE(accessible->role(), QAccessible::Button);
+        // A RoostButton of Roost.Api: it has click(), which a label has not.
+        QCOMPARE(tabs[1]->property("variant").toString(), QString("quiet"));
+        QCOMPARE(tabs[1]->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        QCOMPARE(accessible->text(QAccessible::Name), QString("Active 3"));
+        QAccessibleActionInterface* actions = accessible->actionInterface();
+        QVERIFY(actions != nullptr);
+        QVERIFY(actions->actionNames().contains(
+            QAccessibleActionInterface::pressAction()));
+        actions->doAction(QAccessibleActionInterface::pressAction());
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("active"), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(tabs[2], "click"));
+        QTRY_VERIFY_WITH_TIMEOUT(tabs[2]->property("current").toBool(),
+                                 TIMEOUT_MS);
     }
 
     void TappingATabSelectsIt() {

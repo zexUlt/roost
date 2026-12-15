@@ -1731,30 +1731,12 @@ ApplicationWindow {
     }
 
     // A square button with a picture of Tabler Icons (THIRD_PARTY_LICENSES)
-    // instead of a word, 28 by 28 as the ×. The picture is an `Icon` in the
-    // text of a FormButton: quiet, `text` under the mouse, `textMuted` when it
-    // is off. `paths` is the inside of the icon's 24 by 24 <svg>. The name for the reader of the screen and the
-    // tip are the caller's.
-    component IconButton: FormButton {
-        id: iconButton
-
-        required property string paths
-        property string tip: ""
-        readonly property color iconColor: !iconButton.enabled ? Roost.theme.textMuted : iconButton.hovered ? Roost.theme.text : Roost.theme.textSecondary
-
-        implicitWidth: 28
-        implicitHeight: 28
-        leftPadding: 0
-        rightPadding: 0
-        ToolTip.visible: iconButton.hovered && iconButton.tip !== ""
-        ToolTip.delay: 600
-        ToolTip.text: iconButton.tip
-
-        contentItem: Icon {
-            objectName: "buttonIcon"
-            color: iconButton.iconColor
-            paths: iconButton.paths
-        }
+    // instead of a word, 28 by 28 as the x: a RoostIconButton that keeps the
+    // surface and the frame of a FormButton. `paths` is the inside of the
+    // icon's 24 by 24 <svg>. The name for the reader of the screen and the tip
+    // are the caller's.
+    component IconButton: RoostIconButton {
+        variant: "normal"
     }
 
     component FieldRow: RowLayout {

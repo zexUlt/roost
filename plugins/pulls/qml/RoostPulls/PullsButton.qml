@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import Roost.Api
 
 // The button of the pull requests of a session, with the list it opens
@@ -10,12 +9,11 @@ import Roost.Api
 // take before it goes compact (`7` and a `circle-x` icon instead of
 // `7 · 1 failing`), `maxWidth` the room of the popup.
 //
-// A quiet button: no fill, `hoverBackground` under the mouse, 34 high,
-// `radiusControl`. Not FormButton of the shell: a plugin does not import it,
-// and it takes the focus (it takes none, so a click leaves the keyboard where
-// it was). The picture is an `Icon` in the colour of the text.
+// A quiet RoostButton of Roost.Api (the plugin keeps no copy of the look); it
+// takes no focus, so a click leaves the keyboard where it was. The picture is
+// an `Icon` in the colour of the text.
 // Tabler Icons, icons/outline/git-pull-request.svg (THIRD_PARTY_LICENSES).
-Button {
+RoostButton {
     id: control
 
     objectName: "pullsButton"
@@ -45,16 +43,13 @@ Button {
     }
 
     visible: popup.count > 0
-    implicitHeight: 34
+    variant: "quiet"
     leftPadding: 10
     rightPadding: 10
     text: "Pull requests"
     Accessible.name: "Pull requests: " + full
     focusPolicy: Qt.NoFocus
-    font: Roost.theme.rowFont
-    ToolTip.visible: hovered
-    ToolTip.text: "Show the pull requests of the session"
-    ToolTip.delay: 600
+    tip: "Show the pull requests of the session"
     onClicked: show()
 
     PullsFeed {
@@ -110,10 +105,5 @@ Button {
             color: control.textColor
             paths: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>'
         }
-    }
-
-    background: Rectangle {
-        radius: Roost.theme.radiusControl
-        color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
     }
 }

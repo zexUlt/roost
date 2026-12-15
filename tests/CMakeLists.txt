@@ -1921,6 +1921,11 @@ roost_add_qt_test(about_window_test roost/about_window_test.cpp
 roost_add_qt_test(icon_test roost/icon_test.cpp
     roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
 
+# The shared buttons (RoostButton.qml, RoostIconButton.qml): accessibility, the
+# tooltip of a picture button, the pointer, the keyboard.
+roost_add_qt_test(shared_button_test roost/shared_button_test.cpp
+    roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
+
 # The icon of the lists button is rasterised per device pixel (ListsToggle.qml).
 roost_add_qt_test(lists_toggle_test roost/lists_toggle_test.cpp
     roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)

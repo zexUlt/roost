@@ -645,91 +645,6 @@ Item {
         background: null
     }
 
-    component PageButton: Button {
-        id: control
-
-        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        rightPadding: 12
-        font: Roost.theme.rowFont
-
-        Keys.onReturnPressed: {
-            if (control.enabled) {
-                control.clicked();
-            }
-        }
-        Keys.onEnterPressed: {
-            if (control.enabled) {
-                control.clicked();
-            }
-        }
-
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: !control.enabled ? Roost.theme.textMuted : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        }
-
-        background: Rectangle {
-            implicitWidth: 64
-            radius: Roost.theme.radiusControl
-            color: !control.enabled ? Roost.theme.controlBackground : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.surface)
-            border.width: 1
-            border.color: Roost.theme.line
-
-            // The ring of the focus, outside with a gap of 2 px.
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: control.visualFocus
-                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-    }
-
-    // Text only, the ring of the focus around it.
-    component PageLink: Button {
-        id: link
-
-        implicitHeight: Math.max(28, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 4
-        rightPadding: 4
-        font: Roost.theme.metaFont
-
-        Keys.onReturnPressed: link.clicked()
-        Keys.onEnterPressed: link.clicked()
-
-        contentItem: Text {
-            text: link.text
-            font: link.font
-            verticalAlignment: Text.AlignVCenter
-            color: link.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        }
-
-        background: Rectangle {
-            radius: Roost.theme.radiusSmall
-            color: "transparent"
-
-            // The ring of the focus, outside with a gap of 2 px.
-            Rectangle {
-                objectName: "focusRing"
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: link.visualFocus
-                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-    }
-
     component PageField: TextField {
         implicitHeight: Math.max(38, contentHeight + topPadding + bottomPadding)
         leftPadding: 12
@@ -847,7 +762,9 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        PageLink {
+        RoostButton {
+            variant: "link"
+            font: Roost.theme.metaFont
             objectName: "variablesToggle"
             visible: customBox.checked
             leftPadding: 4 + 16 + 4
@@ -947,7 +864,7 @@ Item {
                     text: root.removed === null ? "" : "Command \"" + root.removed.row.name + "\" removed"
                 }
 
-                PageButton {
+                RoostButton {
                     objectName: "commandUndo"
                     text: "Undo"
                     Accessible.name: root.removed === null ? "Undo" : "Undo removing " + root.removed.row.name
@@ -1219,7 +1136,7 @@ Item {
                                 }
                             }
 
-                            PageButton {
+                            RoostButton {
                                 objectName: "commandTest"
                                 // The button stays on while the command runs (it
                                 // would drop the keyboard): the word says it runs.
@@ -1231,7 +1148,7 @@ Item {
                                 onClicked: row.runTest()
                             }
 
-                            PageButton {
+                            RoostButton {
                                 objectName: "commandRemove"
                                 text: "Remove"
                                 Accessible.name: "Remove " + row.name
@@ -1324,7 +1241,9 @@ Item {
                             wrapMode: Text.Wrap
                         }
 
-                        PageLink {
+                        RoostButton {
+                            variant: "link"
+                            font: Roost.theme.metaFont
                             objectName: "commandStderrToggle"
                             visible: root.stderrIsCut(row.result)
                             text: row.showAll ? "Show less" : "Show all"
@@ -1357,7 +1276,7 @@ Item {
             }
         }
 
-        PageButton {
+        RoostButton {
             id: addButton
 
             objectName: "addCommand"
