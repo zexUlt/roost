@@ -15,15 +15,16 @@ C.ScrollBar {
     focusPolicy: Qt.NoFocus
     // A bar with no room (a list of height 0) would show only its handle, a dot.
     readonly property real length: vertical ? height : width
-    readonly property bool inScrollView: parent instanceof C.ScrollView
+    readonly property bool inScrollView: control.vertical && parent instanceof C.ScrollView
     policy: control.size < 1 && control.length > implicitWidth ? C.ScrollBar.AlwaysOn : C.ScrollBar.AlwaysOff
 
     // A ScrollView lays out only the bar of its own style; this one it leaves
-    // at (0, 0), a dot. A Flickable or ListView lays out its bar itself.
+    // at (0, 0), a dot. It goes where the style puts its vertical bar. A
+    // Flickable or ListView lays out its bar itself.
     Binding {
         target: control
         property: "x"
-        value: control.parent.width - control.width
+        value: control.parent.mirrored ? 0 : control.parent.width - control.width
         when: control.inScrollView
     }
     Binding {
