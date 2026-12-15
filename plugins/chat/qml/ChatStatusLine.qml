@@ -51,7 +51,7 @@ Column {
     function rowHtml(spans) {
         let html = "";
         for (const span of spans) {
-            let color = span.fg === undefined ? Roost.theme.textSecondary : typeof span.fg === "number" ? ansiColor(span.fg) : Qt.color(span.fg);
+            let color = span.fg === undefined ? Roost.theme.textSecondary : typeof span.fg === "number" ? ansiColor(span.fg) : span.fg;
             if (span.d) {
                 color = Qt.tint(color, Qt.alpha(Roost.theme.panelBackground, 0.45));
             }

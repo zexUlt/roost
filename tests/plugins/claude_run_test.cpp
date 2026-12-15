@@ -37,7 +37,9 @@ int Probe(const QString& directory) {
                                .WorkingDirectory = directory,
                                .Timeout = std::chrono::milliseconds(5000),
                                .Name = QStringLiteral("claude"),
-                               .Environment = std::nullopt});
+                               .Environment = std::nullopt,
+                               .Input = std::nullopt,
+                               .MaxOutput = 0});
     QFuture<RunResult> future = run->Start();
     QEventLoop loop;
     QFutureWatcher<RunResult> watcher;
