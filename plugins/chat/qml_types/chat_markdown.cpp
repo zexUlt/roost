@@ -1,11 +1,14 @@
 #include "chat/qml_types/chat_markdown.hpp"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
 #include <QQuickTextDocument>
+#include <QRectF>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFragment>
+#include <QTextLayout>
 
 #include "chat/qml_types/chat_quote.hpp"
 
@@ -26,7 +29,8 @@ QString ChatMarkdown::quote(QQuickTextDocument* document, int start,
 }
 
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
-                           const QFont& codeFont, const QVariantMap& colors) {
+                           const QFont& codeFont, const QVariantMap& colors,
+                           qreal padding, qreal labelHeight) {
     QTextDocument document;
     document.setDefaultFont(font);
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
@@ -93,7 +97,68 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         cursor.removeSelectedText();
     }
     markCodeBlocks(document);
+    reserveCodeChrome(document, padding, labelHeight);
     return document.toHtml();
+}
+
+QVariantList ChatMarkdown::codeBlocks(QQuickTextDocument* document,
+                                      const QString& text, qreal itemWidth,
+                                      qreal width, qreal height, qreal padding,
+                                      qreal labelHeight) const {
+    // Only what makes a binding run again: the layout is done when they change.
+    Q_UNUSED(text)
+    Q_UNUSED(itemWidth)
+    Q_UNUSED(width)
+    Q_UNUSED(height)
+    QVariantList result;
+    QTextDocument* doc =
+        document == nullptr ? nullptr : document->textDocument();
+    if (doc == nullptr) {
+        return result;
+    }
+    QAbstractTextDocumentLayout* layout = doc->documentLayout();
+    QVariantMap current;
+    QStringList lines;
+    QRectF rect;
+    int state = 0;
+    const auto flush = [&] {
+        if (state > 0) {
+            current["language"] = languageOfState(state);
+            current["code"] = lines.join('\n');
+            // The card: the lines with what reserveCodeChrome left around them.
+            const qreal top =
+                codeTopMargin(languageOfState(state), padding, labelHeight);
+            current["x"] = rect.x() - padding;
+            current["y"] = rect.y() - top;
+            current["width"] = rect.width() + 2 * padding;
+            current["height"] = rect.height() + top + padding;
+            result.append(current);
+        }
+        state = 0;
+        lines.clear();
+    };
+    for (QTextBlock block = doc->begin(); block.isValid();
+         block = block.next()) {
+        if (block.userState() != state) {
+            flush();
+        }
+        if (block.userState() > 0) {
+            QRectF box = layout->blockBoundingRect(block);
+            // The bounding rect is as wide as the lines but starts at the left
+            // edge of the document: the lines start where the margin and the
+            // indent of a list end.
+            if (const QTextLayout* lineLayout = block.layout();
+                lineLayout != nullptr && lineLayout->lineCount() > 0) {
+                box.setLeft(lineLayout->lineAt(0).x());
+                box.setWidth(lineLayout->lineAt(0).width());
+            }
+            rect = state == 0 ? box : rect.united(box);
+            state = block.userState();
+            lines.append(block.text().replace(QChar::LineSeparator, '\n'));
+        }
+    }
+    flush();
+    return result;
 }
 
 }  // namespace roost::chat

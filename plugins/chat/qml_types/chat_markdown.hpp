@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QQuickTextDocument>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include "chat/highlight/code_highlighter.hpp"
@@ -36,8 +37,26 @@ public:
     // Returns at once: a block of code that has not been coloured yet is in the
     // text with no colour, and when it is done `revision` grows and the caller
     // asks again.
+    // `padding` is the room around a block of code (the card is drawn by the
+    // caller over it), `labelHeight` that of the line with its language and
+    // Copy, which a block with a language has above its code.
     Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
-                             const QFont& codeFont, const QVariantMap& colors);
+                             const QFont& codeFont, const QVariantMap& colors,
+                             qreal padding, qreal labelHeight);
+
+    // The blocks of code of the document of a message, each {language, code,
+    // x, y, width, height}: the language and the lines as the agent wrote them,
+    // and the card (the lines with the padding and the header that `html` left
+    // around them) in the coordinates of the document. A card may reach out of
+    // the document (y < 0, or past its height), where a layout drops the margin
+    // of the first or the last block. `text`, the width of the TextEdit and the
+    // size of the content are only what makes a binding that passes them run
+    // again when the message or its layout changes (a narrower TextEdit may
+    // leave the size of a short message as it was).
+    Q_INVOKABLE QVariantList codeBlocks(QQuickTextDocument* document,
+                                        const QString& text, qreal itemWidth,
+                                        qreal width, qreal height,
+                                        qreal padding, qreal labelHeight) const;
 
     // The range [start, end) of a message as a Markdown quote ("> " lines,
     // code kept as fences); `document` is the textDocument of its TextEdit.
