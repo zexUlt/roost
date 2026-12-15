@@ -25,7 +25,7 @@ import RoostChat
 //    Settings" (the question, the download and Cancel are on the settings page
 //    of the plugin) and "Answer in terminal";
 //  - otherwise the feed: markdown of the assistant, the cards of tools with
-//    their output and diffs, notices; the line of the state (working, waiting
+//    their output and diffs, the plan card, notices; the line of the state (working, waiting
 //    for the person); the input with Send and Interrupt;
 //  - "Answer in terminal" (on a tool that waits and on the state line `blocked`)
 //    runs the command sessions.open of the list, which opens nothing while the
@@ -1253,6 +1253,89 @@ FocusScope {
                                 wrapMode: Text.Wrap
                                 font: Roost.theme.metaFont
                                 color: noticeRow.level === "error" ? Roost.theme.error : Roost.theme.textSecondary
+                            }
+                        }
+                    }
+
+                    DelegateChoice {
+                        roleValue: "plan"
+
+                        Rectangle {
+                            id: planRow
+
+                            // [{content, status}]: the whole plan.
+                            required property var entries
+
+                            readonly property int doneCount: entries.filter(entry => entry.status === "completed").length
+
+                            width: ListView.view.width
+                            implicitHeight: planColumn.implicitHeight + 24
+                            radius: Roost.theme.radiusCard
+                            color: "transparent"
+                            border.width: 1
+                            border.color: Roost.theme.line
+
+                            Column {
+                                id: planColumn
+
+                                x: 16
+                                y: 12
+                                width: parent.width - 32
+                                spacing: 6
+
+                                Text {
+                                    objectName: "chatPlanTitle"
+                                    width: parent.width
+                                    text: "Plan " + planRow.doneCount + "/" + planRow.entries.length
+                                    textFormat: Text.PlainText
+                                    font: Roost.theme.groupFont
+                                    color: Roost.theme.text
+                                }
+
+                                Repeater {
+                                    model: planRow.entries
+
+                                    Row {
+                                        id: planEntry
+
+                                        required property var modelData
+
+                                        objectName: "chatPlanEntry"
+                                        // pending, in_progress or completed.
+                                        property string entryStatus: modelData.status
+                                        property string entryText: modelData.content
+                                        readonly property color iconColor: planIcon.color
+                                        readonly property real iconSize: planIcon.size
+
+                                        width: planColumn.width
+                                        spacing: 8
+
+                                        FontMetrics {
+                                            id: planMetrics
+
+                                            font: Roost.theme.rowFont
+                                        }
+
+                                        Icon {
+                                            id: planIcon
+
+                                            // The height of a line of the entry text.
+                                            size: Math.round(planMetrics.height)
+                                            color: planEntry.entryStatus === "completed" ? Roost.theme.stateWorking : planEntry.entryStatus === "in_progress" ? Roost.theme.accent : Roost.theme.textSecondary
+                                            // Tabler Icons, icons/outline/circle-check.svg, loader-2.svg and square.svg (THIRD_PARTY_LICENSES).
+                                            paths: planEntry.entryStatus === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : planEntry.entryStatus === "in_progress" ? '<path d="M12 3a9 9 0 1 0 9 9"/>' : '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -14"/>'
+                                        }
+
+                                        Text {
+                                            width: planEntry.width - planIcon.width - planEntry.spacing
+                                            text: root.clip(planEntry.entryText, root.shownTextCharacters)
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                            font: Roost.theme.rowFont
+                                            color: planEntry.entryStatus === "pending" ? Roost.theme.textMuted : Roost.theme.text
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

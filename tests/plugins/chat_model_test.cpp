@@ -124,6 +124,7 @@ private slots:
     void AFailureOfAnOldAskKeepsTheNewOneOpen();
     void TheImagePathIsOfAUserItemOnly();
     void UnknownValuesOfAToolFallBackToTheDefaults();
+    void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
     void AwaitSnapshotStartsOverWithANewRev();
@@ -457,6 +458,53 @@ void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {
     QCOMPARE(Field(model, 0, "status").toString(), "pending");
     QCOMPARE(Field(model, 0, "input").typeId(), QMetaType::QVariantMap);
     QVERIFY(Field(model, 0, "input").toMap().isEmpty());
+}
+
+void ChatModelTest::APlanKeepsItsEntriesAndANewOneMovesToTheEnd() {
+    const auto plan = [](const QString& second) {
+        return QVariantMap{
+            {"id", "p"},
+            {"seq", 1},
+            {"kind", "plan"},
+            {"entries",
+             QVariantList{
+                 QVariantMap{{"content", "One"}, {"status", "completed"}},
+                 QVariantMap{{"content", "Two"}, {"status", second}},
+                 QVariantMap{{"content", "Three"}, {"status", "exploding"}}}}};
+    };
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {Text(0, "user", "go"), plan("pending")}));
+    QCOMPARE(Field(model, 1, "kind").toString(), "plan");
+    QVariantList entries = Field(model, 1, "entries").toList();
+    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries[0].toMap().value("content").toString(), "One");
+    QCOMPARE(entries[0].toMap().value("status").toString(), "completed");
+    QCOMPARE(entries[1].toMap().value("status").toString(), "pending");
+    // An unknown status is pending.
+    QCOMPARE(entries[2].toMap().value("status").toString(), "pending");
+
+    // The backend empties the old slot and gives the plan a new `seq`.
+    QVariantMap moved = plan("in_progress");
+    moved["seq"] = 3;
+    moved["id"] = "p3";
+    QVariantMap emptied = plan("pending");
+    emptied["entries"] = QVariantList{};
+    model.applyEvent(
+        "items", Items(2, {emptied, Text(2, "assistant", "Between."), moved}));
+    QCOMPARE(model.rowCount(), 3);
+    int plans = 0;
+    for (int row = 0; row < model.rowCount(); ++row) {
+        plans += Field(model, row, "kind").toString() == "plan";
+    }
+    QCOMPARE(plans, 1);
+    QCOMPARE(Field(model, 2, "kind").toString(), "plan");
+    entries = Field(model, 2, "entries").toList();
+    QCOMPARE(entries[1].toMap().value("status").toString(), "in_progress");
+
+    // An empty plan is no row, in a snapshot as well.
+    ChatModel fresh;
+    fresh.applySnapshot(Snapshot(1, {Text(0, "user", "go"), emptied}));
+    QCOMPARE(fresh.rowCount(), 1);
 }
 
 void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
