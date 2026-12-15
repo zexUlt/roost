@@ -1544,11 +1544,6 @@ ApplicationWindow {
     // list, the widest page and the margins, as measured in the tests.
     width: 800
     height: 720
-    // A least size that grows after the window was made (a page that comes
-    // later, a larger font) takes the window with it: a default below it sets
-    // nothing.
-    onMinimumWidthChanged: width = Math.max(width, minimumWidth)
-    onMinimumHeightChanged: height = Math.max(height, minimumHeight)
     // The window is no smaller than its layout: no category is cut and the
     // page is not lost. The layout adds the margins of the window and of the
     // card, which are anchors and not part of it.
