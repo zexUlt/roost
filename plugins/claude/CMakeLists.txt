@@ -7,6 +7,7 @@ add_library(claude_adapter_lib STATIC
     backend/acp_reader.cpp
     backend/adapter.cpp
     backend/agents.cpp
+    backend/background_work.cpp
     backend/chat_items.cpp
     backend/chat_runtime.cpp
     backend/chat_sessions.cpp

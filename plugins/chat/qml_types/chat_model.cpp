@@ -158,6 +158,15 @@ void ChatModel::applyItems(const QVariantList& raw) {
     refreshLastUser();
 }
 
+int ChatModel::rowOfItem(const QString& id) const {
+    const auto found =
+        std::ranges::find_if(Items_, [&](const QVariantMap& item) {
+            return item.value(QStringLiteral("id")).toString() == id;
+        });
+    return found == Items_.end() ? -1
+                                 : static_cast<int>(found - Items_.begin());
+}
+
 QString ChatModel::modelName() const {
     // `claude-opus-5-5`, `claude-sonnet-5`, with a date after the version.
     static const QRegularExpression SHAPE(
@@ -201,13 +210,15 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString problem = stringOf(payload, "problem");
     const QString model = stringOf(payload, "model");
     const QString mode = stringOf(payload, "mode");
+    const QVariantList work = payload.value(QStringLiteral("work")).toList();
     if (State_ != state || Detail_ != detail || Problem_ != problem ||
-        ModelId_ != model || Mode_ != mode) {
+        ModelId_ != model || Mode_ != mode || Work_ != work) {
         State_ = state;
         Detail_ = detail;
         Problem_ = problem;
         ModelId_ = model;
         Mode_ = mode;
+        Work_ = work;
         emit statusChanged();
     }
 }

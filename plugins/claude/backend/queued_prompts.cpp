@@ -77,6 +77,7 @@ void QueuedPrompts::Reset() {
     Prompts_.clear();
     Model_.clear();
     Mode_.clear();
+    Work_.Clear();
     Collecting_ = false;
     Offset_ = 0;
 }
@@ -146,6 +147,7 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
 }
 
 void QueuedPrompts::Feed(QByteArrayView line) {
+    Work_.Feed(line);
     // The mode is the last `permissionMode` of a `permission-mode` record or
     // of a `user` one: some sessions have only the latter. `"type":"user"`
     // with bare quotes does not occur in an escaped string of a tool result.

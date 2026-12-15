@@ -11,6 +11,7 @@
 
 #include <QAccessible>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
@@ -488,6 +489,115 @@ private:
         QTest::keyClick(Window(), Qt::Key_Home);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
     }
+
+    // The background work of a session as the backend sends it in `status`: a
+    // foreground and a background subagent, a shell that exited with an error
+    // a moment ago, a stopped one that left the list long ago (a backend does
+    // not send it; the panel drops it too), a monitor and a shell that runs.
+    // Their calls are the
+    // tools at seq 60, 0, 120 and 100 of the feed, `t<seq>`.
+    static QJsonArray BackgroundWork() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        return {QJsonObject{{"id", "t60"},
+                            {"kind", "agent"},
+                            {"background", false},
+                            {"title", "Review the diff"},
+                            {"type", "reviewer"},
+                            {"startedAt", now - 125'000},
+                            {"step", "Read /src/main.cpp"}},
+                QJsonObject{{"id", "t0"},
+                            {"kind", "agent"},
+                            {"background", true},
+                            {"title", "Write the tests"},
+                            {"startedAt", now - 5'000}},
+                QJsonObject{{"id", "t120"},
+                            {"kind", "shell"},
+                            {"background", true},
+                            {"title", "make check"},
+                            {"startedAt", now - 60'000},
+                            {"endedAt", now - 1'000},
+                            {"outcome", "exit 2"},
+                            {"failed", true}},
+                QJsonObject{{"id", "t110"},
+                            {"kind", "shell"},
+                            {"background", true},
+                            {"title", "sleep 600"},
+                            {"startedAt", now - 900'000},
+                            {"endedAt", now - 600'000},
+                            {"outcome", "stopped"},
+                            {"failed", false}},
+                QJsonObject{{"id", "t100"},
+                            {"kind", "monitor"},
+                            {"background", true},
+                            {"title", "CI of the PR"},
+                            {"startedAt", now - 30'000}},
+                // Runs; the feed has no call for it.
+                QJsonObject{{"id", "t90"},
+                            {"kind", "shell"},
+                            {"background", true},
+                            {"title", "npm run dev"},
+                            {"startedAt", now - 20'000}}};
+    }
+
+    // 140 items: the tools of BackgroundWork() among messages.
+    static QJsonObject WorkSnapshot(const QJsonArray& work = BackgroundWork()) {
+        QJsonArray items;
+        for (int seq = 0; seq < 140; ++seq) {
+            items.append(seq == 0 || seq == 60 || seq == 100 || seq == 120
+                             ? Tool(seq, "pending")
+                             : Message(seq, seq % 2 == 0 ? "user" : "assistant",
+                                       QString("Message number %1").arg(seq)));
+        }
+        QJsonObject snapshot = Snapshot(items, "working");
+        snapshot["status"] = QJsonObject{{"state", "working"}, {"work", work}};
+        return snapshot;
+    }
+
+    QString TextOf(const char* name) {
+        QQuickItem* item = In(name);
+        return item == nullptr ? QString() : item->property("text").toString();
+    }
+
+    QObject* WorkPopup() {
+        return Panel()->findChild<QObject*>("chatWorkPopup");
+    }
+    bool WorkOpen() {
+        return WorkPopup() != nullptr &&
+               WorkPopup()->property("opened").toBool();
+    }
+    QQuickItem* WorkList() {
+        const QList<QQuickItem*> lists = ItemsNamed("chatWorkList");
+        return lists.isEmpty() ? nullptr : lists.first();
+    }
+    QStringList WorkTexts(const QString& name) {
+        QStringList texts;
+        for (QQuickItem* item : ItemsNamed(name)) {
+            texts.append(item->property("text").toString());
+        }
+        return texts;
+    }
+
+    // Tab from the input reaches the footer button, with its ring, and Enter
+    // opens the list.
+    void OpenWorkList(const char* button) {
+        QQuickItem* item = In(button);
+        QVERIFY(item != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(item), TIMEOUT_MS);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        for (int press = 0; press < 12 && !item->hasActiveFocus(); ++press) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(item->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(item->property("visualFocus").toBool());
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            WorkList() != nullptr && WorkList()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    int WorkCursor() { return WorkList()->property("currentIndex").toInt(); }
 
     // The strip with the last prompt of the user: shown, or not.
     bool PinnedShown() { return Shown(In("chatPinnedPrompt")); }
@@ -1734,6 +1844,247 @@ private slots:
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInput")), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooter")->isVisible(), TIMEOUT_MS);
+    }
+
+    // The footer counts what runs: the subagents, shells and monitors of the
+    // status that have not ended. A finished shell is in the list for a while,
+    // but is no part of the count; when no shell runs it is shown as finished,
+    // in the colour of an error if it failed. With no work, or nothing that
+    // ended a moment ago, the buttons and the row are gone.
+    void TheFooterCountsTheBackgroundWork() {
+        Boot({{"open", Result(WorkSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterAgentsText"), QString("2 agents"));
+        QVERIFY(Shown(In("chatFooterTasks")));
+        // The shell that failed is not counted: one runs.
+        QCOMPARE(TextOf("chatFooterShellsText"), QString("1 shell"));
+        QCOMPARE(TextOf("chatFooterMonitorsText"), QString("1 monitor"));
+        QVERIFY(In("chatFooterAgents")->property("activeFocusOnTab").toBool());
+        QVERIFY(testing::SaveSnapshot(Window(), "footer_work"));
+        // The foreground subagent ends, the shell that failed and the one that
+        // runs are gone from the list.
+        const QJsonArray all = BackgroundWork();
+        QJsonArray rest{all.at(1), all.at(4)};
+        Publish(ONE + ".status",
+                {{"rev", 2}, {"state", "working"}, {"work", rest}});
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterAgentsText"),
+                                  QString("1 agent"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterShellsText")->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterMonitorsText"), QString("1 monitor"));
+        // The only shell is the one that failed a moment ago.
+        Publish(ONE + ".status", {{"rev", 3},
+                                  {"state", "working"},
+                                  {"work", QJsonArray{all.at(2), all.at(4)}}});
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterAgents")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("1 shell failed"), TIMEOUT_MS);
+        QVERIFY(In("chatFooterShellsText")->property("color") !=
+                In("chatFooterMonitorsText")->property("color"));
+        // Only the monitor is left.
+        Publish(ONE + ".status", {{"rev", 4},
+                                  {"state", "working"},
+                                  {"work", QJsonArray{all.at(4)}}});
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterShellsText")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(In("chatFooterTasks")->isVisible());
+        // Nothing runs, or all that is there ended long ago: no footer row.
+        Publish(ONE + ".status", {{"rev", 5},
+                                  {"state", "working"},
+                                  {"work", QJsonArray{all.at(3)}}});
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterTasks")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(!In("chatFooter")->isVisible());
+    }
+
+    static QJsonObject EndedShell(const QString& id, qint64 endedAgo,
+                                  const QString& outcome, bool failed) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        return QJsonObject{{"id", id},
+                           {"kind", "shell"},
+                           {"background", true},
+                           {"title", id},
+                           {"startedAt", now - 60'000},
+                           {"endedAt", now - endedAgo},
+                           {"outcome", outcome},
+                           {"failed", failed}};
+    }
+
+    // The words of finished shells tell how many failed, were stopped and
+    // are done, not "all failed" when one did.
+    void TheFooterTellsHowTheFinishedShellsEnded() {
+        Boot({{"open", Result(WorkSnapshot(
+                           {EndedShell("a", 1'000, "exit 2", true),
+                            EndedShell("b", 1'000, "ended", false)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("2 shells: 1 failed, 1 done"),
+                                  TIMEOUT_MS);
+        Publish(
+            ONE + ".status",
+            {{"rev", 2},
+             {"state", "working"},
+             {"work", QJsonArray{EndedShell("a", 1'000, "stopped", false)}}});
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("1 shell stopped"), TIMEOUT_MS);
+    }
+
+    // An entry that crosses the end of its stay while the list is open leaves
+    // the list at the next tick of the clock.
+    void AFinishedEntryLeavesTheOpenListWhenItsStayEnds() {
+        Boot({{"open", Result(WorkSnapshot(
+                           {EndedShell("a", 28'500, "ended", false),
+                            EndedShell("b", 1'000, "ended", false)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        OpenWorkList("chatFooterTasks");
+        // Published with the list open: 1.5 s of its stay are left.
+        Publish(ONE + ".status",
+                {{"rev", 2},
+                 {"state", "working"},
+                 {"work", QJsonArray{EndedShell("a", 28'500, "ended", false),
+                                     EndedShell("b", 1'000, "ended", false)}}});
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(WorkOpen());
+    }
+
+    // In a narrow panel the texts of the footer elide: the model, the mode and
+    // the buttons keep their order and none of them leaves the row.
+    void TheFooterTextsElideInANarrowPanel() {
+        QJsonObject snapshot = WorkSnapshot();
+        snapshot["status"] = QJsonObject{
+            {"state", "working"},
+            {"model", "a-very-long-model-id-of-another-vendor-2026-12-14"},
+            {"mode", "bypassPermissions"},
+            {"work", BackgroundWork()}};
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
+        Window()->resize(220, Window()->height());
+        const auto left = [](QQuickItem* item) {
+            return item->mapToScene(QPointF(0, 0)).x();
+        };
+        const auto right = [&](QQuickItem* item) {
+            return left(item) + item->width();
+        };
+        const QList<QQuickItem*> row{
+            In("chatFooterModel"), In("chatFooterMode"), In("chatFooterAgents"),
+            In("chatFooterTasks")};
+        QQuickItem* footer = In("chatFooter");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            In("chatFooterModel")->property("truncated").toBool(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(right(row.last()) <= right(footer) + 0.5,
+                                 TIMEOUT_MS);
+        for (qsizetype at = 0; at < row.size(); ++at) {
+            QVERIFY2(left(row[at]) >= left(footer) - 0.5, "left of the row");
+            QVERIFY2(right(row[at]) <= right(footer) + 0.5, "right of the row");
+            if (at > 0) {
+                QVERIFY2(left(row[at]) >= right(row[at - 1]) - 0.5, "overlap");
+            }
+        }
+        // The words of a button are cut, not drawn over the next one.
+        QVERIFY(In("chatFooterAgentsText")->property("truncated").toBool());
+        for (const char* words :
+             {"chatFooterAgentsText", "chatFooterShellsText",
+              "chatFooterMonitorsText"}) {
+            QVERIFY(right(In(words)) <= right(footer) + 0.5);
+        }
+    }
+
+    // The list opens from the footer by Enter, shows a row per entry in
+    // sections, moves by Up and Down, and Enter scrolls the feed to the call
+    // of the row under the cursor and closes it, the keyboard back on the
+    // button.
+    void TheWorkListIsDrivenByTheKeys() {
+        Boot({{"open", Result(WorkSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        OpenWorkList("chatFooterAgents");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            WorkTexts("chatWorkTitle"),
+            (QStringList{"Review the diff", "Write the tests", "make check",
+                         "npm run dev", "CI of the PR"}),
+            TIMEOUT_MS);
+        QCOMPARE(WorkTexts("chatWorkMeta"),
+                 (QStringList{"reviewer · foreground · Read /src/main.cpp",
+                              "agent · background", "exit 2", "running",
+                              "running"}));
+        QCOMPARE(WorkCursor(), 0);
+        QVERIFY(testing::SaveSnapshot(Window(), "work_list"));
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
+        // The background subagent: its call is the first item of the feed.
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterAgents")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        // The first row, the foreground subagent, from the other button.
+        OpenWorkList("chatFooterTasks");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(60)), TIMEOUT_MS);
+        QVERIFY(!Shown(RowItem(0)));
+    }
+
+    // Escape and a click outside close the list; a click on a row acts as
+    // Enter on it.
+    void TheWorkListClosesByEscapeAndByAClickOutside() {
+        Boot({{"open", Result(WorkSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        OpenWorkList("chatFooterAgents");
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterAgents")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        // The click outside closes and scrolls nothing.
+        OpenWorkList("chatFooterAgents");
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(4, 4));
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QVERIFY(FeedAtEnd());
+        // A click on the row of the monitor shows its call.
+        OpenWorkList("chatFooterTasks");
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 5,
+                                  TIMEOUT_MS);
+        QQuickItem* monitor = ItemsNamed("chatWorkRow").last();
+        QTRY_VERIFY_WITH_TIMEOUT(monitor->height() > 0, TIMEOUT_MS);
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          monitor
+                              ->mapToScene(QPointF(monitor->width() / 2,
+                                                   monitor->height() / 2))
+                              .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(100)), TIMEOUT_MS);
+        QVERIFY(!FeedAtEnd());
     }
 
     void AnswerInTerminalRunsTheCommandOfTheList() {
