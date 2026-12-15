@@ -105,6 +105,18 @@ QUrl latestPageUrl(const QString& override) {
     return url;
 }
 
+// The version a trusted comment "roost v<version> SHA256SUMS" names.
+std::optional<ReleaseVersion> signedVersionOf(const QString& comment) {
+    const QString head = QStringLiteral("roost v");
+    const QString tail = QStringLiteral(" SHA256SUMS");
+    if (!comment.startsWith(head) || !comment.endsWith(tail) ||
+        comment.size() <= head.size() + tail.size()) {
+        return std::nullopt;
+    }
+    return parseReleaseVersion(
+        comment.mid(head.size(), comment.size() - head.size() - tail.size()));
+}
+
 bool isNewer(const QString& candidate, const QString& than) {
     const auto first = parseReleaseVersion(candidate);
     if (!first) {
@@ -525,13 +537,28 @@ void Updates::onDownloadChanged() {
     // 404, and would fail the same until the daily check. One failed download
     // of a beta offer is one new check: the offer moves to the new beta, or is
     // withdrawn. Not a retry: nothing is downloaded again by it.
+    // Files signed as a newer release of the offer's channel are that case
+    // for certain: the check follows each click that meets it, and the text
+    // says so. Files signed as anything else (older, the other channel) are
+    // an error that no check mends; a failure that says no release (a 404, a
+    // bad signature) gets one check per offer.
     const auto state = Download_.state();
     const bool failedNow = state == UpdateDownload::EState::Failed &&
                            DownloadState_ != UpdateDownload::EState::Failed;
     DownloadState_ = state;
+    QString newerBuild;
     if (failedNow) {
         const auto offered = parseReleaseVersion(Latest_);
-        if (offered && offered->Beta) {
+        const QString comment = Download_.signedComment();
+        const auto signedVersion = signedVersionOf(comment);
+        if (offered && signedVersion && signedVersion->Beta == offered->Beta &&
+            *signedVersion > *offered) {
+            newerBuild = QStringLiteral("A newer build appeared: roost v%1")
+                             .arg(versionText(*signedVersion));
+            startCheck();
+        } else if (offered && offered->Beta && comment.isEmpty() &&
+                   RecheckedOffer_ != Latest_) {
+            RecheckedOffer_ = Latest_;
             startCheck();
         }
     }
@@ -541,7 +568,8 @@ void Updates::onDownloadChanged() {
     switch (Download_.state()) {
         case UpdateDownload::EState::Failed:
             Phase_ = EInstall::Failed;
-            InstallError_ = Download_.error();
+            InstallError_ =
+                newerBuild.isEmpty() ? Download_.error() : newerBuild;
             break;
         case UpdateDownload::EState::None:
             // Cancelled: the offer is gone.

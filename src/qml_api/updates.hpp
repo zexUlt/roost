@@ -310,6 +310,9 @@ private:
     UpdateDownload Download_;
     // The state last seen by onDownloadChanged: a failure is acted on once.
     UpdateDownload::EState DownloadState_ = UpdateDownload::EState::None;
+    // The offer whose failed download has had its one check that is not
+    // explained by a newer signed release.
+    QString RecheckedOffer_;
     QTimer Timer_;
     QPointer<QNetworkReply> Reply_;
     // The request for the beta release: with Reply_ it is one round, and

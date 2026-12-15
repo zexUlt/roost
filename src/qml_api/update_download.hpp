@@ -60,6 +60,9 @@ public:
     // The part of the package received, 0 to 1; 0 while it is unknown.
     double progress() const { return Progress_; }
     const QString& error() const { return Error_; }
+    // When Failed because the files are signed as another release: the signed
+    // comment ("roost <tag> SHA256SUMS"); empty for any other failure.
+    const QString& signedComment() const { return SignedComment_; }
     // The verified package, when Ready; empty otherwise.
     QString packagePath() const;
     // The line of the package in the signed SHA256SUMS (hex), when Ready;
@@ -95,6 +98,7 @@ private:
     EState State_ = EState::None;
     double Progress_ = 0;
     QString Error_;
+    QString SignedComment_;
     Request Request_;
     QList<Step> Steps_;
     int Index_ = 0;

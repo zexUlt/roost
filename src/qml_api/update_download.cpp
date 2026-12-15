@@ -97,6 +97,7 @@ void UpdateDownload::fail(const QString& reason) {
 void UpdateDownload::start(const Request& request) {
     dropAttempt();
     Request_ = request;
+    SignedComment_.clear();
     if (!QDir().mkpath(request.Root)) {
         fail(QStringLiteral("cannot make the directory %1").arg(request.Root));
         return;
@@ -260,10 +261,14 @@ void UpdateDownload::stepDone() {
         if (!sums || !signature) {
             return;
         }
+        QString signedComment;
         const auto signedSums =
             VerifySums(Request_.Key, *sums, *signature,
-                       QStringLiteral("roost %1 SHA256SUMS").arg(Request_.Tag));
+                       QStringLiteral("roost %1 SHA256SUMS").arg(Request_.Tag),
+                       &signedComment);
         if (!signedSums) {
+            // Set before fail(): its signal is read with it.
+            SignedComment_ = signedComment;
             fail(signedSums.error());
             return;
         }

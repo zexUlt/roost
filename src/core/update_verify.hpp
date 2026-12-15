@@ -28,10 +28,14 @@ std::expected<UpdateKey, QString> ParseUpdateKey(const QByteArray& text);
 // comment is exactly `trustedComment`. Both minisign formats are accepted: `ED`
 // (Ed25519 over the BLAKE2b-512 of the file, the default) and `Ed` (over the
 // file, legacy). The key id of the signature must be that of `key`.
+// `signedComment`, when given, is set to the trusted comment once both
+// signatures are valid (also when it is not `trustedComment`: the files are
+// signed, of another release) and left empty for any other failure.
 std::expected<void, QString> VerifySums(const UpdateKey& key,
                                         const QByteArray& sums,
                                         const QByteArray& signature,
-                                        const QString& trustedComment);
+                                        const QString& trustedComment,
+                                        QString* signedComment = nullptr);
 
 // The line of `name` in `sums` (`sha256sum` output: "<64 hex>  <name>" or
 // "<64 hex> *<name>"): its digest, lowercase hex. A line that is no such line,

@@ -2436,6 +2436,86 @@ private slots:
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
     }
 
+    // The offer is beta A, the files under `beta` are signed for the newer B
+    // (the release is B too): the click fails verification, the window asks
+    // again at once (no timer), the status line says a newer build appeared,
+    // the offer is B, and the next click installs B.
+    void AClickOnAStaleBetaChecksAndTheNextOneInstallsTheNewOne() {
+        ServeBeta();
+        const QString stale = "9.9.10-beta.20980101.0000";
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Version = stale})));
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(Available(), stale);
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Serving(BetaRelease()));
+        Updates& updates = *Singleton_->updates();
+        QStringList said;
+        connect(&updates, &Updates::changed, this, [&] {
+            if (!updates.installError().isEmpty()) {
+                said.append(updates.installError());
+            }
+        });
+        ExpectFailure("the signed comment is");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        QVERIFY(said.contains(
+            QString("A newer build appeared: roost v%1").arg(BETA_BUILD)));
+        QVERIFY(!said.join('\n').contains("the signed comment is"));
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        QVERIFY(updates.installError().isEmpty());
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
+        QCOMPARE(StripText(), QString("Installing roost v%1…").arg(BETA_BUILD));
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+    }
+
+    // The files are signed for an older beta than the offer, or as a release
+    // of the other channel: the verification error stays and no check follows,
+    // on either click.
+    void AMismatchThatIsNoNewerBetaIsAnErrorWithoutACheck_data() {
+        QTest::addColumn<QString>("offer");
+        QTest::addColumn<bool>("replay");
+        QTest::newRow("an older beta") << "9.9.10-beta.20990202.0000" << false;
+        // v9.9.9 is above the offer by its number, and is the other channel.
+        QTest::newRow("a release") << "9.9.8-beta.20980101.0000" << true;
+    }
+    void AMismatchThatIsNoNewerBetaIsAnErrorWithoutACheck() {
+        QFETCH(QString, offer);
+        QFETCH(bool, replay);
+        ServeBeta(replay);
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Version = offer})));
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(Available(), offer);
+        Updates& updates = *Singleton_->updates();
+        for (int click = 0; click < 2; ++click) {
+            ExpectFailure("the signed comment is");
+            ClickItem(InstallButton());
+            QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                      TIMEOUT_MS);
+            // A check would be in flight at once, as it is asked in the
+            // handler of the failure.
+            QVERIFY(!updates.checking());
+            QVERIFY(updates.installError().contains("the signed comment is"));
+            QCOMPARE(StripText(), updates.installError());
+            QCOMPARE(Available(), offer);
+        }
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        QCOMPARE(Quits_, 0);
+    }
+
     // The download of a beta ends with the switch: it is not the offer any
     // more.
     void TurningTheSwitchOffCancelsTheDownloadOfABeta() {

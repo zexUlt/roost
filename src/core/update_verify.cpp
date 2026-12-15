@@ -92,7 +92,8 @@ std::expected<UpdateKey, QString> ParseUpdateKey(const QByteArray& text) {
 std::expected<void, QString> VerifySums(const UpdateKey& key,
                                         const QByteArray& sums,
                                         const QByteArray& signature,
-                                        const QString& trustedComment) {
+                                        const QString& trustedComment,
+                                        QString* signedComment) {
     const auto malformed = [] {
         return std::unexpected(
             QStringLiteral("the signature file is not a minisign signature"));
@@ -138,6 +139,9 @@ std::expected<void, QString> VerifySums(const UpdateKey& key,
     if (!Matches(Bytes(*global), key, signatureBytes + comment)) {
         return std::unexpected(QStringLiteral(
             "the signature of the comment of SHA256SUMS is not valid"));
+    }
+    if (signedComment != nullptr) {
+        *signedComment = QString::fromUtf8(comment);
     }
     if (comment != trustedComment.toUtf8()) {
         return std::unexpected(
