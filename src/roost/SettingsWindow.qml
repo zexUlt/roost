@@ -3301,8 +3301,10 @@ ApplicationWindow {
                                         }
                                         return total;
                                     }
-                                    // What the row has apart from the keys column.
-                                    readonly property real fixedWidth: keyRow.chrome + 2 + controlBoxSpacing + addButton.implicitWidth
+                                    // What the row has apart from the keys column: the
+                                    // text as the row asks for it (textNeed, not only
+                                    // textMinimum), or the row goes narrow.
+                                    readonly property real fixedWidth: keyRow.chrome - keyRow.textMinimum + keyRow.textNeed + 2 + controlBoxSpacing + addButton.implicitWidth
                                     readonly property real controlBoxSpacing: 8
                                     // The heading of the category, which revealFocused
                                     // brings into view with the first row of it.

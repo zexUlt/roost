@@ -1801,6 +1801,37 @@ private slots:
                 ++checked;
             }
             QVERIFY2(checked > 0, qPrintable(key));
+            if (key != "keys") {
+                continue;
+            }
+            // Every row of the keymap, with keys or without: "Add key" is
+            // right of the text, the row is not narrow.
+            int keyRows = 0;
+            for (const QQuickItem* row : window->FindAll("keymapRow")) {
+                if (!row->isVisible() || row->width() <= 0) {
+                    continue;
+                }
+                const QString title = row->property("title").toString();
+                const auto* add = row->findChild<QQuickItem*>("addKeyButton");
+                QVERIFY2(add != nullptr, qPrintable(title));
+                const auto* titleLabel =
+                    row->property("titleLabel").value<QQuickItem*>();
+                const auto* helpLabel =
+                    row->property("helpLabel").value<QQuickItem*>();
+                qreal textRight =
+                    titleLabel->mapToScene(QPointF(titleLabel->width(), 0)).x();
+                if (helpLabel->isVisible()) {
+                    textRight = std::max(
+                        textRight,
+                        helpLabel->mapToScene(QPointF(helpLabel->width(), 0))
+                            .x());
+                }
+                QVERIFY2(add->mapToScene(QPointF(0, 0)).x() >= textRight,
+                         qPrintable("keys: " + title +
+                                    ": the control is not right of the text"));
+                ++keyRows;
+            }
+            QVERIFY2(keyRows > 0, "keys: no rows");
         }
         // At the least width of the window no control is cut off at the right
         // of its card (the group asks for the width of its widest row).
