@@ -6186,6 +6186,30 @@ Item {
                  window->Singleton->theme()->textMuted());
     }
 
+    // The page does not fit at the size the window opens with: its bar shows
+    // at the right edge, the height of the view, not as a dot at (0, 0).
+    void TheBarOfThePageShowsAtTheRightEdge() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* scroll = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (scroll = window->Find("settingsScroll")) != nullptr, TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : scroll->childItems()) {
+            if (QByteArray(child->metaObject()->className())
+                    .contains("ScrollBar") &&
+                child->property("vertical").toBool()) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->property("size").toReal() < 1,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        QCOMPARE(bar->x(), scroll->width() - bar->width());
+        QCOMPARE(bar->height(), scroll->property("availableHeight").toReal());
+    }
+
     // The width of the capture dialog is the value of the table of sizes
     // (design.md §18, "Радиусы и размеры").
     void TheDialogTakesTheSizeOfTheTable() {
