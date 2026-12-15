@@ -37,9 +37,14 @@ private slots:
         QFETCH(int, size);
         const QImage image = WindowIcon().pixmap(QSize(size, size)).toImage();
         QCOMPARE(image.size(), QSize(size, size));
-        // A picture, not an empty file: more than one colour.
-        QVERIFY(image.pixel(0, 0) != image.pixel(size / 2, size / 2) ||
-                image.pixel(0, 0) != image.pixel(size - 1, size / 3));
+        // A picture, not an empty file: more than one colour anywhere.
+        bool other = false;
+        for (int y = 0; y < size && !other; ++y) {
+            for (int x = 0; x < size && !other; ++x) {
+                other = image.pixel(x, y) != image.pixel(0, 0);
+            }
+        }
+        QVERIFY(other);
     }
 
 #ifdef Q_OS_MACOS

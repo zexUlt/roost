@@ -6,12 +6,13 @@
 # Run it by hand on a Mac (it needs `sips` and `iconutil`) when the icon
 # changes, and commit the result.
 #
-# The source is a square PNG of 1024x1024 pixels.
+# The source is packaging/roost.svg (sips draws it at each size) or a
+# square PNG of 1024x1024 pixels.
 #
-# Usage: tools/make_icons.sh <source.png>
+# Usage: tools/make_icons.sh <source.svg|source.png>
 set -euo pipefail
 
-src=${1:?usage: tools/make_icons.sh <source.png (1024x1024)>}
+src=${1:?usage: tools/make_icons.sh <source.svg | source.png (1024x1024)>}
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -20,7 +21,11 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 width=$(sips -g pixelWidth "$src" | awk '/pixelWidth/ {print $2}')
 height=$(sips -g pixelHeight "$src" | awk '/pixelHeight/ {print $2}')
-if [ "$width" != 1024 ] || [ "$height" != 1024 ]; then
+if [ "$width" != "$height" ]; then
+    echo "make_icons.sh: $src is ${width}x${height}, not square" >&2
+    exit 1
+fi
+if [ "${src##*.}" != svg ] && [ "$width" != 1024 ]; then
     echo "make_icons.sh: $src is ${width}x${height}, not 1024x1024" >&2
     exit 1
 fi
