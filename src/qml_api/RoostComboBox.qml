@@ -105,7 +105,10 @@ ComboBox {
     popup: Popup {
         y: control.height + 2
         width: control.width
-        implicitHeight: Math.min(contentItem.implicitHeight + 2 * padding, 300)
+        // Kept inside the window: moved up when it overflows, and not taller
+        // than the window.
+        margins: 4
+        implicitHeight: Math.min(contentItem.implicitHeight + 2 * padding, 300, control.Window.height > 0 ? control.Window.height - 2 * margins : 300)
         padding: 4
 
         contentItem: ListView {

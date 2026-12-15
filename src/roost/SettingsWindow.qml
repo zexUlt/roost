@@ -30,7 +30,7 @@ ApplicationWindow {
     readonly property bool shortcutsFirst: true
 
     // The themes the window knows.
-    readonly property var themeIds: ["default"]
+    property var themeIds: ["default"]
     // Written by C++: [{pluginId, page}], the page being the live Item.
     property var settingsPages: []
     // Written by C++: the user's keymap.json.
@@ -202,6 +202,27 @@ ApplicationWindow {
     // The rows of the keys: one for each command and each (args, when) that
     // its keys are for, from the commands of the plugins and the table.
     readonly property var keyRows: buildKeyRows(plugins, keymap)
+    // The same rows in groups, one for each category: [{title, rows}].
+    readonly property var keyGroups: {
+        const groups = [];
+        for (const row of keyRows) {
+            if (row.heading !== "") {
+                groups.push({
+                    "title": row.heading,
+                    "rows": []
+                });
+            }
+            groups[groups.length - 1].rows.push(row);
+        }
+        return groups;
+    }
+    // The width of a combo box and of a short field in a row of a page.
+    readonly property real comboWidth: 280
+    // The least width of a combo box when the window is narrow: the page shown
+    // asks no more than the Keys page does, so the least size of the window
+    // does not change with the page.
+    readonly property real comboLeast: 120
+    readonly property real fieldWidth: 120
     // The row the capture dialog is for, null when it is closed; and what a
     // key that another command holds waits with until "Move key".
     property var capturing: null
@@ -213,21 +234,46 @@ ApplicationWindow {
     readonly property var builtinCategories: [
         {
             "key": "appearance",
-            "title": "Appearance"
+            "title": "Appearance",
+            "icon": "palette",
+            "experimental": false,
+            "group": "builtin"
         },
         {
             "key": "keys",
-            "title": "Keys"
+            "title": "Keys",
+            "icon": "keyboard",
+            "experimental": false,
+            "group": "builtin"
         },
         {
             "key": "updates",
-            "title": "Updates"
+            "title": "Updates",
+            "icon": "refresh",
+            "experimental": false,
+            "group": "builtin"
         },
         {
             "key": "plugins",
-            "title": "Plugins"
+            "title": "Plugins",
+            "icon": "puzzle",
+            "experimental": false,
+            "group": "builtin"
         }
     ]
+    // The icons a category may name (Tabler Icons, THIRD_PARTY_LICENSES): the
+    // inside of the 24 by 24 <svg>. A plugin names one with
+    // `contributes.settings.icon`; a name that is not here, or none, is puzzle.
+    readonly property string defaultCategoryIcon: "puzzle"
+    readonly property var categoryIcons: ({
+            "palette": '<path d="M12 21a9 9 0 0 1 0 -18c4.97 0 9 3.582 9 8c0 1.06 -.474 2.078 -1.318 2.828c-.844 .75 -1.989 1.172 -3.182 1.172h-2.5a2 2 0 0 0 -1 3.75a1.3 1.3 0 0 1 -1 2.25" /><path d="M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />',
+            "keyboard": '<path d="M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8" /><path d="M6 10l0 .01" /><path d="M10 10l0 .01" /><path d="M14 10l0 .01" /><path d="M18 10l0 .01" /><path d="M6 14l0 .01" /><path d="M18 14l0 .01" /><path d="M10 14l4 .01" />',
+            "refresh": '<path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" /><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />',
+            "puzzle": '<path d="M4 7h3a1 1 0 0 0 1 -1v-1a2 2 0 0 1 4 0v1a1 1 0 0 0 1 1h3a1 1 0 0 1 1 1v3a1 1 0 0 0 1 1h1a2 2 0 0 1 0 4h-1a1 1 0 0 0 -1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-1a2 2 0 0 0 -4 0v1a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h1a2 2 0 0 0 0 -4h-1a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1" />',
+            "message": '<path d="M8 9h8" /><path d="M8 13h6" /><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12" />',
+            "coffee": '<path d="M3 14c.83 .642 2.077 1.017 3.5 1c1.423 .017 2.67 -.358 3.5 -1c.83 -.642 2.077 -1.017 3.5 -1c1.423 -.017 2.67 .358 3.5 1" /><path d="M8 3a2.4 2.4 0 0 0 -1 2a2.4 2.4 0 0 0 1 2" /><path d="M12 3a2.4 2.4 0 0 0 -1 2a2.4 2.4 0 0 0 1 2" /><path d="M3 10h14v5a6 6 0 0 1 -6 6h-2a6 6 0 0 1 -6 -6v-5" /><path d="M16.746 16.726a3 3 0 1 0 .252 -5.555" />',
+            "bell": '<path d="M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6" /><path d="M9 17v1a3 3 0 0 0 6 0v-1" />'
+        })
     // What the list shows: the built-in ones, then a category for each plugin
     // that has a page, by title.
     readonly property var categories: buildCategories(settingsPages, plugins)
@@ -313,16 +359,20 @@ ApplicationWindow {
         return typeof title === "string" && title !== "" ? title : pluginId;
     }
 
-    // The title in the side list: the page's, and for an experimental plugin
-    // the mark.
-    function pluginCategoryTitle(pluginId) {
-        return pluginTitle(pluginId) + (pluginExperimental(pluginId) ? " · experimental" : "");
+    // The name of the icon of the page of a plugin: `contributes.settings.icon`
+    // when the window has it, else puzzle.
+    function pluginIcon(pluginId) {
+        const name = plugins.find(p => p.id === pluginId)?.contributes?.settings?.icon;
+        return typeof name === "string" && Object.keys(categoryIcons).includes(name) ? name : defaultCategoryIcon;
     }
 
     function buildCategories(pages, pluginList) {
         const own = pages.map(page => ({
                     "key": "plugin:" + page.pluginId,
-                    "title": pluginCategoryTitle(page.pluginId)
+                    "title": pluginTitle(page.pluginId),
+                    "icon": pluginIcon(page.pluginId),
+                    "experimental": pluginExperimental(page.pluginId),
+                    "group": "plugin"
                 }));
         own.sort((a, b) => a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         return builtinCategories.concat(own);
@@ -726,7 +776,7 @@ ApplicationWindow {
         let inForm = false;
         let heading = null;
         for (let up = item; up !== null && !inForm; up = up.parent) {
-            if (heading === null && up.headingLabel !== undefined && up.headingLabel.visible) {
+            if (heading === null && up.headingLabel !== undefined && up.headingLabel !== null && up.headingLabel.visible) {
                 heading = up.headingLabel;
             }
             inForm = up === flick.contentItem;
@@ -1154,8 +1204,7 @@ ApplicationWindow {
         // The row of the target; when it is gone (its last key was taken
         // off), the first row of the command.
         let row = null;
-        for (let at = 0; at < keyRepeater.count; ++at) {
-            const item = keyRepeater.itemAt(at);
+        for (const item of keysPage.entries()) {
             if (item.modelData.command !== target.command) {
                 continue;
             }
@@ -1485,8 +1534,10 @@ ApplicationWindow {
     // full screen this one opens over it and not as a space of its own. Linux
     // keeps the flags of a plain window.
     flags: Qt.platform.os === "osx" ? (Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint) : Qt.Window
-    width: 640
-    height: 560
+    // No less than the least size, or it sets nothing: the least width is the
+    // list, the widest page and the margins, as measured in the tests.
+    width: 800
+    height: 720
     // The window is no smaller than its layout: no category is cut and the
     // page is not lost. The layout adds the margins of the window and of the
     // card, which are anchors and not part of it.
@@ -1658,9 +1709,27 @@ ApplicationWindow {
     readonly property real categoryRowHeight: 34
     // The padding of a row of the list, at each side of its name.
     readonly property real categoryPadding: 12
-    // The least height of the page: the title of a page and one row of a form,
-    // as the Appearance page has them, with the padding of the scroll area.
-    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + themeBox.implicitHeight + scroll.topPadding + scroll.bottomPadding
+    // The icon of a row, the gap after it and the gap before "experimental".
+    readonly property real categoryIconSize: 16
+    readonly property real categoryGap: 8
+    // The height of the heading "Plugin pages".
+    readonly property real categorySectionHeight: 30
+    // What a row of the list asks for, without the padding: the icon, the name,
+    // and for an experimental one the muted word.
+    function categoryTextWidth(category) {
+        return categoryIconSize + categoryGap + categoryMetrics.advanceWidth(category.title) + (category.experimental ? categoryGap + experimentalMetrics.advanceWidth("experimental") : 0);
+    }
+    // The bottom of the first control of a page, from the top of the scroll
+    // area: the title of the page, the head of the group and the first row of
+    // it (its text wrapped at the least width of the row), with the padding.
+    // The width of a row of the card, whether its page is shown or not.
+    readonly property real rowWidth: pages.width - 2 * cardBorder
+    function firstControlBottom(title, group, row) {
+        return title.Layout.topMargin + title.implicitHeight + title.parent.spacing + group.Layout.topMargin + group.cardTop + 1 + row.leastBottom + row.padding + scroll.topPadding + scroll.bottomPadding;
+    }
+    // The least height of the page: the first control of each page that has
+    // text above it stays in sight, whatever the font wraps to.
+    readonly property real pageLeastHeight: Math.max(firstControlBottom(appearanceTitle, fontsGroup, fontRow), Qt.platform.os === "osx" ? firstControlBottom(keysTitle, optionAsAltGroup, optionAsAltRow) : firstControlBottom(keysTitle, keymapGroup, keymapRow))
     // The room between the edge of the window and the card (design.md §18).
     readonly property real cardMargin: 8
     // The room around the list of categories, inside the card: the ring of a
@@ -1678,55 +1747,40 @@ ApplicationWindow {
     }
 
     // What is wrong with one setting of the theme (Roost.theme.settingsProblems),
-    // under the fields of it, in the column of the fields: the width of the
-    // label of a row and its spacing.
+    // under the row of it (in its `footer`).
     component SettingProblems: Label {
         required property string setting
 
         Layout.fillWidth: true
-        Layout.leftMargin: 160 + 12
         visible: text !== ""
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
+        font: Roost.theme.metaFont
         color: Roost.theme.warning
         text: Roost.theme.settingsProblems.filter(p => p.setting === setting).map(p => p.text).join("\n")
     }
 
-    // What a setting means, under its row, in the column of the fields.
-    component SettingHelp: Label {
-        Layout.fillWidth: true
-        Layout.leftMargin: 160 + 12
-        wrapMode: Text.Wrap
-        color: Roost.theme.textMuted
-    }
-
     // The font in force under a field whose stored value is not the one in
     // force: shown while the theme has a problem with the key.
-    component SettingInUse: SettingHelp {
+    component SettingInUse: Label {
         required property string setting
         required property font inUse
 
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        font: Roost.theme.metaFont
+        color: Roost.theme.textMuted
         visible: Roost.theme.settingsProblems.some(p => p.setting === setting)
         text: "In use: " + inUse.family + " / " + Roost.theme.sizeText(inUse)
     }
 
-    // Puts a stored setting back to its default: shown only while one is
-    // stored. It hides when the setting is back at its default, and a hidden
-    // item drops the keyboard to the window: when the button has the keyboard
-    // (a key, or a click where a press gives the focus), `returnTo`, the field
-    // or the box of its row, takes it first (`released` comes before
-    // `clicked`). A click that left the keyboard elsewhere leaves it there.
-    component ResetButton: FormButton {
-        property Item returnTo: null
-
-        text: "Reset"
-        onReleased: {
-            if (activeFocus && returnTo !== null) {
-                returnTo.forceActiveFocus(Qt.TabFocusReason);
-                // A field with the keyboard keeps what it shows: show the reset.
-                root.resetShowsNext = true;
-                Qt.callLater(root.showDocument, true);
-            }
+    // A row of the built-in pages. The reset button hides when the setting is
+    // back at its default; `returnTo` takes the keyboard when the button had
+    // it. A field with the keyboard keeps what it shows: show the reset.
+    component SettingRow: SettingsRow {
+        onFocusReturned: {
+            root.resetShowsNext = true;
+            Qt.callLater(root.showDocument, true);
         }
     }
 
@@ -1737,20 +1791,6 @@ ApplicationWindow {
     // are the caller's.
     component IconButton: RoostIconButton {
         variant: "normal"
-    }
-
-    component FieldRow: RowLayout {
-        property alias label: title.text
-
-        Layout.fillWidth: true
-        spacing: 12
-
-        Label {
-            id: title
-
-            objectName: "fieldLabel"
-            Layout.preferredWidth: 160
-        }
     }
 
     // The chord of a key press and the holder of a key, from C++.
@@ -1836,6 +1876,12 @@ ApplicationWindow {
         font: Roost.theme.rowFont
     }
 
+    FontMetrics {
+        id: experimentalMetrics
+
+        font: Roost.theme.metaFont
+    }
+
     RowLayout {
         id: content
 
@@ -1859,10 +1905,11 @@ ApplicationWindow {
             // every category.
             Layout.minimumWidth: {
                 void categoryMetrics.font;
-                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, categoryMetrics.advanceWidth(c.title)), 0)) + 2 * root.categoryPadding;
+                void experimentalMetrics.font;
+                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, root.categoryTextWidth(c)), 0)) + 2 * root.categoryPadding;
             }
             Layout.preferredWidth: 150
-            Layout.minimumHeight: root.categories.length * root.categoryRowHeight
+            Layout.minimumHeight: root.categories.length * root.categoryRowHeight + (root.categories.some(c => c.group === "plugin") ? root.categorySectionHeight : 0)
             Layout.margins: root.listInset
             Layout.fillHeight: true
             focus: true
@@ -1872,6 +1919,29 @@ ApplicationWindow {
             keyNavigationEnabled: false
             boundsBehavior: Flickable.StopAtBounds
             model: root.categories
+            // The heading of the pages of the plugins, after the built-in ones.
+            section.property: "group"
+            section.criteria: ViewSection.FullString
+            section.delegate: Item {
+                required property string section
+
+                objectName: "categorySection"
+                width: ListView.view.width
+                height: section === "plugin" ? root.categorySectionHeight : 0
+                visible: section === "plugin"
+
+                Label {
+                    anchors.left: parent.left
+                    anchors.leftMargin: root.categoryPadding
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 4
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.textMuted
+                    visible: section === "plugin"
+                    text: "Plugin pages"
+                    Accessible.role: Accessible.Heading
+                }
+            }
             // The row of the shown category. A view resets its current row to
             // the first one when its model changes, while `categoryIndex`
             // stays, so a binding is not enough: the row is set again at each
@@ -1904,16 +1974,40 @@ ApplicationWindow {
                 text: modelData.title
                 onClicked: root.chooseCategory(modelData.key)
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.title
+                Accessible.name: modelData.experimental ? modelData.title + ", experimental" : modelData.title
                 Accessible.selectable: true
                 Accessible.selected: ListView.isCurrentItem
 
-                contentItem: Text {
-                    text: category.text
-                    font: category.font
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                    color: Roost.theme.text
+                contentItem: RowLayout {
+                    spacing: root.categoryGap
+
+                    Icon {
+                        objectName: "categoryIcon"
+                        size: root.categoryIconSize
+                        color: category.highlighted ? Roost.theme.text : Roost.theme.textSecondary
+                        paths: root.categoryIcons[category.modelData.icon]
+                    }
+
+                    Text {
+                        objectName: "categoryTitle"
+                        Layout.fillWidth: true
+                        text: category.text
+                        font: category.font
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                        color: Roost.theme.text
+                    }
+
+                    // The mark of a plugin that is not finished: muted, at the
+                    // right edge, not glued to the name.
+                    Text {
+                        objectName: "categoryExperimental"
+                        visible: category.modelData.experimental
+                        text: "experimental"
+                        font: Roost.theme.metaFont
+                        verticalAlignment: Text.AlignVCenter
+                        color: Roost.theme.textMuted
+                    }
                 }
 
                 background: Rectangle {
@@ -2028,563 +2122,546 @@ ApplicationWindow {
                         text: "Appearance"
                     }
 
-                    FieldRow {
-                        label: "Theme"
+                    SettingsGroup {
+                        id: fontsGroup
 
-                        RoostComboBox {
-                            id: themeBox
+                        title: "Fonts"
 
-                            objectName: "themeBox"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            model: root.themeIds
-                            onActivated: root.patchSettings({
-                                "theme": currentText
-                            })
-                        }
-                    }
+                        SettingRow {
+                            id: fontRow
 
-                    SettingHelp {
-                        text: "Colors of the window and the terminals."
-                    }
-
-                    FieldRow {
-                        label: "Terminal font"
-
-                        // A list of the installed monospace families, and a name can be
-                        // typed: one that is not installed or not monospace keeps the
-                        // line of the problem under the row.
-                        RoostComboBox {
-                            id: terminalFamilyBox
-
-                            objectName: "terminalFamilyBox"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            editable: true
-                            onActivated: index => root.commitFamily(textAt(index))
-                            Keys.onEscapePressed: event => {
-                                // With the list open, Escape closes the list.
-                                event.accepted = !popup.visible;
-                                if (event.accepted) {
-                                    root.revertFamily();
-                                }
-                            }
-                            Component.onCompleted: root.showFamily()
-
-                            Connections {
-                                function onAboutToShow() {
-                                    root.openFamilies();
-                                }
-
-                                function onClosed() {
-                                    // What came while the list was open shows now;
-                                    // a text that is being typed stays.
-                                    if (!(terminalFamilyBox.contentItem.activeFocus && terminalFamilyBox.editText !== terminalFamilyBox.currentText)) {
-                                        root.showFamily();
-                                    }
-                                }
-
-                                target: terminalFamilyBox.popup
-                            }
-
-                            // Leaving the box or Enter, as a field of the form.
-                            Connections {
-                                function onEditingFinished() {
-                                    // An untouched text is not a choice: it may be of a
-                                    // family the document no longer has; show the
-                                    // document instead of writing the text back.
-                                    if (terminalFamilyBox.editText === root.shownFamilyText) {
-                                        root.showFamily();
-                                    } else {
-                                        root.commitFamily(terminalFamilyBox.editText);
-                                    }
-                                }
-
-                                target: terminalFamilyBox.contentItem
-                                ignoreUnknownSignals: true
-                            }
-                        }
-
-                        ResetButton {
-                            objectName: "terminalFamilyReset"
+                            measureWidth: root.rowWidth
+                            controlLeast: root.comboLeast
+                            title: "Terminal font"
+                            help: "Used in every terminal. Monospace families are listed; any name can be typed."
                             returnTo: terminalFamilyBox
-                            visible: root.terminalFont.family !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
-                            onClicked: root.patchTerminalFont("family", null)
-                        }
-                    }
-
-                    SettingHelp {
-                        text: "Monospace font of the terminals."
-                    }
-
-                    FieldRow {
-                        label: "Terminal font size"
-
-                        RoostField {
-                            id: terminalSizeField
-
-                            function shown() {
-                                return String(root.terminalFont.size ?? "");
-                            }
-
-                            objectName: "terminalSizeField"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)
-                            onEditingFinished: {
-                                const size = root.sizeOf(text);
-                                if (size === undefined) {
-                                    text = shown();
-                                } else if (String(size ?? "") !== shown()) {
-                                    root.patchTerminalFont("size", size);
+                            resetName: "terminalFamilyReset"
+                            modified: root.terminalFont.family !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
+                            onReset: root.patchTerminalFont("family", null)
+                            footer: [
+                                SettingProblems {
+                                    objectName: "terminalFontProblems"
+                                    setting: "terminalFont"
+                                },
+                                SettingInUse {
+                                    objectName: "terminalFontInUse"
+                                    setting: "terminalFont"
+                                    inUse: Roost.theme.terminalFont
                                 }
-                            }
-                        }
+                            ]
 
-                        ResetButton {
-                            objectName: "terminalSizeReset"
-                            returnTo: terminalSizeField
-                            visible: root.terminalFont.size !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
-                            onClicked: root.patchTerminalFont("size", null)
-                        }
-                    }
+                            // A list of the installed monospace families, and a name can be
+                            // typed: one that is not installed or not monospace keeps the
+                            // line of the problem under the row.
+                            RoostComboBox {
+                                id: terminalFamilyBox
 
-                    SettingHelp {
-                        text: "Size of the text in terminals, 6-72."
-                    }
-
-                    SettingProblems {
-                        objectName: "terminalFontProblems"
-                        setting: "terminalFont"
-                    }
-
-                    SettingInUse {
-                        objectName: "terminalFontInUse"
-                        setting: "terminalFont"
-                        inUse: Roost.theme.terminalFont
-                    }
-
-                    FieldRow {
-                        label: "Window font"
-
-                        // All installed families, not only the monospace ones.
-                        RoostComboBox {
-                            id: uiFamilyBox
-
-                            objectName: "uiFamilyBox"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            onActivated: index => root.commitUiFamily(index)
-                            Component.onCompleted: root.showUiFamily()
-
-                            Connections {
-                                function onAboutToShow() {
-                                    // The list is read when it opens, the first
-                                    // time since the window was opened.
-                                    if (root.uiFamilies.length === 0) {
-                                        root.uiFamilies = Roost.theme.fontFamilies();
+                                objectName: "terminalFamilyBox"
+                                Accessible.name: fontRow.title
+                                Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
+                                editable: true
+                                onActivated: index => root.commitFamily(textAt(index))
+                                Keys.onEscapePressed: event => {
+                                    // With the list open, Escape closes the list.
+                                    event.accepted = !popup.visible;
+                                    if (event.accepted) {
+                                        root.revertFamily();
                                     }
-                                    root.showUiFamily();
+                                }
+                                Component.onCompleted: root.showFamily()
+
+                                Connections {
+                                    function onAboutToShow() {
+                                        root.openFamilies();
+                                    }
+
+                                    function onClosed() {
+                                        // What came while the list was open shows now;
+                                        // a text that is being typed stays.
+                                        if (!(terminalFamilyBox.contentItem.activeFocus && terminalFamilyBox.editText !== terminalFamilyBox.currentText)) {
+                                            root.showFamily();
+                                        }
+                                    }
+
+                                    target: terminalFamilyBox.popup
                                 }
 
-                                function onClosed() {
-                                    root.showUiFamily();
-                                }
+                                // Leaving the box or Enter, as a field of the form.
+                                Connections {
+                                    function onEditingFinished() {
+                                        // An untouched text is not a choice: it may be of a
+                                        // family the document no longer has; show the
+                                        // document instead of writing the text back.
+                                        if (terminalFamilyBox.editText === root.shownFamilyText) {
+                                            root.showFamily();
+                                        } else {
+                                            root.commitFamily(terminalFamilyBox.editText);
+                                        }
+                                    }
 
-                                target: uiFamilyBox.popup
+                                    target: terminalFamilyBox.contentItem
+                                    ignoreUnknownSignals: true
+                                }
                             }
                         }
 
-                        ResetButton {
-                            objectName: "uiFamilyReset"
+                        SettingRow {
+                            id: terminalSizeRow
+
+                            objectName: "terminalSizeRow"
+                            title: "Terminal font size"
+                            help: "In points, 6-72."
+                            returnTo: terminalSizeField
+                            resetName: "terminalSizeReset"
+                            modified: root.terminalFont.size !== undefined || (root.isStored(root.settingsDocument.terminalFont) && !root.isObject(root.settingsDocument.terminalFont))
+                            onReset: root.patchTerminalFont("size", null)
+
+                            RoostField {
+                                id: terminalSizeField
+
+                                function shown() {
+                                    return String(root.terminalFont.size ?? "");
+                                }
+
+                                objectName: "terminalSizeField"
+                                Accessible.name: terminalSizeRow.title
+                                Layout.preferredWidth: root.fieldWidth
+                                placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)
+                                onEditingFinished: {
+                                    const size = root.sizeOf(text);
+                                    if (size === undefined) {
+                                        text = shown();
+                                    } else if (String(size ?? "") !== shown()) {
+                                        root.patchTerminalFont("size", size);
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingRow {
+                            id: uiFamilyRow
+
+                            controlLeast: root.comboLeast
+                            title: "Window font"
+                            help: "Lists, menus and settings. The terminals keep their own."
                             returnTo: uiFamilyBox
-                            visible: root.settingsDocument.uiFont !== undefined
-                            onClicked: root.patchSettings({
+                            resetName: "uiFamilyReset"
+                            modified: root.settingsDocument.uiFont !== undefined
+                            onReset: root.patchSettings({
                                 "uiFont": null
                             })
-                        }
-                    }
+                            footer: [
+                                SettingProblems {
+                                    objectName: "uiFontProblems"
+                                    setting: "uiFont"
+                                },
+                                SettingInUse {
+                                    objectName: "uiFamilyInUse"
+                                    setting: "uiFont"
+                                    inUse: Roost.theme.uiFont
+                                }
+                            ]
 
-                    SettingHelp {
-                        text: "Font of the text of the window: lists, menus, settings. The terminals keep their own."
-                    }
+                            // All installed families, not only the monospace ones.
+                            RoostComboBox {
+                                id: uiFamilyBox
 
-                    SettingProblems {
-                        objectName: "uiFontProblems"
-                        setting: "uiFont"
-                    }
+                                objectName: "uiFamilyBox"
+                                Accessible.name: uiFamilyRow.title
+                                Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
+                                onActivated: index => root.commitUiFamily(index)
+                                Component.onCompleted: root.showUiFamily()
 
-                    SettingInUse {
-                        objectName: "uiFamilyInUse"
-                        setting: "uiFont"
-                        inUse: Roost.theme.uiFont
-                    }
+                                Connections {
+                                    function onAboutToShow() {
+                                        // The list is read when it opens, the first
+                                        // time since the window was opened.
+                                        if (root.uiFamilies.length === 0) {
+                                            root.uiFamilies = Roost.theme.fontFamilies();
+                                        }
+                                        root.showUiFamily();
+                                    }
 
-                    FieldRow {
-                        label: "Interface font size"
+                                    function onClosed() {
+                                        root.showUiFamily();
+                                    }
 
-                        RoostField {
-                            id: uiSizeField
-
-                            function shown() {
-                                return String(root.settingsDocument.uiFontSize ?? "");
-                            }
-
-                            objectName: "uiSizeField"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)
-                            onEditingFinished: {
-                                const size = root.sizeOf(text);
-                                if (size === undefined) {
-                                    text = shown();
-                                } else if (String(size ?? "") !== shown()) {
-                                    root.patchSettings({
-                                        "uiFontSize": size
-                                    });
+                                    target: uiFamilyBox.popup
                                 }
                             }
                         }
 
-                        ResetButton {
-                            objectName: "uiSizeReset"
+                        SettingRow {
+                            id: uiSizeRow
+
+                            objectName: "uiSizeRow"
+                            title: "Window font size"
+                            help: "In points, 6-72."
                             returnTo: uiSizeField
-                            visible: root.settingsDocument.uiFontSize !== undefined
-                            onClicked: root.patchSettings({
+                            resetName: "uiSizeReset"
+                            modified: root.settingsDocument.uiFontSize !== undefined
+                            onReset: root.patchSettings({
                                 "uiFontSize": null
                             })
+                            footer: [
+                                SettingProblems {
+                                    objectName: "uiFontSizeProblems"
+                                    setting: "uiFontSize"
+                                },
+                                SettingInUse {
+                                    objectName: "uiFontInUse"
+                                    setting: "uiFontSize"
+                                    inUse: Roost.theme.uiFont
+                                }
+                            ]
+
+                            RoostField {
+                                id: uiSizeField
+
+                                function shown() {
+                                    return String(root.settingsDocument.uiFontSize ?? "");
+                                }
+
+                                objectName: "uiSizeField"
+                                Accessible.name: uiSizeRow.title
+                                Layout.preferredWidth: root.fieldWidth
+                                placeholderText: "default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)
+                                onEditingFinished: {
+                                    const size = root.sizeOf(text);
+                                    if (size === undefined) {
+                                        text = shown();
+                                    } else if (String(size ?? "") !== shown()) {
+                                        root.patchSettings({
+                                            "uiFontSize": size
+                                        });
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    SettingHelp {
-                        text: "Size of the text of the window: lists, menus, settings. 6-72."
-                    }
+                    SettingsGroup {
+                        title: "Terminal"
 
-                    SettingProblems {
-                        objectName: "uiFontSizeProblems"
-                        setting: "uiFontSize"
-                    }
+                        SettingRow {
+                            id: scrollbackRow
 
-                    SettingInUse {
-                        objectName: "uiFontInUse"
-                        setting: "uiFontSize"
-                        inUse: Roost.theme.uiFont
-                    }
-
-                    FieldRow {
-                        objectName: "optionAsAltRow"
-                        visible: Qt.platform.os === "osx"
-                        label: "Option as Alt"
-
-                        RoostComboBox {
-                            id: optionAsAltBox
-
-                            objectName: "optionAsAltBox"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            model: ["Off", "Left Option", "Right Option", "Both"]
-                            onActivated: index => root.patchSettings({
-                                    "macosOptionAsAlt": root.optionAsAltModes[index]
-                                })
-                        }
-
-                        ResetButton {
-                            objectName: "optionAsAltReset"
-                            returnTo: optionAsAltBox
-                            visible: root.settingsDocument.macosOptionAsAlt !== undefined
-                            onClicked: root.patchSettings({
-                                "macosOptionAsAlt": null
+                            title: "Shell scrollback lines"
+                            help: "History kept by each shell, 0-100000. A lower value drops the oldest lines of open shells."
+                            returnTo: shellScrollbackField
+                            resetName: "shellScrollbackLinesReset"
+                            modified: root.settingsDocument.shellScrollbackLines !== undefined
+                            onReset: root.patchSettings({
+                                "shellScrollbackLines": null
                             })
-                        }
-                    }
-
-                    SettingHelp {
-                        visible: Qt.platform.os === "osx"
-                        text: "Which Option keys act as Alt in the terminal. Off types the layout's characters (Option+key); otherwise Option+B sends Alt+B."
-                    }
-
-                    SettingProblems {
-                        objectName: "optionAsAltProblems"
-                        visible: Qt.platform.os === "osx" && text !== ""
-                        setting: "macosOptionAsAlt"
-                    }
-
-                    FieldRow {
-                        label: "Shell scrollback lines"
-
-                        RoostField {
-                            id: shellScrollbackField
-
-                            function shown() {
-                                return String(root.settingsDocument.shellScrollbackLines ?? "");
+                            footer: Label {
+                                objectName: "shellScrollbackLinesProblems"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.metaFont
+                                color: Roost.theme.warning
+                                text: Roost.shellScrollbackProblem
                             }
 
-                            objectName: "shellScrollbackLinesField"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            placeholderText: "default: 10000"
-                            onEditingFinished: {
-                                const trimmed = text.trim();
-                                if (trimmed !== "" && !/^\d+$/.test(trimmed)) {
-                                    text = shown();
-                                } else if (trimmed !== shown()) {
+                            RoostField {
+                                id: shellScrollbackField
+
+                                function shown() {
+                                    return String(root.settingsDocument.shellScrollbackLines ?? "");
+                                }
+
+                                objectName: "shellScrollbackLinesField"
+                                Accessible.name: scrollbackRow.title
+                                Layout.preferredWidth: root.fieldWidth
+                                placeholderText: "default: 10000"
+                                onEditingFinished: {
+                                    const trimmed = text.trim();
+                                    if (trimmed !== "" && !/^\d+$/.test(trimmed)) {
+                                        text = shown();
+                                    } else if (trimmed !== shown()) {
+                                        root.patchSettings({
+                                            "shellScrollbackLines": trimmed === "" ? null : Number(trimmed)
+                                        });
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingRow {
+                            id: shellIntegrationRow
+
+                            title: "Shell integration"
+                            help: "zsh, bash and fish report their directory, so a shell panel follows cd. New shells only."
+                            returnTo: shellIntegrationSwitch
+                            resetName: "shellIntegrationReset"
+                            modified: root.settingsDocument.shellIntegration !== undefined
+                            onReset: root.patchSettings({
+                                "shellIntegration": null
+                            })
+
+                            RoostSwitch {
+                                id: shellIntegrationSwitch
+
+                                objectName: "shellIntegrationSwitch"
+                                Accessible.name: shellIntegrationRow.title
+                                checked: false
+                                onToggled: root.patchSettings({
+                                    "shellIntegration": checked
+                                })
+                            }
+                        }
+                    }
+
+                    SettingsGroup {
+                        title: "Colors"
+
+                        SettingRow {
+                            id: themeRow
+
+                            controlLeast: root.comboLeast
+                            objectName: "themeRow"
+                            // One theme is no choice.
+                            visible: root.themeIds.length > 1
+                            title: "Theme"
+                            help: "Colors of the window and the terminals."
+                            modified: root.settingsDocument.theme !== undefined
+                            returnTo: themeBox
+                            resetName: "themeReset"
+                            onReset: root.patchSettings({
+                                "theme": null
+                            })
+
+                            RoostComboBox {
+                                id: themeBox
+
+                                objectName: "themeBox"
+                                Accessible.name: themeRow.title
+                                Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
+                                model: root.themeIds
+                                onActivated: root.patchSettings({
+                                    "theme": currentText
+                                })
+                            }
+                        }
+
+                        SettingRow {
+                            id: focusRow
+
+                            title: "Focus ring color"
+                            help: "Outline of the control that the keyboard is on."
+                            returnTo: focusPresetBox
+                            resetName: "focusColorReset"
+                            modified: root.isStored(root.settingsDocument.focusColor)
+                            onReset: root.patchSettings({
+                                "focusColor": null
+                            })
+                            footer: [
+                                // always shown with the preset box: a click on one is the whole
+                                // choice, whichever preset is on (it makes the preset Custom).
+                                // The colour in force is marked; the field above takes any other.
+                                Flow {
+                                    id: swatchRow
+
+                                    // The row is one stop of Tab, as a radio group: the swatch that
+                                    // has the keyboard is the stop while it has it, otherwise the
+                                    // colour in force (the first if none of the swatches is).
+                                    readonly property int entry: {
+                                        for (let i = 0; i < swatches.count; ++i) {
+                                            if (swatches.itemAt(i)?.inForce) {
+                                                return i;
+                                            }
+                                        }
+                                        return 0;
+                                    }
+                                    property int focused: -1
+
+                                    // Moves the keyboard to the swatch of the next row up (-1) or
+                                    // down (1), the nearest in x; nothing if there is no such row.
+                                    function moveRow(from, direction) {
+                                        const here = swatches.itemAt(from);
+                                        let rowY = null;
+                                        for (let i = 0; i < swatches.count; ++i) {
+                                            const y = swatches.itemAt(i).y;
+                                            if ((y - here.y) * direction > 0 && (rowY === null || (y - rowY) * direction < 0)) {
+                                                rowY = y;
+                                            }
+                                        }
+                                        let best = null;
+                                        for (let i = 0; i < swatches.count && rowY !== null; ++i) {
+                                            const item = swatches.itemAt(i);
+                                            if (item.y === rowY && (best === null || Math.abs(item.x - here.x) < Math.abs(best.x - here.x))) {
+                                                best = item;
+                                            }
+                                        }
+                                        if (best !== null) {
+                                            best.forceActiveFocus(Qt.TabFocusReason);
+                                        }
+                                    }
+
+                                    function moveAlong(from, step) {
+                                        const item = swatches.itemAt(from + step);
+                                        if (item) {
+                                            item.forceActiveFocus(Qt.TabFocusReason);
+                                        }
+                                    }
+
+                                    objectName: "focusSwatches"
+                                    Accessible.role: Accessible.Grouping
+                                    Accessible.name: focusRow.title
+                                    Layout.fillWidth: true
+                                    spacing: 8 + Roost.theme.cursorRingWidth
+
+                                    Repeater {
+                                        id: swatches
+
+                                        model: Roost.theme.focusSwatches
+
+                                        delegate: AbstractButton {
+                                            id: swatch
+
+                                            required property int index
+                                            required property string modelData
+                                            readonly property bool inForce: Qt.colorEqual(Roost.theme.focus, modelData)
+                                            // The presets are named as the box names them.
+                                            readonly property string presetName: modelData.toLowerCase() === Roost.theme.focusBaseText.toLowerCase() ? "Base" : modelData.toLowerCase() === Roost.theme.focusContrastText.toLowerCase() ? "Contrast" : ""
+
+                                            objectName: "focusSwatch" + index
+                                            implicitWidth: 28
+                                            implicitHeight: 28
+                                            activeFocusOnTab: swatchRow.focused === index || (swatchRow.focused < 0 && swatchRow.entry === index)
+                                            onActiveFocusChanged: {
+                                                if (activeFocus) {
+                                                    swatchRow.focused = index;
+                                                } else if (swatchRow.focused === index) {
+                                                    swatchRow.focused = -1;
+                                                }
+                                            }
+                                            // Arrows move inside the row; Space and Enter pick.
+                                            Keys.onLeftPressed: swatchRow.moveAlong(index, -1)
+                                            Keys.onRightPressed: swatchRow.moveAlong(index, 1)
+                                            Keys.onUpPressed: swatchRow.moveRow(index, -1)
+                                            Keys.onDownPressed: swatchRow.moveRow(index, 1)
+                                            // A held Enter repeats: one pick per press.
+                                            Keys.onReturnPressed: event => {
+                                                if (!event.isAutoRepeat) {
+                                                    clicked();
+                                                }
+                                            }
+                                            Keys.onEnterPressed: event => {
+                                                if (!event.isAutoRepeat) {
+                                                    clicked();
+                                                }
+                                            }
+                                            Accessible.role: Accessible.RadioButton
+                                            Accessible.name: presetName === "" ? modelData : presetName + " (" + modelData + ")"
+                                            Accessible.description: root.focusColor.preset === "custom" ? "" : "Picking it makes the preset Custom"
+                                            Accessible.checkable: true
+                                            Accessible.checked: inForce
+                                            onClicked: root.pickFocusColor(modelData)
+
+                                            background: Rectangle {
+                                                radius: width / 2
+                                                color: swatch.modelData
+                                                border.width: 1
+                                                border.color: Roost.theme.line
+
+                                                // The colour in force: a ring of the surface inside.
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 4
+                                                    visible: swatch.inForce
+                                                    radius: width / 2
+                                                    color: "transparent"
+                                                    border.width: 2
+                                                    border.color: Roost.theme.surface
+                                                }
+
+                                                // The ring of the focus, outside with a gap of 2 px.
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                                                    visible: swatch.visualFocus
+                                                    radius: width / 2
+                                                    color: "transparent"
+                                                    border.width: Roost.theme.cursorRingWidth
+                                                    border.color: Roost.theme.focus
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                SettingProblems {
+                                    objectName: "focusColorProblems"
+                                    setting: "focusColor"
+                                }
+                            ]
+
+                            RoostComboBox {
+                                id: focusPresetBox
+
+                                objectName: "focusPresetBox"
+                                Accessible.name: focusRow.title
+                                Layout.preferredWidth: root.fieldWidth
+                                model: ["Base", "Contrast", "Custom"]
+                                onActivated: index => {
+                                    const preset = root.focusPresets[index];
+                                    // Custom starts from the colour the ring has now.
                                     root.patchSettings({
-                                        "shellScrollbackLines": trimmed === "" ? null : Number(trimmed)
+                                        "focusColor": preset === "custom" && root.focusColor.custom === undefined ? {
+                                            "preset": preset,
+                                            "custom": String(Roost.theme.focus)
+                                        } : {
+                                            "preset": preset
+                                        }
                                     });
                                 }
                             }
-                        }
 
-                        ResetButton {
-                            objectName: "shellScrollbackLinesReset"
-                            returnTo: shellScrollbackField
-                            visible: root.settingsDocument.shellScrollbackLines !== undefined
-                            onClicked: root.patchSettings({
-                                "shellScrollbackLines": null
-                            })
-                        }
-                    }
-
-                    SettingHelp {
-                        text: "Lines of history kept by each shell terminal, 0-100000. A lower value drops the oldest lines of open shells."
-                    }
-
-                    SettingHelp {
-                        objectName: "shellScrollbackLinesProblems"
-                        visible: text !== ""
-                        color: Roost.theme.warning
-                        text: Roost.shellScrollbackProblem
-                    }
-
-                    FieldRow {
-                        label: "Shell integration"
-
-                        RoostSwitch {
-                            id: shellIntegrationSwitch
-
-                            objectName: "shellIntegrationSwitch"
-                            Accessible.name: parent.label
-                            checked: false
-                            onToggled: root.patchSettings({
-                                "shellIntegration": checked
-                            })
-                        }
-                    }
-
-                    SettingHelp {
-                        text: "Makes zsh, bash and fish report their directory and prompt marks, so that a shell panel follows cd. Takes effect for new shells."
-                    }
-
-                    FieldRow {
-                        label: "Focus ring color"
-
-                        RoostComboBox {
-                            id: focusPresetBox
-
-                            objectName: "focusPresetBox"
-                            Accessible.name: parent.label
-                            Layout.fillWidth: true
-                            model: ["Base", "Contrast", "Custom"]
-                            onActivated: index => {
-                                const preset = root.focusPresets[index];
-                                // Custom starts from the colour the ring has now.
-                                root.patchSettings({
-                                    "focusColor": preset === "custom" && root.focusColor.custom === undefined ? {
-                                        "preset": preset,
-                                        "custom": String(Roost.theme.focus)
-                                    } : {
-                                        "preset": preset
-                                    }
-                                });
-                            }
-                        }
-
-                        // The colour of the two presets, from the theme.
-                        Label {
-                            objectName: "focusPresetColor"
-                            visible: root.focusColor.preset !== "custom"
-                            color: Roost.theme.textMuted
-                            text: String(root.focusColor.preset === "contrast" ? Roost.theme.focusContrastText : Roost.theme.focusBaseText)
-                        }
-
-                        // Any colour that the swatches below do not have: a hex field.
-                        // What is typed is written; a colour that is hard to read is a
-                        // warning of the theme below the field, and what is not a
-                        // colour a reason.
-                        RoostField {
-                            id: focusCustomField
-
-                            function shown() {
-                                return root.focusColor.custom ?? "";
+                            // The colour of the two presets, from the theme.
+                            Label {
+                                objectName: "focusPresetColor"
+                                visible: root.focusColor.preset !== "custom"
+                                color: Roost.theme.textMuted
+                                text: String(root.focusColor.preset === "contrast" ? Roost.theme.focusContrastText : Roost.theme.focusBaseText)
                             }
 
-                            objectName: "focusCustomField"
-                            Accessible.name: parent.label + " (custom)"
-                            visible: root.focusColor.preset === "custom"
-                            Layout.preferredWidth: 110
-                            placeholderText: "#rrggbb"
-                            onEditingFinished: {
-                                const color = text.trim() === "" ? null : text.trim();
-                                if ((color ?? "") !== shown()) {
-                                    root.patchFocusColor("custom", color);
+                            // Any colour that the swatches below do not have: a hex field.
+                            // What is typed is written; a colour that is hard to read is a
+                            // warning of the theme below the field, and what is not a
+                            // colour a reason.
+                            RoostField {
+                                id: focusCustomField
+
+                                function shown() {
+                                    return root.focusColor.custom ?? "";
                                 }
-                            }
-                        }
 
-                        ResetButton {
-                            objectName: "focusColorReset"
-                            returnTo: focusPresetBox
-                            visible: root.isStored(root.settingsDocument.focusColor)
-                            onClicked: root.patchSettings({
-                                "focusColor": null
-                            })
-                        }
-                    }
-
-                    // The swatches of the ring colour, in the column of the fields and
-                    // always shown with the preset box: a click on one is the whole
-                    // choice, whichever preset is on (it makes the preset Custom).
-                    // The colour in force is marked; the field above takes any other.
-                    Flow {
-                        id: swatchRow
-
-                        // The row is one stop of Tab, as a radio group: the swatch that
-                        // has the keyboard is the stop while it has it, otherwise the
-                        // colour in force (the first if none of the swatches is).
-                        readonly property int entry: {
-                            for (let i = 0; i < swatches.count; ++i) {
-                                if (swatches.itemAt(i)?.inForce) {
-                                    return i;
-                                }
-                            }
-                            return 0;
-                        }
-                        property int focused: -1
-
-                        // Moves the keyboard to the swatch of the next row up (-1) or
-                        // down (1), the nearest in x; nothing if there is no such row.
-                        function moveRow(from, direction) {
-                            const here = swatches.itemAt(from);
-                            let rowY = null;
-                            for (let i = 0; i < swatches.count; ++i) {
-                                const y = swatches.itemAt(i).y;
-                                if ((y - here.y) * direction > 0 && (rowY === null || (y - rowY) * direction < 0)) {
-                                    rowY = y;
-                                }
-                            }
-                            let best = null;
-                            for (let i = 0; i < swatches.count && rowY !== null; ++i) {
-                                const item = swatches.itemAt(i);
-                                if (item.y === rowY && (best === null || Math.abs(item.x - here.x) < Math.abs(best.x - here.x))) {
-                                    best = item;
-                                }
-                            }
-                            if (best !== null) {
-                                best.forceActiveFocus(Qt.TabFocusReason);
-                            }
-                        }
-
-                        function moveAlong(from, step) {
-                            const item = swatches.itemAt(from + step);
-                            if (item) {
-                                item.forceActiveFocus(Qt.TabFocusReason);
-                            }
-                        }
-
-                        objectName: "focusSwatches"
-                        Accessible.role: Accessible.Grouping
-                        Accessible.name: "Focus ring color"
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 160 + 12
-                        spacing: 8 + Roost.theme.cursorRingWidth
-
-                        Repeater {
-                            id: swatches
-
-                            model: Roost.theme.focusSwatches
-
-                            delegate: AbstractButton {
-                                id: swatch
-
-                                required property int index
-                                required property string modelData
-                                readonly property bool inForce: Qt.colorEqual(Roost.theme.focus, modelData)
-                                // The presets are named as the box names them.
-                                readonly property string presetName: modelData.toLowerCase() === Roost.theme.focusBaseText.toLowerCase() ? "Base" : modelData.toLowerCase() === Roost.theme.focusContrastText.toLowerCase() ? "Contrast" : ""
-
-                                objectName: "focusSwatch" + index
-                                implicitWidth: 28
-                                implicitHeight: 28
-                                activeFocusOnTab: swatchRow.focused === index || (swatchRow.focused < 0 && swatchRow.entry === index)
-                                onActiveFocusChanged: {
-                                    if (activeFocus) {
-                                        swatchRow.focused = index;
-                                    } else if (swatchRow.focused === index) {
-                                        swatchRow.focused = -1;
-                                    }
-                                }
-                                // Arrows move inside the row; Space and Enter pick.
-                                Keys.onLeftPressed: swatchRow.moveAlong(index, -1)
-                                Keys.onRightPressed: swatchRow.moveAlong(index, 1)
-                                Keys.onUpPressed: swatchRow.moveRow(index, -1)
-                                Keys.onDownPressed: swatchRow.moveRow(index, 1)
-                                // A held Enter repeats: one pick per press.
-                                Keys.onReturnPressed: event => {
-                                    if (!event.isAutoRepeat) {
-                                        clicked();
-                                    }
-                                }
-                                Keys.onEnterPressed: event => {
-                                    if (!event.isAutoRepeat) {
-                                        clicked();
-                                    }
-                                }
-                                Accessible.role: Accessible.RadioButton
-                                Accessible.name: presetName === "" ? modelData : presetName + " (" + modelData + ")"
-                                Accessible.description: root.focusColor.preset === "custom" ? "" : "Picking it makes the preset Custom"
-                                Accessible.checkable: true
-                                Accessible.checked: inForce
-                                onClicked: root.pickFocusColor(modelData)
-
-                                background: Rectangle {
-                                    radius: width / 2
-                                    color: swatch.modelData
-                                    border.width: 1
-                                    border.color: Roost.theme.line
-
-                                    // The colour in force: a ring of the surface inside.
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: 4
-                                        visible: swatch.inForce
-                                        radius: width / 2
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: Roost.theme.surface
-                                    }
-
-                                    // The ring of the focus, outside with a gap of 2 px.
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                                        visible: swatch.visualFocus
-                                        radius: width / 2
-                                        color: "transparent"
-                                        border.width: Roost.theme.cursorRingWidth
-                                        border.color: Roost.theme.focus
+                                objectName: "focusCustomField"
+                                Accessible.name: focusRow.title + " (custom)"
+                                visible: root.focusColor.preset === "custom"
+                                Layout.preferredWidth: 110
+                                placeholderText: "#rrggbb"
+                                onEditingFinished: {
+                                    const color = text.trim() === "" ? null : text.trim();
+                                    if ((color ?? "") !== shown()) {
+                                        root.patchFocusColor("custom", color);
                                     }
                                 }
                             }
                         }
-                    }
-
-                    SettingHelp {
-                        text: "Outline of the control that the keyboard is on."
-                    }
-
-                    SettingProblems {
-                        objectName: "focusColorProblems"
-                        setting: "focusColor"
                     }
                 }
 
@@ -2598,151 +2675,166 @@ ApplicationWindow {
                         text: "Updates"
                     }
 
-                    FieldRow {
-                        label: "Check for updates"
+                    SettingsGroup {
+                        title: "Updates"
 
-                        RoostSwitch {
-                            id: updatesCheckSwitch
+                        SettingRow {
+                            id: updatesCheckRow
 
-                            objectName: "updatesCheckSwitch"
-                            Accessible.name: parent.label
-                            checked: true
-                            onToggled: root.patchSettings({
+                            title: "Check for updates"
+                            help: "Look for a new version of roost."
+                            returnTo: updatesCheckSwitch
+                            resetName: "updatesCheckReset"
+                            modified: !root.updatesCheck
+                            onReset: root.patchSettings({
                                 "updates": {
-                                    "check": checked
+                                    "check": null
                                 }
                             })
-                        }
-                    }
 
-                    SettingHelp {
-                        text: "Look for a new version of roost."
-                    }
+                            RoostSwitch {
+                                id: updatesCheckSwitch
 
-                    FieldRow {
-                        objectName: "updatesBetaRow"
-                        visible: root.betaBuildsAvailable
-                        label: "Beta builds"
-
-                        RoostSwitch {
-                            id: updatesBetaSwitch
-
-                            objectName: "updatesBetaSwitch"
-                            Accessible.name: parent.label
-                            checked: false
-                            onToggled: root.patchSettings({
-                                "updates": {
-                                    "beta": checked
-                                }
-                            })
-                        }
-                    }
-
-                    SettingHelp {
-                        visible: root.betaBuildsAvailable
-                        text: "Also offer test builds of trunk."
-                    }
-
-                    // The check, under both switches: a round asks for the
-                    // release and, with "Beta builds" on, for the beta too. On
-                    // its left what the round found; "Checking…" while one
-                    // runs. The line is always in the layout, empty when there
-                    // is nothing to say, so that the page does not jump.
-                    RowLayout {
-                        objectName: "updatesCheckRow"
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        SettingHelp {
-                            objectName: "updatesCheckResult"
-                            textFormat: Text.PlainText
-                            text: Roost.updates.checking ? "Checking…" : Roost.updates.checkResult
-
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: text
-                            // The result of a round is heard when it comes;
-                            // "Checking…" is not a result, and one that the
-                            // page was made with is not news.
-                            property bool announcing: false
-
-                            Component.onCompleted: announcing = true
-                            onTextChanged: shown => {
-                                if (announcing && shown !== "" && !Roost.updates.checking) {
-                                    Accessible.announce(shown, Accessible.Polite);
-                                }
+                                objectName: "updatesCheckSwitch"
+                                Accessible.name: updatesCheckRow.title
+                                checked: true
+                                onToggled: root.patchSettings({
+                                    "updates": {
+                                        "check": checked
+                                    }
+                                })
                             }
                         }
 
-                        FormButton {
-                            objectName: "updatesCheckNowButton"
-                            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                            // Not off while a round runs: a press then asks for
-                            // nothing (checkNow), and the button keeps the
-                            // keyboard focus a disabled one would lose.
-                            enabled: Roost.updates.enabled
-                            text: "Check Updates"
-                            onClicked: Roost.updates.checkNow()
-                        }
-                    }
+                        SettingRow {
+                            id: updatesBetaRow
 
-                    // A newer release, shown whether the strip of the window
-                    // was dismissed or not (design.md §17). An install in
-                    // work keeps the row, as it keeps the strip.
-                    FieldRow {
-                        id: updatesOfferRow
-
-                        objectName: "updatesOfferRow"
-                        visible: Roost.updates.newest !== "" || Roost.updates.installBusy
-                        label: "Update"
-
-                        UpdateStatus {
-                            objectName: "updatesOfferText"
-
-                            Layout.fillWidth: true
-                        }
-                    }
-
-                    // The buttons of the offer, under its text and at the
-                    // right edge, as the button of the check above: with the
-                    // text in the same row they left it a few letters wide.
-                    RowLayout {
-                        objectName: "updatesOfferButtons"
-                        Layout.fillWidth: true
-                        visible: updatesOfferRow.visible && (Roost.updates.canInstall || Roost.updates.url !== "")
-                        spacing: 8
-
-                        Item {
-                            Layout.fillWidth: true
-                        }
-
-                        FormButton {
-                            objectName: "updatesInstallButton"
-                            visible: Roost.updates.canInstall
-                            // Not off while the install runs: a press then asks
-                            // for nothing (install), and the button keeps the
-                            // keyboard focus a disabled one would lose.
-                            primary: true
-                            text: "Install and restart"
-                            onClicked: Roost.updates.install()
-                        }
-
-                        FormButton {
-                            objectName: "updatesReleaseButton"
-                            visible: Roost.updates.url !== ""
-                            text: "Release page"
-                            onClicked: {
-                                const page = Roost.updates.url;
-                                root.releaseOpened(page);
-                                if (root.opensUrls) {
-                                    Qt.openUrlExternally(page);
+                            objectName: "updatesBetaRow"
+                            visible: root.betaBuildsAvailable
+                            title: "Beta builds"
+                            help: "Also offer test builds of trunk."
+                            returnTo: updatesBetaSwitch
+                            resetName: "updatesBetaReset"
+                            modified: root.updatesBeta
+                            onReset: root.patchSettings({
+                                "updates": {
+                                    "beta": null
                                 }
+                            })
+
+                            RoostSwitch {
+                                id: updatesBetaSwitch
+
+                                objectName: "updatesBetaSwitch"
+                                Accessible.name: updatesBetaRow.title
+                                checked: false
+                                onToggled: root.patchSettings({
+                                    "updates": {
+                                        "beta": checked
+                                    }
+                                })
                             }
                         }
-                    }
 
-                    SettingHelp {
-                        visible: Roost.updates.newest !== ""
-                        text: "A newer roost is out. Dismissing it in the window does not hide it here."
+                        // The check, under both switches: a round asks for the
+                        // release and, with "Beta builds" on, for the beta too.
+                        // Under the button what the round found; "Checking…"
+                        // while one runs. The line is always in the layout,
+                        // empty when there is nothing to say, so that the page
+                        // does not jump.
+                        SettingRow {
+                            objectName: "updatesCheckRow"
+                            title: "Check now"
+                            help: "Asks for the release and, with beta builds on, for the beta."
+                            footer: Label {
+                                objectName: "updatesCheckResult"
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                font: Roost.theme.metaFont
+                                color: Roost.theme.textMuted
+                                textFormat: Text.PlainText
+                                text: Roost.updates.checking ? "Checking…" : Roost.updates.checkResult
+
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                                // The result of a round is heard when it comes;
+                                // "Checking…" is not a result, and one that the
+                                // page was made with is not news.
+                                property bool announcing: false
+
+                                Component.onCompleted: announcing = true
+                                onTextChanged: shown => {
+                                    if (announcing && shown !== "" && !Roost.updates.checking) {
+                                        Accessible.announce(shown, Accessible.Polite);
+                                    }
+                                }
+                            }
+
+                            FormButton {
+                                objectName: "updatesCheckNowButton"
+                                // Not off while a round runs: a press then asks for
+                                // nothing (checkNow), and the button keeps the
+                                // keyboard focus a disabled one would lose.
+                                enabled: Roost.updates.enabled
+                                text: "Check Updates"
+                                onClicked: Roost.updates.checkNow()
+                            }
+                        }
+
+                        // A newer release, shown whether the strip of the window
+                        // was dismissed or not (design.md §17). An install in
+                        // work keeps the row, as it keeps the strip.
+                        SettingRow {
+                            id: updatesOfferRow
+
+                            objectName: "updatesOfferRow"
+                            visible: Roost.updates.newest !== "" || Roost.updates.installBusy
+                            title: "Update"
+                            help: Roost.updates.newest !== "" ? "A newer roost is out. Dismissing it in the window does not hide it here." : ""
+                            footer: [
+                                UpdateStatus {
+                                    objectName: "updatesOfferText"
+
+                                    Layout.fillWidth: true
+                                },
+                                // The buttons of the offer, under its text and
+                                // at the right edge.
+                                RowLayout {
+                                    objectName: "updatesOfferButtons"
+                                    Layout.fillWidth: true
+                                    visible: updatesOfferRow.visible && (Roost.updates.canInstall || Roost.updates.url !== "")
+                                    spacing: 8
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+
+                                    FormButton {
+                                        objectName: "updatesInstallButton"
+                                        visible: Roost.updates.canInstall
+                                        // Not off while the install runs: a press then asks
+                                        // for nothing (install), and the button keeps the
+                                        // keyboard focus a disabled one would lose.
+                                        primary: true
+                                        text: "Install and restart"
+                                        onClicked: Roost.updates.install()
+                                    }
+
+                                    FormButton {
+                                        objectName: "updatesReleaseButton"
+                                        visible: Roost.updates.url !== ""
+                                        text: "Release page"
+                                        onClicked: {
+                                            const page = Roost.updates.url;
+                                            root.releaseOpened(page);
+                                            if (root.opensUrls) {
+                                                Qt.openUrlExternally(page);
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
                     }
                 }
 
@@ -2756,9 +2848,15 @@ ApplicationWindow {
                         text: "Plugins"
                     }
 
-                    SettingHelp {
-                        Layout.leftMargin: 0
-                        text: "A plugin that is off is not loaded. A change applies after roostd restarts."
+                    // Until the document is read the page has no rows: it says
+                    // so (21-ui.md, "Пустое и загрузка"), not nothing.
+                    Label {
+                        objectName: "pluginsLoading"
+                        Layout.fillWidth: true
+                        visible: !root.documentKnown && root.readError === ""
+                        font: Roost.theme.metaFont
+                        color: Roost.theme.textMuted
+                        text: "Loading…"
                     }
 
                     // The plugins that wait for a restart of roostd, in the
@@ -2868,68 +2966,72 @@ ApplicationWindow {
                         }
                     }
 
-                    Repeater {
-                        id: pluginRows
+                    SettingsGroup {
+                        objectName: "pluginsGroup"
+                        visible: root.documentKnown
+                        title: "Installed"
+                        help: "A plugin that is off is not loaded. A change applies after roostd restarts."
 
-                        model: root.pluginIds
+                        Repeater {
+                            id: pluginRows
 
-                        delegate: ColumnLayout {
-                            id: pluginRow
+                            model: root.pluginIds
 
-                            required property string modelData
+                            delegate: SettingRow {
+                                id: pluginRow
 
-                            // The plugin is on and the window needs it: the switch is off
-                            // (disabled). Worked out by `sync` and by a switch on, after
-                            // the keyboard has left the switch (a disabled item drops it).
-                            property bool locked: false
+                                required property string modelData
 
-                            function sync() {
-                                pluginSwitch.checked = root.pluginOn(modelData);
-                                locked = root.requiredPlugins.includes(modelData) && pluginSwitch.checked;
-                            }
+                                // The plugin is on and the window needs it: the switch is off
+                                // (disabled). Worked out by `sync` and by a switch on, after
+                                // the keyboard has left the switch (a disabled item drops it).
+                                property bool locked: false
 
-                            objectName: "pluginRow"
-                            Layout.fillWidth: true
-                            spacing: 0
+                                function sync() {
+                                    pluginSwitch.checked = root.pluginOn(modelData);
+                                    locked = root.requiredPlugins.includes(modelData) && pluginSwitch.checked;
+                                }
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 12
-
-                                ColumnLayout {
+                                objectName: "pluginRow"
+                                titleName: "pluginName"
+                                helpName: "pluginId"
+                                resetName: "pluginReset"
+                                title: root.pluginName(modelData)
+                                // The id, when the name is not it (case aside).
+                                help: root.pluginName(modelData).toLowerCase() === modelData.toLowerCase() ? "" : modelData
+                                // A plugin is on by default: off is a change.
+                                modified: !root.pluginOn(modelData) && !root.requiredPlugins.includes(modelData)
+                                returnTo: pluginSwitch
+                                onReset: {
+                                    root.setPluginOn(modelData, true);
+                                    sync();
+                                }
+                                footer: Label {
+                                    objectName: "pluginNote"
                                     Layout.fillWidth: true
-                                    spacing: 0
+                                    visible: text !== ""
+                                    wrapMode: Text.Wrap
+                                    font: Roost.theme.metaFont
+                                    color: Roost.theme.textMuted
+                                    text: root.pluginNote(pluginRow.modelData)
+                                }
 
-                                    Label {
-                                        objectName: "pluginName"
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        text: root.pluginName(pluginRow.modelData)
-                                    }
-
-                                    // The id, when the name is not it (case aside).
-                                    Label {
-                                        objectName: "pluginId"
-                                        Layout.fillWidth: true
-                                        visible: text !== ""
-                                        elide: Text.ElideRight
-                                        color: Roost.theme.textMuted
-                                        text: root.pluginName(pluginRow.modelData).toLowerCase() === pluginRow.modelData.toLowerCase() ? "" : pluginRow.modelData
-                                    }
-
-                                    // The manifest says `experimental: true`.
-                                    Label {
-                                        objectName: "pluginExperimental"
-                                        visible: root.pluginExperimental(pluginRow.modelData)
-                                        color: Roost.theme.textMuted
-                                        text: "experimental"
-                                    }
+                                // The manifest says `experimental: true`.
+                                Label {
+                                    objectName: "pluginExperimental"
+                                    visible: root.pluginExperimental(pluginRow.modelData)
+                                    color: Roost.theme.textMuted
+                                    font: Roost.theme.metaFont
+                                    text: "experimental"
                                 }
 
                                 RoostSwitch {
                                     id: pluginSwitch
 
                                     objectName: "pluginSwitch"
+                                    // As high as the reset button of the row, not as a
+                                    // switch of a form: a row of a name is not taller.
+                                    minHeight: 28
                                     // A plugin that the window needs cannot be switched
                                     // off; one that a hand edit already switched off can
                                     // be switched on.
@@ -2948,18 +3050,9 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                            }
 
-                            Label {
-                                objectName: "pluginNote"
-                                Layout.fillWidth: true
-                                visible: text !== ""
-                                wrapMode: Text.Wrap
-                                color: Roost.theme.textMuted
-                                text: root.pluginNote(pluginRow.modelData)
+                                Component.onCompleted: sync()
                             }
-
-                            Component.onCompleted: sync()
                         }
                     }
                 }
@@ -3015,44 +3108,40 @@ ApplicationWindow {
                 ColumnLayout {
                     id: keysPage
 
+                    // The rows of the page, in the order of the groups.
+                    function entries() {
+                        void keysPage.rowsMade;
+                        const found = [];
+                        for (let g = 0; g < groupRepeater.count; ++g) {
+                            const group = groupRepeater.itemAt(g);
+                            for (let at = 0; group && at < group.rowRepeater.count; ++at) {
+                                const row = group.rowRepeater.itemAt(at);
+                                if (row) {
+                                    found.push(row);
+                                }
+                            }
+                        }
+                        return found;
+                    }
+
                     // The widest key chip (its text, the mark of the user and
                     // the ×) of all the rows: the keys column of each row is
                     // no narrower, so that its columns are the same in every
                     // row and no chip is cut or goes under a button. The rows
                     // are counted to read them again when they are made anew.
-                    readonly property real chipMinimum: {
-                        void keysPage.rowsMade;
-                        let widest = 0;
-                        for (let at = 0; at < keyRepeater.count; ++at) {
-                            const row = keyRepeater.itemAt(at);
-                            widest = Math.max(widest, row ? row.chipMinimum : 0);
-                        }
-                        return widest;
-                    }
-                    // The least width of a row: its columns and their spaces.
-                    readonly property real leastWidth: {
-                        void keysPage.rowsMade;
-                        let widest = 0;
-                        for (let at = 0; at < keyRepeater.count; ++at) {
-                            const row = keyRepeater.itemAt(at);
-                            widest = Math.max(widest, row ? row.leastWidth : 0);
-                        }
-                        return widest;
-                    }
+                    readonly property real chipMinimum: entries().reduce((widest, row) => Math.max(widest, row.chipMinimum), 0)
+                    // The least width of a row: the text, or the keys and the
+                    // buttons, whichever is wider, as the row narrows.
+                    readonly property real leastWidth: entries().reduce((widest, row) => Math.max(widest, row.leastWidth), 0)
                     // The width of the keys column, the same in every row, so
                     // that the keys start at one x: what the row with most keys
                     // needs on one line, no more than the page leaves after the
-                    // title (its least), the place of Reset and Add key, and no
+                    // text (its least), the place of Reset and Add key, and no
                     // less than the widest chip.
                     readonly property real keysWidth: {
-                        void keysPage.rowsMade;
-                        let wanted = 0;
-                        let fixed = 0;
-                        for (let at = 0; at < keyRepeater.count; ++at) {
-                            const row = keyRepeater.itemAt(at);
-                            wanted = Math.max(wanted, row ? row.chipsWidth : 0);
-                            fixed = Math.max(fixed, row ? row.fixedWidth : 0);
-                        }
+                        const rows = entries();
+                        const wanted = rows.reduce((most, row) => Math.max(most, row.chipsWidth), 0);
+                        const fixed = rows.reduce((most, row) => Math.max(most, row.fixedWidth), 0);
                         return Math.max(keysPage.chipMinimum, Math.min(wanted, keysPage.width - fixed));
                     }
                     property int rowsMade: 0
@@ -3063,23 +3152,73 @@ ApplicationWindow {
                     spacing: 8
 
                     SectionTitle {
+                        id: keysTitle
+
                         text: "Keys"
                     }
 
-                    RowLayout {
-                        Layout.fillWidth: true
+                    // Option as Alt is a key setting, on macOS only.
+                    SettingsGroup {
+                        id: optionAsAltGroup
 
-                        Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            color: Roost.theme.textMuted
-                            text: "Add a key to a command, take one off, or reset the command to the keys of its plugin. The window asks roostd to write keymap.json: the file is rewritten as indented JSON, so its formatting is not kept, and a file that is not valid JSON is left alone."
+                        objectName: "optionAsAltGroup"
+                        visible: Qt.platform.os === "osx"
+                        title: "Terminal"
+
+                        SettingRow {
+                            id: optionAsAltRow
+
+                            measureWidth: root.rowWidth
+                            controlLeast: root.comboLeast
+                            objectName: "optionAsAltRow"
+                            title: "Option as Alt"
+                            help: "Which Option keys type Alt in the terminal: Option+B sends Alt+B. Off types the characters of the layout."
+                            returnTo: optionAsAltBox
+                            resetName: "optionAsAltReset"
+                            modified: root.settingsDocument.macosOptionAsAlt !== undefined
+                            onReset: root.patchSettings({
+                                "macosOptionAsAlt": null
+                            })
+                            footer: SettingProblems {
+                                objectName: "optionAsAltProblems"
+                                setting: "macosOptionAsAlt"
+                            }
+
+                            RoostComboBox {
+                                id: optionAsAltBox
+
+                                objectName: "optionAsAltBox"
+                                Accessible.name: optionAsAltRow.title
+                                Layout.preferredWidth: root.comboWidth
+                                // Fills down to its least when the row is narrow, up to its width.
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: root.comboWidth
+                                Layout.minimumWidth: root.comboLeast
+                                model: ["Off", "Left Option", "Right Option", "Both"]
+                                onActivated: index => root.patchSettings({
+                                        "macosOptionAsAlt": root.optionAsAltModes[index]
+                                    })
+                            }
                         }
+                    }
 
-                        FormButton {
-                            objectName: "openKeymapButton"
-                            text: "Open keymap.json"
-                            onClicked: root.openKeymap()
+                    SettingsGroup {
+                        id: keymapGroup
+
+                        title: "Keymap file"
+
+                        SettingRow {
+                            id: keymapRow
+
+                            measureWidth: root.rowWidth
+                            title: "keymap.json"
+                            help: "Add a key to a command, take one off, or reset the command to the keys of its plugin. The window asks roostd to write the file: it is rewritten as indented JSON, so its formatting is not kept, and a file that is not valid JSON is left alone."
+
+                            FormButton {
+                                objectName: "openKeymapButton"
+                                text: "Open keymap.json"
+                                onClicked: root.openKeymap()
+                            }
                         }
                     }
 
@@ -3158,369 +3297,255 @@ ApplicationWindow {
                         sourceComponent: keysUndoLine
                     }
 
+                    // One group for each category of the commands, a row for
+                    // each command (and each `args` and `when` of it). The
+                    // page reads the measures of the rows from here.
                     Repeater {
-                        id: keyRepeater
+                        id: groupRepeater
 
-                        model: root.keyRows
-                        onItemAdded: ++keysPage.rowsMade
-                        onItemRemoved: ++keysPage.rowsMade
+                        model: root.keyGroups
 
-                        // The heading of a category (its first row has it) and the
-                        // row. The page reads the measures of the row from here.
-                        delegate: ColumnLayout {
-                            id: keyEntry
+                        delegate: SettingsGroup {
+                            id: keyGroup
 
                             required property var modelData
-                            readonly property real chipMinimum: keyRow.chipMinimum
-                            readonly property real chipsWidth: keyRow.chipsWidth
-                            readonly property real fixedWidth: keyRow.fixedWidth
-                            readonly property real leastWidth: keyRow.leastWidth
-                            // The heading of the category, which revealFocused
-                            // brings into view with the first row of it.
-                            readonly property Item headingLabel: keyHeading
+                            readonly property Repeater rowRepeater: keyRepeater
 
-                            function buttonFor(chords) {
-                                return keyRow.buttonFor(chords);
-                            }
+                            objectName: "keymapGroup"
+                            title: modelData.title
+                            titleLabel.objectName: "keymapCategory"
 
-                            Layout.fillWidth: true
-                            spacing: keysPage.spacing
+                            Repeater {
+                                id: keyRepeater
 
-                            // As SectionTitle (a Label in a font of the theme, with
-                            // room above), one step smaller: it is under the title
-                            // of the page.
-                            Label {
-                                id: keyHeading
+                                model: keyGroup.modelData.rows
+                                onItemAdded: ++keysPage.rowsMade
+                                onItemRemoved: ++keysPage.rowsMade
 
-                                objectName: "keymapCategory"
-                                Layout.fillWidth: true
-                                Layout.topMargin: 8
-                                visible: keyEntry.modelData.heading !== ""
-                                elide: Text.ElideRight
-                                color: Roost.theme.text
-                                font: Roost.theme.groupFont
-                                text: keyEntry.modelData.heading
-                                Accessible.role: Accessible.Heading
-                                Accessible.name: text
-                            }
+                                delegate: SettingRow {
+                                    id: keyRow
 
-                            RowLayout {
-                                id: keyRow
-
-                                readonly property var modelData: keyEntry.modelData
-
-                                // The control that the keyboard goes to for a row after a
-                                // change: the × of the first of `chords` that the row
-                                // has, else "Add key".
-                                function buttonFor(chords) {
-                                    for (const chord of chords) {
+                                    required property var modelData
+                                    required property int index
+                                    readonly property real chipMinimum: {
+                                        let widest = 0;
                                         for (let at = 0; at < chips.count; ++at) {
                                             const chip = chips.itemAt(at);
-                                            if (chip !== null && keyChords.sameKey(chip.modelData.text) === keyChords.sameKey(chord)) {
-                                                return chip.removeButton;
+                                            widest = Math.max(widest, chip ? chip.implicitWidth : 0);
+                                        }
+                                        return widest;
+                                    }
+                                    // The keys of the row on one line.
+                                    readonly property real chipsWidth: {
+                                        let total = 0;
+                                        for (let at = 0; at < chips.count; ++at) {
+                                            const chip = chips.itemAt(at);
+                                            total += (chip ? chip.implicitWidth : 0) + (at > 0 ? keysFlow.spacing : 0);
+                                        }
+                                        return total;
+                                    }
+                                    // What the row has apart from the keys column: the
+                                    // text as the row asks for it (textNeed, not only
+                                    // textMinimum), or the row goes narrow.
+                                    readonly property real fixedWidth: keyRow.chrome - keyRow.textMinimum + keyRow.textNeed + 2 + controlBoxSpacing + addButton.implicitWidth
+                                    readonly property real controlBoxSpacing: 8
+                                    // The heading of the category, which revealFocused
+                                    // brings into view with the first row of it.
+                                    readonly property Item headingLabel: index === 0 ? keyGroup.titleLabel : null
+
+                                    // The control that the keyboard goes to for a row after a
+                                    // change: the × of the first of `chords` that the row
+                                    // has, else "Add key".
+                                    function buttonFor(chords) {
+                                        for (const chord of chords) {
+                                            for (let at = 0; at < chips.count; ++at) {
+                                                const chip = chips.itemAt(at);
+                                                if (chip !== null && keyChords.sameKey(chip.modelData.text) === keyChords.sameKey(chord)) {
+                                                    return chip.removeButton;
+                                                }
                                             }
                                         }
+                                        return addButton;
                                     }
-                                    return addButton;
-                                }
 
-                                // The widest chip of the row.
-                                readonly property real chipMinimum: {
-                                    let widest = 0;
-                                    for (let at = 0; at < chips.count; ++at) {
-                                        const chip = chips.itemAt(at);
-                                        widest = Math.max(widest, chip ? chip.implicitWidth : 0);
-                                    }
-                                    return widest;
-                                }
-
-                                // The keys of the row on one line.
-                                readonly property real chipsWidth: {
-                                    let total = 0;
-                                    for (let at = 0; at < chips.count; ++at) {
-                                        const chip = chips.itemAt(at);
-                                        total += (chip ? chip.implicitWidth : 0) + (at > 0 ? keysFlow.spacing : 0);
-                                    }
-                                    return total;
-                                }
-
-                                // What the row has apart from the keys column: the title
-                                // at its least, the place of Reset and Add key, and the
-                                // spaces between the four.
-                                readonly property real fixedWidth: titleColumn.Layout.minimumWidth + resetSlot.implicitWidth + addButton.implicitWidth + 3 * keyRow.spacing
-
-                                // The least width of the row is the one its layout asks for
-                                // (as Main.qml reads it): the title, the keys, Add key and
-                                // the place of Reset keep their widths, with the spaces.
-                                readonly property real leastWidth: keyRow.Layout.minimumWidth
-
-                                objectName: "keymapRow"
-                                Layout.fillWidth: true
-                                spacing: 12
-
-                                // The same columns in every row: the text takes what is
-                                // left (180 at the least), the keys column is of one width
-                                // (`keysPage.keysWidth`) and ends where the place of Reset
-                                // begins, Add key stands at the right edge. So the keys
-                                // start at one x, whatever Reset is shown or not.
-                                ColumnLayout {
-                                    id: titleColumn
-
-                                    Layout.preferredWidth: 180
-                                    Layout.minimumWidth: 180
-                                    Layout.fillWidth: true
-                                    Layout.alignment: Qt.AlignTop
-                                    spacing: 0
-
-                                    // The title, and right after its text the mark of
-                                    // a row whose keys differ from the defaults: the
-                                    // same condition as Reset (`changed`). The title
-                                    // grows to its text only, and elides when the
-                                    // column is narrower; the mark takes its room
-                                    // from the title, so the keys and the buttons
-                                    // stay where they are.
-                                    RowLayout {
+                                    objectName: "keymapRow"
+                                    controlLeast: keysPage.chipMinimum + controlBoxSpacing + addButton.implicitWidth
+                                    title: modelData.title
+                                    help: modelData.command + (modelData.when ? "  (" + modelData.when + ")" : "")
+                                    modified: modelData.changed
+                                    resetTip: "Reset to default keys"
+                                    // On the line of the first key and of Add key.
+                                    resetAlignment: Qt.AlignTop
+                                    resetEnabled: !root.keysWriting
+                                    resetLabel: "Reset the keys of " + modelData.title
+                                    titleName: "keymapTitle"
+                                    helpName: "keymapCommand"
+                                    modifiedName: "keymapChanged"
+                                    slotName: "resetKeysSlot"
+                                    resetName: "resetKeysButton"
+                                    onReset: root.resetKeys(modelData)
+                                    // The line with Undo of the reset of this row.
+                                    footer: Loader {
                                         Layout.fillWidth: true
-                                        spacing: 4
-
-                                        Label {
-                                            objectName: "keymapTitle"
-                                            Layout.fillWidth: true
-                                            Layout.maximumWidth: implicitWidth
-                                            elide: Text.ElideRight
-                                            text: keyRow.modelData.title
-                                        }
-
-                                        // Muted text in the colours of the theme; the
-                                        // tip and the name for the reader of the screen
-                                        // say what the glyph means (as IconButton's
-                                        // `tip`).
-                                        Label {
-                                            id: changedMark
-
-                                            readonly property string tip: "Changed from the default keys"
-
-                                            objectName: "keymapChanged"
-                                            visible: keyRow.modelData.changed
-                                            color: Roost.theme.textMuted
-                                            text: "*"
-                                            ToolTip.visible: changedHover.hovered
-                                            ToolTip.delay: 600
-                                            ToolTip.text: changedMark.tip
-                                            Accessible.role: Accessible.StaticText
-                                            Accessible.name: changedMark.tip
-
-                                            HoverHandler {
-                                                id: changedHover
-                                            }
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
+                                        active: root.isUndoRow(keyRow.modelData)
+                                        visible: active
+                                        sourceComponent: keysUndoLine
                                     }
 
-                                    Label {
-                                        objectName: "keymapCommand"
+                                    Flow {
+                                        id: keysFlow
+
+                                        // Fills, between its least and its greatest: a
+                                        // layout takes the preferred width of what does not
+                                        // fill as its least, and the least width of the
+                                        // window would follow the width of the page.
                                         Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        color: Roost.theme.textMuted
-                                        font: Roost.theme.metaFont
-                                        text: keyRow.modelData.command + (keyRow.modelData.when ? "  (" + keyRow.modelData.when + ")" : "")
-                                    }
-                                }
+                                        Layout.minimumWidth: keysPage.chipMinimum
+                                        Layout.preferredWidth: keysPage.keysWidth
+                                        Layout.maximumWidth: keysPage.keysWidth
+                                        Layout.alignment: Qt.AlignTop
+                                        spacing: 8
 
-                                Flow {
-                                    id: keysFlow
+                                        Repeater {
+                                            id: chips
 
-                                    // Fills, between its least and its greatest: a
-                                    // layout takes the preferred width of what does not
-                                    // fill as its least, and the least width of the
-                                    // window would follow the width of the page.
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: keysPage.chipMinimum
-                                    Layout.preferredWidth: keysPage.keysWidth
-                                    Layout.maximumWidth: keysPage.keysWidth
-                                    Layout.alignment: Qt.AlignTop
-                                    spacing: 8
+                                            model: keyRow.modelData.keys
 
-                                    Repeater {
-                                        id: chips
+                                            delegate: RowLayout {
+                                                id: keyChip
 
-                                        model: keyRow.modelData.keys
-
-                                        delegate: RowLayout {
-                                            id: keyChip
-
-                                            required property var modelData
-                                            readonly property Item removeButton: removeKeyButton
-
-                                            spacing: 4
-
-                                            // The key in a keycap for each of its keys, "+"
-                                            // between them. It is one thing to a reader of the
-                                            // screen: the text of the whole key.
-                                            Row {
-                                                id: keyCaps
-
-                                                objectName: "keymapKey"
-                                                readonly property string text: keyChip.modelData.text
+                                                required property var modelData
+                                                readonly property Item removeButton: removeKeyButton
 
                                                 spacing: 4
-                                                Accessible.role: Accessible.StaticText
-                                                Accessible.name: keyCaps.text
 
-                                                Repeater {
-                                                    model: keyChords.parts(keyCaps.text)
+                                                // The key in a keycap for each of its keys, "+"
+                                                // between them. It is one thing to a reader of the
+                                                // screen: the text of the whole key.
+                                                Row {
+                                                    id: keyCaps
 
-                                                    delegate: Row {
-                                                        id: capPart
+                                                    objectName: "keymapKey"
+                                                    readonly property string text: keyChip.modelData.text
 
-                                                        required property int index
-                                                        required property string modelData
+                                                    spacing: 4
+                                                    Accessible.role: Accessible.StaticText
+                                                    Accessible.name: keyCaps.text
 
-                                                        spacing: 4
+                                                    Repeater {
+                                                        model: keyChords.parts(keyCaps.text)
 
-                                                        Label {
-                                                            objectName: "keymapPlus"
-                                                            anchors.verticalCenter: keycap.verticalCenter
-                                                            visible: capPart.index > 0
-                                                            color: Roost.theme.textMuted
-                                                            text: "+"
-                                                            Accessible.ignored: true
-                                                        }
+                                                        delegate: Row {
+                                                            id: capPart
 
-                                                        Rectangle {
-                                                            id: keycap
+                                                            required property int index
+                                                            required property string modelData
 
-                                                            objectName: "keycap"
-                                                            readonly property string text: capPart.modelData
-
-                                                            implicitWidth: Math.max(capText.implicitWidth + 12, implicitHeight)
-                                                            implicitHeight: capText.implicitHeight + 6
-                                                            width: implicitWidth
-                                                            height: implicitHeight
-                                                            radius: Roost.theme.radiusSmall
-                                                            color: Roost.theme.controlBackground
-                                                            border.width: 1
-                                                            border.color: Roost.theme.line
+                                                            spacing: 4
 
                                                             Label {
-                                                                id: capText
-
-                                                                anchors.centerIn: parent
-                                                                text: keycap.text
+                                                                objectName: "keymapPlus"
+                                                                anchors.verticalCenter: keycap.verticalCenter
+                                                                visible: capPart.index > 0
+                                                                color: Roost.theme.textMuted
+                                                                text: "+"
                                                                 Accessible.ignored: true
+                                                            }
+
+                                                            Rectangle {
+                                                                id: keycap
+
+                                                                objectName: "keycap"
+                                                                readonly property string text: capPart.modelData
+
+                                                                implicitWidth: Math.max(capText.implicitWidth + 12, implicitHeight)
+                                                                implicitHeight: capText.implicitHeight + 6
+                                                                width: implicitWidth
+                                                                height: implicitHeight
+                                                                radius: Roost.theme.radiusSmall
+                                                                color: Roost.theme.controlBackground
+                                                                border.width: 1
+                                                                border.color: Roost.theme.line
+
+                                                                Label {
+                                                                    id: capText
+
+                                                                    anchors.centerIn: parent
+                                                                    text: keycap.text
+                                                                    Accessible.ignored: true
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
+
+                                                FormButton {
+                                                    id: removeKeyButton
+
+                                                    objectName: "removeKeyButton"
+                                                    implicitWidth: 28
+                                                    implicitHeight: 28
+                                                    leftPadding: 0
+                                                    rightPadding: 0
+                                                    text: "\u00d7"
+                                                    enabled: !root.keysWriting
+                                                    Accessible.name: "Remove " + keyChip.modelData.text + " from " + keyRow.modelData.title
+                                                    onClicked: root.removeKey(keyRow.modelData, keyChip.modelData.text)
+                                                }
                                             }
+                                        }
 
-                                            FormButton {
-                                                id: removeKeyButton
+                                        // A key of the plugins that another entry holds:
+                                        // Reset of this row does not give it back.
+                                        Repeater {
+                                            model: keyRow.modelData.held
 
-                                                objectName: "removeKeyButton"
-                                                implicitWidth: 28
-                                                implicitHeight: 28
-                                                leftPadding: 0
-                                                rightPadding: 0
-                                                text: "\u00d7"
-                                                enabled: !root.keysWriting
-                                                Accessible.name: "Remove " + keyChip.modelData.text + " from " + keyRow.modelData.title
-                                                onClicked: root.removeKey(keyRow.modelData, keyChip.modelData.text)
+                                            delegate: Label {
+                                                required property var modelData
+
+                                                objectName: "keymapHeld"
+                                                // Wraps inside the column, and asks for no
+                                                // width of it (the column's least is a chip).
+                                                width: Math.min(implicitWidth, keysFlow.width)
+                                                wrapMode: Text.Wrap
+                                                color: Roost.theme.textMuted
+                                                font: Roost.theme.metaFont
+                                                text: modelData.key + " is held by " + root.titleOf(modelData.command)
+                                            }
+                                        }
+
+                                        // A key of the row that a key of a panel type
+                                        // has too: in that panel the other command runs.
+                                        Repeater {
+                                            model: keyRow.modelData.shadowed
+
+                                            delegate: Label {
+                                                required property var modelData
+
+                                                objectName: "keymapShadowed"
+                                                width: Math.min(implicitWidth, keysFlow.width)
+                                                wrapMode: Text.Wrap
+                                                color: Roost.theme.warning
+                                                font: Roost.theme.metaFont
+                                                text: modelData.key + " is shadowed in " + modelData.when + " by " + root.titleOf(modelData.command)
                                             }
                                         }
                                     }
 
-                                    // A key of the plugins that another entry holds:
-                                    // Reset of this row does not give it back.
-                                    Repeater {
-                                        model: keyRow.modelData.held
-
-                                        delegate: Label {
-                                            required property var modelData
-
-                                            objectName: "keymapHeld"
-                                            // Wraps inside the column, and asks for no
-                                            // width of it (the column's least is a chip).
-                                            width: Math.min(implicitWidth, keysFlow.width)
-                                            wrapMode: Text.Wrap
-                                            color: Roost.theme.textMuted
-                                            font: Roost.theme.metaFont
-                                            text: modelData.key + " is held by " + root.titleOf(modelData.command)
-                                        }
-                                    }
-
-                                    // A key of the row that a key of a panel type
-                                    // has too: in that panel the other command runs.
-                                    Repeater {
-                                        model: keyRow.modelData.shadowed
-
-                                        delegate: Label {
-                                            required property var modelData
-
-                                            objectName: "keymapShadowed"
-                                            width: Math.min(implicitWidth, keysFlow.width)
-                                            wrapMode: Text.Wrap
-                                            color: Roost.theme.warning
-                                            font: Roost.theme.metaFont
-                                            text: modelData.key + " is shadowed in " + modelData.when + " by " + root.titleOf(modelData.command)
-                                        }
-                                    }
-                                }
-
-                                // The place of Reset, left of Add key, is kept while it is
-                                // not shown, so that the keys column starts at the same x
-                                // in every row; it is between the keys and the buttons, not
-                                // at the edge. What is not visible takes no click and no
-                                // Tab and is not announced.
-                                Item {
-                                    id: resetSlot
-
-                                    objectName: "resetKeysSlot"
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.minimumWidth: implicitWidth
-                                    implicitWidth: resetKeysButton.implicitWidth
-                                    implicitHeight: resetKeysButton.implicitHeight
-
-                                    // Tabler Icons' arrow-back-up: a curved arrow
-                                    // that turns back, as "undo".
+                                    // Tabler Icons' plus.
                                     IconButton {
-                                        id: resetKeysButton
+                                        id: addButton
 
-                                        objectName: "resetKeysButton"
-                                        width: parent.width
-                                        paths: '<path d="M9 14l-4 -4l4 -4" /><path d="M5 10h11a4 4 0 1 1 0 8h-1" />'
-                                        tip: "Reset to default keys"
-                                        visible: keyRow.modelData.changed
+                                        objectName: "addKeyButton"
+                                        Layout.alignment: Qt.AlignTop
+                                        Layout.minimumWidth: implicitWidth
+                                        paths: '<path d="M12 5l0 14" /><path d="M5 12l14 0" />'
+                                        tip: "Add key"
                                         enabled: !root.keysWriting
-                                        Accessible.name: "Reset the keys of " + keyRow.modelData.title
-                                        onClicked: root.resetKeys(keyRow.modelData)
+                                        Accessible.name: "Add a key to " + keyRow.modelData.title
+                                        onClicked: root.addKey(keyRow.modelData)
                                     }
                                 }
-
-                                // Tabler Icons' plus.
-                                IconButton {
-                                    id: addButton
-
-                                    objectName: "addKeyButton"
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.minimumWidth: implicitWidth
-                                    paths: '<path d="M12 5l0 14" /><path d="M5 12l14 0" />'
-                                    tip: "Add key"
-                                    enabled: !root.keysWriting
-                                    Accessible.name: "Add a key to " + keyRow.modelData.title
-                                    onClicked: root.addKey(keyRow.modelData)
-                                }
-                            }
-
-                            // The line with Undo of the reset of this row.
-                            Loader {
-                                Layout.fillWidth: true
-                                active: root.isUndoRow(keyEntry.modelData)
-                                visible: active
-                                sourceComponent: keysUndoLine
                             }
                         }
                     }

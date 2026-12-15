@@ -341,6 +341,37 @@ private slots:
                  theme->primary());
     }
 
+    // The ring of the keyboard of "Include settings" is whole: the scroll
+    // view of the form clips what lies outside it.
+    void TheRingOfTheSettingsBoxIsInsideTheScrollView() {
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* box = Window_->findChild<QQuickItem*>("includeSettingsBox");
+        QVERIFY(box != nullptr);
+        for (int step = 0; step < 300 && !box->hasActiveFocus(); ++step) {
+            QTest::keyClick(Window_, Qt::Key_Backtab, Qt::ShiftModifier);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(box->hasActiveFocus(), TIMEOUT_MS);
+        auto* ring = box->findChild<QQuickItem*>("focusRing");
+        QVERIFY(ring != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        auto* scroll = Dialog()->property("contentItem").value<QQuickItem*>();
+        QVERIFY(scroll != nullptr);
+        const QRectF visible = scroll->mapRectToScene(scroll->boundingRect());
+        const QRectF shown = ring->mapRectToScene(ring->boundingRect());
+        QVERIFY2(visible.contains(shown),
+                 qPrintable(QString("the ring %1,%2 %3x%4 is not inside the "
+                                    "scroll view %5,%6 %7x%8")
+                                .arg(shown.x())
+                                .arg(shown.y())
+                                .arg(shown.width())
+                                .arg(shown.height())
+                                .arg(visible.x())
+                                .arg(visible.y())
+                                .arg(visible.width())
+                                .arg(visible.height())));
+    }
+
     void TheSettingsBoxAddsTheStoreFiles() {
         QFile store(Dir_.filePath("config/sessions.json"));
         QVERIFY(store.open(QIODevice::WriteOnly));

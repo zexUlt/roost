@@ -179,6 +179,14 @@ Item {
         openSwitch.checked = settings.openInChat === true;
     }
 
+    function writeOpenInChat(value) {
+        Roost.store.patch(pluginId, {
+            "settings": {
+                "openInChat": value
+            }
+        }, error => read());
+    }
+
     function read() {
         Roost.store.get(pluginId, (error, result) => {
             if (!error) {
@@ -207,32 +215,30 @@ Item {
         width: parent.width
         spacing: 8
 
-        ColumnLayout {
+        SettingsGroup {
             id: adapterSection
 
             objectName: "chatAdapterSection"
-            Layout.fillWidth: true
-            Layout.bottomMargin: 8
             visible: root.known
-            spacing: 8
+            title: "Adapter"
 
-            Label {
-                text: "Claude ACP adapter"
-                font: Roost.theme.uiFont
-                color: Roost.theme.text
-            }
+            SettingsRow {
+                id: adapterRow
 
-            Label {
-                objectName: "chatAdapterText"
-                Layout.fillWidth: true
-                text: root.known ? root.adapterText(root.runtime) : ""
-                font: Roost.theme.withWeight(Roost.theme.metaFont, Roost.theme.metaFont.weight, true)
-                color: root.runtimeState === "failed" ? Roost.theme.error : Roost.theme.textSecondary
-                wrapMode: Text.Wrap
-            }
-
-            RowLayout {
-                spacing: 8
+                title: "Claude ACP adapter"
+                help: root.known ? root.adapterText(root.runtime) : ""
+                helpName: "chatAdapterText"
+                helpFont: Roost.theme.withWeight(Roost.theme.metaFont, Roost.theme.metaFont.weight, true)
+                helpColor: root.runtimeState === "failed" ? Roost.theme.error : Roost.theme.textSecondary
+                footer: Label {
+                    objectName: "chatAdapterError"
+                    Layout.fillWidth: true
+                    visible: root.setupError !== ""
+                    text: root.setupError
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.error
+                    wrapMode: Text.Wrap
+                }
 
                 // Download and Retry. While the download runs it stays, does
                 // nothing and says so, and Cancel is another button beside it:
@@ -274,36 +280,33 @@ Item {
                     }
                 }
             }
-
-            Label {
-                objectName: "chatAdapterError"
-                Layout.fillWidth: true
-                visible: root.setupError !== ""
-                text: root.setupError
-                font: Roost.theme.metaFont
-                color: Roost.theme.error
-                wrapMode: Text.Wrap
-            }
         }
 
-        RoostSwitch {
-            id: openSwitch
+        SettingsGroup {
+            title: "Sessions"
 
-            objectName: "openInChatSwitch"
-            text: "Open sessions in the chat"
-            onToggled: Roost.store.patch(root.pluginId, {
-                "settings": {
-                    "openInChat": checked
+            SettingsRow {
+                id: openRow
+
+                title: "Open sessions in the chat"
+                help: "Claude sessions open in the native chat instead of the terminal. Other agents, and terminals added with \"Split with…\", stay in the terminal."
+                // Off is the default.
+                modified: openSwitch.checked
+                returnTo: openSwitch
+                resetName: "openInChatReset"
+                onReset: {
+                    openSwitch.checked = false;
+                    root.writeOpenInChat(false);
                 }
-            }, error => root.read())
-        }
 
-        Label {
-            Layout.fillWidth: true
-            text: "Claude sessions open in the native chat instead of the terminal. Other agents, and terminals added with \"Split with…\", stay in the terminal."
-            font: Roost.theme.metaFont
-            color: Roost.theme.textSecondary
-            wrapMode: Text.Wrap
+                RoostSwitch {
+                    id: openSwitch
+
+                    objectName: "openInChatSwitch"
+                    Accessible.name: openRow.title
+                    onToggled: root.writeOpenInChat(checked)
+                }
+            }
         }
     }
 

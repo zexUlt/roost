@@ -784,6 +784,40 @@ private slots:
         QCOMPARE(FocusedName(*window), QString("addCommand"));
     }
 
+    // A label stands nearer its own box than the next one: the gap to the next
+    // box is at least twice the gap inside one.
+    void TheGapBetweenEventBoxesIsWiderThanInsideOne() {
+        auto window =
+            OpenWithCommands({QJsonObject{{"name", "all"}, {"run", "true"}}});
+        QVERIFY(window);
+        QQuickItem* blocked = InRow(*window, 0, "commandBlocked");
+        QQuickItem* done = InRow(*window, 0, "commandDone");
+        QVERIFY(blocked != nullptr && done != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(blocked->width() > 0 && done->width() > 0,
+                                 TIMEOUT_MS);
+        const auto markOf = [](QQuickItem* box) {
+            return box->property("indicator").value<QQuickItem*>();
+        };
+        const auto* label =
+            blocked->property("contentItem").value<QQuickItem*>();
+        QVERIFY(label != nullptr);
+        const qreal inside =
+            label
+                ->mapToScene(
+                    QPointF(label->property("leftPadding").toReal(), 0))
+                .x() -
+            markOf(blocked)
+                ->mapToScene(QPointF(markOf(blocked)->width(), 0))
+                .x();
+        const qreal between =
+            markOf(done)->mapToScene(QPointF(0, 0)).x() -
+            blocked->mapToScene(QPointF(blocked->width(), 0)).x();
+        QVERIFY2(
+            between >= 2 * inside,
+            qPrintable(
+                QString("between %1, inside %2").arg(between).arg(inside)));
+    }
+
     // The checkboxes of the events and the switch of a command are written with
     // the whole list; a command that stores no events shows all three.
     void TheEventsAndTheSwitchOfACommandAreWritten() {

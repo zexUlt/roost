@@ -1024,6 +1024,9 @@ private slots:
         QTest::newRow("settings object with a title that is no string")
             << page(QJsonObject{{"qml", "qml/Settings.qml"}, {"title", 1}})
             << "contributes.settings.title";
+        QTest::newRow("settings object with an icon that is no string")
+            << page(QJsonObject{{"qml", "qml/Settings.qml"}, {"icon", 1}})
+            << "contributes.settings.icon";
         QTest::newRow("settings object with a null title")
             << page(QJsonObject{{"qml", "qml/Settings.qml"},
                                 {"title", QJsonValue::Null}})
@@ -1045,6 +1048,19 @@ private slots:
                      .value("title")
                      .toString(),
                  QString("Notifications"));
+        // The icon is a name, and is optional too.
+        const auto iconed = ParseManifest(
+            Json(With(Minimal(), "contributes",
+                      QJsonObject{
+                          {"settings", QJsonObject{{"qml", "qml/Settings.qml"},
+                                                   {"icon", "bell"}}}})),
+            DIRECTORY);
+        QVERIFY2(iconed, qPrintable(Why(iconed)));
+        QCOMPARE(iconed->Contributes.value("settings")
+                     .toObject()
+                     .value("icon")
+                     .toString(),
+                 QString("bell"));
         // The title is optional.
         const auto untitled = ParseManifest(
             Json(With(Minimal(), "contributes",

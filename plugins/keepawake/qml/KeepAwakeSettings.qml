@@ -28,6 +28,14 @@ Item {
         errorText = typeof state.error === "string" ? state.error : "";
     }
 
+    function writeEnabled(value) {
+        Roost.store.patch(pluginId, {
+            "settings": {
+                "enabled": value
+            }
+        }, error => read());
+    }
+
     function read() {
         Roost.store.get(pluginId, (error, result) => {
             if (!error) {
@@ -44,35 +52,41 @@ Item {
         width: parent.width
         spacing: 8
 
-        RoostSwitch {
-            id: enabledSwitch
+        SettingsGroup {
+            title: "Sleep"
 
-            objectName: "enabledSwitch"
-            text: "Keep the computer awake while a session works"
-            onToggled: Roost.store.patch(root.pluginId, {
-                "settings": {
-                    "enabled": checked
+            SettingsRow {
+                id: enabledRow
+
+                title: "Keep the computer awake while a session works"
+                help: "The screen may still turn off. The computer sleeps as usual when no session works."
+                // Off is the default.
+                modified: enabledSwitch.checked
+                returnTo: enabledSwitch
+                resetName: "enabledReset"
+                onReset: {
+                    enabledSwitch.checked = false;
+                    root.writeEnabled(false);
                 }
-            }, error => root.read())
-        }
+                footer: Label {
+                    objectName: "keepAwakeError"
+                    Layout.fillWidth: true
+                    visible: root.errorText !== ""
+                    text: "Cannot keep the computer awake: " + root.errorText
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.error
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
+                }
 
-        Label {
-            Layout.fillWidth: true
-            text: "The screen may still turn off. The computer sleeps as usual when no session works."
-            font: Roost.theme.metaFont
-            color: Roost.theme.textSecondary
-            wrapMode: Text.Wrap
-        }
+                RoostSwitch {
+                    id: enabledSwitch
 
-        Label {
-            objectName: "keepAwakeError"
-            Layout.fillWidth: true
-            visible: root.errorText !== ""
-            text: "Cannot keep the computer awake: " + root.errorText
-            font: Roost.theme.metaFont
-            color: Roost.theme.error
-            wrapMode: Text.Wrap
-            Accessible.role: Accessible.AlertMessage
+                    objectName: "enabledSwitch"
+                    Accessible.name: enabledRow.title
+                    onToggled: root.writeEnabled(checked)
+                }
+            }
         }
     }
 
