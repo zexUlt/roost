@@ -13,7 +13,7 @@ CheckBox {
     id: control
 
     // The least height; the text and the paddings may make it more.
-    property real minHeight: 34
+    property real minHeight: Roost.theme.controlHeight
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     font: Roost.theme.rowFont

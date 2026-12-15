@@ -14,7 +14,26 @@ ComboBox {
     // The name of the box for the assistive technology.
     property string label: ""
     // The least height; the text and the paddings may make it more.
-    property real minHeight: 38
+    property real minHeight: Roost.theme.fieldHeight
+
+    // The width that shows the widest choice whole: its text, the paddings,
+    // and the arrow with the gap before it. For an owner that sizes
+    // the box: `Math.max(number, widestWidth)`.
+    readonly property real widestWidth: {
+        void control.count;
+        void metrics.font;
+        let widest = 0;
+        for (let at = 0; at < control.count; ++at) {
+            widest = Math.max(widest, metrics.advanceWidth(control.textAt(at)));
+        }
+        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.indicator.width + control.spacing + 2;
+    }
+
+    FontMetrics {
+        id: metrics
+
+        font: control.font
+    }
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     leftPadding: 12
@@ -64,7 +83,7 @@ ComboBox {
         required property int index
 
         width: ListView.view ? ListView.view.width : control.width
-        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
+        implicitHeight: Math.max(Roost.theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
         leftPadding: 12
         highlighted: control.highlightedIndex === index
         font: Roost.theme.rowFont

@@ -16,7 +16,7 @@ Switch {
     id: control
 
     // The least height; the text and the paddings may make it more.
-    property real minHeight: 38
+    property real minHeight: Roost.theme.fieldHeight
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     font: Roost.theme.uiFont

@@ -1389,6 +1389,47 @@ private slots:
         Snapshot("small-window");
     }
 
+    // At twice the usual font of the interface (uiFontSize 26) the lines of
+    // the footer are inside the card, and the footer is as
+    // high as its two lines ask: the expectation comes from the lines' own
+    // heights, not from a pixel ratio.
+    void TheFooterGrowsWithTheFont() {
+        FailOnWarnings();
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenByKey();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Snapshot("font-default");
+        const QFuture<rpc::Result> writing = Api_->Store().Set(
+            QStringLiteral("settings"), QJsonObject{{"uiFontSize", 26}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result());
+        const QQuickItem* const keys = PaletteItem("paletteFooterKeys");
+        const QQuickItem* const back = PaletteItem("paletteFooterBack");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            keys->property("font").value<QFont>().pointSizeF() > 20,
+            TIMEOUT_MS);
+        const QQuickItem* const footer = back->parentItem();
+        const auto bottomOfTheFooter = [&] {
+            return back->mapToItem(Card(), QPointF(0, back->height())).y();
+        };
+        // The card is laid out again for the larger lines; the picture is of
+        // the card that fits them, or of the one that does not.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            footer->height() >= keys->implicitHeight() + back->implicitHeight(),
+            TIMEOUT_MS);
+        QSignalSpy frame(Window(), &QQuickWindow::frameSwapped);
+        Window()->update();
+        QVERIFY(frame.wait(TIMEOUT_MS));
+        Snapshot("font26");
+        QTRY_VERIFY_WITH_TIMEOUT(bottomOfTheFooter() <= Card()->height(),
+                                 TIMEOUT_MS);
+    }
+
     // Typing from many rows to one: the card grows and shrinks downward only,
     // so the field stays where it was in the window.
     void TheFieldDoesNotMoveWhileTyping() {

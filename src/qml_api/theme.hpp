@@ -126,6 +126,12 @@ class Theme : public QObject {
     Q_PROPERTY(int panelPadding READ panelPadding CONSTANT)
     Q_PROPERTY(int rowHeight READ rowHeight CONSTANT)
     Q_PROPERTY(int rowGap READ rowGap CONSTANT)
+    // The least heights of a button or a menu item, a field, and a button of
+    // a picture only; a control with text is `Math.max` of one of them and
+    // its text with the paddings (21-ui.md, "Плотность").
+    Q_PROPERTY(int controlHeight READ controlHeight CONSTANT)
+    Q_PROPERTY(int fieldHeight READ fieldHeight CONSTANT)
+    Q_PROPERTY(int iconButtonSize READ iconButtonSize CONSTANT)
     Q_PROPERTY(int focusRingWidth READ focusRingWidth CONSTANT)
     Q_PROPERTY(int cursorRingWidth READ cursorRingWidth CONSTANT)
     // The type scale: uiFont at a ratio of its size (and at a weight), so it
@@ -263,6 +269,9 @@ public:
     static constexpr int panelPadding() { return 16; }
     static constexpr int rowHeight() { return 56; }
     static constexpr int rowGap() { return 3; }
+    static constexpr int controlHeight() { return 34; }
+    static constexpr int fieldHeight() { return 38; }
+    static constexpr int iconButtonSize() { return 28; }
     static constexpr int focusRingWidth() { return 3; }
     static constexpr int cursorRingWidth() { return 2; }
     // The font with another weight, and the digits of one width if asked; all

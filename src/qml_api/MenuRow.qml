@@ -7,7 +7,7 @@ import QtQuick.Layouts
 MenuItem {
     id: control
 
-    implicitHeight: 34
+    implicitHeight: Math.max(Roost.theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
     Accessible.role: Accessible.MenuItem
     Accessible.name: control.text
     leftPadding: 12

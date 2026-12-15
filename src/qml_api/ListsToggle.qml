@@ -15,8 +15,8 @@ RoostIconButton {
     // The lists are shown: the button hides them; otherwise it shows them.
     property bool listsShown: true
 
-    implicitWidth: 34
-    minHeight: 34
+    implicitWidth: Roost.theme.controlHeight
+    minHeight: Roost.theme.controlHeight
     tip: control.listsShown ? "Hide lists" : "Show lists"
     focusPolicy: Qt.TabFocus
     paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'

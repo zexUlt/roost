@@ -646,7 +646,7 @@ Popup {
 
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.preferredHeight: 56
+            Layout.preferredHeight: Math.max(56, footerKeys.implicitHeight + footerBack.implicitHeight + 3 * spacing)
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             spacing: 4
@@ -656,6 +656,8 @@ Popup {
             }
 
             Label {
+                id: footerKeys
+
                 objectName: "paletteFooterKeys"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
@@ -663,6 +665,8 @@ Popup {
             }
 
             Label {
+                id: footerBack
+
                 objectName: "paletteFooterBack"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary

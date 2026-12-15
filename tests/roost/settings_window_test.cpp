@@ -1941,6 +1941,126 @@ private slots:
         DrawPages(*window, "dark-narrow-", true);
     }
 
+    // The text of the window that is cut: a Text that elides what it shows.
+    static QStringList CutTexts(const SettingsWindow& window) {
+        QStringList cut;
+        QList<QQuickItem*> todo{window.Window()->contentItem()};
+        while (!todo.isEmpty()) {
+            const QQuickItem* item = todo.takeLast();
+            todo.append(item->childItems());
+            if (item->isVisible() && item->width() > 0 &&
+                item->metaObject()->indexOfProperty("truncated") >= 0 &&
+                item->property("truncated").toBool()) {
+                cut.append(item->objectName() + ": " +
+                           item->property("text").toString());
+            }
+        }
+        return cut;
+    }
+
+    // The window at a size of the font of the interface, with the pages of
+    // the drawn plugins, at the default size of the window.
+    std::unique_ptr<SettingsWindow> OpenWindowAtFont(int size) {
+        if (!Daemon_->Stop() ||
+            !WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                       QByteArray(R"({"uiFontSize": )") +
+                           QByteArray::number(size) + "}") ||
+            !StartWithTheDrawnPlugins()) {
+            return nullptr;
+        }
+        auto window = OpenWindow(false);
+        if (window && OpenAt(*window, QVariant())) {
+            return window;
+        }
+        return nullptr;
+    }
+
+    // At uiFontSize 26, twice the usual, no page of the window cuts its text
+    // (a name in the list of the categories, a control that shows a family or
+    // a size) and no control leaves its card, at the default size of the
+    // window.
+    void NoTextIsCutAtAGreatFontOfTheInterface() {
+        auto window = OpenWindowAtFont(26);
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Keep awake") &&
+                CategoryTitles(*window).contains("Notifications"),
+            TIMEOUT_MS);
+        for (const auto& [key, probe, step] : DrawnPages()) {
+            Choose(*window, key);
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, probe), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(window->Find(probe)->width() > 0,
+                                     TIMEOUT_MS);
+            if (step == "chat") {
+                QTRY_VERIFY_WITH_TIMEOUT(!AdapterText(*window).isEmpty(),
+                                         TIMEOUT_MS);
+            }
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(testing::SaveSnapshot(window->Window(), "font26-" + step));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                CutTexts(*window).isEmpty(),
+                qPrintable(key + ": cut: " + CutTexts(*window).join("; ")),
+                TIMEOUT_MS);
+            for (const QQuickItem* row : ShownSettingsRows(*window)) {
+                const auto edges = ControlEdges(row);
+                const QQuickItem* card = row->parentItem();
+                QVERIFY2(
+                    !edges ||
+                        edges->second <=
+                            card->mapToScene(QPointF(card->width(), 0)).x(),
+                    qPrintable(key + ": " + row->property("title").toString() +
+                               ": the control is outside its card"));
+            }
+            // At the least width of the page the card is still in the
+            // scroll area, not under its edge or the window's.
+            ResizeWindow(*window, QSize(MinimumWidth(*window), 900));
+            QVERIFY(WaitForFrames(*window));
+            const QQuickItem* scroll = window->Find("settingsScroll");
+            const qreal viewRight =
+                scroll->mapToScene(QPointF(scroll->width(), 0)).x();
+            for (const QQuickItem* row : ShownSettingsRows(*window)) {
+                const QQuickItem* card = row->parentItem();
+                QTRY_VERIFY2_WITH_TIMEOUT(
+                    card->mapToScene(QPointF(card->width(), 0)).x() <=
+                        viewRight + 0.5,
+                    qPrintable(key + ": " + row->property("title").toString() +
+                               ": the card is wider than the page"),
+                    TIMEOUT_MS);
+            }
+        }
+    }
+
+    // The window made with no size of its own is no smaller than its least
+    // size on any page at a great font too: the least size grows with the
+    // font, and a plugin page that comes late grows it, the default does not
+    // stay below it.
+    void TheDefaultSizeIsNotBelowTheLeastSizeAtAGreatFont() {
+        auto window = OpenWindowAtFont(30);
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Keep awake") &&
+                CategoryTitles(*window).contains("Notifications"),
+            TIMEOUT_MS);
+        for (const auto& [key, probe, step] : DrawnPages()) {
+            Choose(*window, key);
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, probe), TIMEOUT_MS);
+            if (step == "chat") {
+                QTRY_VERIFY_WITH_TIMEOUT(!AdapterText(*window).isEmpty(),
+                                         TIMEOUT_MS);
+            }
+            QVERIFY(WaitForFrames(*window));
+            const QString shown =
+                key + ": " + QString::number(window->Window()->width()) +
+                " < " + QString::number(MinimumWidth(*window));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                window->Window()->width() >= MinimumWidth(*window) &&
+                    window->Window()->height() >= MinimumHeight(*window),
+                qPrintable(shown), TIMEOUT_MS);
+        }
+        QVERIFY2(CutTexts(*window).isEmpty(),
+                 qPrintable(CutTexts(*window).join("; ")));
+    }
+
     void TheSectionOfThePluginIsShown() {
         auto window = OpenWindow();
         QVERIFY(window);

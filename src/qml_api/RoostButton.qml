@@ -29,7 +29,7 @@ Button {
     // The key of the command of the button, "" if it has none.
     property string key: ""
     // The least height; the paddings and the text may make it more.
-    property real minHeight: control.variant === "link" ? 28 : 34
+    property real minHeight: control.variant === "link" ? Roost.theme.iconButtonSize : Roost.theme.controlHeight
     // The least width of the frame; the text and the paddings may make it more.
     property real minWidth: control.isLink ? 0 : 64
     // A quiet button that is off keeps its plate and its frame (FormButton's

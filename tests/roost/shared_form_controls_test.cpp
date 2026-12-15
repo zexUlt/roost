@@ -5,6 +5,7 @@
 // owner can bind. The real types in a plain window, offscreen, without roostd.
 
 #include <QAccessible>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -134,6 +135,7 @@ private slots:
                     editable: true
                     model: ["info"]
                 }
+                MenuRow { objectName: "rowFree"; x: 0; y: 300; text: "Free" }
                 RoostMenu {
                     objectName: "menu"
                     MenuRow { objectName: "rowCopy"; text: "Copy"; key: "Cmd+C" }
@@ -413,6 +415,38 @@ private slots:
             item->setProperty("font", font);
             QVERIFY2(item->implicitHeight() > 60.0, name);
         }
+    }
+
+    // `widestWidth` is the width that shows the longest choice whole: at it
+    // the box that cut the choice at 90 does not cut it.
+    void TheWidestWidthShowsTheLongestChoiceWhole() {
+        QQuickItem* const combo = Find("comboLong");
+        auto* const choice =
+            combo->property("contentItem").value<QQuickItem*>();
+        QTRY_VERIFY_WITH_TIMEOUT(choice->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+        const double widest = combo->property("widestWidth").toDouble();
+        QVERIFY(widest > 90);
+        combo->setWidth(widest);
+        QTRY_VERIFY_WITH_TIMEOUT(!choice->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    // A row of the menu is `controlHeight` high at least and as high as its
+    // text asks at a large font (21-ui.md, "Плотность"): the line of the font
+    // is derived from the font itself, not from a pixel ratio.
+    void AMenuRowGrowsWithItsFont() {
+        QQuickItem* const row = Find("rowFree");
+        QCOMPARE(row->implicitHeight(), 34.0);
+        QFont font = row->property("font").value<QFont>();
+        font.setPixelSize(80);
+        row->setProperty("font", font);
+        const double line = QFontMetricsF(font).height();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            row->implicitHeight() >=
+                line + row->property("topPadding").toDouble() +
+                    row->property("bottomPadding").toDouble(),
+            TIMEOUT_MS);
     }
 
     // The controls have the width of their content, not of their parent: a

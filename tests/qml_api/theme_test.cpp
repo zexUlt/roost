@@ -233,10 +233,13 @@ private slots:
         FailOnWarnings();
         const Theme theme;
         const QHash<QByteArray, int> sizes{
-            {"radiusCard", 12},    {"cornerInset", 5},     {"radiusControl", 6},
-            {"radiusSmall", 5},    {"windowMargin", 16},   {"panelGap", 12},
-            {"panelPadding", 16},  {"rowHeight", 56},      {"rowGap", 3},
-            {"focusRingWidth", 3}, {"cursorRingWidth", 2},
+            {"radiusCard", 12},     {"cornerInset", 5},
+            {"radiusControl", 6},   {"radiusSmall", 5},
+            {"windowMargin", 16},   {"panelGap", 12},
+            {"panelPadding", 16},   {"rowHeight", 56},
+            {"rowGap", 3},          {"focusRingWidth", 3},
+            {"cursorRingWidth", 2}, {"controlHeight", 34},
+            {"fieldHeight", 38},    {"iconButtonSize", 28},
         };
         int found = 0;
         const QMetaObject& meta = Theme::staticMetaObject;

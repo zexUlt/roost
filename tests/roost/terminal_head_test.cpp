@@ -692,6 +692,15 @@ private slots:
         QVERIFY(head != nullptr && heading != nullptr);
         QCOMPARE(head->height(), 76.0);
 
+        // Twice the usual size (26): the lines are inside the head.
+        WriteSettings({{"uiFontSize", 26}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            head->height() > 76 && heading->y() >= 0 &&
+                heading->y() + heading->height() <= head->height() &&
+                TerminalOf("terminal")->y() == head->height(),
+            TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "font26"));
+
         WriteSettings({{"uiFontSize", 36}});
         QTRY_VERIFY_WITH_TIMEOUT(head->height() > 76, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(

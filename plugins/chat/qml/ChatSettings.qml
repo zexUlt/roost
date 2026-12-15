@@ -28,6 +28,7 @@ Item {
     property string pluginId
 
     implicitHeight: column.implicitHeight
+    Layout.minimumWidth: Math.max(adapterSection.leastWidth, sessionsSection.leastWidth)
 
     // shortcut: only claude has a reader to download; when a second agent has
     // one, the page walks the agents with the capability chat of plugins.list.
@@ -283,6 +284,8 @@ Item {
         }
 
         SettingsGroup {
+            id: sessionsSection
+
             title: "Sessions"
 
             SettingsRow {

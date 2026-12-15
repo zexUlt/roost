@@ -15,6 +15,10 @@ ColumnLayout {
     readonly property alias titleLabel: heading
     readonly property alias helpLabel: helpText
     readonly property alias card: frame
+    // The least width of the card: its widest row. A page declares the widest
+    // of its groups as its own (`Layout.minimumWidth`), so that the window does
+    // not go narrower than the rows.
+    readonly property real leastWidth: frame.Layout.minimumWidth
     // Where the card starts, from the top of the group: the heading and the
     // help over it with the gaps. Not read from the layout, so it holds for a
     // group that is not shown.

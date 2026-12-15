@@ -20,6 +20,7 @@ Item {
     property string errorText: ""
 
     implicitHeight: column.implicitHeight
+    Layout.minimumWidth: sleepGroup.leastWidth
 
     function showDocument(document) {
         const settings = document && typeof document.settings === "object" && document.settings !== null ? document.settings : {};
@@ -53,6 +54,8 @@ Item {
         spacing: 8
 
         SettingsGroup {
+            id: sleepGroup
+
             title: "Sleep"
 
             SettingsRow {
