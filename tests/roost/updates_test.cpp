@@ -404,6 +404,14 @@ private:
         return Singleton_->updates()->property("downloadError").toString();
     }
 
+    // A beta request that meets the API limit says so in the log, once.
+    static void IgnoreBetaLimitWarning() {
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: the check for a beta build is "
+                               "rate-limited"));
+    }
+
     // A download that fails says so in the log, once.
     static void ExpectFailure(const QString& reason) {
         QTest::ignoreMessage(
@@ -2125,6 +2133,7 @@ private slots:
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::RateLimited());
         Updates updates;
+        IgnoreBetaLimitWarning();
         CheckAs(updates, "0.8.0", BetaOn());
         QCOMPARE(updates.checkResult(),
                  QString("Beta not checked: GitHub API rate limit, try later"));
@@ -2144,6 +2153,7 @@ private slots:
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::RateLimited());
         Updates updates;
+        IgnoreBetaLimitWarning();
         CheckAs(updates, "0.8.0", BetaOn());
         QCOMPARE(updates.available(), QString());
         QCOMPARE(updates.checkResult(),
@@ -2162,9 +2172,9 @@ private slots:
         QCOMPARE(updates.available(), QString());
     }
 
-    // The beta is only in the API: with the limit used up it is silently not
-    // asked again, while the release is found by the page.
-    void ABetaWithAnExhaustedLimitKeepsItsAnswerSilently() {
+    // The beta is only in the API: with the limit used up it is not
+    // asked again (one warning), while the release is found by the page.
+    void ABetaWithAnExhaustedLimitKeepsItsAnswer() {
         Serve(200, {});
         Server_->Serve("/releases/latest", ReleaseServer::Route::RateLimited());
         Server_->Serve("/github/releases/latest",
@@ -2186,6 +2196,10 @@ private slots:
 
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::RateLimited());
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: the check for a beta build is "
+                               "rate-limited"));
         const qsizetype before = checked.size();
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= before + 3, TIMEOUT_MS);
         QCOMPARE(updates.available(), QString("0.8.2-beta.20261130.2105"));
@@ -2405,8 +2419,9 @@ private slots:
 
     // `beta` is a rolling tag: the offer was A, a push has made the release B,
     // and the files under `beta` are B's. The download of A fails on the
-    // signature; one new check follows, the offer is B, and B downloads.
-    void AFailedDownloadOfAStaleBetaChecksAgain() {
+    // signature; the offer moves to B without a request to the API, and B
+    // downloads.
+    void AFailedDownloadOfAStaleBetaMovesTheOffer() {
         ServeBeta();
         const QString stale = "9.9.10-beta.20980101.0000";
         Server_->Serve(
@@ -2425,22 +2440,19 @@ private slots:
         ExpectFailure("the signed comment is");
         updates.download();
         QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
-        // One check for one failure, no more.
-        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
         QTRY_VERIFY_WITH_TIMEOUT(updates.canDownload(), TIMEOUT_MS);
         QSignalSpy ready(&updates, &Updates::packageReady);
         updates.download();
         QTRY_COMPARE_WITH_TIMEOUT(DownloadState(), QString("ready"),
                                   TIMEOUT_MS);
         QCOMPARE(ready.size(), 1);
-        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
     }
 
-    // The offer is beta A, the files under `beta` are signed for the newer B
-    // (the release is B too): the click fails verification, the window asks
-    // again at once (no timer), the status line says a newer build appeared,
-    // the offer is B, and the next click installs B.
-    void AClickOnAStaleBetaChecksAndTheNextOneInstallsTheNewOne() {
+    // The offer is beta A, the files under `beta` are signed for the newer B,
+    // and the API is rate-limited: the click fails verification, the offer
+    // becomes B with no request to the API, and the next click installs B.
+    void AClickOnAStaleBetaMovesTheOfferWithoutTheApi() {
         ServeBeta();
         const QString stale = "9.9.10-beta.20980101.0000";
         Server_->Serve(
@@ -2453,7 +2465,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
         QCOMPARE(Available(), stale);
         Server_->Serve("/releases/tags/beta",
-                       ReleaseServer::Route::Serving(BetaRelease()));
+                       ReleaseServer::Route::RateLimited());
         Updates& updates = *Singleton_->updates();
         QStringList said;
         connect(&updates, &Updates::changed, this, [&] {
@@ -2464,16 +2476,18 @@ private slots:
         ExpectFailure("the signed comment is");
         ClickItem(InstallButton());
         QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
-        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
-        QVERIFY(said.contains(
-            QString("A newer build appeared: roost v%1").arg(BETA_BUILD)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            said.contains(QString("A newer build was found: roost v%1. Click "
+                                  "again to install it")
+                              .arg(BETA_BUILD)),
+            TIMEOUT_MS);
         QVERIFY(!said.join('\n').contains("the signed comment is"));
         QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
-        QVERIFY(updates.installError().isEmpty());
         ClickItem(InstallButton());
         QTRY_COMPARE_WITH_TIMEOUT(Quits_, 1, InstallWaitMs());
         QCOMPARE(StripText(), QString("Installing roost v%1…").arg(BETA_BUILD));
-        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
+        // Neither click asked the API.
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
     }
 
     // The files are signed for an older beta than the offer, or as a release

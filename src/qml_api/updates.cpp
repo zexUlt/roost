@@ -531,6 +531,41 @@ void Updates::install() {
     emit changed();
 }
 
+// The files of the offer are signed (both signatures good) as a newer release
+// of its channel: that release is the offer, its assets are at the known
+// addresses (as readLatestPage has them), and the next click installs it.
+void Updates::moveOfferTo(const ReleaseVersion& version) {
+    const QString text = versionText(version);
+    const QString tag = version.Beta ? QString::fromLatin1(BETA_TAG)
+                                     : QStringLiteral("v") + text;
+    const QString prefix = assetUrlPrefix(tag);
+    QList<UpdateAsset> assets;
+    for (const QString& name :
+         {packageAssetName(text), QStringLiteral("SHA256SUMS"),
+          QStringLiteral("SHA256SUMS.minisig")}) {
+        if (!name.isEmpty()) {
+            assets.append({.Name = name, .Url = prefix + name});
+        }
+    }
+    const bool waiting = Phase_ == EInstall::Waiting;
+    const QString page = version.Beta ? Url_
+                                      : QLatin1StringView(RELEASE_PAGE_PREFIX) +
+                                            QStringLiteral("tag/") + tag;
+    if (version.Beta) {
+        betaSucceeded(text, page, assets);
+    } else {
+        succeeded(text, page, assets);
+    }
+    if (waiting) {
+        Phase_ = EInstall::Failed;
+        InstallError_ = QStringLiteral(
+                            "A newer build was found: roost v%1. Click again "
+                            "to install it")
+                            .arg(text);
+        emit changed();
+    }
+}
+
 void Updates::onDownloadChanged() {
     // `beta` is a rolling tag: the offer may be of a release that a newer push
     // has replaced, and then its files fail on the signature, the sums or a
@@ -538,26 +573,27 @@ void Updates::onDownloadChanged() {
     // of a beta offer is one new check: the offer moves to the new beta, or is
     // withdrawn. Not a retry: nothing is downloaded again by it.
     // Files signed as a newer release of the offer's channel are that case
-    // for certain: the check follows each click that meets it, and the text
-    // says so. Files signed as anything else (older, the other channel) are
-    // an error that no check mends; a failure that says no release (a 404, a
-    // bad signature) gets one check per offer.
+    // for certain, and the signature is good: the offer moves to that version
+    // at once, without the API (it may be rate-limited, or still show the old
+    // one, and a check on top would only ask it for what the signature says).
+    // Files signed as anything else (older, the other channel) are an error
+    // that no check mends; a failure that says no release (a 404, a bad
+    // signature) gets one check per offer.
     const auto state = Download_.state();
     const bool failedNow = state == UpdateDownload::EState::Failed &&
                            DownloadState_ != UpdateDownload::EState::Failed;
     DownloadState_ = state;
-    QString newerBuild;
     if (failedNow) {
         const auto offered = parseReleaseVersion(Latest_);
         const QString comment = Download_.signedComment();
         const auto signedVersion = signedVersionOf(comment);
         if (offered && signedVersion && signedVersion->Beta == offered->Beta &&
             *signedVersion > *offered) {
-            newerBuild = QStringLiteral("A newer build appeared: roost v%1")
-                             .arg(versionText(*signedVersion));
-            startCheck();
-        } else if (offered && offered->Beta && comment.isEmpty() &&
-                   RecheckedOffer_ != Latest_) {
+            moveOfferTo(*signedVersion);
+            return;
+        }
+        if (offered && offered->Beta && comment.isEmpty() &&
+            RecheckedOffer_ != Latest_) {
             RecheckedOffer_ = Latest_;
             startCheck();
         }
@@ -568,8 +604,7 @@ void Updates::onDownloadChanged() {
     switch (Download_.state()) {
         case UpdateDownload::EState::Failed:
             Phase_ = EInstall::Failed;
-            InstallError_ =
-                newerBuild.isEmpty() ? Download_.error() : newerBuild;
+            InstallError_ = Download_.error();
             break;
         case UpdateDownload::EState::None:
             // Cancelled: the offer is gone.
@@ -907,14 +942,23 @@ void Updates::readAnswer(QNetworkReply& reply) {
 void Updates::readBetaAnswer(QNetworkReply& reply) {
     const int status =
         reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status == 404) {
-        betaSucceeded({}, {}, {});
-        return;
-    }
     // The beta release is only in the API (its version is in `name`): while
-    // the limit lasts the answer stays as it was, until the next check.
+    // the limit lasts the answer stays as it was, until the next check. Said
+    // once per stretch of limited answers.
     if (rateLimited(reply, status)) {
         BetaLimited_ = true;
+        if (!BetaLimitWarned_) {
+            qWarning(
+                "roost: the check for a beta build is rate-limited by the "
+                "GitHub API; the offer stays as it was and the check runs "
+                "again on its timer");
+            BetaLimitWarned_ = true;
+        }
+        return;
+    }
+    BetaLimitWarned_ = false;
+    if (status == 404) {
+        betaSucceeded({}, {}, {});
         return;
     }
     if (const QString reason = failureOf(reply, status); !reason.isEmpty()) {

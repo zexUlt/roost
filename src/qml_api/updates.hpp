@@ -300,6 +300,7 @@ private:
     // installed.
     void cancelDownload();
     void onDownloadChanged();
+    void moveOfferTo(const ReleaseVersion& version);
     void startInstall();
     void endInstall(const QString& error);
     void onInstalled(const std::expected<InstallDone, QString>& result);
@@ -350,6 +351,8 @@ private:
     QString CheckResult_;
     // The beta request of the round met the used-up API limit.
     bool BetaLimited_ = false;
+    // The warning for the limit is out; it is said again after an answer.
+    bool BetaLimitWarned_ = false;
     // The round found a release: CheckResult_ names it, unless `newest` does.
     bool CheckFound_ = false;
     EInstall Phase_ = EInstall::Idle;
