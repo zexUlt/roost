@@ -7,7 +7,7 @@
 set(ROOST_CHAT_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/chat)
 
 configure_file(plugin.json ${ROOST_CHAT_PLUGIN_DIR}/plugin.json COPYONLY)
-foreach(file ChatButton.qml ChatPanel.qml ChatSettings.qml)
+foreach(file ChatButton.qml ChatPanel.qml ChatSettings.qml ChatWork.qml)
     configure_file(qml/${file} ${ROOST_CHAT_PLUGIN_DIR}/qml/${file} COPYONLY)
 endforeach()
 
@@ -79,7 +79,7 @@ target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib chat_qu
 # manifest, the panel, qmldir and qmltypes of the module, and its library.
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat
     COMPONENT roost)
-install(FILES qml/ChatButton.qml qml/ChatPanel.qml qml/ChatSettings.qml
+install(FILES qml/ChatButton.qml qml/ChatPanel.qml qml/ChatSettings.qml qml/ChatWork.qml
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat/qml COMPONENT roost)
 install(FILES
     ${ROOST_CHAT_PLUGIN_DIR}/qml/RoostChat/qmldir

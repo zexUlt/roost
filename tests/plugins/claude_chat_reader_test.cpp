@@ -1730,6 +1730,90 @@ private slots:
         QCOMPARE(later.value("model").toString(), "claude-opus-5-5");
     }
 
+    // The status carries the background work of the transcript, in the open
+    // and as an event when a write starts or ends one: a running subagent and
+    // shell, then the shell exits with an error and the subagent is done.
+    void TheStatusCarriesTheBackgroundWorkOfTheTranscript() {
+        const QString now =
+            QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        const auto line = [&](const QString& body) {
+            return QStringLiteral("{\"timestamp\":\"%1\",%2}\n").arg(now, body);
+        };
+        const auto use = [&](const QString& name, const QString& id,
+                             const QString& input) {
+            return line(
+                QStringLiteral("\"type\":\"assistant\",\"isSidechain\":false,"
+                               "\"message\":{\"model\":\"claude-opus-5-5\","
+                               "\"role\":\"assistant\",\"content\":[{\"type\":"
+                               "\"tool_use\",\"id\":\"%1\",\"name\":\"%2\","
+                               "\"input\":%3}]}")
+                    .arg(id, name, input));
+        };
+        const auto named = [&](const QString& id, const QString& field,
+                               const QString& task) {
+            return line(
+                QStringLiteral(
+                    "\"type\":\"user\",\"isSidechain\":false,"
+                    "\"toolUseResult\":{\"%2\":\"%3\"},\"message\":{"
+                    "\"role\":\"user\",\"content\":[{\"type\":\"tool_result\","
+                    "\"tool_use_id\":\"%1\",\"content\":\"ok\"}]}")
+                    .arg(id, field, task));
+        };
+        Touch(SID1,
+              use("Agent", "toolu_a",
+                  R"({"description":"Write tests","run_in_background":true})") +
+                  named("toolu_a", "agentId", "agent1") +
+                  use("Bash", "toolu_s",
+                      R"({"command":"make","run_in_background":true})") +
+                  named("toolu_s", "backgroundTaskId", "shell1"));
+        QVERIFY(StartBackend());
+        const QJsonArray work = Backend_.Open()
+                                    .value("result")
+                                    .toObject()
+                                    .value("status")
+                                    .toObject()
+                                    .value("work")
+                                    .toArray();
+        QCOMPARE(work.size(), 2);
+        QCOMPARE(work[0].toObject().value("kind").toString(), "agent");
+        QCOMPARE(work[0].toObject().value("title").toString(), "Write tests");
+        QVERIFY(work[0].toObject().value("background").toBool());
+        QCOMPARE(work[1].toObject().value("kind").toString(), "shell");
+        QCOMPARE(work[1].toObject().value("title").toString(), "make");
+        Touch(
+            SID1,
+            line(QStringLiteral(
+                "\"type\":\"user\",\"isSidechain\":false,\"message\":{"
+                "\"role\":\"user\",\"content\":\"<task-notification>\\n"
+                "<task-id>shell1</task-id>\\n<tool-use-id>toolu_s</tool-use-id>"
+                "\\n<status>failed</status>\\n<summary>Background command "
+                "\\\"make\\\" failed with exit code 2</summary>\\n"
+                "</task-notification>\"}")) +
+                line(QStringLiteral(
+                    "\"type\":\"user\",\"isSidechain\":false,\"message\":{"
+                    "\"role\":\"user\",\"content\":\"<task-notification>\\n"
+                    "<task-id>agent1</task-id>\\n<tool-use-id>toolu_a"
+                    "</tool-use-id>\\n<status>completed</status>\\n<summary>"
+                    "Agent \\\"Write tests\\\" finished</summary>\\n"
+                    "</task-notification>\"}")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.chat.s1.status").isEmpty() &&
+                Backend_.Of("claude.chat.s1.status")
+                        .last()
+                        .value("work")
+                        .toArray()
+                        .size() == 1,
+            TIMEOUT_MS);
+        const QJsonObject shell = Backend_.Of("claude.chat.s1.status")
+                                      .last()
+                                      .value("work")
+                                      .toArray()[0]
+                                      .toObject();
+        QCOMPARE(shell.value("id").toString(), "toolu_s");
+        QCOMPARE(shell.value("outcome").toString(), "exit 2");
+        QVERIFY(shell.value("failed").toBool());
+    }
+
     // While the session is blocked, a write to its transcript asks for a
     // listing at once: the person has answered, or the agent went on.
     void ABlockedSessionPollsWhenItsTranscriptChanges() {

@@ -4,6 +4,7 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <vector>
@@ -60,6 +61,11 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QString modelName READ modelName NOTIFY statusChanged)
     Q_PROPERTY(QString mode READ mode NOTIFY statusChanged)
     Q_PROPERTY(QString modeName READ modeName NOTIFY statusChanged)
+    // The background work of the session from `status`: the running subagents,
+    // shells and monitors and those that ended a moment ago, each a map as the
+    // backend sends it (07-agent-adapters.md, "Фоновая работа"); empty when the
+    // event has none.
+    Q_PROPERTY(QVariantList work READ work NOTIFY statusChanged)
     // The readiness of the reader of the agent from the last `runtime`:
     // consent, declined, installing, failed or ready; empty before the first.
     Q_PROPERTY(QString runtimeState READ runtimeState NOTIFY runtimeChanged)
@@ -87,6 +93,7 @@ public:
     QString modelName() const;
     QString mode() const { return Mode_; }
     QString modeName() const;
+    QVariantList work() const { return Work_; }
     QString runtimeState() const { return RuntimeState_; }
     QString runtimeProblem() const { return RuntimeProblem_; }
     QString adapterVersion() const { return AdapterVersion_; }
@@ -113,6 +120,10 @@ public:
     // the snapshot kept and applied right after it, because the last one that
     // came is the newest state whichever side of the snapshot it was sent.
     Q_INVOKABLE void applyRuntime(const QVariantMap& payload);
+
+    // The row of the item with this `id` (the id of the call of a tool), -1
+    // when the list has none: it may be in history that is not loaded.
+    Q_INVOKABLE int rowOfItem(const QString& id) const;
 
     // Asks for the page before the first item: emits historyRequested(before)
     // for the panel to run `history {before}`. False, and nothing emitted, when
@@ -175,6 +186,7 @@ private:
     QString Problem_;
     QString ModelId_;
     QString Mode_;
+    QVariantList Work_;
     QString RuntimeState_;
     QString RuntimeProblem_;
     QString AdapterVersion_;

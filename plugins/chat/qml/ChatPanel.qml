@@ -410,6 +410,22 @@ FocusScope {
         Roost.commands.runByPerson("sessions.open", args);
     }
 
+    // Scrolls the feed to the tool call `id`, below the strip of the pinned
+    // prompt when that is shown. A call that is older than the loaded history
+    // is not found: nothing moves.
+    function showCall(id) {
+        const row = chat ? chat.rowOfItem(id) : -1;
+        if (row < 0) {
+            return;
+        }
+        feed.positionViewAtIndex(row, ListView.Beginning);
+        if (chat.lastUserRow >= 0 && row > chat.lastUserRow && pinnedText.text !== "") {
+            feed.contentY -= pinnedPrompt.height + 4;
+        }
+        following = feed.isAtEnd();
+        feed.maybeLoadOlder();
+    }
+
     // One line of plain text: the controls and the line breaks become spaces.
     function oneLine(text) {
         return String(text).replace(/[\u0000-\u001f\u007f-\u009f\s]/g, " ");
@@ -1754,7 +1770,7 @@ FocusScope {
 
             objectName: "chatFooter"
             Layout.fillWidth: true
-            visible: root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "")
+            visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
 
             Label {
@@ -1784,6 +1800,8 @@ FocusScope {
                 visible: root.chat !== null && root.chat.modeName !== ""
                 text: root.chat !== null ? root.chat.modeName : ""
                 elide: Text.ElideRight
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 font: Roost.theme.metaFont
                 color: {
                     switch (root.chat !== null ? root.chat.mode : "") {
@@ -1808,6 +1826,17 @@ FocusScope {
                 HoverHandler {
                     id: modeHover
                 }
+            }
+
+            // The running subagents, shells and monitors: counts and a list;
+            // Enter on a row scrolls the feed to the call that started it.
+            ChatWork {
+                id: chatWork
+
+                chat: root.chat
+                maxWidth: root.width - 2 * Roost.theme.panelGap
+                Layout.fillWidth: true
+                onCallRequested: id => root.showCall(id)
             }
         }
     }
