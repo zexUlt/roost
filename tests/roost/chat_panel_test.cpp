@@ -3950,12 +3950,19 @@ private slots:
                     QPointF(title->property("contentWidth").toReal(), 0))
                 .x();
         const qreal gap = status->x() - end;
-        // The gap of the row and less than a letter of slack.
+        // The gap of the row and the slack of the elision: it cuts the middle,
+        // so it may stop short by a letter on each side. Not the far end of
+        // the column.
+        const qreal letter =
+            QFontMetricsF(Theme()->property("metaFont").value<QFont>())
+                .averageCharWidth();
         const qreal spacing = ToolRowOf(title->parentItem()->parentItem())
                                   ->property("gap")
                                   .toReal();
-        QVERIFY2(gap <= spacing + 6,
-                 qPrintable(QString("%1 > %2 + 6").arg(gap).arg(spacing)));
+        QVERIFY2(
+            gap <= spacing + 2 * letter,
+            qPrintable(
+                QString("%1 > %2 + 2 * %3").arg(gap).arg(spacing).arg(letter)));
         QVERIFY2(gap >= 0, qPrintable(QString::number(gap)));
     }
 
