@@ -420,13 +420,15 @@ void ChatList::Apply(const QJsonObject& update) {
                                     ? status
                                     : QStringLiteral("pending")}});
         }
+        // The plan goes to the end of the feed, where the update happened: the
+        // old slot stays (the `seq` are consecutive) with no entries, which
+        // the model does not show.
         if (PlanSeq_ >= FirstSeq_ && PlanSeq_ < NextSeq_) {
             QJsonObject& shown =
                 Items_[static_cast<std::size_t>(PlanSeq_ - FirstSeq_)];
             if (shown.value(Key("kind")).toString() == QStringLiteral("plan")) {
-                shown.insert(Key("entries"), entries);
+                shown.insert(Key("entries"), QJsonArray());
                 Replaced(PlanSeq_);
-                return;
             }
         }
         PlanSeq_ = NextSeq_;

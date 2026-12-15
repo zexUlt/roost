@@ -522,30 +522,68 @@ private slots:
     }
 
     // The update carries the whole list: it replaces the plan, in its place.
-    void ASecondPlanReplacesTheFirstInPlace() {
+    // The plan goes to the end of the feed with each update; the old slot
+    // keeps its `seq`, with no entries.
+    void ASecondPlanMovesToTheEndAndTheOldOneIsEmpty() {
         const auto plan = [](const QString& status) {
             return QJsonObject{
                 {"sessionUpdate", "plan"},
                 {"entries", QJsonArray{QJsonObject{{"content", "Step"},
                                                    {"status", status}}}}};
         };
+        const auto shown = [](const ChatList& list) {
+            int count = 0;
+            for (const QJsonObject& item : list.Items()) {
+                count += item.value("kind").toString() == "plan" &&
+                         !item.value("entries").toArray().isEmpty();
+            }
+            return count;
+        };
         ChatList list;
         list.Apply(plan("pending"));
         list.Apply(Chunk("agent_message_chunk", "Between."));
         list.TakeChanged();
         list.Apply(plan("completed"));
-        QCOMPARE(list.Items().size(), 2U);
-        QCOMPARE(list.Items()[0].value("kind").toString(), "plan");
-        QCOMPARE(list.Items()[0]
+        QCOMPARE(list.Items().size(), 3U);
+        QCOMPARE(shown(list), 1);
+        QCOMPARE(list.Items().back().value("kind").toString(), "plan");
+        QCOMPARE(list.Items().back().value("seq").toInt(), 2);
+        QCOMPARE(list.Items()
+                     .back()
                      .value("entries")
                      .toArray()[0]
                      .toObject()
                      .value("status")
                      .toString(),
                  "completed");
+        QVERIFY(list.Items()[0].value("entries").toArray().isEmpty());
         const std::vector<QJsonObject> changed = list.TakeChanged();
-        QCOMPARE(changed.size(), 1U);
+        QCOMPARE(changed.size(), 2U);
         QCOMPARE(changed[0].value("seq").toInt(), 0);
+        QCOMPARE(changed[1].value("seq").toInt(), 2);
+    }
+
+    void APlanAfterItsOldSlotWasEvictedIsAppended() {
+        ChatList list(1500);
+        list.Apply(QJsonObject{
+            {"sessionUpdate", "plan"},
+            {"entries", QJsonArray{QJsonObject{{"content", "Step"},
+                                               {"status", "pending"}}}}});
+        for (int i = 0; i < 40; ++i) {
+            list.Apply(Chunk("agent_message_chunk", QString(100, 'x')));
+        }
+        list.Apply(QJsonObject{
+            {"sessionUpdate", "plan"},
+            {"entries", QJsonArray{QJsonObject{{"content", "Step"},
+                                               {"status", "completed"}}}}});
+        int plans = 0;
+        for (const QJsonObject& item : list.Items()) {
+            plans += item.value("kind").toString() == "plan";
+        }
+        QCOMPARE(plans, 1);
+        QCOMPARE(list.Items().back().value("kind").toString(), "plan");
+        QCOMPARE(list.Items().back().value("seq").toInt(),
+                 static_cast<int>(list.NextSeq()) - 1);
     }
 
     void TheSummaryAfterACompactionIsAUserItemAndTheBoundaryNothing() {

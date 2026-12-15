@@ -1304,15 +1304,24 @@ FocusScope {
                                         // pending, in_progress or completed.
                                         property string entryStatus: modelData.status
                                         property string entryText: modelData.content
+                                        readonly property color iconColor: planIcon.color
+                                        readonly property real iconSize: planIcon.size
 
                                         width: planColumn.width
                                         spacing: 8
 
+                                        FontMetrics {
+                                            id: planMetrics
+
+                                            font: Roost.theme.rowFont
+                                        }
+
                                         Icon {
                                             id: planIcon
 
-                                            size: 16
-                                            color: planEntry.entryStatus === "completed" ? Roost.theme.stateWorking : planEntry.entryStatus === "in_progress" ? Roost.theme.accent : Roost.theme.textMuted
+                                            // The height of a line of the entry text.
+                                            size: Math.round(planMetrics.height)
+                                            color: planEntry.entryStatus === "completed" ? Roost.theme.stateWorking : planEntry.entryStatus === "in_progress" ? Roost.theme.accent : Roost.theme.textSecondary
                                             // Tabler Icons, icons/outline/circle-check.svg, loader-2.svg and square.svg (THIRD_PARTY_LICENSES).
                                             paths: planEntry.entryStatus === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : planEntry.entryStatus === "in_progress" ? '<path d="M12 3a9 9 0 1 0 9 9"/>' : '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -14"/>'
                                         }

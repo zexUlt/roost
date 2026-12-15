@@ -23,14 +23,26 @@ const QList<QByteArray>& roleNameList() {
     return NAMES;
 }
 
+// A plan with no entries is no card: the backend leaves it in the slot of a
+// plan that moved to the end of the feed, and an empty plan has nothing to
+// show.
+bool isNothing(const QVariantMap& item) {
+    return item.value("kind").toString() == QStringLiteral("plan") &&
+           item.value("entries").toList().isEmpty();
+}
+
 // The items of a list of the backend: valid, ascending by `seq`, one for each
-// `seq` (the last wins).
+// `seq` (the last wins), with no empty plan.
 std::vector<QVariantMap> parseList(const QVariant& raw) {
     std::map<qlonglong, QVariantMap> bySeq;
     for (const QVariant& entry : raw.toList()) {
         if (auto item = ParseItem(entry.toMap())) {
             const qlonglong seq = item->value("seq").toLongLong();
-            bySeq[seq] = std::move(*item);
+            if (isNothing(*item)) {
+                bySeq.erase(seq);
+            } else {
+                bySeq[seq] = std::move(*item);
+            }
         }
     }
     std::vector<QVariantMap> items;
@@ -146,7 +158,14 @@ void ChatModel::applyItems(const QVariantList& raw) {
                                  return seqOf(have) < want;
                              });
         const int row = static_cast<int>(at - Items_.begin());
-        if (at != Items_.end() && seqOf(*at) == seq) {
+        const bool found = at != Items_.end() && seqOf(*at) == seq;
+        if (isNothing(*item)) {
+            if (found) {
+                beginRemoveRows({}, row, row);
+                Items_.erase(at);
+                endRemoveRows();
+            }
+        } else if (found) {
             *at = std::move(*item);
             emit dataChanged(index(row), index(row));
         } else {
