@@ -1656,6 +1656,7 @@ private slots:
             },
             TIMEOUT_MS));
         QVERIFY(Frame(*window));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "filters-font26"));
         // Each control is as high as its line of text, and none leaves the
         // row of the filters.
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -1690,7 +1691,6 @@ private slots:
         };
         QTRY_VERIFY2_WITH_TIMEOUT(cut().isEmpty(), qPrintable(cut()),
                                   TIMEOUT_MS);
-        QVERIFY(testing::SaveSnapshot(window->Window(), "filters-font26"));
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

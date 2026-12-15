@@ -202,6 +202,7 @@ FocusScope {
             objectName: "logLevelFilter"
             focus: true
             Layout.preferredWidth: Math.max(150, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.levelChoices
@@ -218,6 +219,7 @@ FocusScope {
 
             objectName: "logSourceFilter"
             Layout.preferredWidth: Math.max(130, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.sourceChoices
@@ -234,6 +236,7 @@ FocusScope {
 
             objectName: "logCategoryFilter"
             Layout.preferredWidth: Math.max(200, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.categoryChoices
