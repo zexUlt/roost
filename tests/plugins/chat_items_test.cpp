@@ -503,13 +503,49 @@ private slots:
         QCOMPARE(list.Items()[2].value("kind").toString(), "assistant");
     }
 
-    void APlanIsOneNoticeWithAMarkPerEntry() {
+    void APlanIsAnItemWithItsEntriesAndAStatusForEach() {
         ChatList list = Parsed("plan");
         QCOMPARE(list.Items().size(), 2U);
-        QCOMPARE(list.Items()[1].value("kind").toString(), "notice");
-        QCOMPARE(list.Items()[1].value("level").toString(), "info");
-        QCOMPARE(list.Items()[1].value("text").toString(),
-                 "[x] First step\n[~] Doing the second step\n[ ] Third step");
+        const QJsonObject plan = list.Items()[1];
+        QCOMPARE(plan.value("kind").toString(), "plan");
+        QVERIFY(!plan.contains("text"));
+        const QJsonArray entries = plan.value("entries").toArray();
+        QCOMPARE(entries.size(), 3);
+        QCOMPARE(entries[0].toObject().value("content").toString(),
+                 "First step");
+        QCOMPARE(entries[0].toObject().value("status").toString(), "completed");
+        QCOMPARE(entries[1].toObject().value("status").toString(),
+                 "in_progress");
+        QCOMPARE(entries[2].toObject().value("content").toString(),
+                 "Third step");
+        QCOMPARE(entries[2].toObject().value("status").toString(), "pending");
+    }
+
+    // The update carries the whole list: it replaces the plan, in its place.
+    void ASecondPlanReplacesTheFirstInPlace() {
+        const auto plan = [](const QString& status) {
+            return QJsonObject{
+                {"sessionUpdate", "plan"},
+                {"entries", QJsonArray{QJsonObject{{"content", "Step"},
+                                                   {"status", status}}}}};
+        };
+        ChatList list;
+        list.Apply(plan("pending"));
+        list.Apply(Chunk("agent_message_chunk", "Between."));
+        list.TakeChanged();
+        list.Apply(plan("completed"));
+        QCOMPARE(list.Items().size(), 2U);
+        QCOMPARE(list.Items()[0].value("kind").toString(), "plan");
+        QCOMPARE(list.Items()[0]
+                     .value("entries")
+                     .toArray()[0]
+                     .toObject()
+                     .value("status")
+                     .toString(),
+                 "completed");
+        const std::vector<QJsonObject> changed = list.TakeChanged();
+        QCOMPARE(changed.size(), 1U);
+        QCOMPARE(changed[0].value("seq").toInt(), 0);
     }
 
     void TheSummaryAfterACompactionIsAUserItemAndTheBoundaryNothing() {
@@ -1052,7 +1088,7 @@ private slots:
         cursor.SetQueued(prompts);
         cursor.Apply(answer);
         cursor.FlushQueued();
-        const QStringList expected{"[ ] Step", "P", "The answer."};
+        const QStringList expected{"", "P", "The answer."};
         QCOMPARE(TextsOf(start.Items()), expected);
         QCOMPARE(TextsOf(cursor.Items()), expected);
     }

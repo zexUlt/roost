@@ -793,6 +793,61 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "later"));
     }
 
+    // The plan is a card: its counts, a row for each entry with its state, no
+    // marks in the text; a new plan replaces the entries.
+    void ThePlanIsACardWithARowForEachEntry() {
+        const auto plan = [](int seq, const QString& second) {
+            return QJsonObject{
+                {"id", "plan"},
+                {"seq", seq},
+                {"kind", "plan"},
+                {"entries",
+                 QJsonArray{QJsonObject{{"content", "Find why"},
+                                        {"status", "completed"}},
+                            QJsonObject{{"content", "Guard the include"},
+                                        {"status", second}},
+                            QJsonObject{{"content", "Run the tests"},
+                                        {"status", "pending"}}}}};
+        };
+        Boot({{"open", Result(Snapshot(QJsonArray{Message(0, "user", "Fix it"),
+                                                  plan(1, "in_progress")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatPlanEntry").size(), 3,
+                                  TIMEOUT_MS);
+        const auto states = [this] {
+            QStringList states;
+            for (QQuickItem* row : ItemsNamed("chatPlanEntry")) {
+                states.append(row->property("entryText").toString() + ":" +
+                              row->property("entryStatus").toString());
+            }
+            return states;
+        };
+        QCOMPARE(states(), (QStringList{"Find why:completed",
+                                        "Guard the include:in_progress",
+                                        "Run the tests:pending"}));
+        QCOMPARE(ItemsNamed("chatPlanTitle").size(), 1);
+        QCOMPARE(ItemsNamed("chatPlanTitle")[0]->property("text").toString(),
+                 "Plan 1/3");
+        // No marks of the old text form anywhere.
+        for (QQuickItem* item : Panel()->findChildren<QQuickItem*>()) {
+            const QString text = item->property("text").toString();
+            QVERIFY2(!text.contains("[x]") && !text.contains("[~]"),
+                     qPrintable(text));
+        }
+        QVERIFY(testing::SaveSnapshot(Window(), "plan"));
+
+        Publish(ONE + ".items",
+                {{"rev", 2}, {"items", QJsonArray{plan(1, "completed")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ItemsNamed("chatPlanTitle")[0]->property("text").toString(),
+            QString("Plan 2/3"), TIMEOUT_MS);
+        QCOMPARE(ItemsNamed("chatPlanEntry").size(), 3);
+        QCOMPARE(Rows(), 2);
+    }
+
     // The code of a fence with a language gets the colours of the theme in the
     // HTML of the message (the default theme: accent, text secondary); the
     // code of a fence with none stays as it was.

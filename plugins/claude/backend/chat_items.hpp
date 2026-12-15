@@ -119,6 +119,8 @@ private:
     std::int64_t NextSeq_ = 0;
     // toolCallId -> seq of its item.
     QHash<QString, std::int64_t> Tools_;
+    // `seq` of the plan item, -1 before the first plan.
+    std::int64_t PlanSeq_ = -1;
     QSet<std::int64_t> Changed_;
     // `seq` of the tools with status `pending` or `waiting`.
     std::set<std::int64_t> OpenTools_;

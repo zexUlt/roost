@@ -124,6 +124,7 @@ private slots:
     void AFailureOfAnOldAskKeepsTheNewOneOpen();
     void TheImagePathIsOfAUserItemOnly();
     void UnknownValuesOfAToolFallBackToTheDefaults();
+    void APlanKeepsItsEntriesAndANewOneReplacesItInPlace();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
     void AwaitSnapshotStartsOverWithANewRev();
@@ -457,6 +458,39 @@ void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {
     QCOMPARE(Field(model, 0, "status").toString(), "pending");
     QCOMPARE(Field(model, 0, "input").typeId(), QMetaType::QVariantMap);
     QVERIFY(Field(model, 0, "input").toMap().isEmpty());
+}
+
+void ChatModelTest::APlanKeepsItsEntriesAndANewOneReplacesItInPlace() {
+    const auto plan = [](const QString& second) {
+        return QVariantMap{
+            {"id", "p"},
+            {"seq", 1},
+            {"kind", "plan"},
+            {"entries",
+             QVariantList{
+                 QVariantMap{{"content", "One"}, {"status", "completed"}},
+                 QVariantMap{{"content", "Two"}, {"status", second}},
+                 QVariantMap{{"content", "Three"}, {"status", "exploding"}}}}};
+    };
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {Text(0, "user", "go"), plan("pending")}));
+    QCOMPARE(Field(model, 1, "kind").toString(), "plan");
+    QVariantList entries = Field(model, 1, "entries").toList();
+    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries[0].toMap().value("content").toString(), "One");
+    QCOMPARE(entries[0].toMap().value("status").toString(), "completed");
+    QCOMPARE(entries[1].toMap().value("status").toString(), "pending");
+    // An unknown status is pending.
+    QCOMPARE(entries[2].toMap().value("status").toString(), "pending");
+
+    QSignalSpy inserted(&model, &ChatModel::rowsInserted);
+    QSignalSpy changed(&model, &ChatModel::dataChanged);
+    model.applyEvent("items", Items(2, {plan("in_progress")}));
+    QCOMPARE(model.rowCount(), 2);
+    entries = Field(model, 1, "entries").toList();
+    QCOMPARE(entries[1].toMap().value("status").toString(), "in_progress");
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(inserted.count(), 0);
 }
 
 void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {

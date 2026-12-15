@@ -17,9 +17,9 @@ namespace {
 // The roles are the fields ParseItem gives, in this order from Qt::UserRole.
 const QList<QByteArray>& roleNameList() {
     static const QList<QByteArray> NAMES = {
-        "seq",   "id",       "kind",      "at",       "text",   "level",
-        "name",  "toolKind", "title",     "input",    "status", "output",
-        "diffs", "parentId", "truncated", "imagePath"};
+        "seq",   "id",       "kind",      "at",        "text",   "level",
+        "name",  "toolKind", "title",     "input",     "status", "output",
+        "diffs", "parentId", "truncated", "imagePath", "entries"};
     return NAMES;
 }
 
