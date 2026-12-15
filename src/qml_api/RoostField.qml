@@ -7,7 +7,8 @@ import QtQuick.Controls
 // height is `minHeight` or more, as the text asks: the control that makes the
 // height follow the font changes `minHeight`, not this file's layout (a bar of
 // filters sets 28 and no vertical padding). The name for the assistive
-// technology is `label`, else the placeholder.
+// technology is `label`, else the placeholder. Disabled: `controlBackground`,
+// a frame of `line`, the text in `textMuted`, no opacity.
 TextField {
     id: control
 
@@ -20,7 +21,7 @@ TextField {
     leftPadding: 12
     rightPadding: 12
     font: Roost.theme.uiFont
-    color: Roost.theme.text
+    color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
     placeholderTextColor: Roost.theme.textMuted
     selectionColor: Roost.theme.selection
     selectedTextColor: Roost.theme.textStrong
@@ -29,8 +30,8 @@ TextField {
 
     background: Rectangle {
         radius: Roost.theme.radiusControl
-        color: Roost.theme.inputBackground
+        color: control.enabled ? Roost.theme.inputBackground : Roost.theme.controlBackground
         border.width: control.activeFocus ? Roost.theme.cursorRingWidth : 1
-        border.color: control.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
+        border.color: control.activeFocus ? Roost.theme.focus : (control.enabled ? Roost.theme.controlBorder : Roost.theme.line)
     }
 }

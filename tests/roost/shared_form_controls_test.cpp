@@ -116,6 +116,15 @@ private slots:
                     topPadding: 0; bottomPadding: 0
                     model: ["info"]
                 }
+                RoostField { objectName: "fieldOff"; x: 0; y: 200; width: 150; text: "Locked"; enabled: false }
+                RoostComboBox {
+                    objectName: "comboOff"; x: 200; y: 200; width: 150; enabled: false
+                    model: ["info"]
+                }
+                RoostComboBox {
+                    objectName: "comboLong"; x: 400; y: 200; width: 90
+                    model: ["a very long choice of the list"]
+                }
                 RoostMenu {
                     objectName: "menu"
                     MenuRow { objectName: "rowCopy"; text: "Copy"; key: "Cmd+C" }
@@ -273,6 +282,51 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
                                   QString("abc"), TIMEOUT_MS);
+    }
+
+    // The text of a closed box is in `text`, the window font, cut with an
+    // ellipsis, and leaves room for the arrow on the right.
+    void TheComboBoxShowsItsChoiceInTheTokenColourFontAndElides() {
+        QQuickItem* const combo = Find("comboLong");
+        auto* const content = Part(combo, "contentItem");
+        QCOMPARE(ColorOf(content), Token("textToken"));
+        QCOMPARE(content->property("font").value<QFont>(),
+                 combo->property("font").value<QFont>());
+        QCOMPARE(content->property("elide").toInt(),
+                 static_cast<int>(Qt::ElideRight));
+        QCOMPARE(content->property("leftPadding").toReal(), 0.0);
+        QCOMPARE(content->property("rightPadding").toReal(),
+                 Part(combo, "indicator")->width() +
+                     combo->property("spacing").toReal());
+        QVERIFY(content->property("truncated").toBool());
+    }
+
+    // A disabled field, box and combo are `controlBackground` with a frame of
+    // `line` and the text in `textMuted`, without opacity (21-ui.md,
+    // "Цвет и состояния").
+    void TheDisabledFieldBoxAndComboHaveTheTokenLook() {
+        QQuickItem* const field = Find("fieldOff");
+        QCOMPARE(ColorOf(field), Token("mutedToken"));
+        QQuickItem* const fieldBackground = Part(field, "background");
+        QCOMPARE(ColorOf(fieldBackground), Token("disabledToken"));
+        QCOMPARE(BorderColor(fieldBackground), Token("lineToken"));
+        QQuickItem* const combo = Find("comboOff");
+        QCOMPARE(ColorOf(Part(combo, "contentItem")), Token("mutedToken"));
+        QQuickItem* const comboBackground = Part(combo, "background");
+        QCOMPARE(ColorOf(comboBackground), Token("disabledToken"));
+        QCOMPARE(BorderColor(comboBackground), Token("lineToken"));
+        QQuickItem* const box = Find("boxOff");
+        box->setProperty("checked", true);
+        QQuickItem* const indicator = Part(box, "indicator");
+        QTRY_COMPARE_WITH_TIMEOUT(ColorOf(indicator), Token("disabledToken"),
+                                  TIMEOUT_MS);
+        QCOMPARE(BorderColor(indicator), Token("lineToken"));
+        QCOMPARE(ColorOf(indicator->findChild<QQuickItem*>("checkMark")),
+                 Token("mutedToken"));
+        for (QQuickItem* item :
+             {field, fieldBackground, combo, comboBackground, box, indicator}) {
+            QCOMPARE(item->opacity(), 1.0);
+        }
     }
 
     // Down and Up move the choice of a closed box; Space opens the list,

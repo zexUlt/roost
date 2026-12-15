@@ -6,7 +6,8 @@ import QtQuick.Controls
 // outside with a gap of 2 px. The entries of the list are rows of 34 like the
 // ones of a session list. The width is the owner's; the height is `minHeight`
 // or more (a bar of filters sets 28 and no vertical padding). The name for the
-// assistive technology is `label`, else the text that is shown.
+// assistive technology is `label`, else the text that is shown. Disabled:
+// `controlBackground`, a frame of `line`, the text in `textMuted`, no opacity.
 ComboBox {
     id: control
 
@@ -19,6 +20,27 @@ ComboBox {
     leftPadding: 12
     font: Roost.theme.uiFont
     Accessible.name: control.label !== "" ? control.label : control.displayText
+
+    // A closed box shows its choice in this Text. An editable box keeps the
+    // stock text field, which the box needs to edit with: it is not replaced.
+    Component {
+        id: choiceText
+
+        Text {
+            leftPadding: 0
+            rightPadding: control.indicator.width + control.spacing
+            text: control.displayText
+            font: control.font
+            color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+    Component.onCompleted: {
+        if (!control.editable) {
+            control.contentItem = choiceText.createObject(control);
+        }
+    }
 
     delegate: ItemDelegate {
         required property int index
@@ -46,9 +68,9 @@ ComboBox {
 
     background: Rectangle {
         radius: Roost.theme.radiusControl
-        color: Roost.theme.inputBackground
+        color: control.enabled ? Roost.theme.inputBackground : Roost.theme.controlBackground
         border.width: 1
-        border.color: Roost.theme.controlBorder
+        border.color: control.enabled ? Roost.theme.controlBorder : Roost.theme.line
 
         Rectangle {
             objectName: "comboRing"

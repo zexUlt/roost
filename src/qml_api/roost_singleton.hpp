@@ -65,6 +65,15 @@ class RoostSingleton : public QObject {
     // table is not loaded.
     Q_PROPERTY(QStringList keymapProblems READ keymapProblems NOTIFY
                    keymapProblemsChanged)
+    // Counts the changes of the keymap table (a load, a rebind, a lost
+    // connection): a binding that calls keyOf reads it, so that it is
+    // evaluated again.
+    Q_PROPERTY(
+        int keymapRevision READ keymapRevision NOTIFY keymapRevisionChanged)
+    // The key of the standard Copy of the platform as a menu shows it
+    // ("⌘C" on macOS, "Ctrl+C" on Linux), for a Copy that no command of the
+    // keymap stands behind (the text of a chat message).
+    Q_PROPERTY(QString copyKey READ copyKey CONSTANT)
     // What is wrong with settings.shellScrollbackLines, as the log says it
     // (core/shell_scrollback.hpp); empty when the value is fine or absent.
     Q_PROPERTY(QString shellScrollbackProblem READ shellScrollbackProblem NOTIFY
@@ -88,6 +97,8 @@ public:
     bool connected() const { return Connected_; }
     bool keymapLoaded() const { return KeymapLoaded_; }
     const QStringList& keymapProblems() const { return KeymapProblems_; }
+    int keymapRevision() const { return KeymapRevision_; }
+    QString copyKey() const;
     const QString& shellScrollbackProblem() const {
         return ShellScrollbackProblem_;
     }
@@ -160,6 +171,14 @@ public:
     // it from a key handler, while the event is being delivered.
     Q_INVOKABLE int bindingKey(QObject* event) const;
 
+    // The key of a command as a menu shows it in its key column ("⇧⌘Y" on
+    // macOS, "Ctrl+Shift+Y" on Linux), from the keymap table as it is now:
+    // the same text as the menu bar and the palette. The key without a panel
+    // type if the command has one, else the first one; "" for no key or no
+    // table. A window-local helper: it has no twin in host->call. Read
+    // keymapRevision in a binding so that a rebind updates it.
+    Q_INVOKABLE QString keyOf(const QString& commandId) const;
+
 signals:
     void connectedChanged();
     // The list that roostd gave for plugins.list was fetched again: at the
@@ -168,6 +187,7 @@ signals:
     void pluginsChanged();
     void keymapLoadedChanged();
     void keymapProblemsChanged();
+    void keymapRevisionChanged();
     void shellScrollbackProblemChanged();
 
 protected:
@@ -206,6 +226,7 @@ private:
     bool Connected_ = false;
     bool KeymapLoaded_ = false;
     QStringList KeymapProblems_;
+    int KeymapRevision_ = 0;
     QString ShellScrollbackProblem_;
 };
 

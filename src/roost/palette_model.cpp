@@ -2,8 +2,6 @@
 
 #include <QJSEngine>
 #include <QJsonArray>
-#include <QKeyCombination>
-#include <QKeySequence>
 #include <QQmlEngine>
 #include <QStringList>
 
@@ -13,6 +11,7 @@
 #include <utility>
 
 #include "api/keymap_service.hpp"
+#include "qml_api/menu_key.hpp"
 #include "qml_api/roost_singleton.hpp"
 
 namespace roost {
@@ -169,69 +168,6 @@ QString MenuOf(const QJsonObject& command) {
     return DEFAULT_MENU;
 }
 
-// The Qt key of a key of the table, by its name (ParseKeyChord's): a named
-// key, F1 to F24, or one character; 0 for none.
-int QtKeyOf(const QString& name) {
-    static const QHash<QString, int> NAMED_KEYS{
-        {u"Left"_s, Qt::Key_Left},
-        {u"Right"_s, Qt::Key_Right},
-        {u"Up"_s, Qt::Key_Up},
-        {u"Down"_s, Qt::Key_Down},
-        {u"Home"_s, Qt::Key_Home},
-        {u"End"_s, Qt::Key_End},
-        {u"PageUp"_s, Qt::Key_PageUp},
-        {u"PageDown"_s, Qt::Key_PageDown},
-        {u"Insert"_s, Qt::Key_Insert},
-        {u"Delete"_s, Qt::Key_Delete},
-        {u"Backspace"_s, Qt::Key_Backspace},
-        {u"Enter"_s, Qt::Key_Return},
-        {u"Tab"_s, Qt::Key_Tab},
-        {u"Space"_s, Qt::Key_Space},
-        {u"Escape"_s, Qt::Key_Escape},
-    };
-    if (const auto found = NAMED_KEYS.constFind(name);
-        found != NAMED_KEYS.cend()) {
-        return *found;
-    }
-    if (name.size() > 1 && name.front() == u'F') {
-        bool number = false;
-        const int index = name.mid(1).toInt(&number);
-        constexpr int lastFunctionKey = 24;
-        if (number && index >= 1 && index <= lastFunctionKey) {
-            return Qt::Key_F1 + index - 1;
-        }
-        return 0;
-    }
-    return name.size() == 1 ? name.front().toUpper().unicode() : 0;
-}
-
-// The key of the table as the menu bar shows it in its key column: the text
-// of the sequence that Qt makes the key equivalent of the native item from
-// (QCocoaMenuItem::mergeAccel reads the text after a tab as NativeText), with
-// the glyphs of macOS there ("⇧⌘D"). Qt's Control is Command on macOS and
-// its Meta the Control key. "" for a key Qt has no key for, and on macOS for
-// Delete (the forward delete): Qt gives its item the delete character
-// (QCocoaMenuItem::sync), which AppKit matches with the Backspace key, so the
-// item would run on another key than the table's. The palette and the page
-// Keys show it; the menus of Linux, drawn by Qt, show it too.
-QString MenuKeyOf(const KeyChord& chord, EPlatform platform) {
-    const int key = QtKeyOf(chord.Key);
-    if (key == 0 || (platform == EPlatform::Mac && key == Qt::Key_Delete)) {
-        return {};
-    }
-    Qt::KeyboardModifiers modifiers;
-    if (platform == EPlatform::Mac) {
-        modifiers.setFlag(Qt::ControlModifier, chord.Cmd);
-        modifiers.setFlag(Qt::MetaModifier, chord.Ctrl);
-    } else {
-        modifiers.setFlag(Qt::ControlModifier, chord.Ctrl);
-    }
-    modifiers.setFlag(Qt::AltModifier, chord.Alt);
-    modifiers.setFlag(Qt::ShiftModifier, chord.Shift);
-    return QKeySequence(QKeyCombination(modifiers, static_cast<Qt::Key>(key)))
-        .toString(QKeySequence::NativeText);
-}
-
 // The text of a menu item: the title, and after a tab the key of the key
 // column. The marks of the palette (a conflict, keymap.json, a shadowed key)
 // are not there: a native item is no place for a problem, the palette and the
@@ -316,20 +252,14 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
     }
 
     // What the table says of each command's keys. The key column of the menu
-    // has one key of those it can show (MenuKeyOf): the first one without a
-    // panel type, else the first one. A command whose every key has a panel
-    // type is the command of those panels.
+    // has one key of those it can show (MenuKeyOfCommand). A command whose
+    // every key has a panel type is the command of those panels.
+    const QJsonArray tableBindings = keymap.value(u"bindings"_s).toArray();
     for (Entry& entry : entries) {
         QStringList keys;
-        const TableKey* columnKey = nullptr;
         bool everywhere = false;
         for (const int index : byCommand.value(entry.CommandId)) {
             const TableKey& key = table[static_cast<std::size_t>(index)];
-            const bool shown = !MenuKeyOf(key.Chord, platform).isEmpty();
-            if (shown && (columnKey == nullptr ||
-                          (!columnKey->When.isEmpty() && key.When.isEmpty()))) {
-                columnKey = &key;
-            }
             keys.append(key.When.isEmpty() ? key.Text
                                            : QStringLiteral("%1 (%2)").arg(
                                                  key.Text, key.When));
@@ -345,9 +275,8 @@ std::vector<PaletteModel::Entry> PaletteModel::BuildEntries(
             entry.MenuPanels.clear();
         }
         entry.Key = keys.join(QStringLiteral(", "));
-        if (columnKey != nullptr) {
-            entry.MenuKey = MenuKeyOf(columnKey->Chord, platform);
-        }
+        entry.MenuKey =
+            MenuKeyOfCommand(tableBindings, entry.CommandId, platform);
         entry.MenuText = MenuTextOf(entry.MenuTitle, entry.MenuKey);
     }
 

@@ -6,7 +6,8 @@ import QtQuick.Controls
 // a switch; a setting that applies at once is a RoostSwitch. A square of 20,
 // `radiusSmall`, a frame 1 `textMuted`; on, the fill `primary` and the tick of
 // `primaryText`. The ring of the keyboard is outside with a gap of 2 px. `text`
-// is the label on the right, in `text` (`textMuted` when the box is off). The
+// is the label on the right, in `text` (`textMuted` when disabled). Disabled: the box on `controlBackground` with
+// a frame of `line` and the tick in `textMuted`, no opacity. The
 // width is the box and the label; the height is `minHeight` or more.
 CheckBox {
     id: control
@@ -25,9 +26,9 @@ CheckBox {
         implicitWidth: 20
         implicitHeight: 20
         radius: Roost.theme.radiusSmall
-        color: control.checked ? Roost.theme.primary : Roost.theme.inputBackground
+        color: !control.enabled ? Roost.theme.controlBackground : control.checked ? Roost.theme.primary : Roost.theme.inputBackground
         border.width: 1
-        border.color: control.checked ? color : Roost.theme.textMuted
+        border.color: !control.enabled ? Roost.theme.line : control.checked ? color : Roost.theme.textMuted
 
         // Tabler Icons, icons/outline/check.svg (THIRD_PARTY_LICENSES).
         Icon {
@@ -35,7 +36,7 @@ CheckBox {
             anchors.centerIn: parent
             visible: control.checked
             size: 14
-            color: Roost.theme.primaryText
+            color: control.enabled ? Roost.theme.primaryText : Roost.theme.textMuted
             paths: '<path d="M5 12l5 5l10 -10"/>'
         }
 

@@ -22,6 +22,8 @@ qt_add_qml_module(roost_qml_api
         js_callback.hpp
         logs.cpp
         logs.hpp
+        menu_key.cpp
+        menu_key.hpp
         roost_singleton.cpp
         roost_singleton.hpp
         sessions_model.cpp
