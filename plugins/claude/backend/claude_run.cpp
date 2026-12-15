@@ -84,7 +84,9 @@ QFuture<RunResult> ClaudeRun::Start() {
     if (Request_.Environment) {
         Process_.setProcessEnvironment(*Request_.Environment);
     }
-    Process_.setStandardInputFile(QProcess::nullDevice());
+    if (!Request_.Input) {
+        Process_.setStandardInputFile(QProcess::nullDevice());
+    }
     // Default signal handlers. The session, a group of its own to kill on a
     // timeout, is made by Lifeline_.Arm, which also makes claude die with the
     // adapter, however that ends.
@@ -112,6 +114,17 @@ QFuture<RunResult> ClaudeRun::Start() {
                              .StandardOutput = Process_.readAllStandardOutput(),
                              .StandardError = Process_.readAllStandardError()});
         });
+    if (Request_.MaxOutput > 0) {
+        connect(&Process_, &QProcess::readyReadStandardOutput, this,
+                [this, verb, name] {
+                    if (Process_.bytesAvailable() > Request_.MaxOutput) {
+                        Finish(std::unexpected(
+                            QStringLiteral("%1 %2 printed more than %3 bytes")
+                                .arg(name, verb)
+                                .arg(Request_.MaxOutput)));
+                    }
+                });
+    }
     connect(&TimeoutTimer_, &QTimer::timeout, this, [this, verb, name] {
         Finish(std::unexpected(QStringLiteral("%1 %2 did not finish in %3 ms")
                                    .arg(name, verb)
@@ -125,6 +138,10 @@ QFuture<RunResult> ClaudeRun::Start() {
     }
     TimeoutTimer_.start(Request_.Timeout);
     Process_.start();
+    if (Request_.Input && Process_.state() != QProcess::NotRunning) {
+        Process_.write(*Request_.Input);
+        Process_.closeWriteChannel();
+    }
     return future;
 }
 

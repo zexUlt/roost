@@ -2443,6 +2443,208 @@ private slots:
     // The footer under the input: the model and the mode of the status, by
     // name, with the full id and the mode in the accessible name; a later
     // status changes them, and `default` is no label.
+    // The spans of a coloured status line of two rows, as the backend sends
+    // them.
+    static QJsonObject StatusLineOf(const QJsonArray& rows, int padding = 0) {
+        return {{"rows", rows}, {"padding", padding}};
+    }
+    static QJsonObject Span(const QString& text, const QJsonValue& fg = {},
+                            const QString& href = {}, bool bold = false,
+                            bool dim = false) {
+        QJsonObject span{{"t", text}};
+        if (!fg.isNull()) {
+            span.insert("fg", fg);
+        }
+        if (!href.isEmpty()) {
+            span.insert("href", href);
+        }
+        if (bold) {
+            span.insert("b", true);
+        }
+        if (dim) {
+            span.insert("d", true);
+        }
+        return span;
+    }
+    static QJsonObject WithStatusLine(const QJsonObject& line,
+                                      const QJsonArray& items = {}) {
+        QJsonObject snapshot = Snapshot(items, "idle");
+        snapshot["status"] = QJsonObject{{"state", "idle"},
+                                         {"model", "claude-opus-5-5"},
+                                         {"statusLine", line}};
+        return snapshot;
+    }
+    QString PlainOfRow(int row) {
+        const QList<QQuickItem*> rows = ItemsNamed("chatStatusLineRow");
+        return row < rows.size() ? rows.at(row)->property("plain").toString()
+                                 : QString();
+    }
+
+    // Under the input, a row for each line of the output of the command, drawn
+    // from what the backend cut: the colours of the theme, a text that is
+    // selectable, a link of http or https that opens and one of another
+    // scheme that does not; none without a status line; the width of the
+    // column goes to the backend as COLUMNS.
+    void TheStatusLineIsDrawnUnderTheInput() {
+        UrlSink sink;
+        const QJsonArray rows{
+            QJsonArray{Span("main ", 2, {}, true), Span("3 changed", 3),
+                       Span(" docs", {}, "https://h/d"),
+                       Span(" bad", {}, "ftp://h/f")},
+            QJsonArray{Span("context ", {}, {}, false, true),
+                       Span("42%", "#ff8800")}};
+        Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
+              {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        QCOMPARE(ItemsNamed("chatStatusLineRow").size(), 2);
+        QCOMPARE(PlainOfRow(0), QString("main 3 changed docs bad"));
+        QCOMPARE(PlainOfRow(1), QString("context 42%"));
+        // Under the input and the footer.
+        QQuickItem* line = In("chatStatusLine");
+        QVERIFY(line->mapToItem(Panel(), QPointF()).y() >=
+                In("chatInput")->mapToItem(Panel(), QPointF()).y() +
+                    In("chatInput")->height());
+        QVERIFY(line->mapToItem(Panel(), QPointF()).y() >=
+                In("chatFooter")->mapToItem(Panel(), QPointF()).y() +
+                    In("chatFooter")->height());
+        const QList<QQuickItem*> texts = ItemsNamed("chatStatusLineText");
+        QCOMPARE(texts.size(), 2);
+        const QString html = texts.at(1)->property("text").toString();
+        QVERIFY(html.contains("#ff8800"));
+        QVERIFY(texts.at(0)->property("text").toString().contains(
+            "font-weight:600"));
+        QVERIFY(texts.at(0)->property("selectByMouse").toBool());
+        QVERIFY(!texts.at(0)->property("activeFocusOnPress").toBool());
+        const auto clickOn = [&](int at) {
+            QRectF rect;
+            QMetaObject::invokeMethod(texts.at(0), "positionToRectangle",
+                                      Q_RETURN_ARG(QRectF, rect),
+                                      Q_ARG(int, at));
+            QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                              texts.at(0)->mapToScene(rect.center()).toPoint());
+        };
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression("link .*ftp://h/f"));
+        clickOn(21);
+        clickOn(16);
+        QTRY_COMPARE_WITH_TIMEOUT(sink.Urls, QStringList{"https://h/d"},
+                                  TIMEOUT_MS);
+        // The width of the column in characters reaches the backend.
+        QTRY_VERIFY_WITH_TIMEOUT(!Calls("columns").isEmpty(), TIMEOUT_MS);
+        const QJsonObject args =
+            Calls("columns").last().value("args").toObject();
+        QCOMPARE(args.value("session").toString(), ONE);
+        QVERIFY(args.value("columns").toInt() > 10);
+        // The setting is gone: no row.
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "idle"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatStatusLine")), TIMEOUT_MS);
+    }
+
+    // A row wider than the column is cut with an ellipsis at its end; a short
+    // one has none. The padding is room at both sides.
+    void ALongRowEndsInAnEllipsis() {
+        const QJsonArray rows{QJsonArray{Span(QString(400, 'x'))},
+                              QJsonArray{Span("short")}};
+        Boot({{"open", Result(WithStatusLine(StatusLineOf(rows, 2)))},
+              {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        const QList<QQuickItem*> ellipses =
+            ItemsNamed("chatStatusLineEllipsis");
+        QCOMPARE(ellipses.size(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(ellipses.at(0)->isVisible(), TIMEOUT_MS);
+        QVERIFY(!ellipses.at(1)->isVisible());
+        const QList<QQuickItem*> texts = ItemsNamed("chatStatusLineText");
+        // The view is inside the padding, at both sides.
+        QQuickItem* view = texts.at(0)->parentItem();
+        QVERIFY(view->x() > 0);
+        QVERIFY(view->width() < In("chatStatusLine")->width());
+        QVERIFY(view->x() + view->width() <=
+                In("chatStatusLine")->width() - view->x() + 1);
+    }
+
+    void TheStatusLineIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene : {"colours", "long", "bigfont", "narrow"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // For a person to look at (ROOST_TEST_SNAPSHOTS names the directory).
+    void TheStatusLineIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 32.5;
+            settings["terminalFont"] = QJsonObject{{"size", 32.5}};
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        QJsonArray rows{
+            QJsonArray{Span("[Opus 5.5] ", 6, {}, true), Span("roost", 4),
+                       Span(" on ", {}, {}, false, true), Span("main", 2),
+                       Span(" +3 ", 3), Span("-1", 1)},
+            QJsonArray{Span("context ", {}, {}, false, true), Span("42%", 3),
+                       Span(" cost ", {}, {}, false, true),
+                       Span("$0.31", "#ff8800"),
+                       Span(" PR #890", 12,
+                            "https://github.com/zexUlt/roost/pull/890")},
+            QJsonArray{Span("bold", 5, {}, true), Span(" plain "),
+                       Span("grey", 8), Span(" white", 15)}};
+        if (scene == "long") {
+            rows = {QJsonArray{Span("~/work/a/very/long/path/that/does/not/fit/"
+                                    "in/the/column/of/the/chat/panel/at/all/"
+                                    "and/it/goes/on/and/on/and/on/and/on ",
+                                    4),
+                               Span("main", 2)},
+                    QJsonArray{Span("short")}};
+        }
+        QJsonArray items;
+        items.append(Message(1, "assistant", "Done. The tests pass."));
+        QJsonObject snapshot = WithStatusLine(StatusLineOf(rows, 1), items);
+        Boot({{"open", Result(snapshot)}, {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene == "narrow") {
+            Window()->resize(480, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "bigfont") {
+            const qreal before = Panel()->width();
+            Window()->resize(1500, 1100);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > before, TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!PlainOfRow(0).isEmpty(), TIMEOUT_MS);
+        QVERIFY(SaveCapture(
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
+    }
+
     void TheFooterShowsTheModelAndTheMode() {
         QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
         snapshot["status"] = QJsonObject{{"state", "idle"},

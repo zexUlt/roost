@@ -7,6 +7,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -18,6 +19,7 @@
 #include <signal.h>
 #include <stdio.h>
 
+#include <cerrno>
 #include <memory>
 
 #include "claude/backend/acp_reader.hpp"
@@ -308,6 +310,71 @@ private:
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
         file.write(content.toUtf8());
+    }
+
+    // A status line script: keeps its stdin, logs $COLUMNS once a run, then
+    // does `body`.
+    void WriteStatusScript(const QString& name, const QString& body) {
+        WriteFile(
+            Path(name),
+            QStringLiteral("#!/bin/sh\ncat > \"%1\"\necho \"$COLUMNS\" "
+                           ">> \"%2\"\n%3\n")
+                .arg(Path("status-stdin.json"), Path("status-runs.log"), body)
+                .toUtf8());
+        QVERIFY(QFile::setPermissions(Path(name), QFileDevice::ReadOwner |
+                                                      QFileDevice::WriteOwner |
+                                                      QFileDevice::ExeOwner));
+    }
+    // The `statusLine` of a settings file.
+    void WriteStatusSetting(const QString& relative, const QString& command,
+                            int refreshInterval = 0) {
+        QJsonObject line{{"type", "command"}, {"command", command}};
+        if (refreshInterval > 0) {
+            line.insert("refreshInterval", refreshInterval);
+        }
+        WriteFile(Path(relative),
+                  QJsonDocument(QJsonObject{{"statusLine", line}}).toJson());
+    }
+    // The lines of the log, one a run of the status line command.
+    QStringList StatusRuns() const {
+        QFile log(Path("status-runs.log"));
+        if (!log.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QString::fromUtf8(log.readAll()).split('\n', Qt::SkipEmptyParts);
+    }
+    QJsonObject StatusStdin() const {
+        QFile file(Path("status-stdin.json"));
+        return file.open(QIODevice::ReadOnly)
+                   ? QJsonDocument::fromJson(file.readAll()).object()
+                   : QJsonObject{};
+    }
+    // The rows of the last status event of s1.
+    QJsonArray StatusRows() const {
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
+        return events.isEmpty() ? QJsonArray{}
+                                : events.last()
+                                      .value("statusLine")
+                                      .toObject()
+                                      .value("rows")
+                                      .toArray();
+    }
+    // The text of the first row of the status line; empty with no row.
+    QString StatusText() const {
+        QString text;
+        for (const QJsonValue& span : StatusRows().first().toArray()) {
+            text += span.toObject().value("t").toString();
+        }
+        return text;
+    }
+    // A write of the assistant to the transcript: a new message.
+    void AnAssistantMessage(const QString& cwd = "/work/p1") {
+        Touch(SID1,
+              "{\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{"
+              "\"input_tokens\":6,\"cache_creation_input_tokens\":1000,"
+              "\"cache_read_input_tokens\":19000,\"output_tokens\":7}},"
+              "\"type\":\"assistant\"}\n",
+              cwd);
     }
 
     QList<QJsonObject> AcpRequests(const QString& method = {}) const {
@@ -1862,6 +1929,168 @@ private slots:
         QCOMPARE(shell.value("id").toString(), "toolu_s");
         QCOMPARE(shell.value("outcome").toString(), "exit 2");
         QVERIFY(shell.value("failed").toBool());
+    }
+
+    // The status line of Claude Code under the input: the user's command runs
+    // with the JSON on stdin and its output is in `status`; a new assistant
+    // message and a change of the setting run it again.
+    void TheStatusLineRunsAndRunsAgainOnAMessageAndOnTheSetting() {
+        WriteStatusScript("first.sh",
+                          "printf 'hello \\033[32mgreen\\033[0m\\n'");
+        WriteStatusScript("second.sh", "echo second");
+        WriteStatusSetting("config/settings.json", Path("first.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "hello green", TIMEOUT_MS);
+        const QJsonObject green =
+            StatusRows().first().toArray().last().toObject();
+        QCOMPARE(green.value("fg").toInt(-1), 2);
+        QCOMPARE(StatusRuns(), QStringList{"80"});
+        const QJsonObject first = StatusStdin();
+        QCOMPARE(first.value("session_id").toString(), SID1);
+        QCOMPARE(first.value("cwd").toString(), "/work/p1");
+        QCOMPARE(first.value("workspace").toObject().value("project_dir"),
+                 "/work/p1");
+        QCOMPARE(first.value("transcript_path").toString(),
+                 Transcript(Dir_->path(), SID1));
+        // What roost cannot know is absent.
+        QVERIFY(!first.contains("cost"));
+        QVERIFY(!first.contains("rate_limits"));
+        QVERIFY(!first.contains("context_window"));
+
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 2, TIMEOUT_MS);
+        const QJsonObject later = StatusStdin();
+        QCOMPARE(later.value("model").toObject().value("id").toString(),
+                 "claude-opus-5-5");
+        QCOMPARE(later.value("model").toObject().value("display_name"),
+                 "Opus 5.5");
+        QCOMPARE(later.value("context_window")
+                     .toObject()
+                     .value("total_input_tokens")
+                     .toInt(),
+                 20006);
+
+        WriteStatusSetting("config/settings.json", Path("second.sh"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "second", TIMEOUT_MS);
+        QCOMPARE(StatusRuns().size(), 3);
+
+        // The setting is gone: no row.
+        QVERIFY(QFile::remove(Path("config/settings.json")));
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
+    }
+
+    // A command that never ends is killed with what it started, and the chat
+    // goes on.
+    void AHangingStatusLineIsKilled() {
+        WriteStatusScript("hang.sh", "echo $$ > \"" + Path("pid-sh") +
+                                         "\"\nsleep 600 &\necho $! > \"" +
+                                         Path("pid-sleep") + "\"\nwait");
+        WriteStatusSetting("config/settings.json", Path("hang.sh"));
+        QVERIFY(StartBackend({"--status-line-timeout-ms", "500"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(Path("pid-sleep")).size() > 0,
+                                 TIMEOUT_MS);
+        const auto pidOf = [this](const char* name) {
+            QFile file(Path(name));
+            return file.open(QIODevice::ReadOnly)
+                       ? file.readAll().trimmed().toInt()
+                       : 0;
+        };
+        const int shell = pidOf("pid-sh");
+        const int sleeper = pidOf("pid-sleep");
+        QVERIFY(shell > 1 && sleeper > 1);
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(shell, 0) != 0 && errno == ESRCH,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(sleeper, 0) != 0 && errno == ESRCH,
+                                 TIMEOUT_MS);
+        QVERIFY(StatusRows().isEmpty());
+        // The backend still answers.
+        QVERIFY(Backend_
+                    .Run("claude.chat.history",
+                         QJsonObject{{"session", "s1"}, {"before", 100}})
+                    .contains("result"));
+    }
+
+    // A command of a project runs only where Claude Code trusts the
+    // workspace; until then the user's own command is the status line. The
+    // trust is read from ~/.claude.json (here CLAUDE_CONFIG_DIR) and never
+    // written.
+    void AProjectCommandRunsOnlyInATrustedWorkspace() {
+        const QString project = Path("proj");
+        QVERIFY(QDir().mkpath(project));
+        WriteStatusScript("project.sh", "touch \"" + Path("project-ran") +
+                                            "\"\necho project");
+        WriteStatusScript("user.sh", "echo user");
+        WriteStatusSetting("proj/.claude/settings.json", Path("project.sh"));
+        WriteStatusSetting("config/settings.json", Path("user.sh"));
+        const auto trust = [&](bool accepted) {
+            WriteFile(
+                Path("config/.claude.json"),
+                QJsonDocument(
+                    QJsonObject{
+                        {"projects",
+                         QJsonObject{
+                             {project, QJsonObject{{"hasTrustDialogAccepted",
+                                                    accepted}}}}}})
+                    .toJson());
+        };
+        trust(false);
+        const QByteArray before = [&] {
+            QFile file(Path("config/.claude.json"));
+            return file.open(QIODevice::ReadOnly) ? file.readAll()
+                                                  : QByteArray();
+        }();
+        Agents({Entry("s1", "working", SID1, project)});
+        Touch(SID1, "{}\n", project);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        // The user's command is what is shown: the settings were resolved, and
+        // the project's command was not run.
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "user", TIMEOUT_MS);
+        QVERIFY(!QFileInfo::exists(Path("project-ran")));
+        {
+            QFile file(Path("config/.claude.json"));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), before);
+        }
+
+        trust(true);
+        AnAssistantMessage(project);
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "project", TIMEOUT_MS);
+        QVERIFY(QFileInfo::exists(Path("project-ran")));
+    }
+
+    // Without events, the command runs again every refreshInterval seconds.
+    void TheRefreshIntervalRunsTheStatusLineAgain() {
+        WriteStatusScript("tick.sh", "echo tick");
+        WriteStatusSetting("config/settings.json", Path("tick.sh"), 1);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() >= 3, TIMEOUT_MS);
+    }
+
+    // The width of the chat column in characters is COLUMNS of the command.
+    void TheColumnsOfTheChatAreCOLUMNSOfTheStatusLine() {
+        WriteStatusScript("cols.sh", "echo $COLUMNS");
+        WriteStatusSetting("config/settings.json", Path("cols.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "80", TIMEOUT_MS);
+        const QJsonObject answer =
+            Backend_.Run("claude.chat.columns",
+                         QJsonObject{{"session", "s1"}, {"columns", 47}});
+        QVERIFY2(answer.contains("result"),
+                 qPrintable(QString::fromUtf8(QJsonDocument(answer).toJson())));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "47", TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.columns",
+                         QJsonObject{{"session", "s1"}, {"columns", 0}})
+                    .contains("error"));
+        QVERIFY(Backend_
+                    .Run("claude.chat.columns",
+                         QJsonObject{{"session", "nope"}, {"columns", 50}})
+                    .contains("error"));
     }
 
     // While the session is blocked, a write to its transcript asks for a

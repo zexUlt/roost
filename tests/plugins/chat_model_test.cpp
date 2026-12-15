@@ -127,6 +127,7 @@ private slots:
     void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
+    void TheStatusLineFollowsTheStatus();
     void AwaitSnapshotStartsOverWithANewRev();
     void ASnapshotWithoutRevIsIgnored();
     // The diffs
@@ -529,6 +530,30 @@ void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
     // An item of a kind it does not know does not replace a known one.
     model.applyEvent("items", Items(3, {Text(1, "hologram", "x")}));
     QCOMPARE(Field(model, 1, "text").toString(), "kept");
+}
+
+// The status line of Claude Code comes in `status` as the backend cut it, and
+// goes with the status that has none.
+void ChatModelTest::TheStatusLineFollowsTheStatus() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QSignalSpy changed(&model, &ChatModel::statusChanged);
+    QVERIFY(model.statusLine().isEmpty());
+    const QVariantMap line{
+        {"rows",
+         QVariantList{QVariantList{QVariantMap{{"t", "main"}, {"fg", 2}}}}},
+        {"padding", 1}};
+    model.applyEvent("status",
+                     {{"rev", 2}, {"state", "idle"}, {"statusLine", line}});
+    QCOMPARE(model.statusLine(), line);
+    QCOMPARE(changed.count(), 1);
+    // The same again: no change.
+    model.applyEvent("status",
+                     {{"rev", 3}, {"state", "idle"}, {"statusLine", line}});
+    QCOMPARE(changed.count(), 1);
+    model.applyEvent("status", {{"rev", 4}, {"state", "idle"}});
+    QVERIFY(model.statusLine().isEmpty());
+    QCOMPARE(changed.count(), 2);
 }
 
 void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {

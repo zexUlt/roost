@@ -30,6 +30,11 @@ struct RunRequest {
     QString Name = QStringLiteral("claude");
     // The whole environment of the run; none: that of this process.
     std::optional<QProcessEnvironment> Environment;
+    // Written to the stdin of the program, which is then closed; none: the
+    // stdin is /dev/null.
+    std::optional<QByteArray> Input;
+    // More stdout than this fails the run (and kills it); 0: no limit.
+    qint64 MaxOutput = 0;
 };
 
 // What a run that ended on its own printed. A non-zero ExitCode is not an

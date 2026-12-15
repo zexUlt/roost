@@ -721,6 +721,11 @@ add_dependencies(claude_chat_reader_test claude-adapter fake_acp_adapter)
 # ClaudeRun on a run that cannot start, in a child process of its own.
 roost_add_qt_test(claude_run_test plugins/claude_run_test.cpp claude_adapter_lib)
 
+# The status line of the chat: the cut of the output, the setting and the trust
+# of the workspace, the JSON on stdin; no process.
+roost_add_qt_test(claude_status_line_test plugins/claude_status_line_test.cpp
+    claude_adapter_lib)
+
 # The mapping of `session/update` of the ACP adapter to chat items, on the
 # streams of tests/fixtures/claude_acp/.
 roost_add_qt_test(chat_items_test plugins/chat_items_test.cpp claude_adapter_lib)
