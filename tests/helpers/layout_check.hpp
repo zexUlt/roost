@@ -46,6 +46,9 @@
 //                  expected). A Flickable is checked as a container itself, its
 //                  own box against the clips and the window above it;
 //   zero-size      an item with content that has no width or no height;
+//   scroll-bar     a visible ScrollBar no longer than it is thick (a 6x6 dot:
+//                  its parent never laid it out, as a ScrollView does only
+//                  for the bar of its style);
 //   overlap        two visible children of one Qt Quick Layout or positioner
 //                  (Row, Column, Grid, Flow) whose boxes cross by more than
 //                  0.5 px both ways;

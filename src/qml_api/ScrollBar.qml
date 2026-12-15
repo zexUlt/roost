@@ -13,7 +13,32 @@ C.ScrollBar {
     implicitWidth: 6
     padding: 0
     focusPolicy: Qt.NoFocus
-    policy: control.size < 1 ? C.ScrollBar.AlwaysOn : C.ScrollBar.AlwaysOff
+    // A bar with no room (a list of height 0) would show only its handle, a dot.
+    readonly property real length: vertical ? height : width
+    readonly property bool inScrollView: control.vertical && parent instanceof C.ScrollView
+    policy: control.size < 1 && control.length > implicitWidth ? C.ScrollBar.AlwaysOn : C.ScrollBar.AlwaysOff
+
+    // A ScrollView lays out only the bar of its own style; this one it leaves
+    // at (0, 0), a dot. It goes where the style puts its vertical bar. A
+    // Flickable or ListView lays out its bar itself.
+    Binding {
+        target: control
+        property: "x"
+        value: control.parent.mirrored ? 0 : control.parent.width - control.width
+        when: control.inScrollView
+    }
+    Binding {
+        target: control
+        property: "y"
+        value: control.parent.topPadding
+        when: control.inScrollView
+    }
+    Binding {
+        target: control
+        property: "height"
+        value: control.parent.availableHeight
+        when: control.inScrollView
+    }
 
     contentItem: Rectangle {
         implicitWidth: 6

@@ -2479,7 +2479,7 @@ FocusScope {
             anchors.leftMargin: 4
             // The bar left the list for the padding: it follows the list's
             // `visible` (the new-session form hides the list) itself.
-            visible: list.visible && list.contentHeight > list.height
+            visible: list.visible && list.contentHeight > list.height && list.height > width
             // The wheel over the bar is the wheel over the list.
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
