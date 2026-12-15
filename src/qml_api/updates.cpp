@@ -325,6 +325,7 @@ void Updates::follow(const QJsonObject& settings) {
             endsRound = Reply_ == nullptr;
         }
         Beta_ = {};
+        MovedTo_.clear();
         LastBetaFailure_.clear();
         const bool wasLimited = BetaLimited_;
         BetaLimited_ = false;
@@ -531,14 +532,13 @@ void Updates::install() {
     emit changed();
 }
 
-// The files of the offer are signed (both signatures good) as a newer release
-// of its channel: that release is the offer, its assets are at the known
-// addresses (as readLatestPage has them), and the next click installs it.
+// The files of the offer (a beta) are signed as a newer beta: that beta is the
+// offer, its assets are at the known addresses (as readLatestPage has them),
+// and the next click installs it. Releases have distinct tags: a stale release
+// offer cannot meet newer files under its own tag.
 void Updates::moveOfferTo(const ReleaseVersion& version) {
     const QString text = versionText(version);
-    const QString tag = version.Beta ? QString::fromLatin1(BETA_TAG)
-                                     : QStringLiteral("v") + text;
-    const QString prefix = assetUrlPrefix(tag);
+    const QString prefix = assetUrlPrefix(QString::fromLatin1(BETA_TAG));
     QList<UpdateAsset> assets;
     for (const QString& name :
          {packageAssetName(text), QStringLiteral("SHA256SUMS"),
@@ -548,14 +548,8 @@ void Updates::moveOfferTo(const ReleaseVersion& version) {
         }
     }
     const bool waiting = Phase_ == EInstall::Waiting;
-    const QString page = version.Beta ? Url_
-                                      : QLatin1StringView(RELEASE_PAGE_PREFIX) +
-                                            QStringLiteral("tag/") + tag;
-    if (version.Beta) {
-        betaSucceeded(text, page, assets);
-    } else {
-        succeeded(text, page, assets);
-    }
+    betaSucceeded(text, Url_, assets);
+    MovedTo_ = text;
     if (waiting) {
         Phase_ = EInstall::Failed;
         InstallError_ = QStringLiteral(
@@ -587,7 +581,7 @@ void Updates::onDownloadChanged() {
         const auto offered = parseReleaseVersion(Latest_);
         const QString comment = Download_.signedComment();
         const auto signedVersion = signedVersionOf(comment);
-        if (offered && signedVersion && signedVersion->Beta == offered->Beta &&
+        if (offered && offered->Beta && signedVersion && signedVersion->Beta &&
             *signedVersion > *offered) {
             moveOfferTo(*signedVersion);
             return;
@@ -1024,6 +1018,12 @@ void Updates::succeeded(const QString& version, const QString& url,
 void Updates::betaSucceeded(const QString& version, const QString& url,
                             const QList<UpdateAsset>& assets) {
     LastBetaFailure_.clear();
+    // A lagging API may still answer the beta the offer was moved from.
+    if (!MovedTo_.isEmpty() && !version.isEmpty() &&
+        isNewer(MovedTo_, version)) {
+        return;
+    }
+    MovedTo_.clear();
     Beta_ = {.Version = version, .Url = url, .Assets = assets};
     chooseOffer();
 }

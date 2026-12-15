@@ -54,7 +54,7 @@ public:
     void cancel();
     // Ends the attempt, deletes its directory, and is Failed with the reason;
     // also for an attempt that could not start.
-    void fail(const QString& reason);
+    void fail(const QString& reason, const QString& signedComment = {});
 
     EState state() const { return State_; }
     // The part of the package received, 0 to 1; 0 while it is unknown.

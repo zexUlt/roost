@@ -314,6 +314,10 @@ private:
     // The offer whose failed download has had its one check that is not
     // explained by a newer signed release.
     QString RecheckedOffer_;
+    // The beta the offer was moved to by a signed comment: an answer of the
+    // API for an older beta does not take the offer back from it. Empty
+    // when there is no such move, or the answer was newer, "no beta" or off.
+    QString MovedTo_;
     QTimer Timer_;
     QPointer<QNetworkReply> Reply_;
     // The request for the beta release: with Reply_ it is one round, and

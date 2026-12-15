@@ -82,11 +82,14 @@ void UpdateDownload::dropAttempt() {
 
 void UpdateDownload::cancel() {
     dropAttempt();
+    SignedComment_.clear();
     setState(EState::None);
 }
 
-void UpdateDownload::fail(const QString& reason) {
+void UpdateDownload::fail(const QString& reason, const QString& signedComment) {
     dropAttempt();
+    // Set before the signal: it is read with it.
+    SignedComment_ = signedComment;
     qWarning(
         "roost: the download of the update failed: %s; the update is not "
         "downloaded",
@@ -267,9 +270,7 @@ void UpdateDownload::stepDone() {
                        QStringLiteral("roost %1 SHA256SUMS").arg(Request_.Tag),
                        &signedComment);
         if (!signedSums) {
-            // Set before fail(): its signal is read with it.
-            SignedComment_ = signedComment;
-            fail(signedSums.error());
+            fail(signedSums.error(), signedComment);
             return;
         }
         const auto digest = SumsDigest(*sums, Request_.PackageName);

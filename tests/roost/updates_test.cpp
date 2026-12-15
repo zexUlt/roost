@@ -2196,11 +2196,11 @@ private slots:
 
         Server_->Serve("/releases/tags/beta",
                        ReleaseServer::Route::RateLimited());
-        QTest::ignoreMessage(
-            QtWarningMsg,
-            QRegularExpression("roost: the check for a beta build is "
-                               "rate-limited"));
+        IgnoreBetaLimitWarning();
         const qsizetype before = checked.size();
+        QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= before + 1, TIMEOUT_MS);
+        // The first limited round has said it; any further one is a failure.
+        QTest::failOnWarning(QRegularExpression("rate-limited"));
         QTRY_VERIFY_WITH_TIMEOUT(checked.size() >= before + 3, TIMEOUT_MS);
         QCOMPARE(updates.available(), QString("0.8.2-beta.20261130.2105"));
     }
@@ -2488,6 +2488,98 @@ private slots:
         QCOMPARE(StripText(), QString("Installing roost v%1…").arg(BETA_BUILD));
         // Neither click asked the API.
         QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+    }
+
+    // The offer was moved to B by the signed files; the API still answers the
+    // old beta A (lagging, or a stale cache): the offer stays B, and the
+    // download of B that runs is not cancelled.
+    void AnOlderBetaFromTheApiDoesNotTakeTheMovedOfferBack() {
+        ServeBeta();
+        const QString stale = "9.9.10-beta.20980101.0000";
+        Server_->Serve(
+            "/releases/tags/beta",
+            ReleaseServer::Route::Serving(BetaRelease({.Version = stale})));
+        const QString package = packageAssetName(BETA_BUILD);
+        Server_->Serve(AssetPath("beta", package),
+                       ReleaseServer::Route::Waiting(Fixture(
+                           package.endsWith(".dmg") ? "package-macos-beta.bin"
+                                                    : "asset.bin")));
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(Available(), stale);
+        Updates& updates = *Singleton_->updates();
+        ExpectFailure("the signed comment is");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Available(), BETA_BUILD, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        // The summary of the Updates page names the version it moved to.
+        QQuickItem* const page = OpenUpdatesPage();
+        QVERIFY(page != nullptr);
+        const auto summary = [page] {
+            return page->findChild<QQuickItem*>("updatesOfferText")
+                ->property("text")
+                .toString();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(summary().contains(BETA_BUILD), TIMEOUT_MS);
+        QVERIFY(!summary().contains(stale));
+        // The next click downloads B; its package is held.
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->Held(), 1, TIMEOUT_MS);
+        QCOMPARE(DownloadState(), QString("downloading"));
+
+        // A round that asks the API: it answers A. Its end is the barrier.
+        QSignalSpy checked(&updates, &Updates::checked);
+        updates.checkNow();
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->AskedFor("/releases/tags/beta"), 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(checked.size(), 1, TIMEOUT_MS);
+        QCOMPARE(Available(), BETA_BUILD);
+        QCOMPARE(DownloadState(), QString("downloading"));
+        QCOMPARE(Server_->Abandoned(), 0);
+        QVERIFY(summary().contains(BETA_BUILD));
+        QVERIFY(!summary().contains(stale));
+    }
+
+    // A download that fails with no signed comment (the package is a 404) is
+    // one new check per offer: the first failed click asks the API, the second
+    // on the same offer does not.
+    void AFailedDownloadWithNoSignedCommentIsOneCheckPerOffer() {
+        ServeBeta();
+        const QString package = packageAssetName(BETA_BUILD);
+        Server_->Serve(AssetPath("beta", package),
+                       ReleaseServer::Route::Failing(404, "{}"));
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 1);
+        Updates& updates = *Singleton_->updates();
+        QSignalSpy checked(&updates, &Updates::checked);
+        ExpectFailure("");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->AskedFor("/releases/tags/beta"), 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(checked.size(), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        QCOMPARE(Available(), BETA_BUILD);
+
+        // The second click on the same offer: its package request reaching
+        // the server and the failure that follows are the barrier; the check
+        // would be started in the handler of that failure.
+        ExpectFailure("");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(Server_->AskedFor(AssetPath("beta", package)),
+                                  2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        QVERIFY(!updates.checking());
+        QCOMPARE(Server_->AskedFor("/releases/tags/beta"), 2);
     }
 
     // The files are signed for an older beta than the offer, or as a release
