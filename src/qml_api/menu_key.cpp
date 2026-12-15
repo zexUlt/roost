@@ -13,7 +13,7 @@ namespace {
 
 // The Qt key of a key of the table, by its name (ParseKeyChord's): a named
 // key, F1 to F24, or one character; 0 for none.
-int QtKeyOf(const QString& name) {
+int qtKeyOf(const QString& name) {
     static const QHash<QString, int> NAMED_KEYS{
         {u"Left"_s, Qt::Key_Left},
         {u"Right"_s, Qt::Key_Right},
@@ -50,7 +50,7 @@ int QtKeyOf(const QString& name) {
 }  // namespace
 
 QString MenuKeyOf(const KeyChord& chord, EPlatform platform) {
-    const int key = QtKeyOf(chord.Key);
+    const int key = qtKeyOf(chord.Key);
     if (key == 0 || (platform == EPlatform::Mac && key == Qt::Key_Delete)) {
         return {};
     }

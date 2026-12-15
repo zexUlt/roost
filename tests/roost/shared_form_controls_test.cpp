@@ -161,9 +161,9 @@ private slots:
     // press.
     void TheAccessibilityTreeHasTheRoleTheNameAndThePressAction() {
         struct Row {
-            const char* name;
-            QAccessible::Role role;
-            QString text;
+            const char* Name;
+            QAccessible::Role Role;
+            QString Text;
         };
         const Row rows[] = {{"switch", QAccessible::CheckBox, "Alpha"},
                             {"switchBare", QAccessible::CheckBox, "Gamma"},
@@ -172,10 +172,10 @@ private slots:
                             {"fieldHint", QAccessible::EditableText, "Filter"},
                             {"combo", QAccessible::ComboBox, "Level"}};
         for (const Row& row : rows) {
-            QAccessibleInterface* const accessible = Accessible(Find(row.name));
-            QVERIFY2(accessible != nullptr, row.name);
-            QCOMPARE_EQ(accessible->role(), row.role);
-            QCOMPARE(accessible->text(QAccessible::Name), row.text);
+            QAccessibleInterface* const accessible = Accessible(Find(row.Name));
+            QVERIFY2(accessible != nullptr, row.Name);
+            QCOMPARE_EQ(accessible->role(), row.Role);
+            QCOMPARE(accessible->text(QAccessible::Name), row.Text);
         }
         for (const char* name : {"switch", "box"}) {
             QQuickItem* const item = Find(name);
