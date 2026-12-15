@@ -300,6 +300,7 @@ private:
     // installed.
     void cancelDownload();
     void onDownloadChanged();
+    void moveOfferTo(const ReleaseVersion& version);
     void startInstall();
     void endInstall(const QString& error);
     void onInstalled(const std::expected<InstallDone, QString>& result);
@@ -310,6 +311,13 @@ private:
     UpdateDownload Download_;
     // The state last seen by onDownloadChanged: a failure is acted on once.
     UpdateDownload::EState DownloadState_ = UpdateDownload::EState::None;
+    // The offer whose failed download has had its one check that is not
+    // explained by a newer signed release.
+    QString RecheckedOffer_;
+    // The beta the offer was moved to by a signed comment: an answer of the
+    // API for an older beta does not take the offer back from it. Empty
+    // when there is no such move, or the answer was newer, "no beta" or off.
+    QString MovedTo_;
     QTimer Timer_;
     QPointer<QNetworkReply> Reply_;
     // The request for the beta release: with Reply_ it is one round, and
@@ -347,6 +355,8 @@ private:
     QString CheckResult_;
     // The beta request of the round met the used-up API limit.
     bool BetaLimited_ = false;
+    // The warning for the limit is out; it is said again after an answer.
+    bool BetaLimitWarned_ = false;
     // The round found a release: CheckResult_ names it, unless `newest` does.
     bool CheckFound_ = false;
     EInstall Phase_ = EInstall::Idle;
