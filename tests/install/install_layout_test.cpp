@@ -274,6 +274,7 @@ private:
             plugins + "/chat/qml/ChatButton.qml",
             plugins + "/chat/qml/ChatPanel.qml",
             plugins + "/chat/qml/ChatSettings.qml",
+            plugins + "/chat/qml/ChatWork.qml",
             plugins + "/chat/qml/RoostChat/qmldir",
             plugins + "/chat/qml/RoostChat/chat_qml.qmltypes",
             plugins + "/chat/qml/RoostChat/" + CHAT_MODULE_FILE,
