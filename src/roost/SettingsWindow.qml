@@ -3299,7 +3299,6 @@ ApplicationWindow {
                                     // What the row has apart from the keys column.
                                     readonly property real fixedWidth: keyRow.chrome + 2 + controlBoxSpacing + addButton.implicitWidth
                                     readonly property real controlBoxSpacing: 8
-                                    readonly property real leastWidth: keyRow.Layout.minimumWidth
                                     // The heading of the category, which revealFocused
                                     // brings into view with the first row of it.
                                     readonly property Item headingLabel: index === 0 ? keyGroup.titleLabel : null
@@ -3320,6 +3319,7 @@ ApplicationWindow {
                                     }
 
                                     objectName: "keymapRow"
+                                    controlLeast: keysPage.chipMinimum + controlBoxSpacing + addButton.implicitWidth
                                     title: modelData.title
                                     help: modelData.command + (modelData.when ? "  (" + modelData.when + ")" : "")
                                     modified: modelData.changed

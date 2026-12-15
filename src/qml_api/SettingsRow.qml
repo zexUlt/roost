@@ -47,8 +47,17 @@ Item {
     // What a row of one line needs besides the control: for a caller that
     // works out how much a control may have.
     readonly property real chrome: 2 * padding + textMinimum + gap + controlBox.spacing + slotWidth
-    readonly property bool narrow: width < chrome + controlBox.implicitWidth
-    readonly property real controlMinimum: controlBox.Layout.minimumWidth
+    // A help of one short line stays on one line: the row goes narrow before
+    // it wraps (a longer one wraps beside the control).
+    readonly property real shortHelp: 250
+    readonly property real textNeed: Math.max(textMinimum, Math.ceil(titleText.implicitWidth) + 8 + Math.ceil(modifiedText.implicitWidth), Math.min(Math.ceil(helpText.implicitWidth), shortHelp))
+    readonly property bool narrow: width < chrome - textMinimum + textNeed + controlBox.implicitWidth
+    // The least width of the control, when it can be narrower than its
+    // preferred one (-1: it cannot). Not read from the attached `Layout` of
+    // the control: the read of a child that is already gone crashes while the
+    // row is torn down.
+    property real controlLeast: -1
+    readonly property real controlMinimum: controlLeast >= 0 ? controlLeast : controlBox.implicitWidth
 
     signal reset
     // The keyboard was taken from the button by `returnTo`.
@@ -56,7 +65,8 @@ Item {
 
     Layout.fillWidth: true
     // Narrow, the control is under the text: the row is as wide as the wider.
-    Layout.minimumWidth: 2 * padding + Math.max(textMinimum, controlMinimum + controlBox.spacing + slotWidth)
+    readonly property real leastWidth: 2 * padding + Math.max(textMinimum, controlMinimum + controlBox.spacing + slotWidth)
+    Layout.minimumWidth: leastWidth
     implicitHeight: grid.implicitHeight + 2 * padding
 
     Rectangle {
@@ -98,7 +108,7 @@ Item {
 
                     objectName: row.titleName
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     wrapMode: Text.Wrap
                     text: row.title
                 }
@@ -173,7 +183,9 @@ Item {
 
             Layout.columnSpan: row.narrow ? 1 : 2
             Layout.fillWidth: true
-            visible: implicitHeight > 0
+            // Always shown: what is put in is hidden by its own `visible`, and
+            // a hidden box would never show it again. Empty, it takes no room.
+            Layout.topMargin: implicitHeight > 0 ? 0 : -grid.rowSpacing
             spacing: 4
         }
     }
