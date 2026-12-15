@@ -1027,7 +1027,8 @@ Item {
 
                             Flow {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                // Wider than the 8 inside a box (its mark and its label), so a label does not read as the next box's.
+                                spacing: Roost.theme.panelGap
 
                                 RoostCheckBox {
                                     id: blockedBox

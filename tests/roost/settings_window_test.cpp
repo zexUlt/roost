@@ -1082,22 +1082,44 @@ private:
     bool StartWithTheDrawnPlugins() {
         return AddBuiltIn(*Daemon_, "chat") &&
                AddBuiltIn(*Daemon_, "notifications") &&
-               AddBuiltIn(*Daemon_, "keepawake") && StartDaemon();
+               AddBuiltIn(*Daemon_, "keepawake") &&
+               // The adapter of the chat is in a known state, so that the page
+               // shows its group.
+               testing::WriteChatAgent(ClaudeDir(), "claude", {}) &&
+               testing::WriteChatAnswers(
+                   ClaudeDir(),
+                   {{"runtime",
+                     QJsonObject{{"result",
+                                  QJsonObject{{"state", "consent"},
+                                              {"adapterVersion", "0.117.1"},
+                                              {"downloadBytes", 184510405}}}}},
+                    {"setup", QJsonObject()}}) &&
+               StartDaemon();
     }
 
     // Every page at one size, for a person to look at (ROOST_TEST_SNAPSHOTS
-    // names the directory; without it nothing is saved).
-    void DrawPages(SettingsWindow& window, const QString& prefix) {
+    // names the directory; without it nothing is saved). `narrow`: the window
+    // is the narrowest the page allows, not 800.
+    void DrawPages(SettingsWindow& window, const QString& prefix,
+                   bool narrow = false) {
         QTRY_VERIFY_WITH_TIMEOUT(
             CategoryTitles(window).contains("Keep awake") &&
                 CategoryTitles(window).contains("Notifications"),
             TIMEOUT_MS);
-        window.Window()->resize(800, 900);
+        window.Window()->resize(narrow ? MinimumWidth(window) : 800, 900);
         for (const auto& [key, probe, step] : DrawnPages()) {
             Choose(window, key);
             QTRY_VERIFY_WITH_TIMEOUT(IsShown(window, probe), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(window.Find(probe)->width() > 0,
                                      TIMEOUT_MS);
+            if (step == "chat") {
+                QTRY_VERIFY_WITH_TIMEOUT(!AdapterText(window).isEmpty(),
+                                         TIMEOUT_MS);
+            }
+            if (narrow) {
+                ResizeWindow(window, QSize(MinimumWidth(window), 900));
+            }
+            QVERIFY(WaitForFrames(window));
             // Every page, built-in or a plugin's, is built from the groups
             // and the rows of Roost.Api, and keeps no label column of its own
             // (the Plugins page lists its own rows, with no settings in it).
@@ -1764,8 +1786,9 @@ private slots:
             Choose(*window, key);
             QTRY_VERIFY_WITH_TIMEOUT(!ShownSettingsRows(*window).isEmpty(),
                                      TIMEOUT_MS);
-            // The rows are laid out after the page is shown.
-            QTest::qWait(100);
+            // The rows are laid out at the polish of a frame after the page is
+            // shown.
+            QVERIFY(WaitForFrames(*window));
             std::optional<qreal> lineX;
             int checked = 0;
             for (const QQuickItem* row : ShownSettingsRows(*window)) {
@@ -1840,7 +1863,7 @@ private slots:
             Choose(*window, key);
             QTRY_VERIFY_WITH_TIMEOUT(!ShownSettingsRows(*window).isEmpty(),
                                      TIMEOUT_MS);
-            QTest::qWait(100);
+            QVERIFY(WaitForFrames(*window));
             for (const QQuickItem* row : ShownSettingsRows(*window)) {
                 const auto edges = ControlEdges(row);
                 // The card of the group, which the row may not outgrow.
@@ -1853,6 +1876,40 @@ private slots:
                                ": the control is cut off"));
             }
         }
+        // One card has one form: where a row goes narrow, all rows of its
+        // group do, at the least width and at some widths between.
+        for (const int width : {MinimumWidth(*window), 640}) {
+            ResizeWindow(*window, QSize(width, 900));
+            for (const QString& key :
+                 {"appearance", "keys", "updates", "plugin:notifications",
+                  "plugin:keepawake"}) {
+                Choose(*window, key);
+                QTRY_VERIFY_WITH_TIMEOUT(!ShownSettingsRows(*window).isEmpty(),
+                                         TIMEOUT_MS);
+                QVERIFY(WaitForFrames(*window));
+                QHash<const QQuickItem*, QList<const QQuickItem*>> groups;
+                for (const QQuickItem* row : ShownSettingsRows(*window)) {
+                    groups[row->parentItem()].append(row);
+                }
+                for (const auto& rows : groups) {
+                    for (const QQuickItem* row : rows) {
+                        QVERIFY2(
+                            row->property("narrow").toBool() ==
+                                rows.first()->property("narrow").toBool(),
+                            qPrintable(
+                                QString("%1 at %2: \"%3\" and "
+                                        "\"%4\" are in different "
+                                        "forms")
+                                    .arg(key)
+                                    .arg(width)
+                                    .arg(rows.first()
+                                             ->property("title")
+                                             .toString(),
+                                         row->property("title").toString())));
+                    }
+                }
+            }
+        }
     }
 
     void ThePagesAreDrawnForAPerson() {
@@ -1862,13 +1919,8 @@ private slots:
         QVERIFY(window);
         DrawPages(*window, "");
         QVERIFY(!QTest::currentTestFailed());
-        // The narrowest window the page allows.
-        Choose(*window, "appearance");
-        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "appearancePage"),
-                                 TIMEOUT_MS);
-        ResizeWindow(*window, QSize(MinimumWidth(*window), 900));
-        QTest::qWait(200);
-        QVERIFY(testing::SaveSnapshot(window->Window(), "narrow-appearance"));
+        // The narrowest window the pages allow.
+        DrawPages(*window, "narrow-", true);
     }
 
     // The same pages in the dark theme.
@@ -1886,6 +1938,7 @@ private slots:
             QColor("#11161c"), TIMEOUT_MS);
         DrawPages(*window, "dark-");
         QVERIFY(!QTest::currentTestFailed());
+        DrawPages(*window, "dark-narrow-", true);
     }
 
     void TheSectionOfThePluginIsShown() {
@@ -2935,6 +2988,12 @@ private slots:
         QVERIFY(!MarkIsShown(*window, OTHER));
         QCOMPARE(marked.at(0).x(), plain.at(0).x());
         QCOMPARE(marked.at(2).x(), plain.at(2).x());
+        // Add key and Reset stand on the same line: the first key's.
+        const auto middle = [&](const char* name) {
+            QQuickItem* item = ButtonOf(*window, HELLO, name);
+            return item->mapToScene(QPointF(0, item->height() / 2)).y();
+        };
+        QCOMPARE(middle("addKeyButton"), middle("resetKeysButton"));
         // And the same row, once changed and once reset, keeps its Add key
         // (the keys column is as wide as the keys, which Reset changes).
         ClickInRow(*window, HELLO, "resetKeysButton");
@@ -4056,6 +4115,19 @@ private slots:
     // does; the layout follows at the polish of the next frame. A size below
     // the least one is for the window system to refuse (the offscreen one
     // does not), so the tests ask for sizes from the least one up.
+    // The layouts move at the polish of a frame: two frames let a layout and
+    // the resize it causes both happen.
+    static bool WaitForFrames(const SettingsWindow& window, int count = 2) {
+        for (int i = 0; i < count; ++i) {
+            QSignalSpy frame(window.Window(), &QQuickWindow::frameSwapped);
+            window.Window()->update();
+            if (!frame.wait(TIMEOUT_MS)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static void ResizeWindow(const SettingsWindow& window, const QSize& size) {
         window.Window()->resize(size);
         QTRY_COMPARE_WITH_TIMEOUT(window.Window()->size(), size, TIMEOUT_MS);

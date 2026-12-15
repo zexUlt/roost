@@ -76,6 +76,16 @@ ColumnLayout {
         ColumnLayout {
             id: card
 
+            // Whether a row of the card must go narrow: all rows then do.
+            readonly property bool groupNarrow: {
+                for (const row of card.children) {
+                    if (row.visible && row.wantsNarrow === true) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             anchors.fill: parent
             anchors.margins: 1
             spacing: 0

@@ -3331,6 +3331,8 @@ ApplicationWindow {
                                     help: modelData.command + (modelData.when ? "  (" + modelData.when + ")" : "")
                                     modified: modelData.changed
                                     resetTip: "Reset to default keys"
+                                    // On the line of the first key and of Add key.
+                                    resetAlignment: Qt.AlignTop
                                     resetEnabled: !root.keysWriting
                                     resetLabel: "Reset the keys of " + modelData.title
                                     titleName: "keymapTitle"

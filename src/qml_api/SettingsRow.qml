@@ -9,7 +9,8 @@ import QtQuick.Layouts
 // the controls of all rows end on one line and do not move when a value
 // changes. A changed row (`modified`) shows the word "Modified" after its name
 // and the button; the button emits `reset`. Narrower than the row needs, the
-// control goes under the text. What is put inside is the control; `footer` is
+// control goes under the text, and so do the controls of the other rows of its
+// group. What is put inside is the control; `footer` is
 // whatever goes under the whole row (a problem of the theme, swatches).
 Item {
     id: row
@@ -24,6 +25,9 @@ Item {
     property color helpColor: Roost.theme.textMuted
     property font helpFont: Roost.theme.metaFont
     property bool resetEnabled: true
+    // Where the reset button stands against the control: the centre, or the
+    // first line of a control of many lines.
+    property int resetAlignment: Qt.AlignVCenter
     property string resetLabel: "Reset " + title
     // The names that a test or a screen reader finds the parts by.
     property string titleName: "settingTitle"
@@ -55,7 +59,10 @@ Item {
     // beside it, down to `textMinimum`.
     readonly property real shortHelp: 250
     readonly property real textNeed: Math.max(textMinimum, Math.ceil(titleText.implicitWidth) + 8 + Math.ceil(modifiedText.implicitWidth), helpText.implicitWidth <= shortHelp ? Math.ceil(helpText.implicitWidth) : 0)
-    readonly property bool narrow: width < chrome - textMinimum + textNeed + controlBox.implicitWidth
+    readonly property bool wantsNarrow: width < chrome - textMinimum + textNeed + controlBox.implicitWidth
+    // The form is the group's: if any row of a group goes narrow, all do, so
+    // one card never mixes the two forms.
+    readonly property bool narrow: wantsNarrow || (row.parent?.groupNarrow ?? false)
     // The least width of the control, when it can be narrower than its
     // preferred one (-1: it cannot). Not read from the attached `Layout` of
     // the control: the read of a child that is already gone crashes while the
@@ -167,7 +174,7 @@ Item {
                 Layout.preferredWidth: row.slotWidth
                 Layout.minimumWidth: row.slotWidth
                 Layout.preferredHeight: row.slotWidth
-                Layout.alignment: Qt.AlignVCenter
+                Layout.alignment: row.resetAlignment
 
                 ResetButton {
                     id: resetButton_
