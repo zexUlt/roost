@@ -45,7 +45,8 @@ struct WorkItem {
     // The last tool call of a subagent, from its own transcript.
     QString Step;
     // The `session_context` of a new process that came while the subagent
-    // ran, ms; 0 when none. It lives on if its own file was written since.
+    // ran, ms; 0 when none. It lives on if its own file was written since, or
+    // until UNVERIFIED_GRACE_MS has passed.
     qint64 UnverifiedSince = 0;
 };
 
@@ -53,6 +54,10 @@ class BackgroundWork {
 public:
     // How long a finished shell or monitor stays in the list, ms.
     static constexpr qint64 KEEP_FINISHED_MS = 30'000;
+    // How long a subagent of an old process may stay silent after the record
+    // of the new one before it is taken for dead, ms. Over 1944 subagent
+    // transcripts the gap between entries is p99 130 s, p99.9 561 s.
+    static constexpr qint64 UNVERIFIED_GRACE_MS = 600'000;
 
     void Clear();
 
@@ -61,7 +66,9 @@ public:
 
     // The last step of each running subagent, from
     // `<transcript without .jsonl>/subagents/` next to the transcript.
-    void RefreshSteps(const QString& transcriptPath);
+    // `nowMs` is the clock for the grace period of an unverified subagent.
+    void RefreshSteps(const QString& transcriptPath,
+                      qint64 nowMs = QDateTime::currentMSecsSinceEpoch());
 
     bool HasRunningAgent() const;
 

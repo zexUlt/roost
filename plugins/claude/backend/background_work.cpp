@@ -194,7 +194,7 @@ void BackgroundWork::Feed(QByteArrayView line) {
     // after a compaction follows its `compact_boundary`. A process that ended
     // took its shells and monitors with it and sends no notification. A
     // subagent may outlive it: it stays until its own file is seen not to have
-    // been written since (RefreshSteps).
+    // been written since, or until the grace period passes (RefreshSteps).
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
         CompactPending_ = true;
         return;
@@ -398,7 +398,7 @@ bool BackgroundWork::HasRunningAgent() const {
     });
 }
 
-void BackgroundWork::RefreshSteps(const QString& transcriptPath) {
+void BackgroundWork::RefreshSteps(const QString& transcriptPath, qint64 nowMs) {
     if (!HasRunningAgent()) {
         return;
     }
@@ -458,14 +458,15 @@ void BackgroundWork::RefreshSteps(const QString& transcriptPath) {
             continue;
         }
         const auto file = StepFiles_.constFind(item.Id);
-        // Not written since the new process began: its work died with the
-        // old one.
+        // Not written since the new process began: it may be silent inside a
+        // long call, so it stays for UNVERIFIED_GRACE_MS, then its work is
+        // taken for dead with the old process.
         if (item.UnverifiedSince > 0) {
             if (file != StepFiles_.constEnd() &&
                 QFileInfo(file.value()).lastModified().toMSecsSinceEpoch() >=
                     item.UnverifiedSince) {
                 item.UnverifiedSince = 0;
-            } else {
+            } else if (nowMs - item.UnverifiedSince > UNVERIFIED_GRACE_MS) {
                 item.Ended = true;
                 item.Outcome = QStringLiteral("gone");
                 continue;

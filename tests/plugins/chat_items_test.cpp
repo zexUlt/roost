@@ -1515,8 +1515,72 @@ private slots:
              Result("dead", {{"status", "async_launched"}, {"agentId", "a2"}},
                     t0 + 13),
              Context(t0 + 1000)});
-        scanner.Work().RefreshSteps(path);
+        scanner.Work().RefreshSteps(
+            path, t0 + 1000 + BackgroundWork::UNVERIFIED_GRACE_MS + 1);
         QCOMPARE(Work(scanner, t0 + 1001), (QStringList{"agent:alive"}));
+    }
+
+    // A subagent of the old process that is silent (inside a long call) stays
+    // for the grace period, and goes on a later poll without a new line.
+    void ASilentSubagentStaysForTheGracePeriodThenGoes() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const qint64 t0 = 1'800'000'000'000;
+        const qint64 grace = BackgroundWork::UNVERIFIED_GRACE_MS;
+        const QString path = directory.filePath("sess.jsonl");
+        QVERIFY(QDir(directory.path()).mkpath("sess/subagents"));
+        const QString file = directory.filePath("sess/subagents/agent-s.jsonl");
+        WriteAll(directory.filePath("sess/subagents/agent-s.meta.json"),
+                 "{\"toolUseId\":\"s\"}");
+        WriteAll(file, "\n");
+        QFile written(file);
+        QVERIFY(written.open(QIODevice::ReadWrite));
+        QVERIFY(written.setFileTime(QDateTime::fromMSecsSinceEpoch(t0 + 500),
+                                    QFileDevice::FileModificationTime));
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Context(t0), Use("Agent", "s", {{"description", "S"}}, t0 + 10),
+             Result("s", {{"status", "async_launched"}, {"agentId", "a1"}},
+                    t0 + 11),
+             Context(t0 + 1000)});
+        // Within the grace period.
+        scanner.Work().RefreshSteps(path, t0 + 1000 + grace);
+        QCOMPARE(Work(scanner, t0 + 1001), (QStringList{"agent:s"}));
+        // Past it, still no write.
+        scanner.Work().RefreshSteps(path, t0 + 1000 + grace + 1);
+        QCOMPARE(Work(scanner, t0 + 1001), (QStringList{}));
+    }
+
+    // A write after the record verifies the subagent for good.
+    void ASubagentWrittenAfterTheRecordIsVerified() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const qint64 t0 = 1'800'000'000'000;
+        const qint64 grace = BackgroundWork::UNVERIFIED_GRACE_MS;
+        const QString path = directory.filePath("sess.jsonl");
+        QVERIFY(QDir(directory.path()).mkpath("sess/subagents"));
+        const QString file = directory.filePath("sess/subagents/agent-s.jsonl");
+        WriteAll(directory.filePath("sess/subagents/agent-s.meta.json"),
+                 "{\"toolUseId\":\"s\"}");
+        WriteAll(file, "\n");
+        QFile written(file);
+        QVERIFY(written.open(QIODevice::ReadWrite));
+        QVERIFY(written.setFileTime(QDateTime::fromMSecsSinceEpoch(t0 + 500),
+                                    QFileDevice::FileModificationTime));
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Context(t0), Use("Agent", "s", {{"description", "S"}}, t0 + 10),
+             Result("s", {{"status", "async_launched"}, {"agentId", "a1"}},
+                    t0 + 11),
+             Context(t0 + 1000)});
+        QVERIFY(written.setFileTime(QDateTime::fromMSecsSinceEpoch(t0 + 2000),
+                                    QFileDevice::FileModificationTime));
+        scanner.Work().RefreshSteps(path, t0 + 2000);
+        // Silent again for longer than the grace period: a live agent now.
+        scanner.Work().RefreshSteps(path, t0 + 2000 + 2 * grace);
+        QCOMPARE(Work(scanner, t0 + 1001), (QStringList{"agent:s"}));
     }
 
     // Ghosts do not push live work out of the list, and what ended is not
