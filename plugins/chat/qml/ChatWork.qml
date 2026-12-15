@@ -8,8 +8,9 @@ import Roost.Api
 // monitors, and one list of them in a popup (07-agent-adapters.md, "Фоновая
 // работа"). `chat.work` is what the backend sends in `status`: the running
 // entries and those that ended a moment ago. A subagent that is done is gone
-// from it; a shell or a monitor stays for `keepFinishedMs` with how it ended,
-// and is counted until it leaves.
+// from it; a shell or a monitor stays for `keepFinishedMs` with how it ended.
+// The counts are of what runs; a finished one shows only when none of its kind
+// runs, as "1 shell failed" or "1 shell done", so that it can be reached.
 //
 // Each count is a button that takes the focus; Enter or Space opens the list.
 // Up and Down move the cursor, Enter or a click on a row asks the panel to show
@@ -41,13 +42,23 @@ RowLayout {
     property var shown: []
     property string shownSignature: "[]"
 
-    readonly property int agents: count("agent")
-    readonly property int shells: count("shell")
-    readonly property int monitors: count("monitor")
+    readonly property int agents: count("agent", false)
+    readonly property int shells: count("shell", false)
+    readonly property int monitors: count("monitor", false)
+    readonly property int shellsEnded: count("shell", true)
+    readonly property int monitorsEnded: count("monitor", true)
+    readonly property bool shellsFailed: shown.some(entry => entry.kind === "shell" && entry.failed === true)
+    readonly property bool monitorsFailed: shown.some(entry => entry.kind === "monitor" && entry.failed === true)
     readonly property bool hasEnded: shown.some(entry => entry.endedAt !== undefined)
 
-    function count(kind) {
-        return shown.filter(entry => entry.kind === kind).length;
+    // The entries of a kind that run, or that have ended.
+    function count(kind, ended) {
+        return shown.filter(entry => entry.kind === kind && (entry.endedAt !== undefined) === ended).length;
+    }
+
+    // "2 shells" while some run, else "1 shell failed" or "1 shell done".
+    function words(running, ended, failed, noun) {
+        return running > 0 ? plural(running, noun) : plural(ended, noun) + (failed ? " failed" : " done");
     }
 
     function plural(number, word) {
@@ -107,6 +118,13 @@ RowLayout {
         rightPadding: 8
         font: Roost.theme.metaFont
         focusPolicy: Qt.StrongFocus
+        // The room its content needs when its texts are cut to nothing: the
+        // icons.
+        property real contentMinimum: 18
+        // Shrinks in a narrow panel, its texts elide.
+        Layout.fillWidth: true
+        Layout.maximumWidth: implicitWidth
+        Layout.minimumWidth: leftPadding + rightPadding + contentMinimum
         onClicked: popup.open()
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
@@ -137,7 +155,12 @@ RowLayout {
         property string wordsName
         property color tint: Roost.theme.textSecondary
 
+        // The icon and its gap: what is left when the words are cut.
+        readonly property real compactWidth: 14 + spacing
+
         spacing: 4
+        Layout.fillWidth: true
+        Layout.maximumWidth: implicitWidth
 
         Icon {
             size: 14
@@ -147,8 +170,11 @@ RowLayout {
 
         Text {
             objectName: group.wordsName
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             text: group.words
             textFormat: Text.PlainText
+            elide: Text.ElideRight
             font: Roost.theme.metaFont
             color: group.tint
         }
@@ -156,6 +182,7 @@ RowLayout {
 
     Item {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     FooterButton {
@@ -176,8 +203,9 @@ RowLayout {
 
     FooterButton {
         objectName: "chatFooterTasks"
-        visible: root.shells + root.monitors > 0
-        Accessible.name: [root.shells > 0 ? root.plural(root.shells, "shell") : "", root.monitors > 0 ? root.plural(root.monitors, "monitor") : ""].filter(part => part !== "").join(", ") + ", show the list"
+        visible: root.shells + root.shellsEnded + root.monitors + root.monitorsEnded > 0
+        contentMinimum: (root.shells + root.shellsEnded > 0 ? groupShells.compactWidth : 0) + (root.monitors + root.monitorsEnded > 0 ? groupMonitors.compactWidth : 0) + (root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0 ? dot.implicitWidth + 8 : 0)
+        Accessible.name: [root.shells + root.shellsEnded > 0 ? groupShells.words : "", root.monitors + root.monitorsEnded > 0 ? groupMonitors.words : ""].filter(part => part !== "").join(", ") + ", show the list"
         ToolTip.visible: hovered
         ToolTip.delay: 600
         ToolTip.text: "Background shells and monitors"
@@ -187,14 +215,19 @@ RowLayout {
 
             // Tabler Icons, icons/outline/terminal-2.svg.
             Group {
+                id: groupShells
+
                 wordsName: "chatFooterShellsText"
-                visible: root.shells > 0
-                words: root.plural(root.shells, "shell")
+                visible: root.shells + root.shellsEnded > 0
+                words: root.words(root.shells, root.shellsEnded, root.shellsFailed, "shell")
+                tint: root.shells === 0 && root.shellsFailed ? Roost.theme.error : Roost.theme.textSecondary
                 paths: '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"/>'
             }
 
             Text {
-                visible: root.shells > 0 && root.monitors > 0
+                id: dot
+
+                visible: root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0
                 text: "·"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
@@ -202,9 +235,12 @@ RowLayout {
 
             // Tabler Icons, icons/outline/eye.svg.
             Group {
+                id: groupMonitors
+
                 wordsName: "chatFooterMonitorsText"
-                visible: root.monitors > 0
-                words: root.plural(root.monitors, "monitor")
+                visible: root.monitors + root.monitorsEnded > 0
+                words: root.words(root.monitors, root.monitorsEnded, root.monitorsFailed, "monitor")
+                tint: root.monitors === 0 && root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
                 paths: '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'
             }
         }

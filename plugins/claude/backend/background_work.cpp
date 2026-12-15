@@ -7,12 +7,14 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <cstddef>
+#include <vector>
 
 namespace roost::claude {
 
 namespace {
 
-constexpr qsizetype MAX_ENTRIES = 50;
+constexpr std::size_t MAX_ENTRIES = 50;
 // The tail of a subagent's transcript that is read for its last step.
 constexpr qint64 TAIL_BYTES = 64 * 1024;
 constexpr qsizetype MAX_STEP_CHARS = 80;
@@ -56,6 +58,15 @@ QString NotificationOf(const QJsonObject& record) {
     }
     return text.startsWith(QStringLiteral("<task-notification")) ? text
                                                                  : QString();
+}
+
+// The result of a call that left its work running: the input flag is only a
+// hint, Claude Code also moves a call to the background itself.
+bool AsyncResult(const QJsonObject& named) {
+    return named.value(Key("isAsync")).toBool() ||
+           named.value(Key("status")).toString() ==
+               QStringLiteral("async_launched") ||
+           !named.value(Key("backgroundTaskId")).toString().isEmpty();
 }
 
 // A line of a tool input that tells what the call does.
@@ -114,6 +125,7 @@ QString LastStep(const QString& path) {
 }  // namespace
 
 void BackgroundWork::Clear() {
+    CompactPending_ = false;
     Items_.clear();
     Stops_.clear();
     StepFiles_.clear();
@@ -169,14 +181,35 @@ bool BackgroundWork::WaitsForResult(QByteArrayView line) const {
 }
 
 void BackgroundWork::Feed(QByteArrayView line) {
+    // The request blobs repeat calls that were sent already, after their
+    // results.
+    if (line.startsWith("{\"type\":\"api-request-blob\"")) {
+        return;
+    }
+    // A new Claude Code process writes a `session_context` of its own; one
+    // after a compaction follows its `compact_boundary`. A process that ended
+    // took its tasks with it and sends no notification.
+    if (line.contains("\"subtype\":\"compact_boundary\"")) {
+        CompactPending_ = true;
+        return;
+    }
+    if (line.contains("\"type\":\"session_context\"")) {
+        if (!CompactPending_) {
+            Items_.clear();
+            Stops_.clear();
+        }
+        CompactPending_ = false;
+        return;
+    }
     const bool notification = line.contains("<task-notification>");
+    // A `Bash` call without the flag is kept until its result: Claude Code
+    // moves it to the background by itself or on Ctrl+B.
     const bool start = line.contains("\"type\":\"tool_use\"") &&
                        (line.contains("\"name\":\"Agent\"") ||
                         line.contains("\"name\":\"Task\"") ||
                         line.contains("\"name\":\"Monitor\"") ||
                         line.contains("\"name\":\"TaskStop\"") ||
-                        (line.contains("\"name\":\"Bash\"") &&
-                         line.contains("\"run_in_background\":true")));
+                        line.contains("\"name\":\"Bash\""));
     const bool result = !start && !notification &&
                         line.contains("\"tool_result\"") &&
                         WaitsForResult(line);
@@ -197,6 +230,10 @@ void BackgroundWork::Feed(QByteArrayView line) {
         return;
     }
     if (start) {
+        if (record.value(Key("type")).toString() !=
+            QStringLiteral("assistant")) {
+            return;
+        }
         for (const QJsonValue block : record.value(Key("message"))
                                           .toObject()
                                           .value(Key("content"))
@@ -228,9 +265,10 @@ void BackgroundWork::Start(const QJsonObject& block, qint64 at) {
     } else if (name == QStringLiteral("Monitor")) {
         item.Kind = Key("monitor");
         item.Background = true;
-    } else if (name == QStringLiteral("Bash") && background) {
+    } else if (name == QStringLiteral("Bash")) {
+        // Not shown until its result says that it runs in the background.
         item.Kind = Key("shell");
-        item.Background = true;
+        item.Background = background;
     } else {
         return;
     }
@@ -238,7 +276,14 @@ void BackgroundWork::Start(const QJsonObject& block, qint64 at) {
     if (item.Title.isEmpty()) {
         item.Title = Gist(input);
     }
+    Prune(at);
     Items_.push_back(std::move(item));
+}
+
+void BackgroundWork::Prune(qint64 at) {
+    std::erase_if(Items_, [&](const WorkItem& item) {
+        return item.Ended && at - item.EndedAt > KEEP_FINISHED_MS;
+    });
 }
 
 // The result record of a call: the end of a foreground subagent or of a
@@ -272,9 +317,15 @@ void BackgroundWork::Finish(const QJsonObject& record) {
         if (failed) {
             // The call did not start anything.
             Remove(id);
-        } else if (!item->Background) {
-            End(*item, at, {}, false);
+        } else if (!item->Background && !AsyncResult(named)) {
+            if (item->Kind == QStringLiteral("shell")) {
+                // A command that ran in the foreground.
+                Remove(id);
+            } else {
+                End(*item, at, {}, false);
+            }
         } else {
+            item->Background = true;
             for (const char* field :
                  {"agentId", "backgroundTaskId", "taskId"}) {
                 if (const QString task = named.value(Key(field)).toString();
@@ -342,52 +393,66 @@ void BackgroundWork::RefreshSteps(const QString& transcriptPath) {
         directory.chop(6);
     }
     directory += QStringLiteral("/subagents");
-    for (WorkItem& item : Items_) {
-        if (item.Kind != QStringLiteral("agent") || item.Ended) {
-            continue;
-        }
-        if (!StepFiles_.contains(item.Id)) {
-            // The meta of a subagent names the call that started it. Each
-            // meta is read once.
-            // shortcut: a meta that Claude Code writes after the first scan
-            // of its call is found by the next scan; a subagent has none for
-            // a moment after its start.
-            const QDir dir(directory);
-            for (const QString& meta : dir.entryList(
-                     {QStringLiteral("agent-*.meta.json")}, QDir::Files)) {
-                if (!ReadMetas_.contains(meta)) {
-                    QFile file(dir.filePath(meta));
-                    if (!file.open(QIODevice::ReadOnly)) {
-                        continue;
-                    }
-                    ReadMetas_.insert(meta);
-                    const QString call = QJsonDocument::fromJson(file.readAll())
-                                             .object()
-                                             .value(Key("toolUseId"))
-                                             .toString();
-                    if (!call.isEmpty()) {
-                        StepFiles_.insert(
-                            call, dir.filePath(meta.chopped(10) + ".jsonl"));
-                    }
-                }
+    const auto running = [](const WorkItem& item) {
+        return item.Kind == QStringLiteral("agent") && !item.Ended;
+    };
+    // One look at the directory serves every subagent that has no file yet.
+    if (std::ranges::any_of(Items_, [&](const WorkItem& item) {
+            return running(item) && !StepFiles_.contains(item.Id);
+        })) {
+        // The meta of a subagent names the call that started it. Each meta is
+        // read once.
+        // shortcut: a meta that Claude Code writes after the first scan of its
+        // call is found by the next scan; a subagent has none for a moment
+        // after its start.
+        const QDir dir(directory);
+        for (const QString& meta : dir.entryList(
+                 {QStringLiteral("agent-*.meta.json")}, QDir::Files)) {
+            if (ReadMetas_.contains(meta)) {
+                continue;
+            }
+            QFile file(dir.filePath(meta));
+            if (!file.open(QIODevice::ReadOnly)) {
+                continue;
+            }
+            ReadMetas_.insert(meta);
+            const QString call = QJsonDocument::fromJson(file.readAll())
+                                     .object()
+                                     .value(Key("toolUseId"))
+                                     .toString();
+            if (!call.isEmpty()) {
+                StepFiles_.insert(call,
+                                  dir.filePath(meta.chopped(10) + ".jsonl"));
             }
         }
+    }
+    for (WorkItem& item : Items_) {
         if (const auto file = StepFiles_.constFind(item.Id);
-            file != StepFiles_.constEnd()) {
+            running(item) && file != StepFiles_.constEnd()) {
             item.Step = LastStep(file.value());
         }
     }
 }
 
 QJsonArray BackgroundWork::ToJson(qint64 nowMs) const {
-    QJsonArray out;
+    // A shell that has not said that it runs in the background is a command
+    // of the turn. The newest MAX_ENTRIES: an old one that never ended must
+    // not push out live work.
+    std::vector<const WorkItem*> shown;
     for (const WorkItem& item : Items_) {
-        if (out.size() >= MAX_ENTRIES) {
-            break;
-        }
-        if (item.Ended && nowMs - item.EndedAt > KEEP_FINISHED_MS) {
+        if ((item.Ended && nowMs - item.EndedAt > KEEP_FINISHED_MS) ||
+            (item.Kind == QStringLiteral("shell") && !item.Background)) {
             continue;
         }
+        shown.push_back(&item);
+    }
+    if (shown.size() > MAX_ENTRIES) {
+        shown.erase(shown.begin(),
+                    shown.end() - static_cast<std::ptrdiff_t>(MAX_ENTRIES));
+    }
+    QJsonArray out;
+    for (const WorkItem* shownItem : shown) {
+        const WorkItem& item = *shownItem;
         QJsonObject entry{{Key("id"), item.Id},
                           {Key("kind"), item.Kind},
                           {Key("background"), item.Background},

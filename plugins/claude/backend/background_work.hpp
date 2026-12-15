@@ -73,6 +73,8 @@ private:
     void Finish(const QJsonObject& record);
     void Notify(const QString& text, qint64 at);
     void Remove(const QString& toolUseId);
+    // Drops what ended more than KEEP_FINISHED_MS before `at`.
+    void Prune(qint64 at);
     void End(WorkItem& item, qint64 at, const QString& outcome, bool failed);
     bool WaitsForResult(QByteArrayView line) const;
 
@@ -82,6 +84,8 @@ private:
     // Subagent transcripts: call id to the file, and the metas read so far.
     QHash<QString, QString> StepFiles_;
     QSet<QString> ReadMetas_;
+    // A `compact_boundary` was seen and its `session_context` is to come.
+    bool CompactPending_ = false;
 };
 
 }  // namespace roost::claude

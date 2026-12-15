@@ -143,7 +143,6 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
         }
     }
     Offset_ += consumed;
-    Work_.RefreshSteps(path);
     return Prompts_;
 }
 

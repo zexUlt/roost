@@ -1770,7 +1770,7 @@ FocusScope {
 
             objectName: "chatFooter"
             Layout.fillWidth: true
-            visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.agents + chatWork.shells + chatWork.monitors > 0)
+            visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
 
             Label {
@@ -1800,6 +1800,8 @@ FocusScope {
                 visible: root.chat !== null && root.chat.modeName !== ""
                 text: root.chat !== null ? root.chat.modeName : ""
                 elide: Text.ElideRight
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 font: Roost.theme.metaFont
                 color: {
                     switch (root.chat !== null ? root.chat.mode : "") {

@@ -227,6 +227,33 @@ QByteArray QueuedNotice(const QString& taskId, const QString& toolUseId,
                                                    .toString()}}}});
 }
 
+// What Claude Code writes of a request it sent: the `tool_use` blocks that were
+// sent before, after their results.
+QByteArray Blob(const QString& name, const QString& id,
+                const QJsonObject& input) {
+    return Compact(
+        {{"type", "api-request-blob"},
+         {"message", QJsonObject{{"role", "assistant"},
+                                 {"content", QJsonArray{QJsonObject{
+                                                 {"type", "tool_use"},
+                                                 {"id", id},
+                                                 {"name", name},
+                                                 {"input", input}}}}}}});
+}
+
+// The first record of a Claude Code process, and of a compaction.
+QByteArray Context(qint64 at) {
+    return Compact({{"type", "attachment"},
+                    {"timestamp", Iso(at)},
+                    {"attachment", QJsonObject{{"type", "session_context"}}}});
+}
+
+QByteArray Boundary(qint64 at) {
+    return Compact({{"type", "system"},
+                    {"subtype", "compact_boundary"},
+                    {"timestamp", Iso(at)}});
+}
+
 void FeedAll(QueuedPrompts& scanner, const QList<QByteArray>& lines) {
     for (const QByteArray& line : lines) {
         scanner.Feed(line);
@@ -1321,6 +1348,10 @@ private slots:
         WriteAll(own, step("Read", {{"file_path", "/src/main.cpp"}}));
         QueuedPrompts scanner;
         scanner.Scan(path);
+        // The scan does not look: the steps are refreshed once per read, by
+        // the one who reads.
+        QVERIFY(!WorkOf(scanner, t0, "fg").contains("step"));
+        scanner.Work().RefreshSteps(path);
         QCOMPARE(WorkOf(scanner, t0, "fg").value("step").toString(),
                  "Read /src/main.cpp");
         // Another step: seen at the next scan, though `path` did not change.
@@ -1329,13 +1360,118 @@ private slots:
         file.write(step("Grep", {{"pattern", "TODO"}, {"path", "/src"}}));
         file.close();
         scanner.Scan(path);
+        scanner.Work().RefreshSteps(path);
         QCOMPARE(WorkOf(scanner, t0, "fg").value("step").toString(),
                  "Grep TODO");
         // A subagent with no transcript yet has no step.
         QFile::remove(own);
         QueuedPrompts other;
         other.Scan(path);
+        other.Work().RefreshSteps(path);
         QVERIFY(!WorkOf(other, t0, "fg").contains("step"));
+    }
+
+    // A request blob repeats the calls that were sent before, after their
+    // results: it starts nothing.
+    void ARequestBlobStartsNothing() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        const QJsonObject input{{"description", "Build"},
+                                {"command", "make"},
+                                {"run_in_background", true}};
+        FeedAll(scanner,
+                {Use("Bash", "sh", input, t0),
+                 Result("sh", {{"backgroundTaskId", "task-sh"}}, t0 + 100),
+                 Blob("Bash", "sh", input),
+                 Notice("task-sh", "sh", "completed", "done", t0 + 200)});
+        QCOMPARE(Work(scanner, t0 + 300), (QStringList{"shell:sh*"}));
+        QCOMPARE(scanner.Work().Items().size(), size_t(1));
+    }
+
+    // Whether a call runs in the background is told by its result: a subagent
+    // that Claude Code sent to the background, a command moved there by Ctrl+B;
+    // a command that stays in the foreground is not work.
+    void TheResultDecidesWhetherACallIsInTheBackground() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Use("Agent", "ag", {{"description", "Look"}}, t0),
+             Result("ag", {{"status", "async_launched"}, {"agentId", "a1"}},
+                    t0 + 100),
+             Use("Bash", "moved", {{"command", "sleep 600"}}, t0 + 200),
+             Result("moved", {{"backgroundTaskId", "task-moved"}}, t0 + 300),
+             Use("Bash", "plain", {{"command", "ls"}}, t0 + 400),
+             Result("plain", {{"stdout", "x"}}, t0 + 500),
+             Use("Bash", "running", {{"command", "make"}}, t0 + 600)});
+        // `running` has no result yet: a command of the turn.
+        QCOMPARE(Work(scanner, t0 + 700),
+                 (QStringList{"agent:ag", "shell:moved"}));
+        QVERIFY(WorkOf(scanner, t0 + 700, "ag").value("background").toBool());
+        QVERIFY(
+            WorkOf(scanner, t0 + 700, "moved").value("background").toBool());
+        // Their notifications end them, by the call id or the task id.
+        FeedAll(scanner, {Notice("a1", "ag", "completed",
+                                 "Agent \"Look\" finished", t0 + 800),
+                          Notice("task-moved", "", "completed", "exit code 0",
+                                 t0 + 900)});
+        QCOMPARE(Work(scanner, t0 + 1000), (QStringList{"shell:moved*"}));
+    }
+
+    // A process that is not the one that wrote the work sends no notification
+    // for it: what began before the `session_context` of a new process is
+    // gone. A compaction writes one too, right after its `compact_boundary`,
+    // in the same process.
+    void ANewProcessDropsTheWorkOfTheOldOne() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        const auto sleep = [&](const QString& id, qint64 at) {
+            return QList<QByteArray>{
+                Use("Bash", id,
+                    {{"command", "sleep 600"}, {"run_in_background", true}},
+                    at),
+                Result(id, {{"backgroundTaskId", "task-" + id}}, at + 1)};
+        };
+        FeedAll(scanner, {Context(t0)});
+        FeedAll(scanner, sleep("a", t0 + 10));
+        FeedAll(scanner, {Boundary(t0 + 20), Context(t0 + 21)});
+        QCOMPARE(Work(scanner, t0 + 30), (QStringList{"shell:a"}));
+        FeedAll(scanner, {Context(t0 + 1000)});
+        QCOMPARE(Work(scanner, t0 + 1001), (QStringList{}));
+        FeedAll(scanner, sleep("b", t0 + 1010));
+        QCOMPARE(Work(scanner, t0 + 1020), (QStringList{"shell:b"}));
+    }
+
+    // Ghosts do not push live work out of the list, and what ended is not
+    // kept for ever.
+    void TheNewestWorkIsShownAndTheFinishedIsDropped() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        QList<QByteArray> lines;
+        for (int i = 0; i < 60; ++i) {
+            lines.append(Use("Monitor", QString("m%1").arg(i),
+                             {{"description", "watch"}}, t0 + i));
+        }
+        FeedAll(scanner, lines);
+        const QJsonArray shown = scanner.Work().ToJson(t0 + 100);
+        QCOMPARE(shown.size(), 50);
+        QCOMPARE(shown.first().toObject().value("id").toString(), "m10");
+        QCOMPARE(shown.last().toObject().value("id").toString(), "m59");
+
+        QueuedPrompts other;
+        FeedAll(other,
+                {Use("Bash", "s1",
+                     {{"command", "x"}, {"run_in_background", true}}, t0),
+                 Result("s1", {{"backgroundTaskId", "t1"}}, t0 + 1),
+                 Notice("t1", "s1", "completed", "exit code 0", t0 + 2),
+                 Use("Agent", "fg", {{"description", "y"}}, t0 + 3),
+                 Result("fg", {{"agentId", "a"}}, t0 + 4)});
+        QCOMPARE(other.Work().Items().size(), size_t(1));
+        // The next call comes after the stay of the finished shell.
+        FeedAll(other, {Use("Monitor", "m", {{"description", "z"}},
+                            t0 + 2 + BackgroundWork::KEEP_FINISHED_MS + 1)});
+        QCOMPARE(other.Work().Items().size(), size_t(1));
+        QCOMPARE(other.Work().Items().front().Id, QString("m"));
     }
 
     // The file that is replaced by a longer one is another file, not a

@@ -724,6 +724,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     // was sent and the adapter's own read puts its prompt at the end, until the
     // next read from the start.
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
+    chat.Queued.Work().RefreshSteps(chat.Path);
     if (!read.FromStart) {
         chat.List->SetQueued(queued);
         for (const QJsonObject& update : read.Updates) {
@@ -798,7 +799,8 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     }
     // The steps of the subagents move in their own files, which no read of
     // this one sees; the listing is what comes every few seconds. Not while a
-    // read scans: it is on another thread.
+    // read is pending: its scan runs later on this thread and ApplyRead
+    // refreshes them.
     if (!chat.Reading && !chat.Path.isEmpty()) {
         chat.Queued.Work().RefreshSteps(chat.Path);
     }
