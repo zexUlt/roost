@@ -29,6 +29,10 @@ bool IsTrue(const QVariantMap& map, const char* key);
 //  - user, assistant, thinking, notice: `text` ("" when missing); notice also
 //    `level`, "info" unless "error"; user also `imagePath` when given (the
 //    local file of the picture the message carries);
+//  - plan: `entries`, a list of {content, status} (pending, in_progress or
+//    completed, else pending), the whole plan: each update is a new item at the
+//    end, and the old one stays with no `entries` (the model shows no such
+//    plan);
 //  - tool: `name`, `toolKind` (one of ACP, else "other"), `title`, `input` (a
 //    map, {} when missing), `status` (pending, waiting, completed or failed,
 //    else "pending"), `output` when given, `diffs`.

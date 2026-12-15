@@ -97,21 +97,32 @@ struct Page {
     bool More = false;
 };
 
+// A replaced plan slot: the model shows no row for it.
+bool IsHiddenPlan(const QJsonObject& item) {
+    return item.value(Key("kind")).toString() == QStringLiteral("plan") &&
+           item.value(Key("entries")).toArray().isEmpty();
+}
+
 // Up to `limit` items with `seq` below `before`, the nearest to it, in
-// ascending order, within MAX_PAGE_BYTES but at least one.
+// ascending order, within MAX_PAGE_BYTES but at least one. Hidden plan slots
+// ride along and do not count toward `limit`.
 Page TakePage(const std::deque<QJsonObject>& items, std::int64_t before,
               int limit) {
     const auto end = std::ranges::lower_bound(
         items, before, {}, [](const QJsonObject& item) { return SeqOf(item); });
     std::size_t bytes = 0;
     int count = 0;
+    int shown = 0;
     for (auto it = end; it != items.begin(); --it) {
         const std::size_t size = JsonSize(*(it - 1));
-        if (count > 0 && (count >= limit || bytes + size > MAX_PAGE_BYTES)) {
+        const bool hidden = IsHiddenPlan(*(it - 1));
+        if (count > 0 &&
+            ((!hidden && shown >= limit) || bytes + size > MAX_PAGE_BYTES)) {
             break;
         }
         bytes += size;
         ++count;
+        shown += hidden ? 0 : 1;
     }
     const auto begin = end - count;
     Page page;

@@ -17,7 +17,7 @@
 | `agent_thought_chunk` | `thinking` |
 | `tool_call` | `tool`: `toolKind` — `kind`, `title`, `input` — `rawInput`, `diffs` — содержимое `diff`, `name` — `_meta.claudeCode.toolName` |
 | `tool_call_update` | своего элемента нет: меняет `status`, `output`, `diffs`, `title` у `tool` с тем же `toolCallId` |
-| `plan` | `notice` `info` со списком пунктов |
+| `plan` | `plan` с `entries` (весь план, не приращение): обновление переезжает в конец ленты, прежний элемент остаётся с пустыми `entries` и не показывается (07-agent-adapters.md, «Чат Claude») |
 | `session_info_update`, `cursor_update` | не элементы: заголовок не показывается, курсор хранит бэкенд (§3) |
 
 Полная таблица полей — 07-agent-adapters.md, «Чат Claude». Дифф — содержимое `diff` из ACP `{path, oldText, newText}`, без номеров строк. Модель отрезает общие строки в начале и в конце как контекст, середину показывает удалённой и добавленной. Агент с готовым unified diff кладёт его в поле `patch`, а модель разбирает его `ParseUnifiedDiff` из черновика `wip/chat-model`.

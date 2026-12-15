@@ -408,21 +408,32 @@ void ChatList::Apply(const QJsonObject& update) {
         item.insert(Key("text"), Limited(TextOfBlock(content, false),
                                          MAX_TEXT_BYTES, truncated));
     } else if (kind == QStringLiteral("plan")) {
-        QStringList lines;
+        // Each update carries the whole list: it replaces the plan shown.
+        QJsonArray entries;
         for (const QJsonValue entry : update.value(Key("entries")).toArray()) {
             const QJsonObject object = entry.toObject();
             const QString status = object.value(Key("status")).toString();
-            const QString mark = status == QStringLiteral("completed")
-                                     ? QStringLiteral("[x]")
-                                     : (status == QStringLiteral("in_progress")
-                                            ? QStringLiteral("[~]")
-                                            : QStringLiteral("[ ]"));
-            lines.append(mark + u' ' + object.value(Key("content")).toString());
+            entries.append(QJsonObject{
+                {Key("content"), object.value(Key("content")).toString()},
+                {Key("status"), status == QStringLiteral("completed") ||
+                                        status == QStringLiteral("in_progress")
+                                    ? status
+                                    : QStringLiteral("pending")}});
         }
-        item.insert(Key("kind"), QStringLiteral("notice"));
-        item.insert(Key("level"), QStringLiteral("info"));
-        item.insert(Key("text"),
-                    Limited(lines.join(u'\n'), MAX_TEXT_BYTES, truncated));
+        // The plan goes to the end of the feed, where the update happened: the
+        // old slot stays (the `seq` are consecutive) with no entries, which
+        // the model does not show.
+        if (PlanSeq_ >= FirstSeq_ && PlanSeq_ < NextSeq_) {
+            QJsonObject& shown =
+                Items_[static_cast<std::size_t>(PlanSeq_ - FirstSeq_)];
+            if (shown.value(Key("kind")).toString() == QStringLiteral("plan")) {
+                shown.insert(Key("entries"), QJsonArray());
+                Replaced(PlanSeq_);
+            }
+        }
+        PlanSeq_ = NextSeq_;
+        item.insert(Key("kind"), QStringLiteral("plan"));
+        item.insert(Key("entries"), entries);
     } else if (kind == QStringLiteral("tool_call")) {
         ApplyToolCall(update);
         return;

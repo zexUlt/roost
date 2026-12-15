@@ -66,10 +66,11 @@ JSON-объект. Незнакомый `kind` модель пропускает
 |---|---|---|
 | `id` | все | строка, стабильная, пока список не сброшен (`reset`) |
 | `seq` | все | целое от 0, место в полном списке сессии; после `reset` нумерация новая |
-| `kind` | все | `user`, `assistant`, `thinking`, `tool`, `notice` |
+| `kind` | все | `user`, `assistant`, `thinking`, `tool`, `plan`, `notice` |
 | `at` | все, необязательно | время, мс от эпохи |
 | `text` | `user`, `assistant`, `thinking`, `notice` | у `assistant` markdown, у остальных простой текст; у `thinking` бывает пустым |
 | `level` | `notice` | `info` или `error` |
+| `entries` | `plan` | `[{content, status}]`, `status` — `pending`, `in_progress` или `completed`; весь план, не приращение |
 | `name` | `tool` | имя инструмента у агента как есть (`Bash`, `mcp__srv__x`) |
 | `toolKind` | `tool` | `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `other` (`ToolKind` из ACP) |
 | `title` | `tool` | строка карточки, до 200 символов: команда, путь, шаблон |
@@ -169,7 +170,7 @@ JSON-объект. Незнакомый `kind` модель пропускает
 | `agent_thought_chunk {content}` | `thinking`, текст блока или пусто; блок `thinking` с пустым текстом (в транскриптах Claude Code это обычное дело) адаптер не отдаёт вовсе, элемента для него нет |
 | `tool_call {toolCallId, title, kind, status, rawInput, content}` | `tool`: `id` — `toolCallId`, `name` — `_meta.claudeCode.toolName` (`src/native-subagents.ts:1665` адаптера), без него `title`; `toolKind` — `kind`, незнакомый — `other`; `title` — первые 200 символов `title`; `input` — `rawInput`; `status`, `output` и `diffs` — ниже |
 | `tool_call_update {toolCallId, …}` | своего элемента нет: пришедшие поля заменяют поля `tool` с тем же `toolCallId`; обновление без вызова — строка в журнал |
-| `plan {entries}` | `notice` `info`: по строке на пункт, `[x]`, `[~]` или `[ ]` по `status`, затем `content` |
+| `plan {entries}` | `plan`: `entries` — пункты с `content` и `status` (незнакомый — `pending`). Каждое обновление ACP несёт весь список, поэтому план переезжает в конец ленты, как в Claude Code: прежний элемент `plan` остаётся на своём `seq` с пустыми `entries` (`seq` идут подряд, в `items` он уходит как изменённый), а новый элемент встаёт в конец с новым `seq`. План без `entries` модель окна не показывает и строки для него не держит. Панель рисует карточку «Plan done/всего» |
 | `cursor_update` (`before:<uuid>` у последнего пользовательского сообщения, на котором кончается чтение (фикстуры `interrupt`, `question_rejected`), `read:v1:…` в конце чтения) и `session_info_update {title}` | не элементы: ридер их отбрасывает, курсор для следующего чтения берётся из ответа `_session/read`, а не из `cursor_update` |
 | `available_commands_update`, `current_mode_update` | не элементы |
 | `tool_call` `Agent` (`kind: think`) с выводом `Async agent launched successfully…` | `tool` `completed`, `output` — примечание о запуске; шагов подагента в чтении нет, после конца подагента главная сессия отвечает обычным `agent_message_chunk`, то есть `assistant`; запись `task-notification` (XML с id задачи, статусом и результатом в сообщении `user`) адаптер отбрасывает, `user_message_chunk` из неё нет |

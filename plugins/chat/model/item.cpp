@@ -90,7 +90,8 @@ std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     static const QSet<QString> TEXT_KINDS = {"user", "assistant", "thinking",
                                              "notice"};
     const bool isTool = kind == QStringLiteral("tool");
-    if (!isTool && !TEXT_KINDS.contains(kind)) {
+    const bool isPlan = kind == QStringLiteral("plan");
+    if (!isTool && !isPlan && !TEXT_KINDS.contains(kind)) {
         return std::nullopt;
     }
     QVariantMap item{{"seq", *seq},
@@ -102,6 +103,23 @@ std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     }
     if (const auto parent = StringOf(raw, "parentId")) {
         item.insert("parentId", *parent);
+    }
+    if (isPlan) {
+        static const QSet<QString> PLAN_STATUSES = {"pending", "in_progress",
+                                                    "completed"};
+        QVariantList entries;
+        if (raw.value("entries").typeId() == QMetaType::QVariantList) {
+            for (const QVariant& entry : raw.value("entries").toList()) {
+                const QVariantMap map = entry.toMap();
+                entries.append(QVariantMap{
+                    {"content", StringOf(map, "content").value_or(QString())},
+                    {"status",
+                     OneOf(StringOf(map, "status").value_or(QString()),
+                           PLAN_STATUSES, QStringLiteral("pending"))}});
+            }
+        }
+        item.insert("entries", entries);
+        return item;
     }
     if (!isTool) {
         item.insert("text", StringOf(raw, "text").value_or(QString()));

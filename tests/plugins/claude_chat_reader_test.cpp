@@ -1172,6 +1172,56 @@ private slots:
         QCOMPARE(reset.value("more").toBool(), true);
     }
 
+    void HiddenPlanSlotsDoNotCountTowardAPage() {
+        // 3 messages (seq 0-2), 8 plan updates: seq 3-9 are replaced slots with
+        // no entries, seq 10 is the plan shown.
+        QByteArray text;
+        const auto line = [&](const QJsonObject& update) {
+            text +=
+                QJsonDocument(
+                    QJsonObject{{"jsonrpc", "2.0"},
+                                {"method", "session/update"},
+                                {"params", QJsonObject{{"sessionId", SID1},
+                                                       {"update", update}}}})
+                    .toJson(QJsonDocument::Compact) +
+                '\n';
+        };
+        for (int i = 0; i < 3; ++i) {
+            line({{"sessionUpdate", "agent_message_chunk"},
+                  {"content", QJsonObject{{"type", "text"},
+                                          {"text", QString("m%1").arg(i)}}}});
+        }
+        for (int i = 0; i < 8; ++i) {
+            line({{"sessionUpdate", "plan"},
+                  {"entries",
+                   QJsonArray{QJsonObject{{"content", QString("p%1").arg(i)},
+                                          {"status", "pending"}}}}});
+        }
+        text +=
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"cursorId\":\"c\"}}\n";
+        WriteFile(Path("plans.ndjson"), text);
+        Script(SID1, QJsonArray{QJsonObject{{"file", Path("plans.ndjson")}}});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        const QJsonObject page =
+            Backend_
+                .Run("claude.chat.history",
+                     QJsonObject{
+                         {"session", "s1"}, {"before", 10}, {"limit", 2}})
+                .value("result")
+                .toObject();
+        int shown = 0;
+        for (const QJsonValue& value : page.value("items").toArray()) {
+            const QJsonObject item = value.toObject();
+            shown += item.value("kind").toString() != "plan" ||
+                     !item.value("entries").toArray().isEmpty();
+        }
+        QCOMPARE(shown, 2);
+        QCOMPARE(page.value("items").toArray().first().toObject().value("seq"),
+                 1);
+        QCOMPARE(page.value("more").toBool(), true);
+    }
+
     void ABatchOverFourMebibytesIsCut() {
         // 20 messages of 250 000 characters, read by the cursor.
         QByteArray text;
