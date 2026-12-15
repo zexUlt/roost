@@ -28,10 +28,13 @@ Column {
     readonly property var rows: line.rows !== undefined ? line.rows : []
     readonly property int padding: line.padding !== undefined ? line.padding : 0
     readonly property real charWidth: probe.advanceWidth / probe.text.length
-    // The room of a row less the padding of both sides.
-    readonly property int columns: charWidth > 0 ? Math.max(1, Math.floor(width / charWidth) - 2 * padding) : 80
+    // The width of the column, as Claude Code gives it: the padding is for the
+    // script to subtract.
+    readonly property int columns: charWidth > 0 ? Math.max(1, Math.floor(width / charWidth)) : 80
 
     signal columnsRequested(int columns)
+    // A printable key that reached a row: the text goes to the input.
+    signal textTyped(string text)
 
     visible: rows.length > 0
     spacing: 0
@@ -129,7 +132,9 @@ Column {
                     selectByMouse: true
                     selectByKeyboard: true
                     // A click does not take the keyboard from the input; a
-                    // selection does, so Copy reaches it.
+                    // selection made with the mouse does, so Copy reaches it
+                    // (as in the feed). The row changing under a selection
+                    // does not.
                     activeFocusOnPress: false
                     persistentSelection: true
                     cursorVisible: false
@@ -142,6 +147,18 @@ Column {
                     selectedTextColor: Roost.theme.textStrong
                     Accessible.role: Accessible.StaticText
                     Accessible.name: "Status line " + row.plain
+
+                    onSelectedTextChanged: if (selectedText !== "" && hover.hovered)
+                        forceActiveFocus()
+
+                    // The row cannot take text: a printable key goes to the
+                    // input.
+                    Keys.onPressed: event => {
+                        if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
+                            root.textTyped(event.text);
+                            event.accepted = true;
+                        }
+                    }
 
                     // Only http and https open, as the links of the answers do.
                     onLinkActivated: link => {
@@ -166,7 +183,7 @@ Column {
                 visible: text.contentWidth > viewport.width + 1
                 anchors.right: viewport.right
                 anchors.top: viewport.top
-                width: ellipsis.implicitWidth + 10
+                width: ellipsis.implicitWidth + 4
                 height: text.height
                 color: Roost.theme.panelBackground
 

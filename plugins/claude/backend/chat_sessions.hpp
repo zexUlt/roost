@@ -66,6 +66,9 @@ struct ChatOptions {
     std::chrono::milliseconds PasteSettle{1'000};
     // A run of the status line command longer than this is killed.
     std::chrono::milliseconds StatusLineTimeout{5'000};
+    // The managed settings of an organisation, where the status line is read
+    // from too.
+    QString ManagedSettings;
     // The pause that batches the events that run the status line again.
     std::chrono::milliseconds StatusLineDebounce{300};
 };

@@ -12,6 +12,7 @@
 #include <csignal>
 
 #include "claude/backend/adapter.hpp"
+#include "claude/backend/status_line.hpp"
 #include "common/backend_process.hpp"
 
 int main(int argc, char** argv) {
@@ -146,6 +147,13 @@ int main(int argc, char** argv) {
         parser.value(pasteSettleMs), options.Reading.PasteSettle);
     options.Reading.StatusLineTimeout = roost::plugin::Milliseconds(
         parser.value(statusLineTimeoutMs), options.Reading.StatusLineTimeout);
+    // The managed settings of an organisation: the system path, or the one of
+    // the variable (tests give a file of their own, none is read from the
+    // real system directory).
+    options.Reading.ManagedSettings =
+        qEnvironmentVariableIsSet("ROOST_CLAUDE_MANAGED_SETTINGS")
+            ? qEnvironmentVariable("ROOST_CLAUDE_MANAGED_SETTINGS")
+            : roost::claude::DefaultManagedSettingsPath();
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
     QNetworkProxyFactory::setUseSystemConfiguration(true);

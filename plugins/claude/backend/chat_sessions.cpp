@@ -951,7 +951,8 @@ void ChatSessions::Open(const QString& id, Reply reply) {
                     ConfigDirectory() + QStringLiteral("/settings.json"),
                 .ClaudeJson =
                     (configured.isEmpty() ? QDir::homePath() : configured) +
-                    QStringLiteral("/.claude.json")},
+                    QStringLiteral("/.claude.json"),
+                .ManagedSettings = Options_.ManagedSettings},
             Options_.StatusLineDebounce, Options_.StatusLineTimeout);
         connect(slot->Line.get(), &StatusLine::Changed, this,
                 [this, chat] { PublishStatus(*chat); });

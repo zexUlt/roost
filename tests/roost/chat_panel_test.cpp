@@ -2440,9 +2440,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
     }
 
-    // The footer under the input: the model and the mode of the status, by
-    // name, with the full id and the mode in the accessible name; a later
-    // status changes them, and `default` is no label.
     // The spans of a coloured status line of two rows, as the backend sends
     // them.
     static QJsonObject StatusLineOf(const QJsonArray& rows, int padding = 0) {
@@ -2543,6 +2540,63 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatStatusLine")), TIMEOUT_MS);
     }
 
+    // Copy of the status line: a selection made with the mouse takes the
+    // keyboard, so the key of Copy puts it on the clipboard; a selection that
+    // the program makes does not take it from the input; a printable key goes
+    // back to the input.
+    void TheSelectionOfTheStatusLineIsCopiedByTheKeyOfCopy() {
+        const QJsonArray rows{QJsonArray{Span("copyme and more")}};
+        Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
+              {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* text = ItemsNamed("chatStatusLineText").at(0);
+        QGuiApplication::clipboard()->setText("before");
+
+        // The program selects: the keyboard stays in the input.
+        QMetaObject::invokeMethod(text, "select", Q_ARG(int, 0), Q_ARG(int, 3));
+        QTRY_COMPARE_WITH_TIMEOUT(text->property("selectedText").toString(),
+                                  QString("cop"), TIMEOUT_MS);
+        QVERIFY(input->hasActiveFocus());
+        QMetaObject::invokeMethod(text, "deselect");
+
+        // The person selects with the mouse.
+        const auto point = [&](int at) {
+            QRectF rect;
+            QMetaObject::invokeMethod(text, "positionToRectangle",
+                                      Q_RETURN_ARG(QRectF, rect),
+                                      Q_ARG(int, at));
+            // Just left of the character: the position before it.
+            return text->mapToScene(QPointF(rect.left() + 1, rect.center().y()))
+                .toPoint();
+        };
+        QTest::mouseMove(Window(), point(0));
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, point(0));
+        QTest::mouseMove(Window(), point(4));
+        QTest::mouseMove(Window(), point(7));
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, point(7));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            text->property("selectedText").toString().startsWith("copyme"),
+            TIMEOUT_MS);
+        const QString selected = text->property("selectedText").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
+                                  selected, TIMEOUT_MS);
+
+        // A letter goes to the input, which takes the keyboard.
+        QTest::keyClick(Window(), Qt::Key_X);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("x"), TIMEOUT_MS);
+    }
+
     // A row wider than the column is cut with an ellipsis at its end; a short
     // one has none. The padding is room at both sides.
     void ALongRowEndsInAnEllipsis() {
@@ -2572,7 +2626,8 @@ private slots:
     void TheStatusLineIsDrawnInTheLightAndTheDarkTheme_data() {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<QString>("scene");
-        for (const char* scene : {"colours", "long", "bigfont", "narrow"}) {
+        for (const char* scene :
+             {"colours", "long", "bigfont", "narrow", "narrowlong"}) {
             QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
                 << false << QString(scene);
             QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
@@ -2610,12 +2665,12 @@ private slots:
                        Span(" +3 ", 3), Span("-1", 1)},
             QJsonArray{Span("context ", {}, {}, false, true), Span("42%", 3),
                        Span(" cost ", {}, {}, false, true),
-                       Span("$0.31", "#ff8800"),
-                       Span(" PR #890", 12,
+                       Span("$0.31", "#ff8800"), Span(" "),
+                       Span("PR #890", 12,
                             "https://github.com/zexUlt/roost/pull/890")},
             QJsonArray{Span("bold", 5, {}, true), Span(" plain "),
                        Span("grey", 8), Span(" white", 15)}};
-        if (scene == "long") {
+        if (scene == "long" || scene == "narrowlong") {
             rows = {QJsonArray{Span("~/work/a/very/long/path/that/does/not/fit/"
                                     "in/the/column/of/the/chat/panel/at/all/"
                                     "and/it/goes/on/and/on/and/on/and/on ",
@@ -2631,7 +2686,7 @@ private slots:
             return;
         }
         Open();
-        if (scene == "narrow") {
+        if (scene == "narrow" || scene == "narrowlong") {
             Window()->resize(480, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
         } else if (scene == "bigfont") {
@@ -2645,6 +2700,9 @@ private slots:
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
+    // The footer under the input: the model and the mode of the status, by
+    // name, with the full id and the mode in the accessible name; a later
+    // status changes them, and `default` is no label.
     void TheFooterShowsTheModelAndTheMode() {
         QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
         snapshot["status"] = QJsonObject{{"state", "idle"},

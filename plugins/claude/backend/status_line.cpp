@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace roost::claude {
 
@@ -48,21 +49,51 @@ std::optional<StatusLineSetting> FromValue(const QJsonValue& value) {
     return setting;
 }
 
-bool HasTrust(const QJsonObject& projects, const QString& start) {
+bool Accepted(const QJsonObject& projects, const QString& path) {
+    return projects.value(path)
+        .toObject()
+        .value(Key("hasTrustDialogAccepted"))
+        .toBool();
+}
+
+// The directory and, outside a git repository, its parents.
+bool HasTrust(const QJsonObject& projects, const QString& start, bool parents) {
     QString path = QDir::cleanPath(start);
     for (;;) {
-        if (projects.value(path)
-                .toObject()
-                .value(Key("hasTrustDialogAccepted"))
-                .toBool()) {
+        if (Accepted(projects, path)) {
             return true;
         }
         const qsizetype slash = path.lastIndexOf(u'/');
-        if (slash < 0 || path == QStringLiteral("/")) {
+        if (!parents || slash < 0 || path == QStringLiteral("/")) {
             return false;
         }
         path = slash == 0 ? QStringLiteral("/") : path.left(slash);
     }
+}
+
+QString FirstLine(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(4096))
+                                                .section(u'\n', 0, 0)
+                                                .trimmed()
+                                          : QString();
+}
+
+// A tree of the files that make a settings object: the file, then the drop-ins
+// of its `.d` directory in the order of their names.
+QStringList ManagedFiles(const QString& path) {
+    if (path.isEmpty()) {
+        return {};
+    }
+    QStringList files{path};
+    const QFileInfo info(path);
+    const QDir dropIns(info.absolutePath() + u'/' + info.completeBaseName() +
+                       QStringLiteral(".d"));
+    for (const QString& name :
+         dropIns.entryList({Key("*.json")}, QDir::Files, QDir::Name)) {
+        files.append(dropIns.filePath(name));
+    }
+    return files;
 }
 
 // The 256-colour cube and grey ramp as `#rrggbb`.
@@ -332,40 +363,131 @@ QString DisplayName(const QString& id) {
 
 }  // namespace
 
+QString DefaultManagedSettingsPath() {
+#ifdef Q_OS_MACOS
+    return QStringLiteral(
+        "/Library/Application Support/ClaudeCode/managed-settings.json");
+#else
+    return QStringLiteral("/etc/claude-code/managed-settings.json");
+#endif
+}
+
+ProjectRoot FindProjectRoot(const QString& cwd) {
+    const QString start = QDir::cleanPath(cwd);
+    QString path = start;
+    while (!path.isEmpty()) {
+        const QFileInfo git(path + QStringLiteral("/.git"));
+        if (git.isDir()) {
+            return {path, true};
+        }
+        if (git.isFile()) {
+            // A linked worktree or a submodule: `gitdir: <dir>`. The dir of a
+            // worktree has `commondir`, the `.git` of the main checkout.
+            QString gitDir = FirstLine(git.filePath());
+            if (gitDir.startsWith(QStringLiteral("gitdir:"))) {
+                gitDir = QDir(path).absoluteFilePath(gitDir.mid(7).trimmed());
+                const QString common = FirstLine(gitDir + "/commondir");
+                if (!common.isEmpty()) {
+                    const QFileInfo main(
+                        QDir::cleanPath(QDir(gitDir).absoluteFilePath(common)));
+                    if (main.fileName() == QStringLiteral(".git")) {
+                        return {main.absolutePath(), true};
+                    }
+                }
+            }
+            return {path, true};
+        }
+        const qsizetype slash = path.lastIndexOf(u'/');
+        if (slash < 0 || path == QStringLiteral("/")) {
+            break;
+        }
+        path = slash == 0 ? QStringLiteral("/") : path.left(slash);
+    }
+    return {start, false};
+}
+
 bool IsTrusted(const QString& claudeJson, const QString& cwd) {
     if (cwd.isEmpty()) {
         return false;
     }
     const QJsonObject projects =
         ReadObject(claudeJson).value(Key("projects")).toObject();
-    if (HasTrust(projects, cwd)) {
+    const ProjectRoot root = FindProjectRoot(cwd);
+    if (HasTrust(projects, root.Path, !root.InGit)) {
         return true;
     }
     // Claude Code may have recorded the real path of a symlinked directory.
-    const QString real = QFileInfo(cwd).canonicalFilePath();
-    return !real.isEmpty() && real != QDir::cleanPath(cwd) &&
-           HasTrust(projects, real);
+    const QString real = QFileInfo(root.Path).canonicalFilePath();
+    return !real.isEmpty() && real != root.Path &&
+           HasTrust(projects, real, !root.InGit);
 }
+
+namespace {
+
+struct Candidate {
+    QString Path;
+    bool Project = false;
+    bool Managed = false;
+};
+
+// In the order of precedence, highest first.
+std::vector<Candidate> Candidates(const StatusLineFiles& files,
+                                  const QString& cwd) {
+    std::vector<Candidate> candidates;
+    const QStringList managed = ManagedFiles(files.ManagedSettings);
+    if (!managed.isEmpty()) {
+        // One settings object of them: the path stands for all of the files.
+        candidates.push_back({files.ManagedSettings, false, true});
+    }
+    if (!cwd.isEmpty()) {
+        const QString root = FindProjectRoot(cwd).Path;
+        const QString local = Key("/.claude/settings.local.json");
+        candidates.push_back({root + local, true, false});
+        if (QDir::cleanPath(cwd) != root) {
+            // Where Claude Code before 2.1.211 kept it.
+            candidates.push_back({QDir::cleanPath(cwd) + local, true, false});
+        }
+        candidates.push_back(
+            {QDir::cleanPath(cwd) + Key("/.claude/settings.json"), true,
+             false});
+    }
+    candidates.push_back({files.UserSettings, false, false});
+    return candidates;
+}
+
+QJsonObject ReadCandidate(const StatusLineFiles& files,
+                          const Candidate& candidate) {
+    if (!candidate.Managed) {
+        return ReadObject(candidate.Path);
+    }
+    // A later file wins a key of an earlier one.
+    QJsonObject merged;
+    for (const QString& path : ManagedFiles(files.ManagedSettings)) {
+        const QJsonObject object = ReadObject(path);
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            merged.insert(it.key(), it.value());
+        }
+    }
+    return merged;
+}
+
+}  // namespace
 
 std::optional<StatusLineSetting> ReadStatusLineSetting(
     const StatusLineFiles& files, const QString& cwd) {
-    struct Candidate {
-        QString Path;
-        bool Project;
-    };
-    std::vector<Candidate> candidates;
-    if (!cwd.isEmpty()) {
-        const QDir dir(cwd);
-        candidates.push_back(
-            {dir.filePath(Key(".claude/settings.local.json")), true});
-        candidates.push_back(
-            {dir.filePath(Key(".claude/settings.json")), true});
-    }
-    candidates.push_back({files.UserSettings, false});
     std::optional<bool> trusted;
-    for (const Candidate& candidate : candidates) {
-        const QJsonObject settings = ReadObject(candidate.Path);
-        if (!settings.contains(Key("statusLine"))) {
+    bool lineKnown = false;
+    bool lineManaged = false;
+    std::optional<StatusLineSetting> line;
+    bool hooksKnown = false;
+    bool hooksOff = false;
+    bool hooksOffManaged = false;
+    for (const Candidate& candidate : Candidates(files, cwd)) {
+        const QJsonObject settings = ReadCandidate(files, candidate);
+        const bool hasLine = !lineKnown && settings.contains(Key("statusLine"));
+        const bool hasHooks =
+            !hooksKnown && settings.contains(Key("disableAllHooks"));
+        if (!hasLine && !hasHooks) {
             continue;
         }
         if (candidate.Project) {
@@ -373,14 +495,26 @@ std::optional<StatusLineSetting> ReadStatusLineSetting(
                 trusted = IsTrusted(files.ClaudeJson, cwd);
             }
             if (!*trusted) {
-                // Claude Code does not run a command of a project that it
+                // Claude Code does not apply the file of a project that it
                 // does not trust: the next file decides.
                 continue;
             }
         }
-        return FromValue(settings.value(Key("statusLine")));
+        if (hasHooks) {
+            hooksKnown = true;
+            hooksOff = settings.value(Key("disableAllHooks")).toBool();
+            hooksOffManaged = candidate.Managed;
+        }
+        if (hasLine) {
+            lineKnown = true;
+            lineManaged = candidate.Managed;
+            line = FromValue(settings.value(Key("statusLine")));
+        }
     }
-    return std::nullopt;
+    if (hooksOff && !(lineManaged && !hooksOffManaged)) {
+        return std::nullopt;
+    }
+    return line;
 }
 
 QJsonArray ParseStatusLineOutput(QByteArrayView output) {
@@ -393,7 +527,8 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
         {Key("transcript_path"), session.TranscriptPath},
         {Key("cwd"), session.Cwd},
         {Key("workspace"), QJsonObject{{Key("current_dir"), session.Cwd},
-                                       {Key("project_dir"), session.Cwd}}}};
+                                       {Key("project_dir"), session.Cwd},
+                                       {Key("added_dirs"), QJsonArray()}}}};
     if (!session.SessionName.isEmpty()) {
         root.insert(Key("session_name"), session.SessionName);
     }
@@ -441,10 +576,17 @@ StatusLine::StatusLine(StatusLineFiles files,
         }
     });
     connect(&RefreshTimer_, &QTimer::timeout, this, [this] { Run(); });
-    const auto onFile = [this] {
+    WatchTimer_.setSingleShot(true);
+    WatchTimer_.setInterval(debounce);
+    // A directory reports every file made or removed in it; the settings are
+    // read again only if one of their files is another than it was.
+    connect(&WatchTimer_, &QTimer::timeout, this, [this] {
         SyncWatcher();
-        Reload();
-    };
+        if (Fingerprint() != Fingerprint_) {
+            Reload();
+        }
+    });
+    const auto onFile = [this] { WatchTimer_.start(); };
     connect(&Watcher_, &QFileSystemWatcher::fileChanged, this, onFile);
     connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this, onFile);
 }
@@ -481,7 +623,27 @@ QJsonObject StatusLine::Output() const {
     return {{Key("rows"), Rows_}, {Key("padding"), Setting_->Padding}};
 }
 
+QStringList StatusLine::Fingerprint() const {
+    QStringList paths = ManagedFiles(Files_.ManagedSettings);
+    for (const Candidate& candidate : Candidates(Files_, Session_.Cwd)) {
+        paths.append(candidate.Path);
+    }
+    paths.append(Files_.ClaudeJson);
+    QStringList marks;
+    for (const QString& path : std::as_const(paths)) {
+        const QFileInfo info(path);
+        marks.append(QStringLiteral("%1|%2|%3|%4")
+                         .arg(path)
+                         .arg(info.exists())
+                         .arg(info.size())
+                         .arg(info.lastModified().toMSecsSinceEpoch()));
+    }
+    return marks;
+}
+
 bool StatusLine::Reload() {
+    Fingerprint_ = Fingerprint();
+    ++SettingReads_;
     const auto setting = ReadStatusLineSetting(Files_, Session_.Cwd);
     if (setting == Setting_) {
         return false;
@@ -507,14 +669,27 @@ bool StatusLine::Reload() {
 void StatusLine::SyncWatcher() {
     QStringList wanted{Files_.UserSettings,
                        QFileInfo(Files_.UserSettings).absolutePath()};
+    if (!Files_.ManagedSettings.isEmpty()) {
+        const QFileInfo managed(Files_.ManagedSettings);
+        wanted << Files_.ManagedSettings << managed.absolutePath()
+               << managed.absolutePath() + u'/' + managed.completeBaseName() +
+                      QStringLiteral(".d");
+        for (const QString& path : ManagedFiles(Files_.ManagedSettings)) {
+            wanted << path;
+        }
+    }
     if (!Session_.Cwd.isEmpty()) {
-        const QDir dir(Session_.Cwd);
         // The directory too: a file that is replaced by a rename, or made
         // after the chat opened, is seen as a change of its directory.
-        wanted << Session_.Cwd << dir.filePath(Key(".claude"))
-               << dir.filePath(Key(".claude/settings.json"))
-               << dir.filePath(Key(".claude/settings.local.json"));
+        for (const QString& base : {QDir::cleanPath(Session_.Cwd),
+                                    FindProjectRoot(Session_.Cwd).Path}) {
+            const QDir dir(base);
+            wanted << base << dir.filePath(Key(".claude"))
+                   << dir.filePath(Key(".claude/settings.json"))
+                   << dir.filePath(Key(".claude/settings.local.json"));
+        }
     }
+    wanted.removeDuplicates();
     QStringList present;
     for (const QString& path : std::as_const(wanted)) {
         if (!path.isEmpty() && QFileInfo::exists(path)) {
@@ -556,6 +731,7 @@ void StatusLine::Run() {
     }
     request.Timeout = Timeout_;
     request.Name = QStringLiteral("status line");
+    request.Verb = QStringLiteral("command `%1`").arg(Setting_->Command);
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(Key("COLUMNS"), QString::number(Session_.Columns));
     request.Environment = environment;

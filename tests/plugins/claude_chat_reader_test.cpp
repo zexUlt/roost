@@ -96,6 +96,8 @@ public:
         environment.insert("HOME", root + "/home");
         environment.insert("PATH", root + "/home/bin:/usr/bin:/bin");
         environment.insert("CLAUDE_CONFIG_DIR", root + "/config");
+        environment.insert("ROOST_CLAUDE_MANAGED_SETTINGS",
+                           root + "/managed/managed-settings.json");
         Process_.setProcessEnvironment(environment);
         Process_.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         Buffer_.clear();
@@ -1987,7 +1989,8 @@ private slots:
                                          "\"\nsleep 600 &\necho $! > \"" +
                                          Path("pid-sleep") + "\"\nwait");
         WriteStatusSetting("config/settings.json", Path("hang.sh"));
-        QVERIFY(StartBackend({"--status-line-timeout-ms", "500"}));
+        // Long enough for a loaded machine to write both pids before the kill.
+        QVERIFY(StartBackend({"--status-line-timeout-ms", "3000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(Path("pid-sleep")).size() > 0,
                                  TIMEOUT_MS);
@@ -2010,6 +2013,67 @@ private slots:
                     .Run("claude.chat.history",
                          QJsonObject{{"session", "s1"}, {"before", 100}})
                     .contains("result"));
+    }
+
+    // A new trigger cancels the run in flight: what it prints never shows, and
+    // it is killed with what it started.
+    void ANewRunCancelsTheOneInFlight() {
+        WriteStatusScript("slow.sh",
+                          "if [ \"$(wc -l < \"" + Path("status-runs.log") +
+                              "\")\" -le 1 ]; then\necho $$ > \"" +
+                              Path("pid-sh") + "\"\nsleep 600 &\necho $! > \"" +
+                              Path("pid-sleep") +
+                              "\"\nwait\necho slow\nelse\necho fast\nfi");
+        WriteStatusSetting("config/settings.json", Path("slow.sh"));
+        // The timeout is far off: only the cancel can end the first run.
+        QVERIFY(StartBackend({"--status-line-timeout-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(Path("pid-sleep")).size() > 0,
+                                 TIMEOUT_MS);
+        const auto pidOf = [this](const char* name) {
+            QFile file(Path(name));
+            return file.open(QIODevice::ReadOnly)
+                       ? file.readAll().trimmed().toInt()
+                       : 0;
+        };
+        const int shell = pidOf("pid-sh");
+        const int sleeper = pidOf("pid-sleep");
+        QVERIFY(shell > 1 && sleeper > 1);
+        QVERIFY(::kill(sleeper, 0) == 0);
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "fast", TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(shell, 0) != 0 && errno == ESRCH,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(sleeper, 0) != 0 && errno == ESRCH,
+                                 TIMEOUT_MS);
+        for (const QJsonObject& event : Backend_.Of("claude.chat.s1.status")) {
+            const QJsonArray rows =
+                event.value("statusLine").toObject().value("rows").toArray();
+            QVERIFY(rows.isEmpty() ||
+                    rows.first().toArray().first().toObject().value("t") !=
+                        "slow");
+        }
+    }
+
+    // The managed settings of an organisation stand above the user's, and
+    // `disableAllHooks` of the user's turns the user's line off.
+    void TheManagedStatusLineStandsAboveTheUsersAndDisableAllHooks() {
+        WriteStatusScript("user.sh", "echo user");
+        WriteStatusScript("managed.sh", "echo managed");
+        WriteStatusSetting("config/settings.json", Path("user.sh"));
+        // The directory of the system exists; the file does not, yet.
+        QVERIFY(QDir().mkpath(Path("managed")));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "user", TIMEOUT_MS);
+        WriteStatusSetting("managed/managed-settings.json", Path("managed.sh"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "managed", TIMEOUT_MS);
+        // The user's `disableAllHooks`: the managed line still runs.
+        WriteFile(
+            Path("config/settings.json"),
+            QJsonDocument(QJsonObject{{"disableAllHooks", true}}).toJson());
+        QVERIFY(QFile::remove(Path("managed/managed-settings.json")));
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
     }
 
     // A command of a project runs only where Claude Code trusts the

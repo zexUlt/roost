@@ -30,26 +30,44 @@ struct StatusLineSetting {
     bool operator==(const StatusLineSetting&) const = default;
 };
 
-// Where the files are: the settings of the user, and the file of Claude Code
-// that records the trusted workspaces (`~/.claude.json`).
+// Where the files are: the settings of the user, the managed settings of an
+// organisation (`managed-settings.json`, with `managed-settings.d/*.json` next
+// to it), and the file of Claude Code that records the trusted workspaces
+// (`~/.claude.json`).
 struct StatusLineFiles {
     QString UserSettings;
     QString ClaudeJson;
+    QString ManagedSettings;
 };
 
+// Where Claude Code looks for the managed settings on this system.
+QString DefaultManagedSettingsPath();
+
+// The root of the project of `cwd` as Claude Code takes it: the root of the
+// git repository (for a linked worktree, of the main checkout), else `cwd`.
+struct ProjectRoot {
+    QString Path;
+    bool InGit = false;
+};
+ProjectRoot FindProjectRoot(const QString& cwd);
+
 // The `statusLine` that Claude Code takes for a session in `cwd`: the first of
-// `<cwd>/.claude/settings.local.json`, `<cwd>/.claude/settings.json` and the
-// user's settings that has the key. A project's file counts only in a
-// workspace that Claude Code trusts (IsTrusted). A key that is no command
-// (`type` other than "command", or no command) means no status line.
-// shortcut: the managed settings of an organisation and the project root above
-// `cwd` are not read; do it when someone sets a status line there.
+// the managed settings, `<root>/.claude/settings.local.json` (then the one in
+// `<cwd>/.claude/`, where older versions kept it), `<cwd>/.claude/
+// settings.json` and the user's settings that has the key. A project's file
+// counts only in a workspace that Claude Code trusts (IsTrusted). A key that
+// is no command (`type` other than "command", or no command) means no status
+// line. `disableAllHooks` (the first level that sets it) turns the status line
+// off, but for one in the managed settings, unless the managed settings set
+// it themselves.
 std::optional<StatusLineSetting> ReadStatusLineSetting(
     const StatusLineFiles& files, const QString& cwd);
 
-// `cwd` or one of its parents has `hasTrustDialogAccepted: true` in `projects`
-// of `claudeJson`, as Claude Code records the answer to its trust dialog. The
-// file is read, never written.
+// The workspace of `cwd` is trusted, as Claude Code records the answer to its
+// trust dialog in `projects` of `claudeJson` (`hasTrustDialogAccepted`): in a
+// git repository the answer for its root only (a trusted parent does not
+// reach a clone or a submodule), else the one for `cwd` or a parent. The file
+// is read, never written.
 bool IsTrusted(const QString& claudeJson, const QString& cwd);
 
 inline constexpr int MAX_STATUS_ROWS = 16;
@@ -100,6 +118,9 @@ public:
     // `{rows, padding}`, or an empty object when there is no setting or the
     // command printed nothing.
     QJsonObject Output() const;
+    // How many times the settings were read: the watcher batches what the
+    // files and the directories of the project report.
+    qint64 SettingReads() const { return SettingReads_; }
 
 signals:
     void Changed();
@@ -109,6 +130,9 @@ private:
     // (or there is none now).
     bool Reload();
     void SyncWatcher();
+    // The files that the setting depends on, with size and time: what the
+    // watcher saw is a change only if this is.
+    QStringList Fingerprint() const;
     void Run();
     void Cancel();
     void Finish(const QString& command, const RunResult& result);
@@ -118,6 +142,11 @@ private:
     std::chrono::milliseconds Timeout_;
     QFileSystemWatcher Watcher_;
     QTimer DebounceTimer_;
+    // Batches the events of the watcher: a build in the project root makes
+    // hundreds of them.
+    QTimer WatchTimer_;
+    QStringList Fingerprint_;
+    qint64 SettingReads_ = 0;
     QTimer RefreshTimer_;
     std::optional<StatusLineSetting> Setting_;
     StatusLineSession Session_;

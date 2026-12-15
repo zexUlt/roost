@@ -8,10 +8,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include "claude/backend/status_line.hpp"
+
+constexpr int TIMEOUT_MS = 10000;
 
 using namespace roost::claude;
 
@@ -45,10 +48,29 @@ private:
                                                accepted}}}}}});
     }
     StatusLineFiles Files() const {
-        return {.UserSettings = Dir_->filePath("user/settings.json"),
-                .ClaudeJson = Dir_->filePath("claude.json")};
+        return {
+            .UserSettings = Dir_->filePath("user/settings.json"),
+            .ClaudeJson = Dir_->filePath("claude.json"),
+            .ManagedSettings = Dir_->filePath("managed/managed-settings.json")};
     }
     QString Project() const { return Dir_->filePath("work/project"); }
+    void WriteText(const QString& relative, const QString& text) {
+        const QString path = Dir_->filePath(relative);
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(text.toUtf8());
+    }
+    // `<relative>/.git` of a repository, and a linked worktree of it.
+    void MakeRepository(const QString& relative) {
+        QVERIFY(QDir().mkpath(Dir_->filePath(relative + "/.git")));
+    }
+    void MakeWorktree(const QString& main, const QString& relative) {
+        WriteText(main + "/.git/worktrees/wt/commondir", "../..\n");
+        WriteText(
+            relative + "/.git",
+            "gitdir: " + Dir_->filePath(main + "/.git/worktrees/wt") + "\n");
+    }
 
 private slots:
     void init() {
@@ -219,6 +241,181 @@ private slots:
         QVERIFY(!IsTrusted(Files().ClaudeJson, ""));
     }
 
+    void TheTrustOfAParentDoesNotReachANestedRepository() {
+        Write("user/settings.json", StatusLine("user"));
+        Trust(Dir_->filePath("src"), true);
+        const QString evil = Dir_->filePath("src/evil");
+        Write("src/evil/.claude/settings.json", StatusLine("project"));
+        // A parent that is no repository: its trust reaches a folder of it.
+        QVERIFY(IsTrusted(Files().ClaudeJson, evil));
+        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "project");
+        // A clone of its own: the trust of the parent does not reach it.
+        MakeRepository("src/evil");
+        QVERIFY(!IsTrusted(Files().ClaudeJson, evil));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
+        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "user");
+        // Its own root is.
+        Trust(evil, true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
+        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "project");
+    }
+
+    void ASubmoduleIsItsOwnRoot() {
+        MakeRepository("work/project");
+        WriteText("work/project/sub/.git", "gitdir: ../.git/modules/sub\n");
+        Trust(Project(), true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, Project() + "/deep"));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, Project() + "/sub"));
+        QCOMPARE(FindProjectRoot(Project() + "/sub/x").Path,
+                 Project() + "/sub");
+    }
+
+    // The settings of a folder inside a repository: the shared file of the
+    // folder Claude Code started in, the local file at the root of the
+    // repository (where it keeps it), the trust of the root.
+    void ASubdirectoryReadsItsSharedFileAndTheLocalFileOfTheRoot() {
+        MakeRepository("work/project");
+        Trust(Project(), true);
+        const QString sub = Project() + "/pkg/a";
+        Write("work/project/pkg/a/.claude/settings.json", StatusLine("shared"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "shared");
+        Write("work/project/.claude/settings.local.json", StatusLine("root"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "root");
+        // The file an older version left in the folder: the root's wins.
+        Write("work/project/pkg/a/.claude/settings.local.json",
+              StatusLine("old"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "root");
+        QVERIFY(QFile::remove(Project() + "/.claude/settings.local.json"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "old");
+        // The shared file of the root is not that of the folder.
+        Write("work/project/.claude/settings.json", StatusLine("rootshared"));
+        QVERIFY(QFile::remove(sub + "/.claude/settings.local.json"));
+        QVERIFY(QFile::remove(sub + "/.claude/settings.json"));
+        QVERIFY(!ReadStatusLineSetting(Files(), sub));
+    }
+
+    // A linked worktree outside the tree of the repository: trusted by the
+    // root of the main checkout, whose local file it reads.
+    void AWorktreeIsKeyedByTheMainCheckout() {
+        MakeRepository("main");
+        MakeWorktree("main", "elsewhere/wt");
+        const QString wt = Dir_->filePath("elsewhere/wt");
+        QCOMPARE(FindProjectRoot(wt + "/pkg").Path, Dir_->filePath("main"));
+        QVERIFY(FindProjectRoot(wt).InGit);
+        Write("elsewhere/wt/.claude/settings.json", StatusLine("project"));
+        Write("user/settings.json", StatusLine("user"));
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "user");
+        Trust(wt, true);
+        // The trust of the worktree folder itself is not the one of Claude
+        // Code, which keys it by the main checkout.
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "user");
+        Trust(Dir_->filePath("main"), true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, wt));
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "project");
+        Write("main/.claude/settings.local.json", StatusLine("local"));
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "local");
+    }
+
+    void TheManagedSettingsStandAboveAll() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+        Write("managed/managed-settings.json", StatusLine("managed"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+        // A drop-in wins a key of the file, and the last of them its elder.
+        Write("managed/managed-settings.d/10-a.json", StatusLine("a"));
+        Write("managed/managed-settings.d/20-b.json", StatusLine("b"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "b");
+    }
+
+    void DisableAllHooksTurnsTheStatusLineOffButAManagedOne_data() {
+        QTest::addColumn<QString>("where");
+        QTest::addColumn<bool>("managedLine");
+        QTest::addColumn<bool>("expected");
+        QTest::newRow("user") << "user" << false << false;
+        QTest::newRow("project") << "project" << false << false;
+        QTest::newRow("local") << "local" << false << false;
+        QTest::newRow("user, managed line stands") << "user" << true << true;
+        QTest::newRow("managed, managed line goes too")
+            << "managed" << true << false;
+        QTest::newRow("managed, user line") << "managed" << false << false;
+        QTest::newRow("nowhere") << "" << false << true;
+    }
+    void DisableAllHooksTurnsTheStatusLineOffButAManagedOne() {
+        QFETCH(QString, where);
+        QFETCH(bool, managedLine);
+        QFETCH(bool, expected);
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        const QString path =
+            where == "managed"   ? "managed/managed-settings.json"
+            : where == "project" ? "work/project/.claude/settings.json"
+            : where == "local"   ? "work/project/.claude/settings.local.json"
+                                 : "user/settings.json";
+        QJsonObject object =
+            where == "user" ? StatusLine("user") : QJsonObject{};
+        if (managedLine && where == "managed") {
+            object = StatusLine("managed");
+        }
+        if (!where.isEmpty()) {
+            object.insert("disableAllHooks", true);
+            Write(path, object);
+        }
+        if (managedLine && where != "managed") {
+            Write("managed/managed-settings.json", StatusLine("managed"));
+        }
+        const auto setting = ReadStatusLineSetting(Files(), Project());
+        QCOMPARE(bool(setting), expected);
+        if (expected && managedLine) {
+            QCOMPARE(setting->Command, "managed");
+        }
+    }
+
+    // `false` in a higher file is the value of the key.
+    void ADisableAllHooksFalseAboveTrueKeepsTheStatusLine() {
+        Trust(Project(), true);
+        Write("user/settings.json",
+              {{"statusLine", StatusLine("u").value("statusLine")},
+               {"disableAllHooks", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("work/project/.claude/settings.local.json",
+              {{"disableAllHooks", false}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "u");
+    }
+
+    // A build in the folder of the project makes a hundred events of its
+    // directory; the settings are read for the change of a settings file, once
+    // for all of them, and not for a file that is no settings file.
+    void ManyFilesInTheProjectAreOneReadOfTheSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("echo user"));
+        QVERIFY(QDir().mkpath(Project()));
+        roost::claude::StatusLine line(Files(), std::chrono::milliseconds(50),
+                                       std::chrono::milliseconds(10'000));
+        QSignalSpy changed(&line, &roost::claude::StatusLine::Changed);
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = Project();
+        line.SetSession(session);
+        QCOMPARE(line.SettingReads(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!line.Output().isEmpty(), TIMEOUT_MS);
+        for (int n = 0; n < 40; ++n) {
+            WriteText(QString("work/project/build/%1.o").arg(n), "x");
+            WriteText(QString("work/project/%1.tmp").arg(n), "x");
+        }
+        // The barrier: a settings file, which the batch of the events covers.
+        Write("work/project/.claude/settings.local.json",
+              StatusLine("echo local"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            line.Output().value("rows").toArray().size() == 1 &&
+                Span(line.Output().value("rows").toArray(), 0, 0)
+                        .value("t")
+                        .toString() == "local",
+            TIMEOUT_MS);
+        QCOMPARE(line.SettingReads(), 2);
+    }
+
     void TheJsonHasWhatRoostKnowsAndNothingMore() {
         StatusLineSession session;
         session.SessionId = "sid";
@@ -237,6 +434,8 @@ private slots:
         const QJsonObject workspace = json.value("workspace").toObject();
         QCOMPARE(workspace.value("current_dir").toString(), "/work/p");
         QCOMPARE(workspace.value("project_dir").toString(), "/work/p");
+        QVERIFY(workspace.value("added_dirs").isArray());
+        QVERIFY(workspace.value("added_dirs").toArray().isEmpty());
         const QJsonObject model = json.value("model").toObject();
         QCOMPARE(model.value("id").toString(), "claude-opus-5-5-20260101");
         QCOMPARE(model.value("display_name").toString(), "Opus 5.5");

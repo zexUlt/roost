@@ -13,6 +13,7 @@
 #include <QFutureWatcher>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -37,6 +38,7 @@ int Probe(const QString& directory) {
                                .WorkingDirectory = directory,
                                .Timeout = std::chrono::milliseconds(5000),
                                .Name = QStringLiteral("claude"),
+                               .Verb = QString(),
                                .Environment = std::nullopt,
                                .Input = std::nullopt,
                                .MaxOutput = 0});
@@ -78,6 +80,39 @@ private:
     }
 
 private slots:
+    // QProcess buffers stderr until the run ends: a flood on it ended the run
+    // only at the timeout, with gigabytes in memory. Over the limit on either
+    // channel the run fails at once.
+    void AFloodOnEitherChannelEndsTheRunAtTheLimit_data() {
+        QTest::addColumn<QString>("redirect");
+        QTest::newRow("stderr") << ">&2";
+        QTest::newRow("stdout") << ">&1";
+    }
+    void AFloodOnEitherChannelEndsTheRunAtTheLimit() {
+        QFETCH(QString, redirect);
+        auto* run =
+            new ClaudeRun({.Program = QStringLiteral("/bin/sh"),
+                           .Args = {QStringLiteral("-c"),
+                                    QStringLiteral("yes xxx ") + redirect},
+                           .WorkingDirectory = QString(),
+                           .Timeout = std::chrono::milliseconds(600'000),
+                           .Name = QStringLiteral("flood"),
+                           .Verb = QString(),
+                           .Environment = std::nullopt,
+                           .Input = std::nullopt,
+                           .MaxOutput = 4096});
+        QFuture<RunResult> future = run->Start();
+        QFutureWatcher<RunResult> watcher;
+        QSignalSpy finished(&watcher, &QFutureWatcherBase::finished);
+        watcher.setFuture(future);
+        QVERIFY(finished.count() > 0 || finished.wait(TIMEOUT_MS));
+        QVERIFY(future.isFinished());
+        const RunResult result = future.result();
+        QVERIFY(!result.has_value());
+        QVERIFY2(result.error().contains("printed more than 4096 bytes"),
+                 qPrintable(result.error()));
+    }
+
     void ADirectoryThatIsGoneFailsTheRunAndSignalsNoGroup() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
