@@ -455,27 +455,45 @@ std::vector<Candidate> Candidates(const StatusLineFiles& files,
     return candidates;
 }
 
-QJsonObject ReadCandidate(const StatusLineFiles& files,
-                          const Candidate& candidate) {
-    if (!candidate.Managed) {
-        return ReadObject(candidate.Path);
-    }
-    // A later file wins a key of an earlier one.
-    QJsonObject merged;
-    for (const QString& path : ManagedFiles(files.ManagedSettings)) {
-        const QJsonObject object = ReadObject(path);
-        for (auto it = object.begin(); it != object.end(); ++it) {
-            merged.insert(it.key(), it.value());
+// Nested blocks merge key by key, any other value of a later file replaces
+// the one of an earlier file (the drop-in rules of the managed settings).
+void MergeInto(QJsonObject& target, const QJsonObject& later) {
+    for (auto it = later.begin(); it != later.end(); ++it) {
+        if (it.value().isObject() && target.value(it.key()).isObject()) {
+            QJsonObject block = target.value(it.key()).toObject();
+            MergeInto(block, it.value().toObject());
+            target.insert(it.key(), block);
+        } else {
+            target.insert(it.key(), it.value());
         }
     }
+}
+
+QJsonObject ReadManaged(const StatusLineFiles& files) {
+    QJsonObject merged;
+    for (const QString& path : ManagedFiles(files.ManagedSettings)) {
+        MergeInto(merged, ReadObject(path));
+    }
     return merged;
+}
+
+QJsonObject ReadCandidate(const StatusLineFiles& files,
+                          const Candidate& candidate) {
+    return candidate.Managed ? ReadManaged(files) : ReadObject(candidate.Path);
 }
 
 }  // namespace
 
 std::optional<StatusLineSetting> ReadStatusLineSetting(
     const StatusLineFiles& files, const QString& cwd) {
-    std::optional<bool> trusted;
+    // Claude Code turns the status line off in a folder it does not trust,
+    // the managed one too.
+    if (!IsTrusted(files.ClaudeJson, cwd)) {
+        return std::nullopt;
+    }
+    // Under `allowManagedHooksOnly` only the managed settings are read.
+    const bool managedOnly =
+        ReadManaged(files).value(Key("allowManagedHooksOnly")).toBool();
     bool lineKnown = false;
     bool lineManaged = false;
     std::optional<StatusLineSetting> line;
@@ -483,22 +501,15 @@ std::optional<StatusLineSetting> ReadStatusLineSetting(
     bool hooksOff = false;
     bool hooksOffManaged = false;
     for (const Candidate& candidate : Candidates(files, cwd)) {
+        if (managedOnly && !candidate.Managed) {
+            continue;
+        }
         const QJsonObject settings = ReadCandidate(files, candidate);
         const bool hasLine = !lineKnown && settings.contains(Key("statusLine"));
         const bool hasHooks =
             !hooksKnown && settings.contains(Key("disableAllHooks"));
         if (!hasLine && !hasHooks) {
             continue;
-        }
-        if (candidate.Project) {
-            if (!trusted) {
-                trusted = IsTrusted(files.ClaudeJson, cwd);
-            }
-            if (!*trusted) {
-                // Claude Code does not apply the file of a project that it
-                // does not trust: the next file decides.
-                continue;
-            }
         }
         if (hasHooks) {
             hooksKnown = true;
@@ -586,7 +597,13 @@ StatusLine::StatusLine(StatusLineFiles files,
             Reload();
         }
     });
-    const auto onFile = [this] { WatchTimer_.start(); };
+    // Started once per pause: events that keep coming must not postpone the
+    // read for good.
+    const auto onFile = [this] {
+        if (!WatchTimer_.isActive()) {
+            WatchTimer_.start();
+        }
+    };
     connect(&Watcher_, &QFileSystemWatcher::fileChanged, this, onFile);
     connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this, onFile);
 }

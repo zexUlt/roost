@@ -35,6 +35,9 @@ Column {
     signal columnsRequested(int columns)
     // A printable key that reached a row: the text goes to the input.
     signal textTyped(string text)
+    // The row that had the keyboard went away (the status changed under it):
+    // the panel gives the keyboard back to the input.
+    signal focusReturned
 
     visible: rows.length > 0
     spacing: 0
@@ -147,6 +150,9 @@ Column {
                     selectedTextColor: Roost.theme.textStrong
                     Accessible.role: Accessible.StaticText
                     Accessible.name: "Status line " + row.plain
+
+                    Component.onDestruction: if (activeFocus)
+                        root.focusReturned()
 
                     onSelectedTextChanged: if (selectedText !== "" && hover.hovered)
                         forceActiveFocus()

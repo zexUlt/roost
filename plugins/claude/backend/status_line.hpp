@@ -54,12 +54,15 @@ ProjectRoot FindProjectRoot(const QString& cwd);
 // The `statusLine` that Claude Code takes for a session in `cwd`: the first of
 // the managed settings, `<root>/.claude/settings.local.json` (then the one in
 // `<cwd>/.claude/`, where older versions kept it), `<cwd>/.claude/
-// settings.json` and the user's settings that has the key. A project's file
-// counts only in a workspace that Claude Code trusts (IsTrusted). A key that
-// is no command (`type` other than "command", or no command) means no status
-// line. `disableAllHooks` (the first level that sets it) turns the status line
-// off, but for one in the managed settings, unless the managed settings set
-// it themselves.
+// settings.json` and the user's settings that has the key. In a workspace
+// that Claude Code does not trust (IsTrusted) there is no status line at all.
+// With `allowManagedHooksOnly` in the managed settings only they are read. The
+// files of the managed settings (the file, then its drop-ins) merge nested
+// blocks key by key, a later file replacing any other value. A key that is no
+// command (`type` other than "command", or no command) means no status line.
+// `disableAllHooks` (the first level that sets it) turns the status line off,
+// but for one in the managed settings, unless the managed settings set it
+// themselves.
 std::optional<StatusLineSetting> ReadStatusLineSetting(
     const StatusLineFiles& files, const QString& cwd);
 

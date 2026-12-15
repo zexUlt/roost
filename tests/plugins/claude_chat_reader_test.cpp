@@ -85,7 +85,15 @@ public:
     Backend() {
         connect(&Process_, &QProcess::readyReadStandardOutput, this,
                 [this] { OnOutput(); });
+        // The log of the backend, kept for the tests and still shown.
+        connect(&Process_, &QProcess::readyReadStandardError, this, [this] {
+            const QByteArray text = Process_.readAllStandardError();
+            Log_.append(text);
+            fputs(text.constData(), stderr);
+        });
     }
+    // What the backend wrote to its stderr since Start.
+    bool LogHas(const QByteArray& text) const { return Log_.contains(text); }
     ~Backend() override { Stop(); }
 
     bool Start(const QString& root, const QStringList& flags = {}) {
@@ -99,8 +107,9 @@ public:
         environment.insert("ROOST_CLAUDE_MANAGED_SETTINGS",
                            root + "/managed/managed-settings.json");
         Process_.setProcessEnvironment(environment);
-        Process_.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        Process_.setProcessChannelMode(QProcess::SeparateChannels);
         Buffer_.clear();
+        Log_.clear();
         Process_.start(CLAUDE_ADAPTER_PATH,
                        QStringList{"--acp-lock-poll-ms", "50", "--jobs-dir",
                                    root + "/home/jobs", "--poll-ms", "100"} +
@@ -185,6 +194,7 @@ public:
     }
 
 private:
+    QByteArray Log_;
     void Write(const QJsonObject& message) {
         Process_.write(QJsonDocument(message).toJson(QJsonDocument::Compact) +
                        '\n');
@@ -431,6 +441,19 @@ private slots:
         Backend_.Document = QJsonObject{{"chatAdapter", "allowed"}};
         QVERIFY(QDir().mkpath(Path("home/bin")));
         QVERIFY(QDir().mkpath(Path("config/projects")));
+        // Claude Code runs no status line in a folder it does not trust; the
+        // sessions of these tests are in trusted ones.
+        WriteFile(
+            Path("config/.claude.json"),
+            QJsonDocument(
+                QJsonObject{
+                    {"projects",
+                     QJsonObject{
+                         {"/work/p1",
+                          QJsonObject{{"hasTrustDialogAccepted", true}}},
+                         {"/work/p2",
+                          QJsonObject{{"hasTrustDialogAccepted", true}}}}}})
+                .toJson());
         // The installed adapter of the pinned version: no network.
         const QString versionDirectory = Path("data/claude-acp/" + VERSION);
         QVERIFY(QDir().mkpath(versionDirectory));
@@ -1989,24 +2012,29 @@ private slots:
                                          "\"\nsleep 600 &\necho $! > \"" +
                                          Path("pid-sleep") + "\"\nwait");
         WriteStatusSetting("config/settings.json", Path("hang.sh"));
-        // Long enough for a loaded machine to write both pids before the kill.
-        QVERIFY(StartBackend({"--status-line-timeout-ms", "3000"}));
+        QVERIFY(StartBackend({"--status-line-timeout-ms", "1500"}));
         QVERIFY(Backend_.Open().contains("result"));
-        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(Path("pid-sleep")).size() > 0,
+        // The barrier: the run ended by its timeout.
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.LogHas("did not finish in"),
                                  TIMEOUT_MS);
-        const auto pidOf = [this](const char* name) {
-            QFile file(Path(name));
-            return file.open(QIODevice::ReadOnly)
-                       ? file.readAll().trimmed().toInt()
-                       : 0;
-        };
-        const int shell = pidOf("pid-sh");
-        const int sleeper = pidOf("pid-sleep");
-        QVERIFY(shell > 1 && sleeper > 1);
-        QTRY_VERIFY_WITH_TIMEOUT(::kill(shell, 0) != 0 && errno == ESRCH,
-                                 TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(::kill(sleeper, 0) != 0 && errno == ESRCH,
-                                 TIMEOUT_MS);
+        // If the script got as far as writing its pids before that (pid-sleep
+        // is the last of them), none of the two is left. The kill of the whole
+        // group is proved by ANewRunCancelsTheOneInFlight, which waits for
+        // the pids.
+        if (QFileInfo(Path("pid-sleep")).size() > 0) {
+            const auto pidOf = [this](const char* name) {
+                QFile file(Path(name));
+                return file.open(QIODevice::ReadOnly)
+                           ? file.readAll().trimmed().toInt()
+                           : 0;
+            };
+            for (const char* name : {"pid-sh", "pid-sleep"}) {
+                const int pid = pidOf(name);
+                QVERIFY(pid > 1);
+                QTRY_VERIFY_WITH_TIMEOUT(::kill(pid, 0) != 0 && errno == ESRCH,
+                                         TIMEOUT_MS);
+            }
+        }
         QVERIFY(StatusRows().isEmpty());
         // The backend still answers.
         QVERIFY(Backend_
@@ -2077,15 +2105,16 @@ private slots:
     }
 
     // A command of a project runs only where Claude Code trusts the
-    // workspace; until then the user's own command is the status line. The
-    // trust is read from ~/.claude.json (here CLAUDE_CONFIG_DIR) and never
-    // written.
+    // workspace; until then there is no status line at all, the user's own
+    // command does not run either. The trust is read from ~/.claude.json
+    // (here CLAUDE_CONFIG_DIR) and never written.
     void AProjectCommandRunsOnlyInATrustedWorkspace() {
         const QString project = Path("proj");
         QVERIFY(QDir().mkpath(project));
         WriteStatusScript("project.sh", "touch \"" + Path("project-ran") +
                                             "\"\necho project");
-        WriteStatusScript("user.sh", "echo user");
+        WriteStatusScript("user.sh",
+                          "touch \"" + Path("user-ran") + "\"\necho user");
         WriteStatusSetting("proj/.claude/settings.json", Path("project.sh"));
         WriteStatusSetting("config/settings.json", Path("user.sh"));
         const auto trust = [&](bool accepted) {
@@ -2109,9 +2138,6 @@ private slots:
         Touch(SID1, "{}\n", project);
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
-        // The user's command is what is shown: the settings were resolved, and
-        // the project's command was not run.
-        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "user", TIMEOUT_MS);
         QVERIFY(!QFileInfo::exists(Path("project-ran")));
         {
             QFile file(Path("config/.claude.json"));
@@ -2123,6 +2149,8 @@ private slots:
         AnAssistantMessage(project);
         QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "project", TIMEOUT_MS);
         QVERIFY(QFileInfo::exists(Path("project-ran")));
+        // The barrier is passed: the user's command never ran before it.
+        QVERIFY(!QFileInfo::exists(Path("user-ran")));
     }
 
     // Without events, the command runs again every refreshInterval seconds.

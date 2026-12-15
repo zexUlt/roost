@@ -1998,6 +1998,7 @@ FocusScope {
             active: root.feedShown
             Layout.fillWidth: true
             onColumnsRequested: columns => root.sendColumns(columns)
+            onFocusReturned: input.forceActiveFocus()
             onTextTyped: text => {
                 input.forceActiveFocus();
                 input.insert(input.cursorPosition, text);

@@ -2597,6 +2597,52 @@ private slots:
                                   QString("x"), TIMEOUT_MS);
     }
 
+    // A status that arrives with other rows rebuilds them: the row that held
+    // the keyboard after a selection hands it back to the input, so what is
+    // typed next is not lost.
+    void TheKeyboardGoesBackToTheInputWhenTheRowUnderASelectionIsReplaced() {
+        const QJsonArray rows{QJsonArray{Span("copyme and more")}};
+        Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
+              {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* text = ItemsNamed("chatStatusLineText").at(0);
+        const auto point = [&](int at) {
+            QRectF rect;
+            QMetaObject::invokeMethod(text, "positionToRectangle",
+                                      Q_RETURN_ARG(QRectF, rect),
+                                      Q_ARG(int, at));
+            return text->mapToScene(QPointF(rect.left() + 1, rect.center().y()))
+                .toPoint();
+        };
+        QTest::mouseMove(Window(), point(0));
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, point(0));
+        QTest::mouseMove(Window(), point(4));
+        QTest::mouseMove(Window(), point(7));
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, point(7));
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+
+        // The same status with another text: the rows are made anew.
+        const QJsonArray later{QJsonArray{Span("another row")}};
+        Publish(ONE + ".status", {{"rev", 2},
+                                  {"state", "idle"},
+                                  {"model", "claude-opus-5-5"},
+                                  {"statusLine", StatusLineOf(later)}});
+        QTRY_COMPARE_WITH_TIMEOUT(PlainOfRow(0), QString("another row"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_X);
+        QTest::keyClick(Window(), Qt::Key_Y);
+        QTRY_COMPARE_WITH_TIMEOUT(input->property("text").toString(),
+                                  QString("xy"), TIMEOUT_MS);
+    }
+
     // A row wider than the column is cut with an ellipsis at its end; a short
     // one has none. The padding is room at both sides.
     void ALongRowEndsInAnEllipsis() {

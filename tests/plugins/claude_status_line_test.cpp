@@ -4,6 +4,7 @@
 // the JSON that the command reads.
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -201,6 +202,7 @@ private slots:
     }
 
     void PaddingAndTheRefreshIntervalAreRead() {
+        Trust(Project(), true);
         Write("user/settings.json",
               {{"statusLine", QJsonObject{{"type", "command"},
                                           {"command", "x"},
@@ -213,6 +215,7 @@ private slots:
     }
 
     void NoSettingOrNoCommandIsNoStatusLine() {
+        Trust(Project(), true);
         QVERIFY(!ReadStatusLineSetting(Files(), Project()));
         Write("user/settings.json",
               {{"statusLine", QJsonObject{{"type", "text"}}}});
@@ -222,16 +225,65 @@ private slots:
         QVERIFY(!ReadStatusLineSetting(Files(), Project()));
     }
 
-    void AProjectCommandNeedsATrustedWorkspace() {
+    // Claude Code turns the status line off in a folder it does not trust:
+    // the user's command and the managed one too.
+    void NoStatusLineInAnUntrustedWorkspace() {
         Write("user/settings.json", StatusLine("user"));
-        Write("work/project/.claude/settings.json", StatusLine("project"));
         Write("work/project/.claude/settings.local.json", StatusLine("local"));
-        // No `~/.claude.json`: nothing is trusted, the user's command stands.
-        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "user");
+        // No `~/.claude.json`: nothing is trusted.
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
         Trust(Project(), false);
-        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "user");
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("managed/managed-settings.json", StatusLine("managed"));
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
         Trust(Project(), true);
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+    }
+
+    // Only the managed settings are read under `allowManagedHooksOnly`.
+    void AllowManagedHooksOnlyNarrowsTheStatusLineToTheManagedSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        Write("managed/managed-settings.json",
+              {{"allowManagedHooksOnly", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        QJsonObject managed = StatusLine("managed");
+        managed.insert("allowManagedHooksOnly", true);
+        Write("managed/managed-settings.json", managed);
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+        // The key of a drop-in counts as well.
+        Write("managed/managed-settings.json", {});
+        Write("managed/managed-settings.d/10-a.json",
+              {{"allowManagedHooksOnly", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        // `false`, or the key out of the managed settings: nothing narrows.
+        Write("managed/managed-settings.d/10-a.json",
+              {{"allowManagedHooksOnly", false}});
         QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+        QFile::remove(Dir_->filePath("managed/managed-settings.d/10-a.json"));
+        Write("user/settings.json",
+              {{"statusLine", StatusLine("user").value("statusLine")},
+               {"allowManagedHooksOnly", true}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+    }
+
+    // A statusLine that is split over the drop-ins is one object.
+    void TheDropInsOfTheManagedSettingsMergeNestedBlocks() {
+        Trust(Project(), true);
+        Write("managed/managed-settings.json",
+              {{"statusLine",
+                QJsonObject{{"type", "command"}, {"command", "managed"}}}});
+        Write("managed/managed-settings.d/10-a.json",
+              {{"statusLine", QJsonObject{{"padding", 3}}}});
+        const auto setting = ReadStatusLineSetting(Files(), Project());
+        QVERIFY(setting);
+        QCOMPARE(setting->Command, "managed");
+        QCOMPARE(setting->Padding, 3);
+        // A later file replaces a value of an earlier one.
+        Write("managed/managed-settings.d/20-b.json",
+              {{"statusLine", QJsonObject{{"command", "b"}}}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "b");
     }
 
     void TrustOfAParentCounts() {
@@ -253,7 +305,7 @@ private slots:
         MakeRepository("src/evil");
         QVERIFY(!IsTrusted(Files().ClaudeJson, evil));
         QVERIFY(!IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
-        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "user");
+        QVERIFY(!ReadStatusLineSetting(Files(), evil));
         // Its own root is.
         Trust(evil, true);
         QVERIFY(IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
@@ -304,11 +356,11 @@ private slots:
         QVERIFY(FindProjectRoot(wt).InGit);
         Write("elsewhere/wt/.claude/settings.json", StatusLine("project"));
         Write("user/settings.json", StatusLine("user"));
-        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "user");
+        QVERIFY(!ReadStatusLineSetting(Files(), wt));
         Trust(wt, true);
         // The trust of the worktree folder itself is not the one of Claude
         // Code, which keys it by the main checkout.
-        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "user");
+        QVERIFY(!ReadStatusLineSetting(Files(), wt));
         Trust(Dir_->filePath("main"), true);
         QVERIFY(IsTrusted(Files().ClaudeJson, wt));
         QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "project");
@@ -414,6 +466,36 @@ private slots:
                         .toString() == "local",
             TIMEOUT_MS);
         QCOMPARE(line.SettingReads(), 2);
+    }
+
+    // Events that never stop (a build in the folder) do not postpone the
+    // read of the settings: the pause is started by the first of them.
+    void EventsThatKeepComingDoNotPostponeTheReadOfTheSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("echo user"));
+        QVERIFY(QDir().mkpath(Project()));
+        roost::claude::StatusLine line(Files(), std::chrono::milliseconds(1000),
+                                       std::chrono::milliseconds(10'000));
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = Project();
+        line.SetSession(session);
+        QTRY_VERIFY_WITH_TIMEOUT(!line.Output().isEmpty(), TIMEOUT_MS);
+        Write("work/project/.claude/settings.local.json",
+              StatusLine("echo local"));
+        const auto shown = [&] {
+            const QJsonArray rows = line.Output().value("rows").toArray();
+            return rows.size() == 1 && Span(rows, 0, 0).value("t") == "local";
+        };
+        // A file is made well within the pause, over and over, until the
+        // settings are read: a short wait between the attempts, one deadline.
+        QElapsedTimer deadline;
+        deadline.start();
+        for (int n = 0; !shown() && !deadline.hasExpired(TIMEOUT_MS); ++n) {
+            WriteText(QString("work/project/%1.o").arg(n), "x");
+            QTest::qWait(20);
+        }
+        QVERIFY(shown());
     }
 
     void TheJsonHasWhatRoostKnowsAndNothingMore() {
