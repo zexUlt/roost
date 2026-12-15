@@ -12,6 +12,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -434,6 +435,29 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), (QStringList{"#12, failing"}),
                                   TIMEOUT_MS);
         QVERIFY(Sink_->Urls.isEmpty());
+    }
+
+    // The mark is its text and nothing around it, as the Label it was: the
+    // width is the advance of the text in `metaFont`, the right edge is the
+    // margin of the row.
+    void TheMarkIsAsWideAsItsTextAndStandsAtTheMarginOfTheRow() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!mark->property("text").toString().isEmpty(),
+                                 TIMEOUT_MS);
+        const QFontMetricsF metrics(Singleton_->theme()->metaFont());
+        const qreal textWidth =
+            metrics.horizontalAdvance(mark->property("text").toString());
+        QVERIFY2(qAbs(mark->width() - textWidth) <= 1.0,
+                 qPrintable(QString::number(mark->width()) + " vs " +
+                            QString::number(textWidth)));
+        const qreal margin = mark->property("anchors")
+                                 .value<QObject*>()
+                                 ->property("rightMargin")
+                                 .toReal();
+        QCOMPARE(mark->x() + mark->width(),
+                 mark->parentItem()->width() - margin);
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {

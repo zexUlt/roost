@@ -13,5 +13,6 @@ RoostButton {
     // with the colour of the error instead of the primary one.
     property bool destructive: false
 
+    boxWhenOff: true
     variant: destructive ? "destructive" : primary ? "primary" : flat ? "quiet" : "normal"
 }

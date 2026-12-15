@@ -874,6 +874,16 @@ private slots:
         }
         QVERIFY(withKey);
 
+        // The plate of a toolbar button is 34 wide at least, not the 64 of a
+        // form button.
+        for (const char* name :
+             {"settingsButton", "reportBugButton", "aboutButton"}) {
+            auto* const button = Root()->findChild<QQuickItem*>(name);
+            auto* const plate =
+                button->property("background").value<QQuickItem*>();
+            QCOMPARE(plate->implicitWidth(), 34.0);
+        }
+
         // A change of keymap.json shows in the tooltip.
         QVERIFY(WriteKeymap(
             R"([{"key": "Ctrl+Alt+F7", "command": "shell.about"}])"));

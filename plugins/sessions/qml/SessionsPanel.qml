@@ -3060,7 +3060,11 @@ FocusScope {
                 anchors.rightMargin: row.isUnread ? 26 : 12
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
+                // RoostButton binds the left and the right padding by name,
+                // `padding` does not reach them.
                 padding: 0
+                leftPadding: 0
+                rightPadding: 0
                 font: Roost.theme.metaFont
                 text: row.pull === null ? "" : row.pull.text
                 Accessible.name: "Pull requests " + text

@@ -30,6 +30,11 @@ Button {
     property string key: ""
     // The least height; the paddings and the text may make it more.
     property real minHeight: control.variant === "link" ? 28 : 34
+    // The least width of the frame; the text and the paddings may make it more.
+    property real minWidth: control.isLink ? 0 : 64
+    // A quiet button that is off keeps its plate and its frame (FormButton's
+    // `flat` did).
+    property bool boxWhenOff: false
 
     // Not `primary`, `destructive` or `link`: FormButton keeps those names as
     // its own flags.
@@ -49,13 +54,14 @@ Button {
     ToolTip.delay: 600
     ToolTip.text: control.key !== "" && control.tip !== "" ? control.tip + " · " + control.key : control.tip
 
-    Keys.onReturnPressed: {
-        if (control.enabled && control.visible) {
+    // A held key clicks once.
+    Keys.onReturnPressed: event => {
+        if (control.enabled && control.visible && !event.isAutoRepeat) {
             control.click();
         }
     }
-    Keys.onEnterPressed: {
-        if (control.enabled && control.visible) {
+    Keys.onEnterPressed: event => {
+        if (control.enabled && control.visible && !event.isAutoRepeat) {
             control.click();
         }
     }
@@ -76,10 +82,10 @@ Button {
     }
 
     background: Rectangle {
-        implicitWidth: control.isLink ? 0 : 64
+        implicitWidth: control.minWidth
         radius: control.isLink ? Roost.theme.radiusSmall : Roost.theme.radiusControl
-        color: control.isLink ? "transparent" : !control.enabled ? (control.isPlain ? "transparent" : Roost.theme.controlBackground) : control.isDestructive ? (control.down ? Roost.theme.errorPressed : control.hovered ? Roost.theme.errorHover : Roost.theme.error) : control.isPrimary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.isPlain ? "transparent" : Roost.theme.surface)
-        border.width: control.isPlain ? 0 : 1
+        color: control.isLink ? "transparent" : !control.enabled ? (control.isPlain && !control.boxWhenOff ? "transparent" : Roost.theme.controlBackground) : control.isDestructive ? (control.down ? Roost.theme.errorPressed : control.hovered ? Roost.theme.errorHover : Roost.theme.error) : control.isPrimary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.isPlain ? "transparent" : Roost.theme.surface)
+        border.width: control.isPlain && (control.enabled || !control.boxWhenOff) ? 0 : 1
         border.color: (control.isPrimary || control.isDestructive) && control.enabled ? color : Roost.theme.line
 
         // The ring of the focus, outside with a gap of 2 px.

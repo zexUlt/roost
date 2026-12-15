@@ -90,6 +90,10 @@ private slots:
                     onClicked: parent.clicks += 100
                 }
                 RoostButton {
+                    objectName: "quietOff"; variant: "quiet"; boxWhenOff: true; x: 200; y: 100
+                    text: "Off"; enabled: false
+                }
+                RoostButton {
                     objectName: "danger"; variant: "destructive"; x: 300; y: 0; hoverEnabled: true
                     text: "Delete"
                     onClicked: parent.clicks += 1000
@@ -233,7 +237,7 @@ private slots:
     // A button that is off is drawn with `controlBackground` and the frame of
     // `line`, whichever its variant; one that is on keeps its own colour.
     void AButtonThatIsOffUsesTheDisabledToken() {
-        for (const char* name : {"off", "dangerOff"}) {
+        for (const char* name : {"off", "dangerOff", "quietOff"}) {
             QCOMPARE(ColorOf(name, "background"), Token("disabledToken"));
             auto* const background =
                 Find(name)->property("background").value<QQuickItem*>();
@@ -242,6 +246,29 @@ private slots:
                          ->property("color")
                          .value<QColor>(),
                      Token("lineToken"));
+            QCOMPARE(background->property("border")
+                         .value<QObject*>()
+                         ->property("width")
+                         .toInt(),
+                     1);
+        }
+    }
+
+    // A held Return or Enter (auto-repeat) clicks once.
+    void AHeldKeyClicksOnce() {
+        QQuickItem* const plain = Find("plain");
+        plain->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(plain->hasActiveFocus(), TIMEOUT_MS);
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {
+            const int before = Clicks();
+            for (int i = 0; i < 4; ++i) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier,
+                                QString(), i > 0);
+                QCoreApplication::sendEvent(Window_, &press);
+            }
+            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(Window_, &release);
+            QCOMPARE(Clicks(), before + 1);
         }
     }
 

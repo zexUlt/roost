@@ -9,5 +9,6 @@ import Roost.Api
 // команду").
 RoostButton {
     variant: "quiet"
+    minWidth: 34
     ToolTip.text: key
 }
