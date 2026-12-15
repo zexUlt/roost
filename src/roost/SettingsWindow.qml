@@ -1715,9 +1715,9 @@ ApplicationWindow {
     function categoryTextWidth(category) {
         return categoryIconSize + categoryGap + categoryMetrics.advanceWidth(category.title) + (category.experimental ? categoryGap + experimentalMetrics.advanceWidth("experimental") : 0);
     }
-    // The least height of the page: the title of a page and one row of a form,
-    // as the Appearance page has them, with the padding of the scroll area.
-    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + terminalFamilyBox.implicitHeight + 2 * fontRow.padding + scroll.topPadding + scroll.bottomPadding
+    // The least height of the page: the title of a page, the head of the first
+    // group and one row of it, as the Appearance page has them, with the padding of the scroll area.
+    readonly property real pageLeastHeight: appearanceTitle.Layout.topMargin + appearanceTitle.implicitHeight + pages.spacing + fontsGroup.Layout.topMargin + fontsGroup.card.y + 1 + terminalFamilyBox.implicitHeight + 2 * fontRow.padding + scroll.topPadding + scroll.bottomPadding
     // The room between the edge of the window and the card (design.md §18).
     readonly property real cardMargin: 8
     // The room around the list of categories, inside the card: the ring of a
@@ -2111,6 +2111,8 @@ ApplicationWindow {
                     }
 
                     SettingsGroup {
+                        id: fontsGroup
+
                         title: "Fonts"
 
                         SettingRow {

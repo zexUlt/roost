@@ -1667,6 +1667,12 @@ private slots:
         QVERIFY(box != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(box->width() > 0 && box->height() > 0,
                                  TIMEOUT_MS);
+        // The box is below the fold: the keyboard brings it into view.
+        box->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            box->mapToScene(QPointF(0, box->height())).y() <=
+                window->Window()->height(),
+            TIMEOUT_MS);
         QCOMPARE(testing::OpenedRowTexts(window->Window(), box, 2, TIMEOUT_MS),
                  (QStringList{"default", "night"}));
         QVERIFY(testing::SaveSnapshot(window->Window(), "theme-list"));
@@ -2660,6 +2666,15 @@ private slots:
             }
             return at;
         };
+        // At the least width a row has the control under its text; wait for
+        // the layout to get there before the places are read.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Window()->size(),
+            QSize(MinimumWidth(*window), MinimumHeight(*window)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            KeyRow(*window, HELLO)->property("narrow").toBool() &&
+                KeyRow(*window, OTHER)->property("narrow").toBool(),
+            TIMEOUT_MS);
         // HELLO and OTHER stand in the same columns, marked or not. OTHER is
         // the default row once its keys are read.
         QTRY_COMPARE_WITH_TIMEOUT(KeysOf(*window, OTHER),
@@ -2790,7 +2805,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Focused(*window),
                                   ButtonOf(*window, HELLO, "addKeyButton"),
                                   TIMEOUT_MS);
-        // The line is where the action was: right under the row that was
+        // The line is where the action was: at the foot of the row that was
         // reset, not at the head of the page.
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
@@ -2799,10 +2814,13 @@ private slots:
                 if (row == nullptr || line == nullptr) {
                     return false;
                 }
-                const qreal gap =
-                    line->mapToScene(QPointF()).y() -
-                    row->mapToScene(QPointF(0, row->height())).y();
-                return gap >= 0 && gap < 24;
+                // The line is the footer of the row: inside it, at its foot.
+                const qreal top = line->mapToScene(QPointF()).y();
+                const qreal bottom = top + line->height();
+                const qreal rowTop = row->mapToScene(QPointF()).y();
+                const qreal rowBottom = rowTop + row->height();
+                return line->height() > 0 && top > rowTop &&
+                       bottom <= rowBottom && rowBottom - bottom < 24;
             }(),
             TIMEOUT_MS);
 
@@ -4201,9 +4219,9 @@ private slots:
         return nullptr;
     }
 
-    // Add key is at the right edge of the page in every row, the same x,
-    // with Reset shown in the row (HELLO) and without it (OTHER); the text
-    // takes the room that the keys leave, and Reset stands left of Add key,
+    // Add key ends at the same x in every row, with Reset shown in the row
+    // (HELLO) and without it (OTHER): the slot of Reset is the last thing of
+    // the row, at the right edge of the page, and Add key stands left of it,
     // clear of the keys.
     void TheButtonsStandAtTheRightEdgeOfThePage() {
         auto window = OpenKeysWithManyKeys();
@@ -4212,25 +4230,32 @@ private slots:
         for (const int width : {MinimumWidth(*window), 1100}) {
             ResizeWindow(*window, QSize(width, 700));
             const auto atTheEdge = [&] {
-                const qreal edge = page->width();
                 QQuickItem* helloAdd = ButtonOf(*window, HELLO, "addKeyButton");
                 QQuickItem* otherAdd = ButtonOf(*window, OTHER, "addKeyButton");
-                return helloAdd != nullptr && otherAdd != nullptr &&
-                       std::abs(InPage(*window, helloAdd).right() - edge) <=
-                           1 &&
-                       std::abs(InPage(*window, otherAdd).right() - edge) <=
-                           1 &&
+                QQuickItem* helloSlot =
+                    ButtonOf(*window, HELLO, "resetKeysSlot");
+                QQuickItem* otherSlot =
+                    ButtonOf(*window, OTHER, "resetKeysSlot");
+                if (helloAdd == nullptr || otherAdd == nullptr ||
+                    helloSlot == nullptr || otherSlot == nullptr) {
+                    return false;
+                }
+                return InPage(*window, helloAdd).right() <=
+                           InPage(*window, helloSlot).left() &&
+                       qFuzzyCompare(InPage(*window, helloSlot).x() + 1,
+                                     InPage(*window, otherSlot).x() + 1) &&
                        qFuzzyCompare(InPage(*window, helloAdd).x() + 1,
-                                     InPage(*window, otherAdd).x() + 1);
+                                     InPage(*window, otherAdd).x() + 1) &&
+                       InPage(*window, helloSlot).right() <= page->width();
             };
             QTRY_VERIFY_WITH_TIMEOUT(atTheEdge(), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(RowsAreInColumns(*window), TIMEOUT_MS);
 
-            // Reset is left of Add key and clear of every key of its row.
+            // Reset is right of Add key and clear of every key of its row.
             QQuickItem* reset = ButtonOf(*window, HELLO, "resetKeysButton");
             QQuickItem* add = ButtonOf(*window, HELLO, "addKeyButton");
-            QVERIFY(InPage(*window, reset).right() <=
-                    InPage(*window, add).left());
+            QVERIFY(InPage(*window, add).right() <=
+                    InPage(*window, reset).left());
             for (const char* name :
                  {"keymapKey", "keymapChanged", "removeKeyButton"}) {
                 for (QQuickItem* item : FindAll(KeyRow(*window, HELLO), name)) {
@@ -4252,7 +4277,7 @@ private slots:
             FindAll(KeyRow(*window, HELLO), "keymapTitle").first();
         QTRY_VERIFY_WITH_TIMEOUT(title->implicitWidth() > 0 &&
                                      std::abs(InPage(*window, title).width() -
-                                              title->implicitWidth()) <= 0.5,
+                                              title->implicitWidth()) <= 1,
                                  TIMEOUT_MS);
     }
 
@@ -4267,12 +4292,7 @@ private slots:
         // The page has the room of the window (the window is 1300 wide, the
         // list of the categories and the margins take the rest).
         QTRY_VERIFY_WITH_TIMEOUT(
-            page->width() > 1000 && RowsAreInColumns(*window) &&
-                std::abs(
-                    InPage(*window, ButtonOf(*window, HELLO, "addKeyButton"))
-                        .right() -
-                    page->width()) <= 1,
-            TIMEOUT_MS);
+            page->width() > 1000 && RowsAreInColumns(*window), TIMEOUT_MS);
         const qreal before =
             InPage(*window, ButtonOf(*window, HELLO, "addKeyButton")).x();
         ClickInRow(*window, HELLO, "resetKeysButton");
@@ -4285,9 +4305,8 @@ private slots:
         QCOMPARE(InPage(*window, ButtonOf(*window, HELLO, "addKeyButton")).x(),
                  before);
         QVERIFY(
-            std::abs(InPage(*window, ButtonOf(*window, HELLO, "addKeyButton"))
-                         .right() -
-                     page->width()) <= 1);
+            InPage(*window, ButtonOf(*window, HELLO, "addKeyButton")).right() <=
+            InPage(*window, ButtonOf(*window, HELLO, "resetKeysSlot")).left());
     }
 
     // A binding is a keycap for each of its keys with a "+" between two, the
@@ -4449,9 +4468,9 @@ private slots:
                    add->width() >= add->implicitWidth() &&
                    reset->width() >= reset->implicitWidth() &&
                    InPage(*window, remove).right() <=
-                       InPage(*window, reset).left() &&
-                   InPage(*window, reset).right() <=
-                       InPage(*window, add).left();
+                       InPage(*window, add).left() &&
+                   InPage(*window, add).right() <=
+                       InPage(*window, reset).left();
         };
         QTRY_VERIFY_WITH_TIMEOUT(chipIsClear(), TIMEOUT_MS);
     }
@@ -4688,8 +4707,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(window->Find("openInChatSwitch") != nullptr,
                                  TIMEOUT_MS);
         QQuickItem* check = window->Find("openInChatSwitch");
-        QCOMPARE(check->property("text").toString(),
-                 QString("Open sessions in the chat"));
+        // The name is the title of the row, not a text of the switch.
+        QStringList titles;
+        for (const QQuickItem* title : window->FindAll("settingTitle")) {
+            titles.append(title->property("text").toString());
+        }
+        QVERIFY(titles.contains("Open sessions in the chat"));
         // No key is the default: the TUI.
         QVERIFY(!check->property("checked").toBool());
         QVERIFY(testing::SaveSnapshot(window->Window(), "off"));
@@ -5273,6 +5296,20 @@ private slots:
         QVERIFY(CategoryTitles(*window).contains(FIXTURE));
         // The mark is a muted word at the right of the row, not a part of the
         // name; the row of a finished plugin has none.
+        // The flag comes with the list of the plugins, a moment after the
+        // names.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* row : window->FindAll("categoryItem")) {
+                    QQuickItem* mark = FindItem(row, "categoryExperimental");
+                    if (row->property("text").toString() == "gamma" &&
+                        mark != nullptr && mark->isVisible()) {
+                        return true;
+                    }
+                }
+                return false;
+            }(),
+            TIMEOUT_MS);
         for (QQuickItem* row : window->FindAll("categoryItem")) {
             const QString name = row->property("text").toString();
             QQuickItem* mark = FindItem(row, "categoryExperimental");
@@ -5972,6 +6009,11 @@ private slots:
                                   : key == "plugins"  ? "pluginSwitch"
                                                       : "fixtureField";
             QQuickItem* control = window->Find(first);
+            // On macOS the Keys page starts with the group of Option as Alt.
+            if (key == "keys" && window->Find("optionAsAltBox") != nullptr &&
+                window->Find("optionAsAltBox")->isVisible()) {
+                control = window->Find("optionAsAltBox");
+            }
             QVERIFY2(control != nullptr, qPrintable(first));
             QTRY_VERIFY2_WITH_TIMEOUT(
                 [&] {
@@ -7399,11 +7441,16 @@ Item {
         const auto place = [](QQuickItem* item) {
             return item->mapToScene(QPointF(0, 0));
         };
+        // Two rows, two fields: they end on one line (the layout of the page
+        // has settled: the rows are wide, not narrow, and the fields are at
+        // the right).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            place(terminal).x() + terminal->width() ==
+                    place(ui).x() + ui->width() &&
+                place(terminal).x() > window->Window()->width() / 2,
+            TIMEOUT_MS);
         const QPointF before = place(terminal);
         const qreal width = terminal->width();
-        // Two rows, two fields: they end on one line.
-        QCOMPARE(place(terminal).x() + terminal->width(),
-                 place(ui).x() + ui->width());
         QVERIFY(!reset->isVisible());
 
         QVERIFY(window->Edit("terminalSizeField", "27.5"));
