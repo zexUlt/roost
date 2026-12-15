@@ -1634,6 +1634,38 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, probe), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(window->Find(probe)->width() > 0,
                                      TIMEOUT_MS);
+            // Every page, built-in or a plugin's, is built from the groups
+            // and the rows of Roost.Api, and keeps no label column of its own
+            // (the Plugins page lists its own rows, with no settings in it).
+            if (key != "plugins") {
+                int groups = 0;
+                int rows = 0;
+                QList<QQuickItem*> todo{window->Window()->contentItem()};
+                while (!todo.isEmpty()) {
+                    const QQuickItem* item = todo.takeLast();
+                    todo.append(item->childItems());
+                    // A page may have its own type on top of the shared one.
+                    const auto is = [&](const char* name) {
+                        for (const QMetaObject* meta = item->metaObject();
+                             meta != nullptr; meta = meta->superClass()) {
+                            if (QByteArray(meta->className())
+                                    .startsWith(name)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    if (item->isVisible() && is("SettingsGroup")) {
+                        ++groups;
+                    }
+                    if (item->isVisible() && is("SettingsRow")) {
+                        ++rows;
+                    }
+                }
+                QVERIFY2(groups > 0 && rows > 0, qPrintable(step));
+                QVERIFY2(window->FindAll("fieldLabel").isEmpty(),
+                         qPrintable(step));
+            }
             QVERIFY(testing::SaveSnapshot(window->Window(), step));
         }
     }
