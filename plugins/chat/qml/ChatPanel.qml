@@ -1467,9 +1467,10 @@ FocusScope {
                         }
                     }
 
-                    // A tool is a pill as wide as its content. A failed one (and one that
-                    // waits for the person) shows its output under the pill; a successful
-                    // one is folded, an edit to its counts; a click unfolds it.
+                    // A tool is a pill as wide as its content. A failed one, one that
+                    // waits for the person and one that runs show their output under
+                    // the pill; a successful one is folded, an edit to its counts; a
+                    // click, Enter or Space unfolds it (it takes Tab as a button does).
                     DelegateChoice {
                         roleValue: "tool"
 
@@ -1486,16 +1487,47 @@ FocusScope {
 
                             readonly property var rows: root.diffRows(diffs, title)
                             readonly property var counts: root.diffCounts(diffs)
-                            readonly property bool forcedOpen: status === "failed" || status === "waiting"
+                            // What the person has to see, or watch grow: not folded.
+                            readonly property bool forcedOpen: status === "failed" || status === "waiting" || status === "pending"
                             readonly property bool hasBody: rows.length > 0 || !!output
-                            // The person unfolded it with a click.
+                            // Only a pill that has a body and is folded can be unfolded:
+                            // the rest is no button (a press on it does nothing).
+                            readonly property bool foldable: hasBody && !forcedOpen
+                            // The person unfolded it.
                             property bool unfolded: false
+                            // The room in the pill grows with the font, on the 4-grid: 12 and 8
+                            // beside the icon at the base size, 28 high.
+                            readonly property real lineHeight: codeLabelMetrics.height
+                            readonly property int padX: 4 * Math.round(lineHeight * 0.2)
+                            readonly property int gap: 4 * Math.max(1, Math.round(lineHeight / 8))
+                            readonly property int padY: Math.round(lineHeight * 0.4)
+                            readonly property string line: root.oneLine(title)
+                            // A path gives way at its start, so that the file name stays; a
+                            // command at its middle.
+                            readonly property bool isPath: line.indexOf("/") >= 0 && !/\s/.test(line)
                             readonly property bool open: forcedOpen || unfolded
                             readonly property string statusWord: status === "pending" ? "running" : status === "completed" ? "" : status
                             readonly property color statusColor: status === "failed" ? Roost.theme.error : status === "waiting" ? Roost.theme.attention : status === "completed" ? Roost.theme.stateWorking : Roost.theme.textSecondary
 
                             // A pooled row is reused for another tool: it is folded again.
                             ListView.onPooled: unfolded = false
+
+                            function toggle() {
+                                if (foldable) {
+                                    unfolded = !unfolded;
+                                }
+                            }
+
+                            // Keeps the pill that has the keyboard (Tab) in the feed's view.
+                            function reveal() {
+                                const top = pill.mapToItem(feed, 0, 0).y - 4 - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
+                                const bottom = pill.mapToItem(feed, 0, pill.height).y + 4;
+                                if (top < 0) {
+                                    feed.scrollBy(top);
+                                } else if (bottom > feed.height) {
+                                    feed.scrollBy(bottom - feed.height);
+                                }
+                            }
 
                             width: ListView.view.width
                             implicitHeight: toolColumn.implicitHeight + 8
@@ -1511,31 +1543,96 @@ FocusScope {
                                 Rectangle {
                                     id: pill
 
+                                    // The widest the pill gets: the column.
+                                    readonly property real widest: feed.column - 16
+
                                     objectName: "chatToolPill"
-                                    width: Math.min(pillRow.implicitWidth + 24, feed.column - 16)
-                                    height: 4 * Math.ceil((pillRow.implicitHeight + 8) / 4)
+                                    width: Math.min(pillRow.implicitWidth + 2 * toolRow.padX, widest)
+                                    height: 4 * Math.ceil((toolRow.lineHeight + 2 * toolRow.padY) / 4)
                                     radius: height / 2
-                                    color: Roost.theme.surface
+                                    color: pillHover.hovered && toolRow.foldable ? Roost.theme.hoverBackground : Roost.theme.surface
                                     border.width: 1
                                     border.color: toolRow.status === "failed" ? Roost.theme.error : toolRow.status === "waiting" ? Roost.theme.attention : Roost.theme.line
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: toolRow.name + " " + root.oneLine(toolRow.title) + (toolRow.statusWord !== "" ? ", " + toolRow.statusWord : "")
-                                    Accessible.onPressAction: pillClick.clicked(null)
+                                    // A button only while it can unfold; the keyboard takes it then.
+                                    activeFocusOnTab: toolRow.foldable
+                                    Accessible.role: toolRow.foldable ? Accessible.Button : Accessible.StaticText
+                                    Accessible.name: toolRow.name + " " + toolRow.line + (toolRow.statusWord !== "" ? ", " + toolRow.statusWord : "")
+                                    Accessible.focusable: toolRow.foldable
+                                    Accessible.expandable: toolRow.foldable
+                                    Accessible.expanded: toolRow.open
+                                    // The press action is connected only while the pill can
+                                    // unfold: a handler of the item makes the action known.
+                                    property bool pressConnected: false
+                                    function syncPress() {
+                                        if (toolRow.foldable && !pressConnected) {
+                                            Accessible.pressAction.connect(toolRow.toggle);
+                                            pressConnected = true;
+                                        } else if (!toolRow.foldable && pressConnected) {
+                                            Accessible.pressAction.disconnect(toolRow.toggle);
+                                            pressConnected = false;
+                                        }
+                                    }
+                                    Component.onCompleted: syncPress()
+                                    Connections {
+                                        target: toolRow
+
+                                        function onFoldableChanged() {
+                                            pill.syncPress();
+                                        }
+                                    }
+                                    Keys.onPressed: event => {
+                                        if (toolRow.foldable && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
+                                            toolRow.toggle();
+                                            event.accepted = true;
+                                        }
+                                    }
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            toolRow.reveal();
+                                        }
+                                    }
+                                    ToolTip.visible: pillHover.hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: toolRow.line
+
+                                    HoverHandler {
+                                        id: pillHover
+                                    }
+
+                                    // The full text of the title for a path that is cut.
+                                    TextMetrics {
+                                        id: titleFull
+
+                                        font: Roost.theme.metaFont
+                                        text: toolRow.line
+                                    }
+
+                                    // What is left of the pill for the title once the rest has its room.
+                                    TextMetrics {
+                                        id: titleCut
+
+                                        font: Roost.theme.metaFont
+                                        text: toolRow.line
+                                        elide: toolRow.isPath ? Qt.ElideLeft : Qt.ElideMiddle
+                                        // Whole while the pill fits: the measure of the whole text is not the
+                                        // width that the elision compares with.
+                                        elideWidth: pillRow.implicitWidth + 2 * toolRow.padX <= pill.widest ? 1000000 : Math.max(0, pill.widest - 2 * toolRow.padX - (pillRow.implicitWidth - titleFull.width))
+                                    }
 
                                     RowLayout {
                                         id: pillRow
 
-                                        x: 12
-                                        width: pill.width - 24
+                                        x: toolRow.padX
+                                        width: pill.width - 2 * toolRow.padX
                                         height: pill.height
-                                        spacing: 8
+                                        spacing: toolRow.gap
 
                                         Icon {
                                             id: statusIcon
 
                                             Layout.alignment: Qt.AlignVCenter
                                             // A line of the meta text high: grows with the font.
-                                            size: Math.round(codeLabelMetrics.height)
+                                            size: Math.round(toolRow.lineHeight)
                                             color: toolRow.statusColor
                                             // Tabler Icons, icons/outline/circle-check.svg, circle-x.svg, alert-triangle.svg and loader-2.svg (THIRD_PARTY_LICENSES).
                                             paths: toolRow.status === "failed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>' : toolRow.status === "waiting" ? '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>' : toolRow.status === "completed" ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : '<path d="M12 3a9 9 0 1 0 9 9"/>'
@@ -1556,19 +1653,24 @@ FocusScope {
                                             color: Roost.theme.text
                                         }
 
-                                        // The path or the command: it gives way first, the middle goes so that the file name stays.
+                                        // The path or the command, in the size of the name. It is cut by
+                                        // hand (TextMetrics) to the room the rest leaves, so that the pill
+                                        // ends where the text does, not where the elision stopped short.
                                         Text {
                                             id: toolTitle
 
                                             objectName: "chatToolTitle"
                                             Layout.fillWidth: true
+                                            Layout.preferredWidth: titleFull.width
+                                            Layout.minimumWidth: 0
                                             Layout.alignment: Qt.AlignVCenter
-                                            text: root.oneLine(toolRow.title)
+                                            text: titleCut.elidedText
                                             textFormat: Text.PlainText
-                                            elide: Text.ElideMiddle
                                             maximumLineCount: 1
-                                            font: Roost.theme.terminalFont
+                                            font: Roost.theme.metaFont
                                             color: Roost.theme.textSecondary
+                                            // The title was cut to the room.
+                                            property bool truncated: titleCut.elidedText !== toolRow.line
                                         }
 
                                         Text {
@@ -1601,14 +1703,38 @@ FocusScope {
                                             font: Roost.theme.metaFont
                                             color: toolRow.statusColor
                                         }
+
+                                        // The sign that the pill unfolds; it turns down when it has.
+                                        Icon {
+                                            objectName: "chatToolChevron"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            visible: toolRow.foldable
+                                            size: Math.round(toolRow.lineHeight)
+                                            color: pillHover.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                                            rotation: toolRow.unfolded ? 90 : 0
+                                            // Tabler Icons, icons/outline/chevron-right.svg (THIRD_PARTY_LICENSES).
+                                            paths: '<path d="M9 6l6 6l-6 6"/>'
+                                        }
+                                    }
+
+                                    // The ring of the keyboard, outside the pill with a gap of 2.
+                                    Rectangle {
+                                        objectName: "chatToolRing"
+                                        anchors.fill: parent
+                                        anchors.margins: -2 - Roost.theme.cursorRingWidth
+                                        visible: pill.activeFocus
+                                        radius: pill.radius + 2 + Roost.theme.cursorRingWidth
+                                        color: "transparent"
+                                        border.width: Roost.theme.cursorRingWidth
+                                        border.color: Roost.theme.focus
                                     }
 
                                     MouseArea {
                                         id: pillClick
 
                                         anchors.fill: parent
-                                        enabled: toolRow.hasBody && !toolRow.forcedOpen
-                                        onClicked: toolRow.unfolded = !toolRow.unfolded
+                                        enabled: toolRow.foldable
+                                        onClicked: toolRow.toggle()
                                     }
                                 }
 
@@ -1743,13 +1869,13 @@ FocusScope {
 
                 objectName: "chatPinnedPrompt"
                 anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.rightMargin: feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0
+                // In the column, between the edges of the text and of the bubble.
+                x: 8
+                width: feed.column - 16
                 height: pinnedText.implicitHeight + 16
                 visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow && feed.height > 2 * height
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.selectedBackground
+                radius: Roost.theme.bubbleRadius
+                color: Roost.theme.promptBackground
                 border.width: 1
                 border.color: Roost.theme.line
                 Accessible.role: Accessible.Button
