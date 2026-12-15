@@ -2484,8 +2484,10 @@ FocusScope {
                 Repeater {
                     model: root.tabs
 
-                    // A filter chip; a tap on it selects the tab.
-                    delegate: Label {
+                    // A filter chip; a click on it selects the tab. It takes
+                    // no focus: the list keeps the keyboard, and the tab is
+                    // changed from it by sessions.nextTab.
+                    delegate: RoostButton {
                         id: tab
 
                         required property var modelData
@@ -2497,30 +2499,30 @@ FocusScope {
                         }
 
                         objectName: "sessionsTab"
-                        Accessible.role: Accessible.Button
-                        Accessible.name: text
-                        Accessible.onPressAction: select()
-                        height: Math.max(32, implicitHeight)
+                        variant: "quiet"
+                        focusPolicy: Qt.NoFocus
+                        minHeight: 32
                         // The text of a chip starts where the title does (20),
                         // and three chips with counts of two digits fit the
                         // panel of 200.
                         leftPadding: 4
                         rightPadding: 4
-                        verticalAlignment: Text.AlignVCenter
-                        color: current ? Roost.theme.focus : Roost.theme.textSecondary
+                        topPadding: 0
+                        bottomPadding: 0
                         font: Roost.theme.withWeight(Roost.theme.metaFont, current ? Font.DemiBold : Roost.theme.metaFont.weight, true)
                         text: modelData.label + " " + (sessionsList.counts[modelData.name] ?? 0)
+                        onClicked: select()
+
+                        contentItem: Text {
+                            verticalAlignment: Text.AlignVCenter
+                            color: tab.current ? Roost.theme.focus : Roost.theme.textSecondary
+                            font: tab.font
+                            text: tab.text
+                        }
+
                         background: Rectangle {
                             radius: Roost.theme.radiusSmall
-                            color: tab.current ? Roost.theme.selectedBackground : tabHover.hovered ? Roost.theme.hoverBackground : "transparent"
-                        }
-
-                        HoverHandler {
-                            id: tabHover
-                        }
-
-                        TapHandler {
-                            onTapped: tab.select()
+                            color: tab.current ? Roost.theme.selectedBackground : tab.hovered ? Roost.theme.hoverBackground : "transparent"
                         }
                     }
                 }
@@ -3040,26 +3042,29 @@ FocusScope {
             }
 
             // The pull requests of the session: `7 PR · 1 failing`; a click
-            // opens their list under the mark.
-            Label {
+            // opens their list under the mark. It takes no focus: the list
+            // keeps the keyboard, and the command pulls.show opens the list.
+            RoostButton {
                 id: pullMark
 
                 // Made on the first click, a child of the mark.
                 property var popup: null
+                // The colour of the words: the worst trouble's.
+                property color color: row.pull === null ? Roost.theme.textSecondary : row.pull.color
 
                 objectName: "sessionPull"
+                variant: "quiet"
+                focusPolicy: Qt.NoFocus
                 visible: !row.isHeader && row.pull !== null
                 anchors.right: parent.right
                 anchors.rightMargin: row.isUnread ? 26 : 12
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
-                textFormat: Text.PlainText
+                minHeight: 0
+                padding: 0
                 font: Roost.theme.metaFont
-                color: row.pull === null ? Roost.theme.textSecondary : row.pull.color
                 text: row.pull === null ? "" : row.pull.text
                 Accessible.name: "Pull requests " + text
-
-                Accessible.role: Accessible.Button
-                Accessible.onPressAction: openList()
+                onClicked: openList()
 
                 function openList() {
                     if (pullMark.popup === null) {
@@ -3075,9 +3080,14 @@ FocusScope {
                     pullMark.popup.open();
                 }
 
-                TapHandler {
-                    onTapped: pullMark.openList()
+                contentItem: Text {
+                    textFormat: Text.PlainText
+                    font: pullMark.font
+                    color: pullMark.color
+                    text: pullMark.text
                 }
+
+                background: Item {}
             }
 
             TapHandler {

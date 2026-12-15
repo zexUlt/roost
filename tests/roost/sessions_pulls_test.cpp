@@ -421,6 +421,11 @@ private slots:
             QAccessible::queryAccessibleInterface(mark);
         QVERIFY(accessible != nullptr);
         QCOMPARE(accessible->role(), QAccessible::Button);
+        // A RoostButton of Roost.Api, not a label with a tap handler; it
+        // takes no focus, the list keeps the keyboard.
+        QCOMPARE(mark->property("variant").toString(), QString("quiet"));
+        QCOMPARE(mark->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
         QAccessibleActionInterface* actions = accessible->actionInterface();
         QVERIFY(actions != nullptr);
         QVERIFY(actions->actionNames().contains(

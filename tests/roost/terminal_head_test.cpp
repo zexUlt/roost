@@ -482,7 +482,7 @@ private slots:
         QVERIFY(inList != nullptr);
         QCOMPARE(inList->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::TabFocus));
-        QCOMPARE(inList->property("text").toString(), QString("Hide lists"));
+        QCOMPARE(inList->property("tip").toString(), QString("Hide lists"));
         // The terminal had the keyboard last: the command of the strip button
         // must not hand the keyboard back to it.
         TerminalOf("terminal")->forceActiveFocus();
@@ -493,7 +493,7 @@ private slots:
         const QQuickItem* const inStrip = Strip("listsStripButton");
         QCOMPARE(inStrip->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::TabFocus));
-        QCOMPARE(inStrip->property("text").toString(), QString("Show lists"));
+        QCOMPARE(inStrip->property("tip").toString(), QString("Show lists"));
         // Both have a name for the reader of the screen.
         QVERIFY(!AccessibleName(ButtonOf("list")).isEmpty());
         QVERIFY(!AccessibleName(Strip("listsStripButton")).isEmpty());

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 // The one button that hides and shows the session lists of the window
 // (06-panels.md, "Скрыть и показать списки"): in the head of a list it hides
@@ -8,54 +7,23 @@ import QtQuick.Controls
 // look; only the words differ. It runs `layout.toggleLists` as a person's
 // command and has no state: `listsShown` only says which way it works.
 //
-// Tab reaches it, a click does not take the keyboard from where it was (the
-// terminal keeps its input). The icon is an SVG of strokes in the colour of the
-// text (`Icon`).
-Button {
+// A RoostIconButton 34 by 34; Tab reaches it, a click does not take the
+// keyboard from where it was (the terminal keeps its input).
+RoostIconButton {
     id: control
 
     // The lists are shown: the button hides them; otherwise it shows them.
     property bool listsShown: true
-    readonly property int size: 34
-    readonly property int iconSize: 16
-    readonly property color iconColor: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
 
-    implicitWidth: control.size
-    implicitHeight: control.size
-    padding: 0
-    text: control.listsShown ? "Hide lists" : "Show lists"
-    Accessible.name: control.text
+    implicitWidth: 34
+    minHeight: 34
+    tip: control.listsShown ? "Hide lists" : "Show lists"
     focusPolicy: Qt.TabFocus
-    ToolTip.visible: control.hovered
-    ToolTip.text: control.text
-    ToolTip.delay: 600
-
-    // A Button answers Space only; Enter does the same.
-    Keys.onReturnPressed: control.click()
-    Keys.onEnterPressed: control.click()
+    paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
 
     onClicked: {
         if (Roost.commands !== null) {
             Roost.commands.runByPerson("layout.toggleLists");
         }
-    }
-
-    // The picture is 16 logical pixels in the middle of the square: an Image
-    // that fills the square would stretch the 16 to its size.
-    contentItem: Item {
-        Icon {
-            objectName: "listsToggleIcon"
-            anchors.centerIn: parent
-            size: control.iconSize
-            color: control.iconColor
-            paths: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4l0 16"/>'
-        }
-    }
-
-    background: Rectangle {
-        radius: Roost.theme.radiusControl
-        color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
-        border.width: control.visualFocus ? Roost.theme.cursorRingWidth : 0
-        border.color: Roost.theme.focus
     }
 }

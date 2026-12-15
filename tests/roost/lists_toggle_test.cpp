@@ -56,7 +56,7 @@ private slots:
         const qreal ratio = window.effectiveDevicePixelRatio();
         QCOMPARE(ratio, 2.0);
 
-        auto* const icon = root->findChild<QQuickItem*>("listsToggleIcon");
+        auto* const icon = root->findChild<QQuickItem*>("toggleIcon");
         QVERIFY(icon != nullptr);
         const auto ready = [](const QQuickItem* image) {
             return image->property("status").toInt() == IMAGE_READY;

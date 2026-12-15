@@ -326,11 +326,11 @@ private slots:
                        : item->mapToItem(head, QPointF(0, item->height() / 2))
                              .y();
         };
-        QTRY_VERIFY_WITH_TIMEOUT(centreOf("listsToggleIcon") > 0 &&
+        QTRY_VERIFY_WITH_TIMEOUT(centreOf("listsButtonIcon") > 0 &&
                                      centreOf("sessionsTitle") > 0 &&
                                      centreOf("sessionsNewButton") > 0,
                                  TIMEOUT_MS);
-        QVERIFY(qAbs(centreOf("listsToggleIcon") - centreOf("sessionsTitle")) <=
+        QVERIFY(qAbs(centreOf("listsButtonIcon") - centreOf("sessionsTitle")) <=
                 1.0);
         QVERIFY(qAbs(centreOf("sessionsNewButton") -
                      centreOf("sessionsTitle")) <= 1.0);

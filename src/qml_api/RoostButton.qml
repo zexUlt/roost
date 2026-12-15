@@ -5,6 +5,8 @@ import QtQuick.Controls
 // plugins do not keep a copy of it. `variant` is its look:
 //   "normal"  surface and a `line` border (the default),
 //   "primary" the accepting one, one per dialog, card or row of actions,
+//   "destructive" the accepting one of an action that cannot be taken back,
+//             filled with the error colour instead of the primary one,
 //   "quiet"   no fill and no border until the mouse is over it,
 //   "link"    text only, with the ring of the focus around it; the hand is
 //             over a link and only over a link, over any other button it is
@@ -29,13 +31,16 @@ Button {
     // The least height; the paddings and the text may make it more.
     property real minHeight: control.variant === "link" ? 28 : 34
 
-    readonly property bool primary: control.variant === "primary"
-    readonly property bool link: control.variant === "link"
-    readonly property bool plain: control.variant === "quiet" || control.link
+    // Not `primary`, `destructive` or `link`: FormButton keeps those names as
+    // its own flags.
+    readonly property bool isPrimary: control.variant === "primary"
+    readonly property bool isDestructive: control.variant === "destructive"
+    readonly property bool isLink: control.variant === "link"
+    readonly property bool isPlain: control.variant === "quiet" || control.isLink
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
-    leftPadding: control.link ? 4 : 12
-    rightPadding: control.link ? 4 : 12
+    leftPadding: control.isLink ? 4 : 12
+    rightPadding: control.isLink ? 4 : 12
     font: Roost.theme.rowFont
     Accessible.role: Accessible.Button
     Accessible.name: control.text !== "" ? control.text : control.tip
@@ -57,25 +62,25 @@ Button {
 
     // The hand is for the link.
     HoverHandler {
-        enabled: control.link
+        enabled: control.isLink
         cursorShape: Qt.PointingHandCursor
     }
 
     contentItem: Text {
         text: control.text
         font: control.font
-        elide: control.link ? Text.ElideNone : Text.ElideRight
-        horizontalAlignment: control.link ? Text.AlignLeft : Text.AlignHCenter
+        elide: control.isLink ? Text.ElideNone : Text.ElideRight
+        horizontalAlignment: control.isLink ? Text.AlignLeft : Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        color: !control.enabled ? Roost.theme.textMuted : control.primary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        color: !control.enabled ? Roost.theme.textMuted : control.isPrimary || control.isDestructive ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
     }
 
     background: Rectangle {
-        implicitWidth: control.link ? 0 : 64
-        radius: control.link ? Roost.theme.radiusSmall : Roost.theme.radiusControl
-        color: control.link ? "transparent" : !control.enabled ? (control.plain ? "transparent" : Roost.theme.controlBackground) : control.primary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.plain ? "transparent" : Roost.theme.surface)
-        border.width: control.plain ? 0 : 1
-        border.color: control.primary && control.enabled ? color : Roost.theme.line
+        implicitWidth: control.isLink ? 0 : 64
+        radius: control.isLink ? Roost.theme.radiusSmall : Roost.theme.radiusControl
+        color: control.isLink ? "transparent" : !control.enabled ? (control.isPlain ? "transparent" : Roost.theme.controlBackground) : control.isDestructive ? (control.down ? Roost.theme.errorPressed : control.hovered ? Roost.theme.errorHover : Roost.theme.error) : control.isPrimary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.isPlain ? "transparent" : Roost.theme.surface)
+        border.width: control.isPlain ? 0 : 1
+        border.color: (control.isPrimary || control.isDestructive) && control.enabled ? color : Roost.theme.line
 
         // The ring of the focus, outside with a gap of 2 px.
         Rectangle {

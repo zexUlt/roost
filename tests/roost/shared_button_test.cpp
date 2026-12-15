@@ -68,6 +68,12 @@ private slots:
             import Roost.Api
             Item {
                 property int clicks: 0
+                readonly property color errorToken: Roost.theme.error
+                readonly property color errorHoverToken: Roost.theme.errorHover
+                readonly property color errorPressedToken: Roost.theme.errorPressed
+                readonly property color primaryTextToken: Roost.theme.primaryText
+                readonly property color disabledToken: Roost.theme.controlBackground
+                readonly property color lineToken: Roost.theme.line
                 width: 400
                 height: 200
                 RoostButton {
@@ -82,6 +88,15 @@ private slots:
                     objectName: "off"; x: 200; y: 0; text: "Off"
                     enabled: false
                     onClicked: parent.clicks += 100
+                }
+                RoostButton {
+                    objectName: "danger"; variant: "destructive"; x: 300; y: 0; hoverEnabled: true
+                    text: "Delete"
+                    onClicked: parent.clicks += 1000
+                }
+                RoostButton {
+                    objectName: "dangerOff"; variant: "destructive"; x: 300; y: 100
+                    text: "Delete"; enabled: false
                 }
                 RoostIconButton {
                     objectName: "icon"; x: 0; y: 60; hoverEnabled: true; tip: "Hide the shell"
@@ -183,6 +198,50 @@ private slots:
         QVERIFY(AsksForTheHand(Find("link")));
         for (const char* name : {"plain", "icon", "iconNoKey", "off"}) {
             QVERIFY2(!AsksForTheHand(Find(name)), name);
+        }
+    }
+
+    QColor ColorOf(const char* name, const char* part) {
+        QQuickItem* const button = Find(name);
+        auto* const item = button->property(part).value<QQuickItem*>();
+        return item->property("color").value<QColor>();
+    }
+
+    QColor Token(const char* name) {
+        return Created_->property(name).value<QColor>();
+    }
+
+    // The destructive variant is the error colour at rest, under the mouse
+    // and pressed, with the text of the primary button and a border of its
+    // own colour.
+    void TheDestructiveVariantHasTheErrorColours() {
+        QCOMPARE(ColorOf("danger", "background"), Token("errorToken"));
+        QCOMPARE(ColorOf("danger", "contentItem"), Token("primaryTextToken"));
+        QQuickItem* const danger = Find("danger");
+        const QPoint over = danger->mapToScene(QPointF(8, 8)).toPoint();
+        QTest::mouseMove(Window_, QPoint(300, 150));
+        QTest::mouseMove(Window_, over);
+        QTRY_COMPARE_WITH_TIMEOUT(ColorOf("danger", "background"),
+                                  Token("errorHoverToken"), TIMEOUT_MS);
+        QTest::mousePress(Window_, Qt::LeftButton, Qt::NoModifier, over);
+        QTRY_COMPARE_WITH_TIMEOUT(ColorOf("danger", "background"),
+                                  Token("errorPressedToken"), TIMEOUT_MS);
+        QTest::mouseRelease(Window_, Qt::LeftButton, Qt::NoModifier, over);
+        QCOMPARE(Clicks(), 1000);
+    }
+
+    // A button that is off is drawn with `controlBackground` and the frame of
+    // `line`, whichever its variant; one that is on keeps its own colour.
+    void AButtonThatIsOffUsesTheDisabledToken() {
+        for (const char* name : {"off", "dangerOff"}) {
+            QCOMPARE(ColorOf(name, "background"), Token("disabledToken"));
+            auto* const background =
+                Find(name)->property("background").value<QQuickItem*>();
+            QCOMPARE(background->property("border")
+                         .value<QObject*>()
+                         ->property("color")
+                         .value<QColor>(),
+                     Token("lineToken"));
         }
     }
 

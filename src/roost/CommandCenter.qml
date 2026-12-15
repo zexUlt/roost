@@ -14,14 +14,13 @@ import Roost.Api
 // `inputBackground` of the fields under a hairline of `line`, `radiusControl`,
 // `hoverBackground` under the mouse, the ring of the focus outside with a gap
 // of 2 px.
-Button {
+RoostButton {
     id: control
 
-    // The key of the command shell.palette in the window's keymap table, "" if
-    // it has none on this platform; the tooltip shows it (design.md §19, "Где
-    // искать команду"). The key opens the palette with ">" typed: the tooltip
-    // says it is for the commands.
-    property string key: ""
+    // `key` (RoostButton) is the key of the command shell.palette in the
+    // window's keymap table, "" if it has none on this platform; the tooltip
+    // shows it (design.md §19, "Где искать команду"). The key opens the
+    // palette with ">" typed: the tooltip says it is for the commands.
     // A sessions list can open a session: the palette searches them too.
     property bool sessions: true
 
@@ -34,16 +33,13 @@ Button {
     // there when it closes); Tab reaches the field. Space opens it as for any
     // button, and Enter too, for it looks like a field.
     focusPolicy: Qt.TabFocus
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
     implicitWidth: 600
     topPadding: Roost.theme.rowGap + 2
     bottomPadding: Roost.theme.rowGap + 2
     leftPadding: 12
     rightPadding: 12
     font: Roost.theme.rowFont
-    ToolTip.visible: hovered
-    ToolTip.delay: 600
+    minHeight: 0
     ToolTip.text: key === "" ? text : text + " · " + key + (sessions ? " commands" : "")
 
     contentItem: Row {
