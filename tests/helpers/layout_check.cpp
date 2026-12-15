@@ -225,6 +225,18 @@ private:
 
     void CheckItem(QQuickItem* item, const Down& down) {
         const bool content = HasContent(item);
+        if (Is(item, "QQuickScrollBar")) {
+            const bool vertical =
+                item->property("orientation").toInt() == Qt::Vertical;
+            const double length = vertical ? item->height() : item->width();
+            const double thickness = vertical ? item->width() : item->height();
+            if (length <= thickness) {
+                Add("scroll-bar", item,
+                    QStringLiteral("%1x%2: no longer than it is thick, the "
+                                   "bar was not laid out")
+                        .arg(Num(item->width()), Num(item->height())));
+            }
+        }
         if (IsText(item) && !TextOf(item).isEmpty()) {
             CheckText(item);
         }
