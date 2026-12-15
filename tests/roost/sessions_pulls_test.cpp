@@ -410,6 +410,27 @@ private slots:
         QVERIFY(qAbs(card.right() - markRect.right()) < 8);
     }
 
+    // The mark is a button for the assistive technology: the role, and a press
+    // that opens the list as the click does.
+    void TheMarkIsAButtonThatAPressOpens() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        QQuickItem* mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(mark);
+        QVERIFY(accessible != nullptr);
+        QCOMPARE(accessible->role(), QAccessible::Button);
+        QAccessibleActionInterface* actions = accessible->actionInterface();
+        QVERIFY(actions != nullptr);
+        QVERIFY(actions->actionNames().contains(
+            QAccessibleActionInterface::pressAction()));
+        actions->doAction(QAccessibleActionInterface::pressAction());
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), (QStringList{"#12, failing"}),
+                                  TIMEOUT_MS);
+        QVERIFY(Sink_->Urls.isEmpty());
+    }
+
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
         QJsonArray children;
         children.append(PutPull(13, "r", "OPEN", Succeeded()));

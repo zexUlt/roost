@@ -73,47 +73,50 @@ Item {
         }
     }
 
-    MouseArea {
+    RoostButton {
         id: button
 
         objectName: "logStatusButton"
+        variant: "quiet"
         anchors.fill: parent
         implicitWidth: row.implicitWidth + 12
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        Accessible.role: Accessible.Button
+        padding: 0
+        // A click leaves the keyboard where it is.
+        focusPolicy: Qt.NoFocus
         Accessible.name: "Log: " + root.errors + " errors, " + root.warnings + " warnings"
         onClicked: root.toggle()
 
-        Rectangle {
+        background: Rectangle {
             anchors.fill: parent
             anchors.topMargin: 2
             anchors.bottomMargin: 2
             radius: Roost.theme.radiusControl
             color: Roost.theme.hoverBackground
-            visible: button.containsMouse || root.panelOpen
+            visible: button.hovered || root.panelOpen
         }
 
-        RowLayout {
-            id: row
+        contentItem: Item {
+            RowLayout {
+                id: row
 
-            anchors.centerIn: parent
-            spacing: 10
+                anchors.centerIn: parent
+                spacing: 10
 
-            Counter {
-                objectName: "logErrorCount"
-                count: root.errors
-                tint: Roost.theme.error
-                // Tabler Icons, icons/outline/circle-x.svg.
-                paths: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>'
-            }
+                Counter {
+                    objectName: "logErrorCount"
+                    count: root.errors
+                    tint: Roost.theme.error
+                    // Tabler Icons, icons/outline/circle-x.svg.
+                    paths: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M10 10l4 4m0 -4l-4 4"/>'
+                }
 
-            Counter {
-                objectName: "logWarningCount"
-                count: root.warnings
-                tint: Roost.theme.warning
-                // Tabler Icons, icons/outline/alert-triangle.svg.
-                paths: '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/>'
+                Counter {
+                    objectName: "logWarningCount"
+                    count: root.warnings
+                    tint: Roost.theme.warning
+                    // Tabler Icons, icons/outline/alert-triangle.svg.
+                    paths: '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/>'
+                }
             }
         }
     }

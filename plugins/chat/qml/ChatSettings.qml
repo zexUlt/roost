@@ -237,12 +237,12 @@ Item {
                 // Download and Retry. While the download runs it stays, does
                 // nothing and says so, and Cancel is another button beside it:
                 // a double click or a double Enter on Download is not a Cancel.
-                ChatButton {
+                RoostButton {
                     id: adapterPrimary
 
                     objectName: "chatAdapterPrimary"
                     visible: root.runtimeState !== "ready"
-                    primary: root.runtimeState !== "installing"
+                    variant: root.runtimeState !== "installing" ? "primary" : "normal"
                     text: root.runtimeState === "installing" ? "Downloading\u2026" : root.runtimeState === "failed" ? "Retry" : "Download"
                     onClicked: {
                         if (root.runtimeState !== "installing") {
@@ -251,7 +251,7 @@ Item {
                     }
                 }
 
-                ChatButton {
+                RoostButton {
                     id: adapterCancel
 
                     objectName: "chatAdapterCancel"
@@ -260,7 +260,7 @@ Item {
                     onClicked: root.setup(false)
                 }
 
-                ChatButton {
+                RoostButton {
                     id: adapterDecline
 
                     objectName: "chatAdapterDecline"

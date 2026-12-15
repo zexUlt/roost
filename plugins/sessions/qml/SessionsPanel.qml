@@ -2105,8 +2105,7 @@ FocusScope {
 
     // The question of a directory the agent does not trust: a copy of the
     // shell's ConfirmDialog (src/roost/ConfirmDialog.qml) with the panel's
-    // controls, as PanelButton copies FormButton: a plugin does not import
-    // Roost.Shell. Esc and Cancel decline; the main button runs the same start
+    // controls, with RoostButton of Roost.Api. Esc and Cancel decline; the main button runs the same start
     // in the terminal view. The keyboard starts on Cancel.
     Dialog {
         id: trustDialog
@@ -2164,12 +2163,12 @@ FocusScope {
             spacing: 8
             background: null
 
-            PanelButton {
+            RoostButton {
                 id: trustMain
 
                 objectName: "sessionsTrustButton"
                 text: "Trust in terminal"
-                primary: true
+                variant: "primary"
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
                 onClicked: {
                     root.acceptTrust();
@@ -2179,7 +2178,7 @@ FocusScope {
                 KeyNavigation.backtab: trustCancel
             }
 
-            PanelButton {
+            RoostButton {
                 id: trustCancel
 
                 objectName: "sessionsTrustCancel"
@@ -2271,12 +2270,12 @@ FocusScope {
             spacing: 8
             background: null
 
-            PanelButton {
+            RoostButton {
                 id: questionMain
 
                 objectName: "sessionsQuestionButton"
                 text: root.questionShown === null ? "" : root.questionShown.button
-                primary: true
+                variant: "primary"
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
                 onClicked: {
                     const asked = root.question;
@@ -2290,7 +2289,7 @@ FocusScope {
                 KeyNavigation.backtab: questionCancel
             }
 
-            PanelButton {
+            RoostButton {
                 id: questionCancel
 
                 objectName: "sessionsQuestionCancel"
@@ -2299,98 +2298,6 @@ FocusScope {
                 onClicked: questionDialog.close()
                 KeyNavigation.tab: questionMain
                 KeyNavigation.backtab: questionMain
-            }
-        }
-    }
-
-    // The controls of the panel, in the light style (design.md §18).
-    // The plugin does not import them from the shell: they follow the same
-    // tokens and sizes as FormButton, FormField and FormComboBox of the shell.
-    component PanelButton: Button {
-        id: control
-
-        // The main button: the accepting one.
-        property bool primary: false
-
-        // At least 34, higher with the font.
-        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        rightPadding: 12
-        font: Roost.theme.rowFont
-
-        Keys.onReturnPressed: {
-            if (control.enabled) {
-                control.clicked();
-            }
-        }
-        Keys.onEnterPressed: {
-            if (control.enabled) {
-                control.clicked();
-            }
-        }
-
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: !control.enabled ? Roost.theme.textMuted : control.primary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        }
-
-        background: Rectangle {
-            implicitWidth: 64
-            radius: Roost.theme.radiusControl
-            color: !control.enabled ? Roost.theme.controlBackground : control.primary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : Roost.theme.surface)
-            border.width: 1
-            border.color: control.primary && control.enabled ? color : Roost.theme.line
-
-            // The ring of the focus, outside with a gap of 2 px.
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: control.visualFocus
-                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-    }
-
-    // The link back to the list: text only, the ring of the focus around it.
-    component PanelLink: Button {
-        id: link
-
-        implicitHeight: Math.max(28, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 4
-        rightPadding: 4
-        font: Roost.theme.rowFont
-
-        Keys.onReturnPressed: link.clicked()
-        Keys.onEnterPressed: link.clicked()
-
-        contentItem: Text {
-            text: link.text
-            font: link.font
-            verticalAlignment: Text.AlignVCenter
-            color: link.hovered ? Roost.theme.text : Roost.theme.textSecondary
-        }
-
-        background: Rectangle {
-            radius: Roost.theme.radiusSmall
-            color: "transparent"
-
-            // The ring of the focus, outside with a gap of 2 px.
-            Rectangle {
-                objectName: "focusRing"
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: link.visualFocus
-                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
             }
         }
     }
@@ -2519,7 +2426,7 @@ FocusScope {
 
                 objectName: "sessionsTitleColumn"
                 // 6 from the icon (not from the square it sits in), as the
-                // words after the icon of a HeadButton in the terminal head.
+                // words after the icon of a head button in the terminal head.
                 x: listsToggle.x + (listsToggle.width + listsToggle.iconSize) / 2 + 6
                 anchors.verticalCenter: parent.verticalCenter
                 // The title takes what the button leaves.
@@ -2547,11 +2454,11 @@ FocusScope {
                 text: sessionsList.viewArchive ? "Sessions" : "Archive"
             }
 
-            PanelButton {
+            RoostButton {
                 id: newButton
 
                 objectName: "sessionsNewButton"
-                primary: true
+                variant: "primary"
                 anchors.right: parent.right
                 anchors.rightMargin: Roost.theme.panelPadding
                 anchors.verticalCenter: parent.verticalCenter
@@ -2584,7 +2491,15 @@ FocusScope {
                         required property var modelData
                         readonly property bool current: sessionsList.tab === modelData.name
 
+                        function select() {
+                            sessionsList.tab = modelData.name;
+                            list.forceActiveFocus();
+                        }
+
                         objectName: "sessionsTab"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: text
+                        Accessible.onPressAction: select()
                         height: Math.max(32, implicitHeight)
                         // The text of a chip starts where the title does (20),
                         // and three chips with counts of two digits fit the
@@ -2605,10 +2520,7 @@ FocusScope {
                         }
 
                         TapHandler {
-                            onTapped: {
-                                sessionsList.tab = tab.modelData.name;
-                                list.forceActiveFocus();
-                            }
+                            onTapped: tab.select()
                         }
                     }
                 }
@@ -3146,20 +3058,25 @@ FocusScope {
                 text: row.pull === null ? "" : row.pull.text
                 Accessible.name: "Pull requests " + text
 
-                TapHandler {
-                    onTapped: {
-                        if (pullMark.popup === null) {
-                            const popup = pullsFeed.makePopup(pullMark);
-                            if (popup === null) {
-                                return;
-                            }
-                            popup.pulls = Qt.binding(() => pullsFeed.map[row.pullsKey] ?? []);
-                            popup.problem = Qt.binding(() => pullsFeed.problem);
-                            popup.maxWidth = Qt.binding(() => root.width - 32);
-                            pullMark.popup = popup;
+                Accessible.role: Accessible.Button
+                Accessible.onPressAction: openList()
+
+                function openList() {
+                    if (pullMark.popup === null) {
+                        const popup = pullsFeed.makePopup(pullMark);
+                        if (popup === null) {
+                            return;
                         }
-                        pullMark.popup.open();
+                        popup.pulls = Qt.binding(() => pullsFeed.map[row.pullsKey] ?? []);
+                        popup.problem = Qt.binding(() => pullsFeed.problem);
+                        popup.maxWidth = Qt.binding(() => root.width - 32);
+                        pullMark.popup = popup;
                     }
+                    pullMark.popup.open();
+                }
+
+                TapHandler {
+                    onTapped: pullMark.openList()
                 }
             }
 
@@ -3311,9 +3228,10 @@ FocusScope {
                 width: newScroll.width
                 height: newFields.y + newFields.height + 20
 
-                PanelLink {
+                RoostButton {
                     id: newBack
 
+                    variant: "link"
                     objectName: "sessionsNewBack"
                     x: 16
                     y: 18
@@ -3617,11 +3535,11 @@ FocusScope {
                         height: 12
                     }
 
-                    PanelButton {
+                    RoostButton {
                         id: newCreate
 
                         objectName: "sessionsNewCreate"
-                        primary: true
+                        variant: "primary"
                         enabled: root.canCreate() && !root.newStarting
                         text: root.newStarting ? "Starting…" : "Create session"
                         onClicked: root.createFromForm()

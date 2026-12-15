@@ -21,6 +21,8 @@ Rectangle {
     property bool shellOpen: false
     property bool shellRunning: false
     property bool shellUnseen: false
+    // The key of terminal.toggleShell, for the tooltip of the button.
+    property string shellKey: ""
     signal shellToggled
     readonly property var leftItems: items.filter(entry => entry.align === "left")
     readonly property var rightItems: items.filter(entry => entry.align === "right")
@@ -82,48 +84,53 @@ Rectangle {
     // one does, with a dot while the area is hidden and the shell wrote
     // something. An `Icon` (Tabler Icons, icons/outline/terminal-2.svg,
     // THIRD_PARTY_LICENSES).
-    component ShellButton: MouseArea {
+    component ShellButton: RoostButton {
         id: button
 
         readonly property color tint: bar.shellRunning ? Roost.theme.accent : Roost.theme.textMuted
         readonly property string paths: '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/>'
 
         objectName: "shellStatusButton"
+        variant: "quiet"
         Layout.fillHeight: true
         implicitWidth: 32
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        Accessible.role: Accessible.Button
+        padding: 0
+        // A click leaves the keyboard where it is.
+        focusPolicy: Qt.NoFocus
+        tip: "Shell"
+        key: bar.shellKey
         Accessible.name: bar.shellRunning ? (bar.shellUnseen ? "Shell: running, has new output" : "Shell: running") : "Shell"
         onClicked: bar.shellToggled()
 
-        Rectangle {
+        contentItem: Item {
+            Icon {
+                objectName: "shellStatusIcon"
+                anchors.centerIn: parent
+                color: button.tint
+                paths: button.paths
+            }
+
+            Rectangle {
+                objectName: "shellStatusDot"
+                visible: bar.shellUnseen
+                width: 6
+                height: 6
+                radius: 3
+                color: Roost.theme.accent
+                anchors.right: parent.horizontalCenter
+                anchors.rightMargin: -11
+                anchors.top: parent.top
+                anchors.topMargin: 4
+            }
+        }
+
+        background: Rectangle {
             anchors.fill: parent
             anchors.topMargin: 2
             anchors.bottomMargin: 2
             radius: Roost.theme.radiusControl
             color: bar.shellRunning && bar.shellOpen ? Roost.theme.accentTint : Roost.theme.hoverBackground
-            visible: button.containsMouse || bar.shellOpen
-        }
-
-        Icon {
-            objectName: "shellStatusIcon"
-            anchors.centerIn: parent
-            color: button.tint
-            paths: button.paths
-        }
-
-        Rectangle {
-            objectName: "shellStatusDot"
-            visible: bar.shellUnseen
-            width: 6
-            height: 6
-            radius: 3
-            color: Roost.theme.accent
-            anchors.right: parent.horizontalCenter
-            anchors.rightMargin: -11
-            anchors.top: parent.top
-            anchors.topMargin: 4
+            visible: button.hovered || bar.shellOpen
         }
     }
 

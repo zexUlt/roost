@@ -1240,6 +1240,10 @@ ApplicationWindow {
                 id: shellArea
 
                 objectName: "shellArea"
+                toggleKey: {
+                    menuModel.revision;
+                    return menuModel.keyOf("terminal.toggleShell");
+                }
                 anchors.leftMargin: layoutView.workLeft
                 anchors.rightMargin: layoutView.workRight
                 command: root.shellCommand
@@ -1334,6 +1338,10 @@ ApplicationWindow {
         // (`contributes.statusItems`). Hidden while there is none.
         StatusBar {
             objectName: "statusBar"
+            shellKey: {
+                menuModel.revision;
+                return menuModel.keyOf("terminal.toggleShell");
+            }
             items: root.statusItems
             shellOpen: shellArea.open
             shellRunning: shellArea.running

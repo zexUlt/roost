@@ -42,6 +42,8 @@ Item {
     property string deadText: ""
     // The shell wrote output while the area was closed.
     property bool unseen: false
+    // The key of terminal.toggleShell, for the tooltip of the hide button.
+    property string toggleKey: ""
     // The directory the shell was started in, and the one of the last start.
     property string startedIn: ""
     // A start or a kill is on its way.
@@ -280,17 +282,24 @@ Item {
                 elide: Text.ElideMiddle
             }
 
-            HeadButton {
+            RoostIconButton {
                 objectName: "shellHide"
-                accessibleName: "Hide the shell"
+                Layout.preferredHeight: area.headerHeight
+                implicitWidth: area.headerHeight + 8
+                focusPolicy: Qt.NoFocus
+                tip: "Hide the shell"
+                key: area.toggleKey
                 // Tabler Icons, icons/outline/chevron-down.svg.
                 paths: '<path d="M6 9l6 6l6 -6"/>'
                 onClicked: area.hide()
             }
 
-            HeadButton {
+            RoostIconButton {
                 objectName: "shellKill"
-                accessibleName: "Kill the shell"
+                Layout.preferredHeight: area.headerHeight
+                implicitWidth: area.headerHeight + 8
+                focusPolicy: Qt.NoFocus
+                tip: "Kill the shell"
                 // Tabler Icons, icons/outline/trash.svg.
                 paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
                 onClicked: area.askKill()
@@ -371,35 +380,6 @@ Item {
         frameRadius: 0
         inside: true
         visible: area.focused
-    }
-
-    // A quiet icon button of the head: no focus (a click leaves the keyboard
-    // where it is), `hoverBackground` under the mouse, an `Icon`
-    // (Tabler Icons, THIRD_PARTY_LICENSES).
-    component HeadButton: Button {
-        id: control
-
-        property string paths: ""
-        property string accessibleName: ""
-        readonly property color tint: hovered ? Roost.theme.text : Roost.theme.textSecondary
-
-        Layout.preferredHeight: area.headerHeight
-        implicitWidth: area.headerHeight + 8
-        focusPolicy: Qt.NoFocus
-        Accessible.name: accessibleName
-
-        contentItem: Item {
-            Icon {
-                anchors.centerIn: parent
-                color: control.tint
-                paths: control.paths
-            }
-        }
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : "transparent"
-        }
     }
 
     ConfirmDialog {
