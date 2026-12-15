@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -31,12 +32,15 @@
 #include <QTest>
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 
 #include "helpers/chat_fixture.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/roost_singleton.hpp"
+#include "roost/palette_model.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -328,6 +332,22 @@ private:
             item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                           center.toPoint());
+    }
+
+    // The key column of the menu bar for a command, as the palette has it.
+    QString PaletteKeyOf(const QString& commandId) {
+        PaletteModel palette;
+        palette.SetApi(Api_.get());
+        (void)QTest::qWaitFor([&] { return palette.rowOf(commandId) >= 0; },
+                              TIMEOUT_MS);
+        return palette.menuKeyOf(commandId);
+    }
+
+    // The colours of the window.
+    QObject* Theme() {
+        auto* const singleton =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        return singleton == nullptr ? nullptr : singleton->theme();
     }
 
     // The context menu of `text` (its own chatRowMenu, declared inside it):
@@ -3032,6 +3052,102 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(copy->isEnabled() && quote->isEnabled(),
                                  TIMEOUT_MS);
+    }
+
+    // The menu of a message is a RoostMenu (21-ui.md, "Всплывающие окна"):
+    // the card, the radius, the padding, the height of a row and the colour
+    // of a key are the values of the style (18-style.md), and the rows show
+    // the keys of their commands.
+    void TheMenuOfAMessageLooksLikeRoostMenuAndShowsTheKeys() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(QString::fromLatin1(menu->metaObject()->className())
+                    .startsWith("RoostMenu"));
+        QObject* const theme = Theme();
+        QVERIFY(theme != nullptr);
+        // The card: the last rectangle of the background.
+        auto* const background =
+            menu->property("background").value<QQuickItem*>();
+        QQuickItem* const card = background->childItems().last();
+        QCOMPARE(card->property("radius").toInt(), 6);
+        QCOMPARE(card->property("color").value<QColor>(),
+                 theme->property("surface").value<QColor>());
+        QCOMPARE(menu->property("padding").toInt(), 4);
+        const auto row = [menu](int index) {
+            QQuickItem* item = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt",
+                                      Q_RETURN_ARG(QQuickItem*, item),
+                                      Q_ARG(int, index));
+            return item;
+        };
+        QQuickItem* const copy = row(0);
+        QQuickItem* const quote = row(1);
+        QVERIFY(copy != nullptr && quote != nullptr);
+        QCOMPARE(copy->implicitHeight(), 34.0);
+        QCOMPARE(quote->implicitHeight(), 34.0);
+        const auto keyText = [](QQuickItem* item) {
+            return item->findChild<QQuickItem*>("menuRowKey");
+        };
+        QCOMPARE(keyText(quote)->property("color").value<QColor>(),
+                 theme->property("textMuted").value<QColor>());
+        QCOMPARE(keyText(copy)->property("text").toString(),
+                 QKeySequence(QKeySequence::Copy)
+                     .toString(QKeySequence::NativeText));
+        QCOMPARE(keyText(quote)->property("text").toString(),
+                 PaletteKeyOf("chat.quote"));
+        QVERIFY(!PaletteKeyOf("chat.quote").isEmpty());
+        QCOMPARE(quote->property("text").toString(), QString("Quote in Reply"));
+        QVERIFY(SaveSnapshot(Window(), "menu"));
+    }
+
+    // A rebound key shows in the menu: the plugin reads the live keymap, not
+    // the key of its manifest.
+    void TheMenuShowsTheReboundKeyOfQuote() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        const QString before = PaletteKeyOf("chat.quote");
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* quote = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(
+            menu, "itemAt", Q_RETURN_ARG(QQuickItem*, quote), Q_ARG(int, 1)));
+        const auto shownKey = [quote] {
+            return quote->findChild<QQuickItem*>("menuRowKey")
+                ->property("text")
+                .toString();
+        };
+        QCOMPARE(shownKey(), before);
+        const QFuture<rpc::Result> set = Api_->Keymap().SetCommand(
+            "chat.quote", QJsonArray{QJsonObject{{"key", "Ctrl+Alt+Q"},
+                                                 {"mac", "Cmd+Alt+Q"}}});
+        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        QVERIFY(set.result().has_value());
+        QTRY_VERIFY_WITH_TIMEOUT(PaletteKeyOf("chat.quote") != before &&
+                                     !PaletteKeyOf("chat.quote").isEmpty(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(quote->findChild<QQuickItem*>("menuRowKey")
+                                      ->property("text")
+                                      .toString(),
+                                  PaletteKeyOf("chat.quote"), TIMEOUT_MS);
+        QVERIFY(PaletteKeyOf("chat.quote").contains("Q"));
     }
 
     // The feed is longer than its view and follows its end, as in a chat that

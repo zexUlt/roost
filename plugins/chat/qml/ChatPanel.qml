@@ -1171,21 +1171,27 @@ FocusScope {
                                     onClicked: assistantMenu.popup()
                                 }
 
-                                Menu {
+                                RoostMenu {
                                     id: assistantMenu
 
                                     objectName: "chatRowMenu"
 
-                                    MenuItem {
+                                    MenuRow {
                                         objectName: "chatCopyMenuItem"
                                         text: "Copy"
+                                        // No command of the keymap stands behind this Copy: the standard key of the platform.
+                                        key: Roost.copyKey
                                         enabled: assistantText.selectedText !== ""
                                         onTriggered: assistantText.copy()
                                     }
 
-                                    MenuItem {
+                                    MenuRow {
                                         objectName: "chatQuoteMenuItem"
-                                        text: "Quote"
+                                        text: "Quote in Reply"
+                                        key: {
+                                            Roost.keymapRevision;
+                                            return Roost.keyOf("chat.quote");
+                                        }
                                         enabled: assistantText.selectedText !== ""
                                         onTriggered: root.quoteSelection(assistantText)
                                     }

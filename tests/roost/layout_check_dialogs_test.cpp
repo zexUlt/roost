@@ -752,7 +752,7 @@ private slots:
             return problem.Kind == "truncated" && problem.Own.isEmpty() &&
                    (problem.Text == firstTitle || problem.Text == longTitle);
         };
-        Judge(problems, defect);
+        Judge(problems, QList<Defect>{defect});
     }
 
     // The dialog that a refused start opens (sessions_trust_test: the form,
@@ -885,9 +885,9 @@ private slots:
         Judge(problems, defect);
     }
 
-    // The list of a FormComboBox of the settings window (the Theme box of the
+    // The list of a RoostComboBox of the settings window (the Theme box of the
     // Appearance page), opened with the mouse (combo_popup.hpp).
-    void TheListOfAFormComboBoxFitsAtEveryWidthOfTheSettingsWindow() {
+    void TheListOfARoostComboBoxFitsAtEveryWidthOfTheSettingsWindow() {
         BootWindow();
         if (QTest::currentTestFailed()) {
             return;

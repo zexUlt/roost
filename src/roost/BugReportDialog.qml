@@ -206,17 +206,12 @@ Dialog {
                 visible: !root.done && root.fileList.length === 0
             }
 
-            // The box is restyled by its own indicator and content, as PageCheckBox
-            // of the notifications plugin does (the plugin cannot share it).
-            CheckBox {
+            RoostCheckBox {
                 id: settingsBox
 
                 objectName: "includeSettingsBox"
                 text: "Include settings"
                 visible: !root.done
-                implicitHeight: 34
-                font: Roost.theme.rowFont
-                spacing: 8
                 onToggled: root.refresh()
                 KeyNavigation.tab: showButton
                 KeyNavigation.backtab: descriptionField
@@ -225,46 +220,6 @@ Dialog {
                 // The files above the box change on toggle and move it.
                 onYChanged: if (activeFocus)
                     root.reveal(settingsBox, 2 + Roost.theme.cursorRingWidth)
-
-                indicator: Rectangle {
-                    x: settingsBox.leftPadding
-                    y: (settingsBox.height - height) / 2
-                    implicitWidth: 20
-                    implicitHeight: 20
-                    radius: Roost.theme.radiusSmall
-                    color: settingsBox.checked ? Roost.theme.primary : Roost.theme.inputBackground
-                    border.width: 1
-                    border.color: settingsBox.checked ? color : Roost.theme.textMuted
-
-                    // Tabler Icons, icons/outline/check.svg (THIRD_PARTY_LICENSES).
-                    Icon {
-                        objectName: "settingsCheckMark"
-                        anchors.centerIn: parent
-                        visible: settingsBox.checked
-                        size: 14
-                        color: Roost.theme.primaryText
-                        paths: '<path d="M5 12l5 5l10 -10"/>'
-                    }
-
-                    Rectangle {
-                        objectName: "focusRing"
-                        anchors.fill: parent
-                        anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                        visible: settingsBox.visualFocus
-                        radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
-                        color: "transparent"
-                        border.width: Roost.theme.cursorRingWidth
-                        border.color: Roost.theme.focus
-                    }
-                }
-                contentItem: Text {
-                    text: settingsBox.text
-                    font: settingsBox.font
-                    color: Roost.theme.text
-                    verticalAlignment: Text.AlignVCenter
-                    leftPadding: settingsBox.indicator.width + settingsBox.spacing
-                }
-                background: null
             }
 
             SelectableText {

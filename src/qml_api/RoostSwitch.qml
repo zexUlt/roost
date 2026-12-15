@@ -1,19 +1,28 @@
 import QtQuick
 import QtQuick.Controls
-import Roost.Api
 
-// The on/off switch of a form (design.md §18): a track and a knob in
-// the tokens (derived, no mockup), `primary` on, `textMuted` off (the white
-// knob keeps its contrast). Not `enabled`: as the FormButton that is not, the
+// The one on/off switch of the window and the plugins (21-ui.md, "Контролы"):
+// a setting that applies at once. A track and a knob in the tokens, `primary`
+// on, `textMuted` off (the white knob keeps its contrast). Not `enabled`: the
 // track `controlBackground` with a 1 px border `line` (else it vanishes on the
 // surface) and the knob `textMuted`, no opacity; the knob still says on (right)
-// or off (left). The ring of the keyboard is around the track, outside with a gap of 2 px, as at
-// FormButton. `checked` is set by the form, a binding would not survive a click.
+// or off (left). The ring of the keyboard is around the track, outside with a
+// gap of 2 px. `text` is the label on the right of the track, in `text`; a
+// switch with no text is the track alone (its owner puts the label beside it
+// and names the switch with `Accessible.name`). The width is the track and the
+// label, not the owner's; the height is `minHeight` or more. `checked` is set
+// by the owner, a binding would not survive a click.
 Switch {
     id: control
 
-    checked: true
-    implicitHeight: 38
+    // The least height; the text and the paddings may make it more.
+    property real minHeight: 38
+
+    implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
+    font: Roost.theme.uiFont
+    spacing: control.text !== "" ? 12 : 0
+    Accessible.name: control.text
+
     indicator: Rectangle {
         objectName: "switchTrack"
         x: control.leftPadding
@@ -45,6 +54,15 @@ Switch {
             radius: width / 2
             color: control.enabled ? Roost.theme.surface : Roost.theme.textMuted
         }
+    }
+
+    contentItem: Text {
+        objectName: "switchText"
+        text: control.text
+        font: control.font
+        color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
+        verticalAlignment: Text.AlignVCenter
+        leftPadding: control.indicator.width + control.spacing
     }
     background: null
 }

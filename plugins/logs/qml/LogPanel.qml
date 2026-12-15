@@ -175,7 +175,10 @@ FocusScope {
         anchors.margins: 8
         spacing: 8
 
-        PanelComboBox {
+        RoostComboBox {
+            minHeight: 28
+            topPadding: 0
+            bottomPadding: 0
             objectName: "logLevelFilter"
             focus: true
             Layout.preferredWidth: 150
@@ -187,7 +190,10 @@ FocusScope {
             onActivated: logModel.minLevel = currentValue
         }
 
-        PanelComboBox {
+        RoostComboBox {
+            minHeight: 28
+            topPadding: 0
+            bottomPadding: 0
             objectName: "logSourceFilter"
             Layout.preferredWidth: 130
             textRole: "text"
@@ -198,7 +204,10 @@ FocusScope {
             onActivated: logModel.source = currentValue
         }
 
-        PanelComboBox {
+        RoostComboBox {
+            minHeight: 28
+            topPadding: 0
+            bottomPadding: 0
             objectName: "logCategoryFilter"
             Layout.preferredWidth: 200
             textRole: "text"
@@ -209,7 +218,10 @@ FocusScope {
             onActivated: logModel.category = currentValue
         }
 
-        PanelField {
+        RoostField {
+            minHeight: 28
+            topPadding: 0
+            bottomPadding: 0
             objectName: "logTextFilter"
             Layout.fillWidth: true
             placeholderText: "Filter by text"
@@ -421,112 +433,5 @@ FocusScope {
         text: logModel.total === 0 ? "The log is empty." : "No line matches the filters."
         font: Roost.theme.metaFont
         color: Roost.theme.textMuted
-    }
-
-    // The controls of the panel, in the light style (design.md §18).
-    // The plugin does not import them from the shell: they follow the same
-    // tokens as FormField and FormComboBox of the shell, lower (28) because a
-    // bar of filters is not a form.
-    component PanelField: TextField {
-        implicitHeight: 28
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 0
-        bottomPadding: 0
-        font: Roost.theme.uiFont
-        color: Roost.theme.text
-        placeholderTextColor: Roost.theme.textMuted
-        selectionColor: Roost.theme.selection
-        selectedTextColor: Roost.theme.textStrong
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: Roost.theme.inputBackground
-            border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
-        }
-    }
-
-    component PanelComboBox: ComboBox {
-        id: combo
-
-        implicitHeight: 28
-        leftPadding: 12
-        topPadding: 0
-        bottomPadding: 0
-        font: Roost.theme.uiFont
-
-        contentItem: Text {
-            leftPadding: 0
-            rightPadding: combo.indicator.width + combo.spacing
-            text: combo.displayText
-            font: combo.font
-            color: Roost.theme.text
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
-        }
-
-        delegate: ItemDelegate {
-            required property int index
-
-            width: ListView.view ? ListView.view.width : combo.width
-            implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
-            leftPadding: 12
-            highlighted: combo.highlightedIndex === index
-            font: Roost.theme.rowFont
-            text: combo.textAt(index)
-
-            contentItem: Text {
-                text: parent.text
-                font: parent.font
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-                color: Roost.theme.text
-            }
-
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: parent.highlighted ? Roost.theme.hoverBackground : "transparent"
-            }
-        }
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: Roost.theme.inputBackground
-            border.width: 1
-            border.color: Roost.theme.controlBorder
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: combo.visualFocus
-                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-
-        popup: Popup {
-            y: combo.height + 2
-            width: combo.width
-            implicitHeight: Math.min(contentItem.implicitHeight + 2 * padding, 300)
-            padding: 4
-
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: combo.popup.visible ? combo.delegateModel : null
-                currentIndex: combo.highlightedIndex
-                spacing: Roost.theme.rowGap
-            }
-
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.surface
-                border.width: 1
-                border.color: Roost.theme.line
-            }
-        }
     }
 }

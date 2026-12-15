@@ -143,7 +143,7 @@ Dialog {
                     elide: Text.ElideRight
                 }
 
-                FormComboBox {
+                RoostComboBox {
                     id: box
 
                     objectName: "linkInput_" + row.modelData.input

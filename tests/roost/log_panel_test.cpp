@@ -907,7 +907,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(empty->isVisible(), TIMEOUT_MS);
     }
 
-    // The filters are FormField and FormComboBox at the height of a bar: the
+    // The filters are RoostField and RoostComboBox at the height of a bar: the
     // side padding of a control is 12 and the rows of its list are 34 high
     // (design.md §18, "Радиусы и размеры").
     void TheFiltersHaveThePaddingAndTheRowsOfTheStyle() {

@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QtLogging>
 
 #include "api/dispatcher.hpp"
@@ -12,6 +13,7 @@
 #include "core/shell_scrollback.hpp"
 #include "qml_api/agent_commands.hpp"
 #include "qml_api/js_callback.hpp"
+#include "qml_api/menu_key.hpp"
 #include "terminal/physical_keys.hpp"
 #include "terminal/qt_key_mapping.hpp"
 
@@ -167,9 +169,14 @@ void RoostSingleton::setApi(api::Api& api) {
             KeymapLoaded_ = loaded;
             emit keymapLoadedChanged();
         }
+        ++KeymapRevision_;
+        emit keymapRevisionChanged();
         UpdateKeymapProblems();
     });
     UpdateKeymapProblems();
+    // A binding read before the API was set reads the table again.
+    ++KeymapRevision_;
+    emit keymapRevisionChanged();
 }
 
 void RoostSingleton::call(const QString& method, const QJSValue& params,
@@ -196,6 +203,19 @@ void RoostSingleton::call(const QString& method, const QJSValue& params,
 QVariantList RoostSingleton::agentCommandIds(const QVariantMap& list,
                                              const QStringList& verbs) const {
     return AgentCommandIds(list, verbs);
+}
+
+QString RoostSingleton::keyOf(const QString& commandId) const {
+    if (Api_ == nullptr) {
+        return {};
+    }
+    return MenuKeyOfCommand(
+        Api_->Keymap().Table().value(QStringLiteral("bindings")).toArray(),
+        commandId, HostPlatform());
+}
+
+QString RoostSingleton::copyKey() const {
+    return QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText);
 }
 
 QString RoostSingleton::callerPlugin() const {

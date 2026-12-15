@@ -2031,7 +2031,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Theme"
 
-                        FormComboBox {
+                        RoostComboBox {
                             id: themeBox
 
                             objectName: "themeBox"
@@ -2054,7 +2054,7 @@ ApplicationWindow {
                         // A list of the installed monospace families, and a name can be
                         // typed: one that is not installed or not monospace keeps the
                         // line of the problem under the row.
-                        FormComboBox {
+                        RoostComboBox {
                             id: terminalFamilyBox
 
                             objectName: "terminalFamilyBox"
@@ -2120,7 +2120,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Terminal font size"
 
-                        FormField {
+                        RoostField {
                             id: terminalSizeField
 
                             function shown() {
@@ -2168,7 +2168,7 @@ ApplicationWindow {
                         label: "Window font"
 
                         // All installed families, not only the monospace ones.
-                        FormComboBox {
+                        RoostComboBox {
                             id: uiFamilyBox
 
                             objectName: "uiFamilyBox"
@@ -2223,7 +2223,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Interface font size"
 
-                        FormField {
+                        RoostField {
                             id: uiSizeField
 
                             function shown() {
@@ -2276,7 +2276,7 @@ ApplicationWindow {
                         visible: Qt.platform.os === "osx"
                         label: "Option as Alt"
 
-                        FormComboBox {
+                        RoostComboBox {
                             id: optionAsAltBox
 
                             objectName: "optionAsAltBox"
@@ -2312,7 +2312,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Shell scrollback lines"
 
-                        FormField {
+                        RoostField {
                             id: shellScrollbackField
 
                             function shown() {
@@ -2359,7 +2359,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Shell integration"
 
-                        FormSwitch {
+                        RoostSwitch {
                             id: shellIntegrationSwitch
 
                             objectName: "shellIntegrationSwitch"
@@ -2378,7 +2378,7 @@ ApplicationWindow {
                     FieldRow {
                         label: "Focus ring color"
 
-                        FormComboBox {
+                        RoostComboBox {
                             id: focusPresetBox
 
                             objectName: "focusPresetBox"
@@ -2411,7 +2411,7 @@ ApplicationWindow {
                         // What is typed is written; a colour that is hard to read is a
                         // warning of the theme below the field, and what is not a
                         // colour a reason.
-                        FormField {
+                        RoostField {
                             id: focusCustomField
 
                             function shown() {
@@ -2601,11 +2601,12 @@ ApplicationWindow {
                     FieldRow {
                         label: "Check for updates"
 
-                        FormSwitch {
+                        RoostSwitch {
                             id: updatesCheckSwitch
 
                             objectName: "updatesCheckSwitch"
                             Accessible.name: parent.label
+                            checked: true
                             onToggled: root.patchSettings({
                                 "updates": {
                                     "check": checked
@@ -2623,7 +2624,7 @@ ApplicationWindow {
                         visible: root.betaBuildsAvailable
                         label: "Beta builds"
 
-                        FormSwitch {
+                        RoostSwitch {
                             id: updatesBetaSwitch
 
                             objectName: "updatesBetaSwitch"
@@ -2925,7 +2926,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                FormSwitch {
+                                RoostSwitch {
                                     id: pluginSwitch
 
                                     objectName: "pluginSwitch"
