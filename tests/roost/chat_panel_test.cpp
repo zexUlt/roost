@@ -23,6 +23,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QMimeData>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -879,6 +880,13 @@ private slots:
         return document == nullptr ? nullptr : document->textDocument();
     }
 
+    // The text of the item of that name, or "<missing>".
+    QString TextOfNamed(const QString& name) {
+        QQuickItem* const item = Named(name);
+        return item == nullptr ? QStringLiteral("<missing>")
+                               : item->property("text").toString();
+    }
+
     // The place of `item` in `base`, in the coordinates of `base`.
     static QRectF PlaceIn(QQuickItem* base, QQuickItem* item) {
         return base->mapRectFromItem(
@@ -919,8 +927,7 @@ private slots:
         QCOMPARE(plate->property("color").value<QColor>(),
                  Theme()->property("codeBackground").value<QColor>());
         QCOMPARE(language->property("text").toString(), QString("cpp"));
-        QCOMPARE(Named("chatCodeCopyLabel")->property("text").toString(),
-                 QString("Copy"));
+        QCOMPARE(TextOfNamed("chatCodeCopyLabel"), QString("Copy"));
         const qreal padding = Theme()->property("panelGap").toReal();
         QCOMPARE(padding, 12.0);
         // The language and Copy: 12 from the top of the plate, and from its
@@ -1037,9 +1044,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
                                   QString("#include <a>\n  if (a && b) {}"),
                                   TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            Named("chatCodeCopyLabel")->property("text").toString(),
-            QString("Copied"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOfNamed("chatCodeCopyLabel"),
+                                  QString("Copied"), TIMEOUT_MS);
         QVERIFY(input->hasActiveFocus());
     }
 
@@ -1117,7 +1123,7 @@ private slots:
             return;
         }
         Open();
-        QQuickItem* assistant = nullptr;
+        QPointer<QQuickItem> assistant;
         QTRY_VERIFY_WITH_TIMEOUT(
             (assistant = AssistantText("Intro")) != nullptr, TIMEOUT_MS);
         Select(assistant, 0, 5, "Intro");
@@ -1135,8 +1141,10 @@ private slots:
                     {{"rev", rev++},
                      {"items", QJsonArray{Message(1, "assistant", text)}}});
             QTRY_VERIFY_WITH_TIMEOUT(
-                DocumentOf(assistant)->toPlainText().contains(tail),
+                assistant.isNull() ||
+                    DocumentOf(assistant)->toPlainText().contains(tail),
                 TIMEOUT_MS);
+            QVERIFY2(!assistant.isNull(), "the TextEdit was made again");
         }
         QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatCodeCopy").size(), 2,
                                   TIMEOUT_MS);
