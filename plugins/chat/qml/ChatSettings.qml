@@ -286,59 +286,16 @@ Item {
             }
         }
 
-        Switch {
+        RoostSwitch {
             id: openSwitch
 
             objectName: "openInChatSwitch"
-            implicitHeight: 38
-            font: Roost.theme.uiFont
-            spacing: 12
             text: "Open sessions in the chat"
             onToggled: Roost.store.patch(root.pluginId, {
                 "settings": {
                     "openInChat": checked
                 }
             }, error => root.read())
-
-            // The track and the knob in the tokens: `primary` on, `textMuted`
-            // off (the knob keeps its contrast).
-            indicator: Rectangle {
-                x: openSwitch.leftPadding
-                y: (openSwitch.height - height) / 2
-                implicitWidth: 40
-                implicitHeight: 22
-                radius: height / 2
-                color: openSwitch.checked ? Roost.theme.primary : Roost.theme.textMuted
-
-                // The ring of the focus around the track, outside with a gap
-                // of 2 px.
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                    visible: openSwitch.visualFocus
-                    radius: height / 2
-                    color: "transparent"
-                    border.width: Roost.theme.cursorRingWidth
-                    border.color: Roost.theme.focus
-                }
-
-                Rectangle {
-                    x: openSwitch.checked ? parent.width - width - 2 : 2
-                    y: 2
-                    width: parent.height - 4
-                    height: width
-                    radius: width / 2
-                    color: Roost.theme.surface
-                }
-            }
-            contentItem: Text {
-                text: openSwitch.text
-                font: openSwitch.font
-                color: Roost.theme.text
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: openSwitch.indicator.width + openSwitch.spacing
-            }
-            background: null
         }
 
         Label {

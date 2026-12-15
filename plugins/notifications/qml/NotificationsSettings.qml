@@ -546,123 +546,6 @@ Item {
 
     Component.onCompleted: read()
 
-    // The controls of the page, in the light style (design.md §18).
-    // The plugin does not import them from the shell: they follow the same
-    // tokens and sizes as the controls of the settings window and of the
-    // sessions panel.
-    component PageSwitch: Switch {
-        id: toggle
-
-        implicitHeight: 38
-        font: Roost.theme.uiFont
-        spacing: 12
-
-        // The track and the knob in the tokens: `primary` on, `textMuted` off
-        // (the knob keeps its contrast).
-        indicator: Rectangle {
-            x: toggle.leftPadding
-            y: (toggle.height - height) / 2
-            implicitWidth: 40
-            implicitHeight: 22
-            radius: height / 2
-            color: toggle.checked ? Roost.theme.primary : Roost.theme.textMuted
-
-            // The ring of the focus around the track, outside with a gap of 2
-            // px.
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: toggle.visualFocus
-                radius: height / 2
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-
-            Rectangle {
-                x: toggle.checked ? parent.width - width - 2 : 2
-                y: 2
-                width: parent.height - 4
-                height: width
-                radius: width / 2
-                color: Roost.theme.surface
-            }
-        }
-        contentItem: Text {
-            text: toggle.text
-            font: toggle.font
-            color: Roost.theme.text
-            verticalAlignment: Text.AlignVCenter
-            leftPadding: toggle.indicator.width + toggle.spacing
-        }
-        background: null
-    }
-
-    component PageCheckBox: CheckBox {
-        id: box
-
-        implicitHeight: 34
-        font: Roost.theme.rowFont
-        spacing: 8
-
-        indicator: Rectangle {
-            x: box.leftPadding
-            y: (box.height - height) / 2
-            implicitWidth: 20
-            implicitHeight: 20
-            radius: Roost.theme.radiusSmall
-            color: box.checked ? Roost.theme.primary : Roost.theme.inputBackground
-            border.width: 1
-            border.color: box.checked ? color : Roost.theme.textMuted
-
-            // Tabler Icons, icons/outline/check.svg (THIRD_PARTY_LICENSES).
-            Icon {
-                objectName: "checkMark"
-                anchors.centerIn: parent
-                visible: box.checked
-                size: 14
-                color: Roost.theme.primaryText
-                paths: '<path d="M5 12l5 5l10 -10"/>'
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: box.visualFocus
-                radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-        contentItem: Text {
-            text: box.text
-            font: box.font
-            color: Roost.theme.text
-            verticalAlignment: Text.AlignVCenter
-            leftPadding: box.indicator.width + box.spacing
-        }
-        background: null
-    }
-
-    component PageField: TextField {
-        implicitHeight: Math.max(38, contentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        rightPadding: 12
-        font: Roost.theme.uiFont
-        color: Roost.theme.text
-        placeholderTextColor: Roost.theme.textMuted
-        selectionColor: Roost.theme.selection
-        selectedTextColor: Roost.theme.textStrong
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: Roost.theme.inputBackground
-            border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
-        }
-    }
-
     FontMetrics {
         id: nameFont
 
@@ -691,7 +574,7 @@ Item {
 
             model: root.eventNames
 
-            delegate: PageSwitch {
+            delegate: RoostSwitch {
                 required property string modelData
 
                 objectName: modelData + "Switch"
@@ -711,7 +594,7 @@ Item {
         }
 
         // The defaults until the document is read; showDocument() sets them.
-        PageCheckBox {
+        RoostCheckBox {
             id: bannerBox
 
             objectName: "bannerBox"
@@ -722,7 +605,7 @@ Item {
             })
         }
 
-        PageCheckBox {
+        RoostCheckBox {
             id: soundBox
 
             objectName: "soundBox"
@@ -733,7 +616,7 @@ Item {
             })
         }
 
-        PageCheckBox {
+        RoostCheckBox {
             id: customBox
 
             objectName: "customBox"
@@ -1026,7 +909,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            PageField {
+                            RoostField {
                                 id: nameField
 
                                 objectName: "commandName"
@@ -1056,7 +939,7 @@ Item {
                                 }
                             }
 
-                            PageField {
+                            RoostField {
                                 id: runField
 
                                 objectName: "commandRun"
@@ -1084,7 +967,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            PageCheckBox {
+                            RoostCheckBox {
                                 id: blockedBox
 
                                 objectName: "commandBlocked"
@@ -1097,7 +980,7 @@ Item {
                                 }
                             }
 
-                            PageCheckBox {
+                            RoostCheckBox {
                                 id: doneBox
 
                                 objectName: "commandDone"
@@ -1110,7 +993,7 @@ Item {
                                 }
                             }
 
-                            PageCheckBox {
+                            RoostCheckBox {
                                 id: failedBox
 
                                 objectName: "commandFailed"
@@ -1123,7 +1006,7 @@ Item {
                                 }
                             }
 
-                            PageSwitch {
+                            RoostSwitch {
                                 id: enabledSwitch
 
                                 objectName: "commandEnabled"

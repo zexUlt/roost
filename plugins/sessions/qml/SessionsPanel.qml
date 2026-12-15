@@ -2302,95 +2302,6 @@ FocusScope {
         }
     }
 
-    component PanelField: TextField {
-        implicitHeight: Math.max(38, contentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        rightPadding: 12
-        font: Roost.theme.uiFont
-        color: Roost.theme.text
-        placeholderTextColor: Roost.theme.textMuted
-        selectionColor: Roost.theme.selection
-        selectedTextColor: Roost.theme.textStrong
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: Roost.theme.inputBackground
-            border.width: parent.activeFocus ? Roost.theme.cursorRingWidth : 1
-            border.color: parent.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
-        }
-    }
-
-    component PanelComboBox: ComboBox {
-        id: combo
-
-        implicitHeight: Math.max(38, implicitContentHeight + topPadding + bottomPadding)
-        leftPadding: 12
-        font: Roost.theme.uiFont
-
-        delegate: ItemDelegate {
-            required property int index
-
-            width: ListView.view ? ListView.view.width : combo.width
-            implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
-            leftPadding: 12
-            highlighted: combo.highlightedIndex === index
-            font: Roost.theme.rowFont
-            text: combo.textAt(index)
-
-            contentItem: Text {
-                text: parent.text
-                font: parent.font
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-                color: Roost.theme.text
-            }
-
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: parent.highlighted ? Roost.theme.hoverBackground : "transparent"
-            }
-        }
-
-        background: Rectangle {
-            radius: Roost.theme.radiusControl
-            color: Roost.theme.inputBackground
-            border.width: 1
-            border.color: Roost.theme.controlBorder
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                visible: combo.visualFocus
-                radius: Roost.theme.radiusControl + 2 + Roost.theme.cursorRingWidth
-                color: "transparent"
-                border.width: Roost.theme.cursorRingWidth
-                border.color: Roost.theme.focus
-            }
-        }
-
-        popup: Popup {
-            y: combo.height + 2
-            width: combo.width
-            implicitHeight: Math.min(contentItem.implicitHeight + 2 * padding, 300)
-            padding: 4
-
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: combo.popup.visible ? combo.delegateModel : null
-                currentIndex: combo.highlightedIndex
-                spacing: Roost.theme.rowGap
-            }
-
-            background: Rectangle {
-                radius: Roost.theme.radiusControl
-                color: Roost.theme.surface
-                border.width: 1
-                border.color: Roost.theme.line
-            }
-        }
-    }
-
     // The head: the title and "+ New", and the filter chips with the counts of
     // the view.
     Column {
@@ -3292,7 +3203,7 @@ FocusScope {
                         text: "Task"
                     }
 
-                    PanelField {
+                    RoostField {
                         id: newTaskField
 
                         objectName: "sessionsNewTask"
@@ -3312,7 +3223,7 @@ FocusScope {
                         text: "Name"
                     }
 
-                    PanelField {
+                    RoostField {
                         id: newNameField
 
                         objectName: "sessionsNewName"
@@ -3333,7 +3244,7 @@ FocusScope {
                         text: "Agent"
                     }
 
-                    PanelComboBox {
+                    RoostComboBox {
                         id: newAgentBox
 
                         objectName: "sessionsNewAgent"
@@ -3375,7 +3286,7 @@ FocusScope {
 
                     // The permission mode of the new session. Only for an
                     // agent that has modes; the choice is kept per agent.
-                    PanelComboBox {
+                    RoostComboBox {
                         id: newModeBox
 
                         objectName: "sessionsNewMode"
@@ -3403,7 +3314,7 @@ FocusScope {
                         text: "Directory"
                     }
 
-                    PanelField {
+                    RoostField {
                         id: newDirectoryField
 
                         objectName: "sessionsNewDirectory"
@@ -3502,7 +3413,7 @@ FocusScope {
                         text: "Category"
                     }
 
-                    PanelComboBox {
+                    RoostComboBox {
                         id: newCategoryBox
 
                         objectName: "sessionsNewCategory"
@@ -3529,7 +3440,7 @@ FocusScope {
                         KeyNavigation.backtab: newDirectoryField
                     }
 
-                    PanelField {
+                    RoostField {
                         id: newCategoryName
 
                         objectName: "sessionsNewCategoryName"
@@ -3729,7 +3640,7 @@ FocusScope {
                 width: parent.width
                 height: 38 + 4
 
-                // The frame of a field of a form (as PanelField): the hairline
+                // The frame of a field of a form (as RoostField): the hairline
                 // of `line`, which the ring of the focus replaces while the
                 // prompt has the keyboard.
                 Rectangle {

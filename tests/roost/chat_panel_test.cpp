@@ -31,6 +31,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 
 #include "helpers/chat_fixture.hpp"
@@ -3032,6 +3033,79 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(copy->isEnabled() && quote->isEnabled(),
                                  TIMEOUT_MS);
+    }
+
+    // The menu of a message is a RoostMenu (21-ui.md, "Всплывающие окна"): the
+    // card, the radius, the height of a row are those of a RoostMenu made
+    // beside it, and the rows show the keys of their commands.
+    void TheMenuOfAMessageLooksLikeRoostMenuAndShowsTheKeys() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* assistant = ShownAssistant("Message number 1");
+        QVERIFY(assistant != nullptr);
+        Select(assistant, 8, 14, "number");
+        RightClick(assistant);
+        QObject* menu = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((menu = OpenRowMenu(assistant)) != nullptr,
+                                 TIMEOUT_MS);
+        QQmlEngine* const engine = qmlEngine(menu);
+        QVERIFY(engine != nullptr);
+        QQmlComponent component(engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import Roost.Api
+            RoostMenu {
+                MenuRow { text: "Copy"; key: "x" }
+            }
+        )",
+                          QUrl());
+        std::unique_ptr<QObject> reference(component.create());
+        QVERIFY2(reference != nullptr, qPrintable(component.errorString()));
+        QVERIFY(QString::fromLatin1(menu->metaObject()->className())
+                    .startsWith("RoostMenu"));
+        // The card: the last rectangle of the background, as the reference
+        // has it.
+        const auto card = [](QObject* object) {
+            auto* const background =
+                object->property("background").value<QQuickItem*>();
+            return background->childItems().last();
+        };
+        QQuickItem* const chatCard = card(menu);
+        QQuickItem* const referenceCard = card(reference.get());
+        QVERIFY(chatCard != nullptr && referenceCard != nullptr);
+        QVERIFY(chatCard->property("radius").toReal() > 0);
+        QCOMPARE(chatCard->property("radius"),
+                 referenceCard->property("radius"));
+        QCOMPARE(chatCard->property("color"), referenceCard->property("color"));
+        QCOMPARE(menu->property("padding"), reference->property("padding"));
+        const auto row = [](QObject* object, int index) {
+            QQuickItem* item = nullptr;
+            QMetaObject::invokeMethod(object, "itemAt",
+                                      Q_RETURN_ARG(QQuickItem*, item),
+                                      Q_ARG(int, index));
+            return item;
+        };
+        QQuickItem* const copy = row(menu, 0);
+        QQuickItem* const quote = row(menu, 1);
+        QQuickItem* const referenceRow = row(reference.get(), 0);
+        QVERIFY(copy != nullptr && quote != nullptr && referenceRow != nullptr);
+        QCOMPARE(copy->implicitHeight(), referenceRow->implicitHeight());
+        QCOMPARE(quote->implicitHeight(), referenceRow->implicitHeight());
+        QCOMPARE(copy->property("font"), referenceRow->property("font"));
+        const bool mac = QSysInfo::productType() == "macos";
+        const auto keyOf = [](QQuickItem* item) {
+            return item->findChild<QQuickItem*>("menuRowKey")
+                ->property("text")
+                .toString();
+        };
+        QCOMPARE(keyOf(copy), QString(mac ? "Cmd+C" : "Ctrl+C"));
+        QCOMPARE(keyOf(quote), QString(mac ? "Cmd+Shift+Y" : "Ctrl+Shift+Y"));
+        QCOMPARE(quote->property("text").toString(), QString("Quote in Reply"));
+        QVERIFY(SaveSnapshot(Window(), "menu"));
     }
 
     // The feed is longer than its view and follows its end, as in a chat that

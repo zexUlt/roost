@@ -1,0 +1,405 @@
+// The shared form controls of Roost.Api (src/qml_api/RoostSwitch.qml,
+// RoostCheckBox.qml, RoostField.qml, RoostComboBox.qml, RoostMenu.qml and
+// MenuRow.qml): what the assistive technology sees (role, name, state, the
+// press action), the keyboard, the tokens of the states and the height that a
+// owner can bind. The real types in a plain window, offscreen, without roostd.
+
+#include <QAccessible>
+#include <QGuiApplication>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <memory>
+
+#include "roost/controls_style.hpp"
+
+Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
+
+namespace {
+
+constexpr int TIMEOUT_MS = 10000;
+
+}  // namespace
+
+class SharedFormControlsTest : public QObject {
+    Q_OBJECT
+
+private:
+    QQuickWindow* Window_ = nullptr;
+    QQmlEngine* Engine_ = nullptr;
+    std::unique_ptr<QObject> Created_;
+
+    QQuickItem* Find(const char* name) {
+        return Created_->findChild<QQuickItem*>(name);
+    }
+
+    QObject* FindObject(const char* name) {
+        return Created_->findChild<QObject*>(name);
+    }
+
+    QColor Token(const char* name) {
+        return Created_->property(name).value<QColor>();
+    }
+
+    static QColor ColorOf(QQuickItem* item) {
+        return item->property("color").value<QColor>();
+    }
+
+    // The item that a property of a control names (indicator, background).
+    static QQuickItem* Part(QQuickItem* control, const char* part) {
+        return control->property(part).value<QQuickItem*>();
+    }
+
+    static QColor BorderColor(QQuickItem* item) {
+        return item->property("border")
+            .value<QObject*>()
+            ->property("color")
+            .value<QColor>();
+    }
+
+    static int BorderWidth(QQuickItem* item) {
+        return item->property("border")
+            .value<QObject*>()
+            ->property("width")
+            .toInt();
+    }
+
+    void Focus(QQuickItem* item) {
+        item->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(item->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    static QAccessibleInterface* Accessible(QObject* object) {
+        return QAccessible::queryAccessibleInterface(object);
+    }
+
+private slots:
+    void init() {
+        Window_ = new QQuickWindow;
+        Engine_ = new QQmlEngine;
+        QQmlComponent component(Engine_);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import Roost.Api
+            Item {
+                readonly property color primaryToken: Roost.theme.primary
+                readonly property color mutedToken: Roost.theme.textMuted
+                readonly property color disabledToken: Roost.theme.controlBackground
+                readonly property color focusToken: Roost.theme.focus
+                readonly property color lineToken: Roost.theme.line
+                readonly property color borderToken: Roost.theme.controlBorder
+                readonly property color textToken: Roost.theme.text
+                readonly property int ringToken: Roost.theme.cursorRingWidth
+                readonly property real controlRadius: Roost.theme.radiusControl
+                width: 600
+                height: 400
+                RoostSwitch { objectName: "switch"; x: 0; y: 0; text: "Alpha"; checked: false }
+                RoostSwitch { objectName: "switchOff"; x: 200; y: 0; text: "Beta"; enabled: false }
+                RoostSwitch { objectName: "switchBare"; x: 400; y: 0; Accessible.name: "Gamma" }
+                RoostCheckBox { objectName: "box"; x: 0; y: 50; text: "Delta" }
+                RoostCheckBox { objectName: "boxOff"; x: 200; y: 50; text: "Epsilon"; enabled: false }
+                RoostField { objectName: "field"; x: 0; y: 100; width: 150; label: "Name" }
+                RoostField { objectName: "fieldHint"; x: 200; y: 100; width: 150; placeholderText: "Filter" }
+                RoostField { objectName: "fieldSmall"; x: 400; y: 100; width: 150; minHeight: 28; topPadding: 0; bottomPadding: 0 }
+                RoostComboBox {
+                    objectName: "combo"; x: 0; y: 150; width: 150; label: "Level"
+                    model: ["info", "warn", "error"]
+                }
+                RoostComboBox {
+                    objectName: "comboSmall"; x: 200; y: 150; width: 150; minHeight: 28
+                    topPadding: 0; bottomPadding: 0
+                    model: ["info"]
+                }
+                RoostMenu {
+                    objectName: "menu"
+                    MenuRow { objectName: "rowCopy"; text: "Copy"; key: "Cmd+C" }
+                    MenuRow { objectName: "rowPlain"; text: "Plain" }
+                    MenuRow { objectName: "rowOff"; text: "Off"; key: "Cmd+O"; enabled: false }
+                }
+            }
+        )",
+                          QUrl());
+        Created_.reset(component.create());
+        QVERIFY2(Created_ != nullptr, qPrintable(component.errorString()));
+        auto* const root = qobject_cast<QQuickItem*>(Created_.get());
+        Window_->resize(600, 400);
+        root->setParentItem(Window_->contentItem());
+        Window_->show();
+        QVERIFY(QTest::qWaitForWindowExposed(Window_));
+    }
+
+    void cleanup() {
+        Created_.reset();
+        delete Engine_;
+        delete Window_;
+    }
+
+    // Role, name and the press action of every control; the state follows the
+    // press.
+    void TheAccessibilityTreeHasTheRoleTheNameAndThePressAction() {
+        struct Row {
+            const char* name;
+            QAccessible::Role role;
+            QString text;
+        };
+        const Row rows[] = {{"switch", QAccessible::CheckBox, "Alpha"},
+                            {"switchBare", QAccessible::CheckBox, "Gamma"},
+                            {"box", QAccessible::CheckBox, "Delta"},
+                            {"field", QAccessible::EditableText, "Name"},
+                            {"fieldHint", QAccessible::EditableText, "Filter"},
+                            {"combo", QAccessible::ComboBox, "Level"}};
+        for (const Row& row : rows) {
+            QAccessibleInterface* const accessible = Accessible(Find(row.name));
+            QVERIFY2(accessible != nullptr, row.name);
+            QCOMPARE_EQ(accessible->role(), row.role);
+            QCOMPARE(accessible->text(QAccessible::Name), row.text);
+        }
+        for (const char* name : {"switch", "box"}) {
+            QQuickItem* const item = Find(name);
+            QAccessibleInterface* const accessible = Accessible(item);
+            QVERIFY2(!accessible->state().checked, name);
+            QAccessibleActionInterface* const actions =
+                accessible->actionInterface();
+            QVERIFY2(actions != nullptr, name);
+            QVERIFY2(actions->actionNames().contains(
+                         QAccessibleActionInterface::pressAction()),
+                     name);
+            actions->doAction(QAccessibleActionInterface::pressAction());
+            QVERIFY2(item->property("checked").toBool(), name);
+            QVERIFY2(accessible->state().checked, name);
+        }
+        QAccessibleInterface* const off = Accessible(Find("switchOff"));
+        QVERIFY(off->state().disabled);
+    }
+
+    // The menu row is a menu item named by its text.
+    void TheMenuRowHasTheRoleAndTheName() {
+        for (const auto& [name, text] :
+             {std::pair{"rowCopy", "Copy"}, std::pair{"rowPlain", "Plain"}}) {
+            QAccessibleInterface* const accessible =
+                Accessible(FindObject(name));
+            QVERIFY2(accessible != nullptr, name);
+            QCOMPARE_EQ(accessible->role(), QAccessible::MenuItem);
+            QCOMPARE(accessible->text(QAccessible::Name), QString(text));
+        }
+    }
+
+    // Space presses a switch and a box that have the keyboard; one that is off
+    // does not toggle; the ring of the keyboard is drawn for the keyboard.
+    void TheKeyboardTogglesTheSwitchAndTheBox() {
+        for (const char* name : {"switch", "box"}) {
+            QQuickItem* const item = Find(name);
+            QVERIFY2(!item->property("checked").toBool(), name);
+            Focus(item);
+            QTest::keyClick(Window_, Qt::Key_Space);
+            QTRY_VERIFY2_WITH_TIMEOUT(item->property("checked").toBool(), name,
+                                      TIMEOUT_MS);
+            QTest::keyClick(Window_, Qt::Key_Space);
+            QTRY_VERIFY2_WITH_TIMEOUT(!item->property("checked").toBool(), name,
+                                      TIMEOUT_MS);
+        }
+        for (const char* name : {"switchOff", "boxOff"}) {
+            QQuickItem* const item = Find(name);
+            item->forceActiveFocus(Qt::TabFocusReason);
+            QVERIFY2(!item->hasActiveFocus(), name);
+        }
+    }
+
+    // The ring of the focus is around the track (outside, a gap of 2) and
+    // around the box, only while the keyboard has the control.
+    void TheRingOfTheFocusIsAroundTheTrackAndTheBox() {
+        QQuickItem* const track = Part(Find("switch"), "indicator");
+        auto* const trackRing = track->findChild<QQuickItem*>("switchRing");
+        QQuickItem* const mark = Part(Find("box"), "indicator");
+        auto* const boxRing = mark->findChild<QQuickItem*>("focusRing");
+        QVERIFY(trackRing != nullptr);
+        QVERIFY(boxRing != nullptr);
+        QVERIFY(!trackRing->isVisible());
+        QVERIFY(!boxRing->isVisible());
+        Focus(Find("switch"));
+        QTRY_VERIFY_WITH_TIMEOUT(trackRing->isVisible(), TIMEOUT_MS);
+        QCOMPARE(BorderColor(trackRing), Token("focusToken"));
+        QCOMPARE(BorderWidth(trackRing),
+                 Created_->property("ringToken").toInt());
+        QCOMPARE(trackRing->x(), -(2.0 + BorderWidth(trackRing)));
+        Focus(Find("box"));
+        QTRY_VERIFY_WITH_TIMEOUT(boxRing->isVisible(), TIMEOUT_MS);
+        QVERIFY(!trackRing->isVisible());
+        QCOMPARE(BorderColor(boxRing), Token("focusToken"));
+    }
+
+    // The track is `primary` on, `textMuted` off, `controlBackground` with a
+    // frame of `line` when the switch is not enabled; the knob follows the
+    // state; no opacity anywhere.
+    void TheSwitchTakesItsColoursFromTheTokens() {
+        QQuickItem* const sw = Find("switch");
+        QQuickItem* const track = Part(sw, "indicator");
+        auto* const knob = track->findChild<QQuickItem*>("switchKnob");
+        QCOMPARE(ColorOf(track), Token("mutedToken"));
+        QVERIFY(knob->x() < track->width() / 2);
+        sw->setProperty("checked", true);
+        QTRY_COMPARE_WITH_TIMEOUT(ColorOf(track), Token("primaryToken"),
+                                  TIMEOUT_MS);
+        QVERIFY(knob->x() > 2);
+        QQuickItem* const offTrack = Part(Find("switchOff"), "indicator");
+        QCOMPARE(ColorOf(offTrack), Token("disabledToken"));
+        QCOMPARE(BorderColor(offTrack), Token("lineToken"));
+        QCOMPARE(BorderWidth(offTrack), 1);
+        for (QQuickItem* item : {track, knob, offTrack}) {
+            QCOMPARE(item->opacity(), 1.0);
+        }
+    }
+
+    // A field has the hairline `controlBorder`; the ring of `focus` replaces
+    // it while the field has the keyboard, and the keys go to the text.
+    void TheFieldTakesTheKeyboardAndShowsTheRing() {
+        QQuickItem* const field = Find("field");
+        QQuickItem* const background = Part(field, "background");
+        QCOMPARE(BorderColor(background), Token("borderToken"));
+        QCOMPARE(BorderWidth(background), 1);
+        Focus(field);
+        QTRY_COMPARE_WITH_TIMEOUT(BorderColor(background), Token("focusToken"),
+                                  TIMEOUT_MS);
+        QCOMPARE(BorderWidth(background),
+                 Created_->property("ringToken").toInt());
+        for (const char key : {'a', 'b', 'c'}) {
+            QTest::keyClick(Window_, key);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
+                                  QString("abc"), TIMEOUT_MS);
+    }
+
+    // Down and Up move the choice of a closed box; Space opens the list,
+    // Down and Return choose, Escape closes without a choice.
+    void TheKeyboardMovesAndOpensTheComboBox() {
+        QQuickItem* const combo = Find("combo");
+        Focus(combo);
+        QSignalSpy activated(combo, SIGNAL(activated(int)));
+        QTest::keyClick(Window_, Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(activated.count(), 1);
+        QTest::keyClick(Window_, Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(), 0,
+                                  TIMEOUT_MS);
+        auto* const popup = combo->property("popup").value<QObject*>();
+        QTest::keyClick(Window_, Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window_, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(combo->property("currentIndex").toInt(), 0);
+        QTest::keyClick(Window_, Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window_, Qt::Key_Down);
+        QTest::keyClick(Window_, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(combo->property("currentIndex").toInt(), 1);
+    }
+
+    // The height is `minHeight` (38 for a field, a box and a switch, 34 for a
+    // check box) and grows with the text; the control that drives the height
+    // from the font binds `minHeight`.
+    void TheHeightIsTheMinHeightOrTheTextWhicheverIsMore() {
+        QCOMPARE(Find("field")->implicitHeight(), 38.0);
+        QCOMPARE(Find("combo")->implicitHeight(), 38.0);
+        QCOMPARE(Find("switch")->implicitHeight(), 38.0);
+        QCOMPARE(Find("box")->implicitHeight(), 34.0);
+        QCOMPARE(Find("fieldSmall")->implicitHeight(), 28.0);
+        QCOMPARE(Find("comboSmall")->implicitHeight(), 28.0);
+        for (const char* name : {"field", "combo", "switch", "box"}) {
+            QQuickItem* const item = Find(name);
+            item->setProperty("minHeight", 60);
+            QCOMPARE_EQ(item->implicitHeight(), 60.0);
+            QFont font = item->property("font").value<QFont>();
+            font.setPixelSize(80);
+            item->setProperty("minHeight", 10);
+            item->setProperty("font", font);
+            QVERIFY2(item->implicitHeight() > 60.0, name);
+        }
+    }
+
+    // The controls have the width of their content, not of their parent: a
+    // switch and a check box are the track and the label.
+    void ASwitchAndABoxHaveTheWidthOfTheirContent() {
+        QVERIFY(Find("switch")->implicitWidth() < 200);
+        QVERIFY(Find("switch")->implicitWidth() > 40);
+        QQuickItem* const bare = Find("switchBare");
+        QCOMPARE(bare->implicitWidth(),
+                 40.0 + bare->property("leftPadding").toDouble() +
+                     bare->property("rightPadding").toDouble());
+        QVERIFY(Find("box")->implicitWidth() < 200);
+        QVERIFY(Find("box")->implicitWidth() > 20);
+    }
+
+    // A row of the menu shows its key muted at the right edge; a row with no
+    // key has none; the card is a `surface` of `radiusControl`.
+    void AMenuRowShowsItsKey() {
+        QObject* const menu = FindObject("menu");
+        QVERIFY(QMetaObject::invokeMethod(menu, "popup"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        auto* const copy = Created_->findChild<QQuickItem*>("rowCopy");
+        auto* const copyKey = copy->findChild<QQuickItem*>("menuRowKey");
+        QVERIFY(copyKey != nullptr);
+        QVERIFY(copyKey->isVisible());
+        QCOMPARE(copyKey->property("text").toString(), QString("Cmd+C"));
+        QCOMPARE(ColorOf(copyKey), Token("mutedToken"));
+        QVERIFY(copyKey->x() > copy->width() / 2);
+        auto* const plain = Created_->findChild<QQuickItem*>("rowPlain");
+        QVERIFY(!plain->findChild<QQuickItem*>("menuRowKey")->isVisible());
+        QCOMPARE(copy->implicitHeight(), 34.0);
+        auto* const offKey =
+            Created_->findChild<QQuickItem*>("rowOff")->findChild<QQuickItem*>(
+                "menuRowKey");
+        QCOMPARE(offKey->property("text").toString(), QString("Cmd+O"));
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+    }
+
+    // Down highlights a row, Return runs it and closes; a row that is off is
+    // not run; Escape closes.
+    void TheKeyboardRunsAMenuRow() {
+        QObject* const menu = FindObject("menu");
+        QObject* const copy = FindObject("rowCopy");
+        QSignalSpy triggered(copy, SIGNAL(triggered()));
+        QVERIFY(QMetaObject::invokeMethod(menu, "popup"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("activeFocus").toBool(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window_, Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(menu->property("currentIndex").toInt(), 0,
+                                  TIMEOUT_MS);
+        QTest::keyClick(Window_, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.count(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(menu, "popup"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window_, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+    }
+};
+
+int main(int argc, char** argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    QGuiApplication app(argc, argv);
+    roost::SelectControlsStyle();
+    SharedFormControlsTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "shared_form_controls_test.moc"

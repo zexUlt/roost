@@ -40,8 +40,15 @@ qt_add_qml_module(roost_qml_api
     QML_FILES
         Icon.qml
         ListsToggle.qml
+        MenuRow.qml
+        MenuSeparatorRow.qml
         RoostButton.qml
+        RoostCheckBox.qml
+        RoostComboBox.qml
+        RoostField.qml
         RoostIconButton.qml
+        RoostMenu.qml
+        RoostSwitch.qml
         ScrollBar.qml
         ToEndButton.qml
     NO_CACHEGEN

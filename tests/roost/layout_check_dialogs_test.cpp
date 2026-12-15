@@ -885,9 +885,9 @@ private slots:
         Judge(problems, defect);
     }
 
-    // The list of a FormComboBox of the settings window (the Theme box of the
+    // The list of a RoostComboBox of the settings window (the Theme box of the
     // Appearance page), opened with the mouse (combo_popup.hpp).
-    void TheListOfAFormComboBoxFitsAtEveryWidthOfTheSettingsWindow() {
+    void TheListOfARoostComboBoxFitsAtEveryWidthOfTheSettingsWindow() {
         BootWindow();
         if (QTest::currentTestFailed()) {
             return;

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import Roost.Api
 
 // A menu in the light style (design.md §18): a `surface` card of
 // `radiusControl` with a hairline of `line` and a soft shadow, rows of MenuRow.

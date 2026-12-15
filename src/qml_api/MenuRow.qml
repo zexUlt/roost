@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Roost.Api
 
 // An item of a RoostMenu: 34 high, the hovered or highlighted one on
 // `hoverBackground`, a disabled one in `textMuted`.
@@ -9,12 +8,17 @@ MenuItem {
     id: control
 
     implicitHeight: 34
+    Accessible.role: Accessible.MenuItem
+    Accessible.name: control.text
     leftPadding: 12
     rightPadding: 12
     font: Roost.theme.rowFont
 
     // A muted word after the text ("experimental"); "" for none.
     property string note: ""
+    // The key of the command of the item ("Cmd+C"), muted at the right edge;
+    // "" for none. It is shown, not bound: the command owns the key.
+    property string key: ""
 
     contentItem: RowLayout {
         spacing: 8
@@ -32,6 +36,15 @@ MenuItem {
             objectName: "menuRowNote"
             visible: control.note !== ""
             text: control.note
+            font: control.font
+            verticalAlignment: Text.AlignVCenter
+            color: Roost.theme.textMuted
+        }
+
+        Text {
+            objectName: "menuRowKey"
+            visible: control.key !== ""
+            text: control.key
             font: control.font
             verticalAlignment: Text.AlignVCenter
             color: Roost.theme.textMuted

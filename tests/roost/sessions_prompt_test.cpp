@@ -227,7 +227,7 @@ private slots:
     }
 
     // The field of the prompt is a field of the form: a frame of `line` with
-    // the height of FormField (38), and the ring of `focus` replaces the frame
+    // the height of RoostField (38), and the ring of `focus` replaces the frame
     // while it has the keyboard.
     void ThePromptFieldHasAFrameThatTurnsIntoTheRing() {
         FailOnWarnings();

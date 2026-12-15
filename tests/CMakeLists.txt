@@ -1926,6 +1926,12 @@ roost_add_qt_test(icon_test roost/icon_test.cpp
 roost_add_qt_test(shared_button_test roost/shared_button_test.cpp
     roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
 
+# The shared form controls (RoostSwitch, RoostCheckBox, RoostField,
+# RoostComboBox, RoostMenu, MenuRow): accessibility, the keyboard, the tokens of
+# the states, the height an owner binds.
+roost_add_qt_test(shared_form_controls_test roost/shared_form_controls_test.cpp
+    roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)
+
 # The icon of the lists button is rasterised per device pixel (ListsToggle.qml).
 roost_add_qt_test(lists_toggle_test roost/lists_toggle_test.cpp
     roost_app roost_shell roost_qml_api roost_qml_apiplugin roost_test_helpers Qt6::Qml Qt6::Quick)

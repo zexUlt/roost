@@ -1171,21 +1171,25 @@ FocusScope {
                                     onClicked: assistantMenu.popup()
                                 }
 
-                                Menu {
+                                RoostMenu {
                                     id: assistantMenu
 
                                     objectName: "chatRowMenu"
 
-                                    MenuItem {
+                                    MenuRow {
                                         objectName: "chatCopyMenuItem"
                                         text: "Copy"
+                                        key: Qt.platform.os === "osx" ? "Cmd+C" : "Ctrl+C"
                                         enabled: assistantText.selectedText !== ""
                                         onTriggered: assistantText.copy()
                                     }
 
-                                    MenuItem {
+                                    MenuRow {
                                         objectName: "chatQuoteMenuItem"
-                                        text: "Quote"
+                                        text: "Quote in Reply"
+                                        // The default key of `chat.quote` (plugin.json), as it is shown, not as a
+                                        // rebound key: the plugin has no way to ask the keymap.
+                                        key: Qt.platform.os === "osx" ? "Cmd+Shift+Y" : "Ctrl+Shift+Y"
                                         enabled: assistantText.selectedText !== ""
                                         onTriggered: root.quoteSelection(assistantText)
                                     }
