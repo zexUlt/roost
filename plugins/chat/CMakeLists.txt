@@ -7,7 +7,7 @@
 set(ROOST_CHAT_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/chat)
 
 configure_file(plugin.json ${ROOST_CHAT_PLUGIN_DIR}/plugin.json COPYONLY)
-foreach(file ChatPanel.qml ChatSettings.qml ChatWork.qml)
+foreach(file ChatCodeBlock.qml ChatPanel.qml ChatSettings.qml ChatWork.qml)
     configure_file(qml/${file} ${ROOST_CHAT_PLUGIN_DIR}/qml/${file} COPYONLY)
 endforeach()
 
@@ -53,6 +53,14 @@ target_include_directories(chat_quote_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
 target_link_libraries(chat_quote_lib PUBLIC Qt6::Gui)
 set_target_properties(chat_quote_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The segments of a message (prose, and each fenced block with its language and
+# code), over QTextDocument: a library of its own so that a test drives it
+# without the QML module.
+add_library(chat_segments_lib STATIC qml_types/chat_segments.cpp)
+target_include_directories(chat_segments_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)
+target_link_libraries(chat_segments_lib PUBLIC chat_highlight_lib chat_quote_lib Qt6::Gui)
+set_target_properties(chat_segments_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # The QML module RoostChat: a shared plugin the engine loads from the plugin's
 # own directory. NO_CACHEGEN, as the modules of roost (src/roost).
 qt_add_plugin(chat_qml CLASS_NAME RoostChatPlugin)
@@ -72,14 +80,15 @@ qt_add_qml_module(chat_qml
 )
 target_include_directories(chat_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module
     ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
-target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib chat_quote_lib
+target_link_libraries(chat_qml PRIVATE chat_model_lib chat_highlight_lib chat_quote_lib chat_segments_lib
     Qt6::Qml Qt6::Quick Qt6::Gui)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
 # manifest, the panel, qmldir and qmltypes of the module, and its library.
 install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat
     COMPONENT roost)
-install(FILES qml/ChatPanel.qml qml/ChatSettings.qml qml/ChatWork.qml
+install(FILES qml/ChatCodeBlock.qml qml/ChatPanel.qml qml/ChatSettings.qml
+    qml/ChatWork.qml
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat/qml COMPONENT roost)
 install(FILES
     ${ROOST_CHAT_PLUGIN_DIR}/qml/RoostChat/qmldir

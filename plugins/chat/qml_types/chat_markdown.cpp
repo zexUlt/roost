@@ -1,16 +1,9 @@
 #include "chat/qml_types/chat_markdown.hpp"
 
-#include <QFontInfo>
 #include <QQuickTextDocument>
-#include <QTextBlock>
-#include <QTextCursor>
-#include <QTextDocument>
-#include <QTextFragment>
 
 #include "chat/qml_types/chat_quote.hpp"
-
-#include <utility>
-#include <vector>
+#include "chat/qml_types/chat_segments.hpp"
 
 namespace roost::chat {
 
@@ -25,75 +18,18 @@ QString ChatMarkdown::quote(QQuickTextDocument* document, int start,
                    start, end);
 }
 
-QString ChatMarkdown::html(const QString& markdown, const QFont& font,
-                           const QFont& codeFont, const QVariantMap& colors) {
-    QTextDocument document;
-    document.setDefaultFont(font);
-    document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
-                                       QTextDocument::MarkdownDialectGitHub) |
-                                       QTextDocument::MarkdownNoHTML);
-    // Back to front, so that a cut does not move the ones before it.
-    std::vector<std::pair<int, int>> images;
-    std::vector<std::pair<int, int>> codes;
-    std::vector<std::pair<int, int>> links;
-    // The markdown names the family `monospace`, which a system may not have:
-    // the code font of the caller is put in its place.
-    QTextCursor cursor(&document);
-    for (QTextBlock block = document.begin(); block.isValid();
-         block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            const QTextCharFormat format = fragment.charFormat();
-            if (format.isAnchor()) {
-                links.emplace_back(fragment.position(), fragment.length());
-            }
-            if (format.isImageFormat()) {
-                images.emplace_back(fragment.position(), fragment.length());
-            } else if (format.fontFamilies().toStringList().contains(
-                           "monospace")) {
-                codes.emplace_back(fragment.position(), fragment.length());
-            }
-        }
+QVariantList ChatMarkdown::segments(const QString& markdown, const QFont& font,
+                                    const QFont& codeFont,
+                                    const QVariantMap& colors) {
+    QVariantList list;
+    for (const MarkdownSegment& segment :
+         segmentsOf(markdown, font, codeFont, colors, Highlighter_)) {
+        list.append(QVariantMap{{"code", segment.IsCode},
+                                {"html", segment.Html},
+                                {"language", segment.Language},
+                                {"text", segment.Code}});
     }
-    // The family that the font matches, as its own `family` may be a hint.
-    QTextCharFormat code;
-    code.setFontFamilies({QFontInfo(codeFont).family()});
-    for (const auto& [position, length] : codes) {
-        cursor.setPosition(position);
-        cursor.setPosition(position + length, QTextCursor::KeepAnchor);
-        cursor.mergeCharFormat(code);
-    }
-    // TextEdit has no linkColor, as Text has: the colour is in the document.
-    if (colors.value("link").value<QColor>().isValid()) {
-        QTextCharFormat link;
-        link.setForeground(colors.value("link").value<QColor>());
-        for (const auto& [position, length] : links) {
-            cursor.setPosition(position);
-            cursor.setPosition(position + length, QTextCursor::KeepAnchor);
-            cursor.mergeCharFormat(link);
-        }
-    }
-    CodePalette palette;
-    palette[static_cast<size_t>(ETokenKind::Comment)] =
-        colors.value("comment").value<QColor>();
-    palette[static_cast<size_t>(ETokenKind::Keyword)] =
-        colors.value("keyword").value<QColor>();
-    palette[static_cast<size_t>(ETokenKind::String)] =
-        colors.value("string").value<QColor>();
-    palette[static_cast<size_t>(ETokenKind::Number)] =
-        colors.value("number").value<QColor>();
-    palette[static_cast<size_t>(ETokenKind::Deleted)] =
-        colors.value("deleted").value<QColor>();
-    palette[static_cast<size_t>(ETokenKind::Inserted)] =
-        colors.value("inserted").value<QColor>();
-    HighlightCodeBlocks(document, markdown, Highlighter_, palette);
-    for (auto it = images.rbegin(); it != images.rend(); ++it) {
-        cursor.setPosition(it->first);
-        cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);
-        cursor.removeSelectedText();
-    }
-    markCodeBlocks(document);
-    return document.toHtml();
+    return list;
 }
 
 }  // namespace roost::chat

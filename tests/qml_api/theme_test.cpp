@@ -74,6 +74,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"errorHover", "#a32026"},
     {"errorPressed", "#8a1b20"},
     {"pressedBackground", "#e6ecf2"},
+    {"codeBackground", "#eef2f6"},
     {"controlBorder", "#7d8b99"},
     {"shadow", "#18232e"},
     {"scrim", "#66000000"},
@@ -401,6 +402,14 @@ private slots:
             {"primaryText", "errorPressed", 4.5},
             {"text", "pressedBackground", 4.5},
             {"textSecondary", "pressedBackground", 4.5},
+            // A block of code of the chat: its text and the colours of the
+            // code (comment, keyword, string, number, deleted, inserted).
+            {"text", "codeBackground", 4.5},
+            {"textSecondary", "codeBackground", 4.5},
+            {"accent", "codeBackground", 4.5},
+            {"stateWorking", "codeBackground", 4.5},
+            {"warning", "codeBackground", 4.5},
+            {"error", "codeBackground", 4.5},
             // The border of a field is found by it alone (WCAG 1.4.11).
             {"controlBorder", "surface", 3.0},
             {"controlBorder", "controlBackground", 3.0},

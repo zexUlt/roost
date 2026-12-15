@@ -27,6 +27,7 @@
 | `primary`, `primaryHover`, `primaryText` | главная кнопка, под мышью, её текст | `#2e66ce`, `#2658b5`, `#ffffff` |
 | `primaryPressed`, `errorHover`, `errorPressed` | главная кнопка нажатая; кнопка необратимого действия под мышью; она же нажатая; белый текст 4.5:1 на всех | `#1f4c9e`, `#a32026`, `#8a1b20` |
 | `pressedBackground` | тихая кнопка и строка нажатые (темнее `hoverBackground`); `text` и `textSecondary` на нём 4.5:1 | `#e6ecf2` |
+| `codeBackground` | блок кода в чате (`ChatCodeBlock`); `text`, `textSecondary`, `accent`, `stateWorking`, `warning`, `error` на нём 4.5:1 | `#eef2f6` |
 | `controlBorder` | рамка поля ввода и списка выбора, 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
 | `shadow`, `scrim` | цвет слоёв тени всплывающего окна (прозрачность задаёт окно); затемнение под модальным окном | `#18232e`, `#66000000` |
 | `stateWorking`, `stateBlocked`, `stateFailed` | состояния сессии: работает (зелёный), ждёт (как `attention`), упала | `#2b7a3b`, `#8b500b`, `#c0262d` |

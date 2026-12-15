@@ -49,7 +49,7 @@ CodePalette Palette() {
 // the document.
 QString LAST_MARKDOWN;
 
-// The document of a markdown, as ChatMarkdown::html makes it.
+// The document of a markdown, as segmentsOf makes it.
 void Load(QTextDocument& document, const QString& markdown) {
     LAST_MARKDOWN = markdown;
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(

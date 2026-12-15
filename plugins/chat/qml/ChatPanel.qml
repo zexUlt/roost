@@ -454,13 +454,14 @@ FocusScope {
             "link": Roost.theme.accent
         })
 
-    // The markdown of the assistant as the feed shows it: raw HTML is off in
+    // The markdown of the assistant as the feed shows it, as a list of parts
+    // (prose and fenced code, ChatMarkdown.segments): raw HTML is off in
     // the parser and the pictures are cut out, as a remote one would be
     // fetched by the window for text that an agent wrote. The code is coloured
     // in the background, so the colours come with a later run of the binding:
     // `revision` is its argument for that, and is not read here.
-    function safeMarkdown(text, revision) {
-        return ChatMarkdown.html(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
+    function safeSegments(text, revision) {
+        return ChatMarkdown.segments(clip(text, shownTextCharacters), Roost.theme.rowFont, Roost.theme.terminalFont, codeColors);
     }
 
     // The selection of a message's TextEdit (chat.quote, the context menu
@@ -1062,16 +1063,30 @@ FocusScope {
 
                             required property string text
 
+                            // The message as its parts, in order: the prose and
+                            // each fenced block of code. A binding to `revision`
+                            // asks again when code has been coloured.
+                            readonly property var segments: root.safeSegments(assistantRow.text, ChatMarkdown.revision)
+                            // How many of its TextEdits have the keyboard.
+                            property int focused: 0
+
                             width: ListView.view.width
                             // The row never grows for the button by the
                             // selection (it is the panel's, over the feed): a
                             // view that follows the end would jump.
-                            readonly property real textHeight: assistantText.implicitHeight + 8
+                            readonly property real textHeight: body.implicitHeight + 8
                             implicitHeight: textHeight
 
                             // A pooled row is reused for another message:
                             // its selection goes.
-                            ListView.onPooled: assistantText.deselect()
+                            ListView.onPooled: {
+                                for (let i = 0; i < parts.count; ++i) {
+                                    const content = parts.itemAt(i).content;
+                                    if (content) {
+                                        content.deselect();
+                                    }
+                                }
+                            }
 
                             // The ring of the message that has the keyboard.
                             Rectangle {
@@ -1081,119 +1096,196 @@ FocusScope {
                                 // The always-on bar lies over the feed's right edge: the ring stops before it.
                                 width: parent.width - 2 - Math.max(2, feed.contentHeight > feed.height ? feed.ScrollBar.vertical.width : 0)
                                 height: assistantRow.textHeight
-                                visible: assistantText.activeFocus
+                                visible: assistantRow.focused > 0
                                 radius: Roost.theme.radiusControl
                                 color: "transparent"
                                 border.width: Roost.theme.cursorRingWidth
                                 border.color: Roost.theme.focus
                             }
 
-                            // Selectable, so a part of the answer can be
-                            // copied or quoted (chat.quote); the colour of a
-                            // link is baked into the HTML (safeMarkdown), as
-                            // TextEdit has no linkColor of its own.
-                            TextEdit {
-                                id: assistantText
+                            Column {
+                                id: body
 
-                                // The HTML of this message. `text` follows it
-                                // only when it differs from the last one: a
-                                // bump of ChatMarkdown.revision (code coloured
-                                // in any message) that leaves this HTML as it
-                                // was would make TextEdit compare it with its
-                                // re-serialised document, find a difference,
-                                // rebuild the document and drop the selection.
-                                property string html: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
-
-                                objectName: "chatRowText"
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                text: html
-                                textFormat: TextEdit.RichText
-                                wrapMode: TextEdit.Wrap
-                                font: Roost.theme.rowFont
-                                color: Roost.theme.text
-                                readOnly: true
-                                selectByMouse: true
-                                selectByKeyboard: true
-                                // A plain click does not take the keyboard
-                                // from the input (as the Text this was); a
-                                // selection does, so the keys of the
-                                // selection (chat.quote, Copy) reach it. The
-                                // selection stays when the keyboard leaves
-                                // (the palette, the button): the panel keeps
-                                // the one message that has it (noteSelection).
-                                activeFocusOnPress: false
-                                persistentSelection: true
-                                cursorVisible: false
-                                selectionColor: Roost.theme.selection
-                                selectedTextColor: Roost.theme.textStrong
-                                // A link of the answer opens in the
-                                // browser; the scheme of the text is not the
-                                // text's to choose, so only these three open.
-                                onLinkActivated: link => {
-                                    if (/^(https?|mailto):/i.test(link)) {
-                                        Qt.openUrlExternally(link);
-                                    } else {
-                                        console.info("chat: a link is not opened: " + link);
-                                    }
-                                }
+                                spacing: 4
 
-                                HoverHandler {
-                                    cursorShape: assistantText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
-                                }
+                                // The count of the parts is the model, not the
+                                // parts: while a message streams, the parts
+                                // that did not change keep their items (and
+                                // their selection).
+                                Repeater {
+                                    id: parts
 
-                                onSelectedTextChanged: {
-                                    root.noteSelection(assistantText);
-                                    if (selectedText !== "") {
-                                        forceActiveFocus();
-                                    }
-                                }
+                                    model: assistantRow.segments.length
 
-                                // The message cannot take text: a printable key
-                                // goes to the input, which takes the keyboard
-                                // and the text.
-                                Keys.onPressed: event => {
-                                    if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
-                                        input.forceActiveFocus();
-                                        input.insert(input.cursorPosition, event.text);
-                                        event.accepted = true;
-                                    }
-                                }
+                                    delegate: Item {
+                                        id: part
 
-                                // The context menu of the message: it only
-                                // takes the right button, so the left one
-                                // still selects text as TextEdit does on its
-                                // own.
-                                MouseArea {
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.RightButton
-                                    onClicked: assistantMenu.popup()
-                                }
+                                        required property int index
+                                        // Past the end only while a shorter message is on its way in.
+                                        readonly property var segment: assistantRow.segments[index] ?? ({
+                                                "code": false,
+                                                "html": "",
+                                                "language": "",
+                                                "text": ""
+                                            })
+                                        // The TextEdit or the block that shows it.
+                                        readonly property Item content: segment.code ? codeLoader.item : proseLoader.item
 
-                                RoostMenu {
-                                    id: assistantMenu
+                                        width: body.width
+                                        height: content ? content.implicitHeight : 0
 
-                                    objectName: "chatRowMenu"
+                                        Loader {
+                                            id: proseLoader
 
-                                    MenuRow {
-                                        objectName: "chatCopyMenuItem"
-                                        text: "Copy"
-                                        // No command of the keymap stands behind this Copy: the standard key of the platform.
-                                        key: Roost.copyKey
-                                        enabled: assistantText.selectedText !== ""
-                                        onTriggered: assistantText.copy()
-                                    }
-
-                                    MenuRow {
-                                        objectName: "chatQuoteMenuItem"
-                                        text: "Quote in Reply"
-                                        key: {
-                                            Roost.keymapRevision;
-                                            return Roost.keyOf("chat.quote");
+                                            active: !part.segment.code
+                                            width: part.width
+                                            height: item ? item.implicitHeight : 0
+                                            sourceComponent: proseText
                                         }
-                                        enabled: assistantText.selectedText !== ""
-                                        onTriggered: root.quoteSelection(assistantText)
+
+                                        Loader {
+                                            id: codeLoader
+
+                                            active: part.segment.code
+                                            width: part.width
+                                            height: item ? item.implicitHeight : 0
+                                            sourceComponent: codeBlock
+                                        }
+
+                                        // Selectable, so a part of the answer can be
+                                        // copied or quoted (chat.quote); the colour of a
+                                        // link is baked into the HTML (safeSegments), as
+                                        // TextEdit has no linkColor of its own.
+                                        Component {
+                                            id: proseText
+
+                                            TextEdit {
+                                                id: assistantText
+
+                                                // The HTML of this message. `text` follows it
+                                                // only when it differs from the last one: a
+                                                // bump of ChatMarkdown.revision (code coloured
+                                                // in any message) that leaves this HTML as it
+                                                // was would make TextEdit compare it with its
+                                                // re-serialised document, find a difference,
+                                                // rebuild the document and drop the selection.
+                                                property string html: part.segment.html
+
+                                                objectName: "chatRowText"
+                                                text: html
+                                                textFormat: TextEdit.RichText
+                                                wrapMode: TextEdit.Wrap
+                                                font: Roost.theme.rowFont
+                                                color: Roost.theme.text
+                                                readOnly: true
+                                                selectByMouse: true
+                                                selectByKeyboard: true
+                                                // A plain click does not take the keyboard
+                                                // from the input (as the Text this was); a
+                                                // selection does, so the keys of the
+                                                // selection (chat.quote, Copy) reach it. The
+                                                // selection stays when the keyboard leaves
+                                                // (the palette, the button): the panel keeps
+                                                // the one message that has it (noteSelection).
+                                                activeFocusOnPress: false
+                                                persistentSelection: true
+                                                cursorVisible: false
+                                                selectionColor: Roost.theme.selection
+                                                selectedTextColor: Roost.theme.textStrong
+                                                // A link of the answer opens in the
+                                                // browser; the scheme of the text is not the
+                                                // text's to choose, so only these three open.
+                                                onLinkActivated: link => {
+                                                    if (/^(https?|mailto):/i.test(link)) {
+                                                        Qt.openUrlExternally(link);
+                                                    } else {
+                                                        console.info("chat: a link is not opened: " + link);
+                                                    }
+                                                }
+
+                                                HoverHandler {
+                                                    cursorShape: assistantText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                                }
+
+                                                onActiveFocusChanged: assistantRow.focused += activeFocus ? 1 : -1
+
+                                                onSelectedTextChanged: {
+                                                    root.noteSelection(assistantText);
+                                                    if (selectedText !== "") {
+                                                        forceActiveFocus();
+                                                    }
+                                                }
+
+                                                // The message cannot take text: a printable key
+                                                // goes to the input, which takes the keyboard
+                                                // and the text.
+                                                Keys.onPressed: event => {
+                                                    if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
+                                                        input.forceActiveFocus();
+                                                        input.insert(input.cursorPosition, event.text);
+                                                        event.accepted = true;
+                                                    }
+                                                }
+
+                                                // The context menu of the message: it only
+                                                // takes the right button, so the left one
+                                                // still selects text as TextEdit does on its
+                                                // own.
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    acceptedButtons: Qt.RightButton
+                                                    onClicked: assistantMenu.popup()
+                                                }
+
+                                                RoostMenu {
+                                                    id: assistantMenu
+
+                                                    objectName: "chatRowMenu"
+
+                                                    MenuRow {
+                                                        objectName: "chatCopyMenuItem"
+                                                        text: "Copy"
+                                                        // No command of the keymap stands behind this Copy: the standard key of the platform.
+                                                        key: Roost.copyKey
+                                                        enabled: assistantText.selectedText !== ""
+                                                        onTriggered: assistantText.copy()
+                                                    }
+
+                                                    MenuRow {
+                                                        objectName: "chatQuoteMenuItem"
+                                                        text: "Quote in Reply"
+                                                        key: {
+                                                            Roost.keymapRevision;
+                                                            return Roost.keyOf("chat.quote");
+                                                        }
+                                                        enabled: assistantText.selectedText !== ""
+                                                        onTriggered: root.quoteSelection(assistantText)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Component {
+                                            id: codeBlock
+
+                                            ChatCodeBlock {
+                                                // `text` follows these only when they
+                                                // differ from the last ones, as the
+                                                // prose's `html` does.
+                                                html: part.segment.html
+                                                language: part.segment.language
+                                                code: part.segment.text
+                                                onHasKeyboardChanged: assistantRow.focused += hasKeyboard ? 1 : -1
+                                                onSelectionChanged: root.noteSelection(textEdit)
+                                                onTextTyped: typed => {
+                                                    input.forceActiveFocus();
+                                                    input.insert(input.cursorPosition, typed);
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

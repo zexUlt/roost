@@ -2142,6 +2142,13 @@ roost_add_qt_test(chat_highlight_test plugins/chat_highlight_test.cpp
 # `threads_std`: the exchange goes through QJSEngine, which is Qt.
 set_tests_properties(chat_highlight_test PROPERTIES LABELS threads)
 
+# The parts of a message (prose, each fenced block with its language and code):
+# QTextDocument of real markdown. The thread of the colours of code is started
+# by AsyncHighlighter, as in chat_highlight_test.
+roost_add_qt_test(chat_segments_test plugins/chat_segments_test.cpp
+    chat_segments_lib)
+set_tests_properties(chat_segments_test PROPERTIES LABELS threads)
+
 # The quote of a range of a message: QTextDocument of real markdown and html.
 roost_add_qt_test(chat_quote_test plugins/chat_quote_test.cpp chat_quote_lib)
 

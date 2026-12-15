@@ -201,6 +201,12 @@ private:
     QThread Thread_;
 };
 
+// By block number: whether the block is the first non-blank line of a fence of
+// the markdown. Empty when the fences of the text and those of the document do
+// not add up.
+std::vector<bool> FenceStarts(const QTextDocument& document,
+                              const QString& markdown);
+
 // Colours the fenced code of `document` that names a language, as the
 // character format of the text, which is what toHtml writes out. A block with
 // no language or with one that has no grammar is left as it is, and so is one

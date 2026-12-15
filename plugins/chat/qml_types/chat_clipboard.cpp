@@ -25,6 +25,10 @@ bool ChatClipboard::hasImage() const {
            !mime->hasFormat(QStringLiteral("text/plain"));
 }
 
+void ChatClipboard::setText(const QString& text) const {
+    QGuiApplication::clipboard()->setText(text);
+}
+
 QVariantMap ChatClipboard::takeImage() const {
     if (!hasImage()) {
         return {};

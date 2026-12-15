@@ -17,7 +17,7 @@ namespace {
 
 // The document as the TextEdit of the feed has it: markdown, to HTML, to a
 // document of its own. The font is the feed's (rowFont is Medium), as in
-// ChatMarkdown::html: every fragment carries font-weight 500.
+// segmentsOf: every fragment carries font-weight 500.
 std::unique_ptr<QTextDocument> Message(const QString& markdown) {
     QTextDocument parsed;
     QFont font;
