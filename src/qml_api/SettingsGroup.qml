@@ -79,12 +79,19 @@ ColumnLayout {
     Rectangle {
         id: frame
 
-        visible: group.shown
+        // Collapsed by the size, not by `visible`: the rows are in it, and a row
+        // that reads `visible` as "hidden by its author" (SettingsRow.found)
+        // would never be found again, the group never shown.
+        clip: !group.shown
         Layout.fillWidth: true
+        Layout.maximumHeight: group.shown ? Number.POSITIVE_INFINITY : 0
         implicitHeight: card.implicitHeight + 2
         // The card is no layout item of its own: the least width of the group
         // is the widest least width of its rows, else a narrow window clips them.
         Layout.minimumWidth: {
+            if (!group.shown) {
+                return 0;
+            }
             let least = 0;
             for (const row of card.children) {
                 if (row.visible && row.leastWidth !== undefined) {

@@ -2004,11 +2004,6 @@ ApplicationWindow {
     readonly property real categoryGap: 8
     // The height of the heading "Plugin pages".
     readonly property real categorySectionHeight: 30
-    // What a row of the list asks for, without the padding: the icon, the name,
-    // and for an experimental one the muted word.
-    function categoryTextWidth(category) {
-        return categoryIconSize + categoryGap + Math.ceil(categoryMetrics.advanceWidth(category.title)) + (category.experimental ? categoryGap + Math.ceil(experimentalMetrics.advanceWidth("experimental")) : 0);
-    }
     // The bottom of the first control of a page, from the top of the scroll
     // area: the title of the page, the head of the group and the first row of
     // it (its text wrapped at the least width of the row), with the padding.
@@ -2178,19 +2173,6 @@ ApplicationWindow {
         border.color: Roost.theme.line
     }
 
-    // The width of the longest name of a category, in the font of its row.
-    FontMetrics {
-        id: categoryMetrics
-
-        font: Roost.theme.rowFont
-    }
-
-    FontMetrics {
-        id: experimentalMetrics
-
-        font: Roost.theme.metaFont
-    }
-
     RowLayout {
         id: content
 
@@ -2230,6 +2212,14 @@ ApplicationWindow {
                 Layout.bottomMargin: 0
                 label: "Search settings"
                 placeholderText: "Search settings"
+                // A new query looks through all the commands and groups, not
+                // through what "Show N in Keys" left. Not the empty text:
+                // openKeysFiltered clears the field after it sets the filter.
+                onTextChanged: {
+                    if (text !== "") {
+                        root.keysFilter = "";
+                    }
+                }
                 Keys.onUpPressed: root.stepResult(-1)
                 Keys.onDownPressed: root.stepResult(1)
                 Keys.onReturnPressed: root.openResult()
@@ -2253,9 +2243,11 @@ ApplicationWindow {
                 // The longest name and the padding of its row; the list shows
                 // every category.
                 Layout.minimumWidth: {
-                    void categoryMetrics.font;
-                    void experimentalMetrics.font;
-                    return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, root.categoryTextWidth(c)), 0)) + 2 * root.categoryPadding;
+                    let widest = 0;
+                    for (let i = 0; i < categoryMeasure.count; ++i) {
+                        widest = Math.max(widest, categoryMeasure.itemAt(i)?.need ?? 0);
+                    }
+                    return widest + 2 * root.categoryPadding;
                 }
                 Layout.preferredWidth: 150
                 Layout.fillWidth: true
@@ -2268,6 +2260,37 @@ ApplicationWindow {
                 interactive: false
                 keyNavigationEnabled: false
                 boundsBehavior: Flickable.StopAtBounds
+
+                // What a row of the list asks for, without the padding: the icon, the name
+                // and for an experimental one the muted word. Measured by a Text of the same
+                // font and text as the one in the row (not by the advance of the font, which
+                // is not what the layout of the text comes to), so the list is as wide as
+                // the names need, by construction.
+                Item {
+                    visible: false
+
+                    Text {
+                        id: experimentalMeasure
+
+                        font: Roost.theme.metaFont
+                        text: "experimental"
+                    }
+
+                    Repeater {
+                        id: categoryMeasure
+
+                        model: root.categories
+
+                        delegate: Text {
+                            required property var modelData
+                            readonly property real need: root.categoryIconSize + root.categoryGap + Math.ceil(implicitWidth) + (modelData.experimental ? root.categoryGap + Math.ceil(experimentalMeasure.implicitWidth) : 0)
+
+                            font: Roost.theme.rowFont
+                            text: modelData.title
+                        }
+                    }
+                }
+
                 model: root.categories
                 // The heading of the pages of the plugins, after the built-in ones.
                 section.property: "group"
@@ -2500,6 +2523,7 @@ ApplicationWindow {
                     SectionTitle {
                         id: appearanceTitle
 
+                        Accessible.ignored: !root.pageShown("appearance")
                         text: "Appearance"
                     }
 
@@ -3060,6 +3084,7 @@ ApplicationWindow {
                     spacing: 8
 
                     SectionTitle {
+                        Accessible.ignored: !root.pageShown("updates")
                         text: "Updates"
                     }
 
@@ -3240,6 +3265,7 @@ ApplicationWindow {
                     spacing: 8
 
                     SectionTitle {
+                        Accessible.ignored: !root.pageShown("plugins")
                         text: "Plugins"
                     }
 
@@ -3474,6 +3500,7 @@ ApplicationWindow {
                         spacing: 8
 
                         SectionTitle {
+                            Accessible.ignored: !root.pageShown("plugin:" + section.pluginId)
                             text: root.pluginTitle(section.pluginId)
                         }
 
@@ -3481,6 +3508,10 @@ ApplicationWindow {
                             id: host
 
                             property Item page: section.modelData.page
+                            // False while a query collapses the page: it is
+                            // `visible` then, for its rows to be found, and
+                            // does no work for the screen (ChatSettings.onScreen).
+                            readonly property bool searchShown: !root.searching || root.pageShown("plugin:" + section.pluginId)
 
                             function attach() {
                                 if (page === null) {
@@ -3561,6 +3592,7 @@ ApplicationWindow {
                     SectionTitle {
                         id: keysTitle
 
+                        Accessible.ignored: !root.pageShown("keys")
                         text: "Keys"
                     }
 

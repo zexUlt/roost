@@ -5877,7 +5877,8 @@ private slots:
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains("gamma"),
                                  TIMEOUT_MS);
-        QVERIFY(CategoryTitles(*window).contains(FIXTURE));
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains(FIXTURE),
+                                 TIMEOUT_MS);
         // The mark is a muted word at the right of the row, not a part of the
         // name; the row of a finished plugin has none.
         // The flag comes with the list of the plugins, a moment after the
@@ -9274,8 +9275,14 @@ Item {
             }
             // A row that is not found takes no room.
             QCOMPARE(row->implicitHeight(), 0.0);
-            // (A row in a group that is not shown is not laid out.)
-            if (row->isVisible()) {
+            // (A row in a group that is not shown is not laid out: the
+            // group is collapsed by the size of its card.)
+            QQuickItem* group = row->parentItem();
+            while (group != nullptr && !group->property("shown").isValid()) {
+                group = group->parentItem();
+            }
+            if (row->isVisible() &&
+                (group == nullptr || group->property("shown").toBool())) {
                 QTRY_COMPARE_WITH_TIMEOUT(row->height(), 0.0, TIMEOUT_MS);
             }
         }
@@ -9650,9 +9657,9 @@ Item {
         QVERIFY(!IsShown(*window, "searchEmpty"));
     }
 
-    // Keys opened from the search hides the group of the file: a query for
-    // what only that group has finds nothing there.
-    void AGroupTheKeysFilterHidesIsNotFound() {
+    // Keys opened from the search hides the group of the file; a new query
+    // takes that filter away and finds it.
+    void ANewQueryAfterShowInKeysFindsTheKeymapFile() {
         QVERIFY(StartForSearch());
         auto window = OpenForSearch();
         QVERIFY(window);
@@ -9675,8 +9682,8 @@ Item {
         PressSearchKey(*window);
         QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
         TypeText(window->Window(), "keymap.json");
-        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
-        QCOMPARE(CountOf(*window, "Keys"), -1);
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Keys"), 1, TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "keysFilterLine"));
     }
 
     // "Show all" takes its own line away: the keyboard that it had goes to a
@@ -9911,6 +9918,100 @@ Item {
                           R"({"theme": "test"})"));
         QVERIFY(StartDaemon());
         shots("dark");
+    }
+
+    // A group that the query collapsed is found again by the next query: the
+    // text is cut back after an empty result.
+    void AGroupCollapsedByTheQueryIsFoundAgainAfterBackspace() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        const int before = CountOf(*window, "Appearance");
+        TypeText(window->Window(), "zz");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Appearance"), before,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+    }
+
+    // The search key selects the text; a new query typed over it finds what a
+    // fresh one finds, in a group that the old query collapsed.
+    void AQueryTypedOverASelectedOneFindsWhatAFreshOneFinds() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "scrollback");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        const int fresh = CountOf(*window, "Appearance");
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Searching(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        PressSearchKey(*window);
+        TypeText(window->Window(), "scrollback");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Appearance"), fresh,
+                                  TIMEOUT_MS);
+    }
+
+    // What a query collapsed is not in the tree of accessibility: not a
+    // heading of a page, not a field of a plugin page outside a row.
+    void WhatTheQueryCollapsedIsInvisibleToAccessibility() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        QVERIFY(WaitForFrames(*window));
+        QAccessibleInterface* root =
+            QAccessible::queryAccessibleInterface(window->Window());
+        QVERIFY(root != nullptr);
+        QStringList seen;
+        QList<QAccessibleInterface*> todo{root};
+        while (!todo.isEmpty()) {
+            QAccessibleInterface* iface = todo.takeFirst();
+            for (int i = 0; i < iface->childCount(); ++i) {
+                if (QAccessibleInterface* child = iface->child(i)) {
+                    todo.append(child);
+                }
+            }
+            auto* item = qobject_cast<QQuickItem*>(iface->object());
+            if (item == nullptr || iface->state().invisible) {
+                continue;
+            }
+            // A plugin's own item outside a row (the field of the fixture) is
+            // not ours to hide: its page is `visible`, which its rows read.
+            if (item->objectName() == "fixtureField") {
+                continue;
+            }
+            for (QQuickItem* up = item; up != nullptr; up = up->parentItem()) {
+                const QString name = up->objectName();
+                if (name.endsWith("Page") || name == "pluginSettings") {
+                    if (!up->isVisible() || up->height() <= 0) {
+                        seen << name + ": " + iface->text(QAccessible::Name) +
+                                    " " + item->metaObject()->className() +
+                                    " " + item->objectName() + " role " +
+                                    QString::number(iface->role());
+                    }
+                    break;
+                }
+            }
+        }
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join(", ")));
     }
 };
 
