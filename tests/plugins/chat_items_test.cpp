@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1174,6 +1175,48 @@ private slots:
         list.FlushQueued();
         QCOMPARE(TextsOf(list.Items()),
                  (QStringList{"Look.", "[image]", "The answer."}));
+    }
+
+    // The image of a prompt that Claude Code queued has no "[Image: source:]"
+    // after it: the file that roost wrote for the send is found by its bytes.
+    // `files` are written into the directory of the pictures first.
+    static QString PathOfQueuedImage(const QMap<QString, QByteArray>& files,
+                                     const QByteArray& sent) {
+        QTemporaryDir directory;
+        if (!directory.isValid()) {
+            return "no directory";
+        }
+        for (auto it = files.begin(); it != files.end(); ++it) {
+            WriteAll(directory.filePath(it.key()), it.value());
+        }
+        ChatList list;
+        list.Apply(
+            {{"sessionUpdate", "user_message_chunk"},
+             {"content",
+              QJsonObject{{"type", "image"},
+                          {"data", QString::fromLatin1(sent.toBase64())}}},
+             {"messageId", "source-q"}});
+        list.ResolvePictures(directory.path());
+        const QJsonObject item = list.Items().front();
+        return item.value("imagePath")
+            .toString()
+            .replace(directory.path(), "<dir>");
+    }
+
+    void AnImageOfAQueuedPromptShowsTheFileOfTheSend() {
+        QCOMPARE(
+            PathOfQueuedImage({{"a.png", "PNGDATA1"}, {"b.png", "OTHER!!!"}},
+                              "PNGDATA1"),
+            QString("<dir>/a.png"));
+    }
+
+    void AnImageWithNoFileStaysAnImage() {
+        QCOMPARE(PathOfQueuedImage({}, "PNGDATA1"), QString());
+    }
+
+    void AFileOfTheSameSizeButOtherBytesIsNoMatch() {
+        QCOMPARE(PathOfQueuedImage({{"a.png", "PNGDATA2"}}, "PNGDATA1"),
+                 QString());
     }
 
     // A prompt with a picture keeps no data of it: it is shown as `[image]`.

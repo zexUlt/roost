@@ -1,5 +1,8 @@
 #include "claude/backend/chat_items.hpp"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -355,6 +358,35 @@ void ChatList::ShowQueued(const QueuedPrompt& prompt) {
     }
 }
 
+void ChatList::ResolvePictures(const QString& directory) {
+    const QFileInfoList files =
+        QDir(directory).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
+    for (const auto& [seq, digest] : ImageDigests_) {
+        if (seq < FirstSeq_ || seq >= NextSeq_) {
+            continue;
+        }
+        QJsonObject& item = Items_[static_cast<std::size_t>(seq - FirstSeq_)];
+        if (item.contains(Key("imagePath"))) {
+            continue;
+        }
+        for (const QFileInfo& file : files) {
+            if (file.size() != digest.first || file.isSymLink()) {
+                continue;
+            }
+            QFile opened(file.filePath());
+            if (!opened.open(QIODevice::ReadOnly) ||
+                QCryptographicHash::hash(opened.readAll(),
+                                         QCryptographicHash::Sha1) !=
+                    digest.second) {
+                continue;
+            }
+            item.insert(Key("imagePath"), file.filePath());
+            Replaced(seq);
+            break;
+        }
+    }
+}
+
 void ChatList::Apply(const QJsonObject& update) {
     const QString kind = update.value(Key("sessionUpdate")).toString();
     const QJsonObject content = update.value(Key("content")).toObject();
@@ -467,6 +499,17 @@ void ChatList::Apply(const QJsonObject& update) {
     }
     if (isImageChunk) {
         ImagesWithoutPath_.push_back(NextSeq_);
+        // The data of the adapter is `data` (base64); a too big one is no
+        // sent picture.
+        const QString data = content.value(Key("data")).toString();
+        if (!data.isEmpty() && data.size() <= MAX_PICTURE_BYTES * 4 / 3 + 4) {
+            const QByteArray bytes = QByteArray::fromBase64(data.toLatin1());
+            if (!bytes.isEmpty() && bytes.size() <= MAX_PICTURE_BYTES) {
+                ImageDigests_[NextSeq_] = {
+                    bytes.size(),
+                    QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
+            }
+        }
     }
     ImageMessage_ = messageOfChunk;
     Push(std::move(item));
