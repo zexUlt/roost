@@ -252,12 +252,16 @@ void ChatModel::applyRuntime(const QVariantMap& payload) {
     const QString version = stringOf(payload, "adapterVersion");
     const qlonglong bytes =
         WholeNumber(payload.value("downloadBytes")).value_or(0);
+    const qlonglong received =
+        WholeNumber(payload.value("receivedBytes")).value_or(0);
     if (RuntimeState_ != state || RuntimeProblem_ != problem ||
-        AdapterVersion_ != version || DownloadBytes_ != bytes) {
+        AdapterVersion_ != version || DownloadBytes_ != bytes ||
+        ReceivedBytes_ != received) {
         RuntimeState_ = state;
         RuntimeProblem_ = problem;
         AdapterVersion_ = version;
         DownloadBytes_ = bytes;
+        ReceivedBytes_ = received;
         emit runtimeChanged();
     }
 }

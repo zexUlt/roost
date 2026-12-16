@@ -1892,6 +1892,63 @@ private slots:
         QVERIFY(Calls("setup").isEmpty());
     }
 
+    void TheInstallLineShowsTheShareOnceTheSizeIsKnown_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // The share of the download: none before `downloadBytes`, the same text as
+    // the settings page gives for the same bytes (AdapterDownload.js), the
+    // digits of one width. Pictures: ROOST_TEST_SNAPSHOTS.
+    void TheInstallLineShowsTheShareOnceTheSizeIsKnown() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile file(Dir_->filePath("config/settings.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QJsonDocument(QJsonObject{{"theme", "test"}}).toJson());
+            file.close();
+        }
+        Boot({{"open", Result(Snapshot({}, "idle", "installing"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const QString head = "Downloading Claude ACP adapter 1.2.3…";
+        Publish("runtime",
+                {{"state", "installing"}, {"adapterVersion", "1.2.3"}});
+        QTRY_COMPARE_WITH_TIMEOUT(Line(), head, TIMEOUT_MS);
+        // The size is not known: no share, though bytes came.
+        Publish("runtime", {{"state", "installing"},
+                            {"adapterVersion", "1.2.3"},
+                            {"receivedBytes", 100}});
+        Barrier();
+        QCOMPARE(Line(), head);
+        // The same bytes as the settings page test: 420 of 1000 is 42%.
+        Publish("runtime", {{"state", "installing"},
+                            {"adapterVersion", "1.2.3"},
+                            {"downloadBytes", 1000},
+                            {"receivedBytes", 420}});
+        QTRY_COMPARE_WITH_TIMEOUT(Line(), head + " 42%", TIMEOUT_MS);
+        const QFont font =
+            qvariant_cast<QFont>(In("chatRuntimeText")->property("font"));
+        QCOMPARE(font.featureValue(QFont::Tag("tnum")), 1U);
+        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
+        Publish("runtime", {{"state", "installing"},
+                            {"adapterVersion", "1.2.3"},
+                            {"downloadBytes", 1000},
+                            {"receivedBytes", 800}});
+        QTRY_COMPARE_WITH_TIMEOUT(Line(), head + " 80%", TIMEOUT_MS);
+    }
+
     // "Open Settings" is the command of the window with the plugin of the
     // panel, as Main.qml registers it; the panel asks nothing of the backend.
     void OpenSettingsRunsTheWindowCommandWithThePlugin() {

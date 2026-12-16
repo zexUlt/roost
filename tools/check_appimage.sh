@@ -276,7 +276,7 @@ for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
     plugins/sessions/qml/RoostSessions/libsessions_qml.so plugins/claude/plugin.json \
     plugins/logs/plugin.json plugins/logs/qml/RoostLogs/qmldir \
     plugins/logs/qml/RoostLogs/liblogs_qml.so \
-    plugins/chat/plugin.json plugins/chat/qml/ChatCodeBlocks.qml plugins/chat/qml/ChatPanel.qml plugins/chat/qml/ChatSettings.qml plugins/chat/qml/ChatWork.qml plugins/chat/qml/RoostChat/qmldir \
+    plugins/chat/plugin.json plugins/chat/qml/AdapterDownload.js plugins/chat/qml/ChatCodeBlocks.qml plugins/chat/qml/ChatPanel.qml plugins/chat/qml/ChatSettings.qml plugins/chat/qml/ChatWork.qml plugins/chat/qml/RoostChat/qmldir \
     plugins/chat/qml/RoostChat/libchat_qml.so \
     plugins/notifications/plugin.json plugins/notifications/backend/notifications-backend \
     plugins/notifications/lib/libnotifications.so \

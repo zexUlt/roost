@@ -549,7 +549,9 @@ void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
 
     model.applyRuntime({{"state", "consent"},
                         {"adapterVersion", "0.40.0"},
-                        {"downloadBytes", 184000000.0}});
+                        {"downloadBytes", 184000000.0},
+                        {"receivedBytes", 1000.0}});
+    QCOMPARE(model.receivedBytes(), 1000);
     QCOMPARE(model.runtimeState(), "consent");
     QCOMPARE(model.adapterVersion(), "0.40.0");
     QCOMPARE(model.downloadBytes(), 184000000);
@@ -559,6 +561,7 @@ void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
     QCOMPARE(model.runtimeProblem(), "archive sha256 mismatch");
     QCOMPARE(model.adapterVersion(), "");
     QCOMPARE(model.downloadBytes(), 0);
+    QCOMPARE(model.receivedBytes(), 0);
     QCOMPARE(runtime.count(), 2);
 }
 
