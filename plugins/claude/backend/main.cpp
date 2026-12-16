@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QNetworkProxyFactory>
 #include <QStandardPaths>
 
@@ -79,10 +80,19 @@ int main(int argc, char** argv) {
         "Where the pictures of the chat are kept (default <data dir>/"
         "claude-chat-images).",
         "dir");
-    parser.addOptions({imagesDir, pollMs, timeoutMs, commandTimeoutMs,
-                       newSessionTimeoutMs, jobsDir, acpStallMs, acpLockPollMs,
-                       acpLockWaitMs, acpTar, acpTimeoutMs, interruptGapMs,
-                       pasteSettleMs, statusLineTimeoutMs});
+    const QCommandLineOption dialogHook(
+        "dialog-hook", "The helper of the PermissionRequest hook.", "path");
+    const QCommandLineOption appImage(
+        "appimage", "The AppImage that runs the helper (default $APPIMAGE).",
+        "path");
+    const QCommandLineOption marketplace(
+        "marketplace", "The marketplace of the roost plugin of Claude Code.",
+        "dir");
+    parser.addOptions({dialogHook, appImage, marketplace, imagesDir, pollMs,
+                       timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
+                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
+                       acpTar, acpTimeoutMs, interruptGapMs, pasteSettleMs,
+                       statusLineTimeoutMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -156,6 +166,36 @@ int main(int argc, char** argv) {
             : roost::claude::DefaultManagedSettingsPath();
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
+    // The helper is a binary of the application, beside roostd and the
+    // adapter on macOS, in bin/ on Linux (design.md §8); the marketplace is
+    // in the directory of the plugin, where roostd starts the backend.
+    options.DialogHook = parser.value(dialogHook);
+    const QString here =
+        QFileInfo(QCoreApplication::applicationFilePath()).canonicalPath();
+    if (!parser.isSet(dialogHook)) {
+        for (const QString& candidate :
+             {here + QStringLiteral("/roost-claude-hook"),
+              here + QStringLiteral("/../../../../../bin/roost-claude-hook")}) {
+            if (QFileInfo::exists(candidate)) {
+                options.DialogHook = QDir::cleanPath(candidate);
+                break;
+            }
+        }
+    }
+    // An $APPIMAGE of another app's environment does not count: this backend
+    // has to run inside $APPDIR (as DaemonLauncher::CommandFor checks; the
+    // plugin does not link roost_core for five lines).
+    const QString appDir = QDir::cleanPath(qEnvironmentVariable("APPDIR"));
+    const bool inAppImage =
+        !qEnvironmentVariable("APPDIR").isEmpty() &&
+        (here == appDir || here.startsWith(appDir + QLatin1Char('/')));
+    options.AppImage = parser.isSet(appImage) ? parser.value(appImage)
+                       : inAppImage           ? qEnvironmentVariable("APPIMAGE")
+                                              : QString();
+    options.Marketplace =
+        parser.isSet(marketplace)
+            ? parser.value(marketplace)
+            : QDir::currentPath() + QStringLiteral("/claude-marketplace");
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 
     roost::claude::Adapter adapter(options, roost::plugin::SendStdio);

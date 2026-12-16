@@ -51,6 +51,34 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
+    // An answer of the person on the card is on its way; why it was refused.
+    property bool answeringDialog: false
+    property string dialogError: ""
+
+    function answerDialog(dialogId, answer) {
+        if (chat === null || openedRef === null || answeringDialog || Roost.commands === null) {
+            return;
+        }
+        answeringDialog = true;
+        dialogError = "";
+        const model = chat;
+        const ref = openedRef;
+        Roost.commands.run(ref.agent + ".chat.answer", {
+            "session": ref.id,
+            "dialog": dialogId,
+            "answer": answer
+        }, error => {
+            if (chat !== model) {
+                return;
+            }
+            answeringDialog = false;
+            if (error) {
+                dialogError = "Not answered: " + errorText(error);
+            }
+        // The card goes with the next status of the session.
+        });
+    }
+
     // The person asks for the terminal of the session ("Answer in terminal").
     // A slot of the window that holds this panel in place of a terminal shows
     // the terminal of the session on it (roost/PanelSlot.qml); a layout that
@@ -123,6 +151,9 @@ FocusScope {
     // `blocked` without `detail` (a question in plain text) takes a message.
     readonly property bool dialogOpen: state === "blocked" && chat !== null && !!chat.detail
     readonly property string dialogText: {
+        if (chat !== null && chat.dialog.id !== undefined) {
+            return "Answer above";
+        }
         const detail = chat ? chat.detail : "";
         return detail === "permission prompt" ? "Claude asks for permission in the terminal" : detail === "input needed" ? "Claude asks a question in the terminal" : "A dialog is open in the terminal";
     }
@@ -554,10 +585,12 @@ FocusScope {
     }
 
     // The rows of the diffs of a tool for a card: [{kind, text}], kind header,
-    // add, del or context, at most `diffRowLimit` of them, and how many were
-    // left out.
+    // add, del or context, at most `limit` of them (`diffRowLimit` if none is
+    // given; a card passes Infinity: it shows what Allow allows, whole), and
+    // how many were left out.
     readonly property int diffRowLimit: 60
-    function diffRows(diffs, title) {
+    function diffRows(diffs, title, limit) {
+        const most = limit ?? diffRowLimit;
         const rows = [];
         let left = 0;
         // The path is the title of the card when there is one diff of it.
@@ -585,7 +618,7 @@ FocusScope {
                 }
             }
             for (const row of fresh) {
-                if (rows.length < diffRowLimit) {
+                if (rows.length < most) {
                     rows.push(row);
                 } else {
                     ++left;
@@ -1097,6 +1130,49 @@ FocusScope {
 
                     function onLoadedChanged() {
                         feed.maybeLoadOlder();
+                    }
+                }
+
+                // The dialog that waits for the person is the last item of the
+                // feed (ChatDialogCard.qml).
+                footer: Item {
+                    width: feed.width
+                    height: dialogCard.visible ? dialogCard.height + Roost.theme.panelGap : 0
+
+                    ChatDialogCard {
+                        id: dialogCard
+
+                        x: 8
+                        y: Roost.theme.panelGap
+                        width: feed.column - 16
+                        dialog: root.chat !== null ? root.chat.dialog : ({})
+                        rows: root.diffRows(dialog.diffs, dialog.summary, Infinity)
+                        colorOf: kind => root.diffColor(kind)
+                        busy: root.answeringDialog
+                        error: root.dialogError
+                        onAnswered: (dialog, answer) => root.answerDialog(dialog, answer)
+                        onDialogIdChanged: {
+                            // The card takes the keyboard only from a chat that
+                            // had it: no focus stealing.
+                            if (dialogId !== "" && root.activeFocus) {
+                                forceActiveFocus(Qt.OtherFocusReason);
+                            }
+                            root.dialogError = "";
+                        }
+                        // The keyboard was in the card (a button or a field) when
+                        // the card goes: it goes back to the input, not nowhere.
+                        property bool hadKeyboard: false
+                        onActiveFocusChanged: if (visible) {
+                            hadKeyboard = activeFocus;
+                        }
+                        onVisibleChanged: {
+                            if (visible) {
+                                feed.queuePin();
+                            } else if (hadKeyboard) {
+                                hadKeyboard = false;
+                                input.forceActiveFocus(Qt.OtherFocusReason);
+                            }
+                        }
                     }
                 }
 

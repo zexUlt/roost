@@ -156,6 +156,7 @@ done < <(grep -v -e '^#' -e '^$' "$root/packaging/linux/system-libraries.txt")
         --executable "$appdir/usr/bin/roost" \
         --executable "$appdir/usr/bin/roostd" \
         --executable "$appdir/usr/lib/roost/plugins/claude/backend/claude-adapter" \
+        --executable "$appdir/usr/bin/roost-claude-hook" \
         --library "$appdir/usr/lib/roost/plugins/sessions/qml/RoostSessions/libsessions_qml.so" \
         --library "$appdir/usr/lib/roost/plugins/logs/qml/RoostLogs/liblogs_qml.so" \
         --library "$appdir/usr/lib/roost/plugins/chat/qml/RoostChat/libchat_qml.so" \

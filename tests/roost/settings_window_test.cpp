@@ -5565,6 +5565,140 @@ private slots:
                  (QJsonObject{{"allow", false}}));
     }
 
+    // The row "Answer dialogs in the chat" shows what `claude plugin list`
+    // says through the backend (dialogPlugin status), and Install and Remove
+    // are one click each that run the command and show the state it reads
+    // back. Nothing is run before the click.
+    void TheChatPageInstallsAndRemovesThePluginOfTheDialogs() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        const auto answer = [this](const QJsonObject& dialogPlugin) {
+            return testing::WriteChatAnswers(
+                ClaudeDir(),
+                {{"runtime",
+                  QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+                 {"dialogPlugin", QJsonObject{{"result", dialogPlugin}}}});
+        };
+        QVERIFY(answer({{"state", "absent"}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsAction") != nullptr &&
+                window->Find("chatDialogsAction")->isVisible(),
+            TIMEOUT_MS);
+        QQuickItem* action = window->Find("chatDialogsAction");
+        QCOMPARE(action->property("text"), QVariant("Install"));
+        QVERIFY(window->Find("chatDialogsText")
+                    ->property("text")
+                    .toString()
+                    .startsWith("Not installed."));
+        QVERIFY(window->Find("chatDialogsText")
+                    ->property("text")
+                    .toString()
+                    .contains("next start"));
+        // Only the state was asked for.
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin").size(), 1);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "status"}}));
+        QVERIFY(
+            testing::SaveSnapshot(window->Window(), "dialogs-not-installed"));
+
+        QVERIFY(answer({{"state", "installed"}}));
+        Click(*window, action);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "dialogPlugin").size(), 2,
+            TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "install"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(action->property("text"), QVariant("Remove"),
+                                  TIMEOUT_MS);
+        QVERIFY(window->Find("chatDialogsText")
+                    ->property("text")
+                    .toString()
+                    .startsWith("Installed in Claude Code."));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "dialogs-installed"));
+
+        // A step that failed is told, and the state is the one read back.
+        QVERIFY(answer({{"state", "installed"},
+                        {"problem", "plugin uninstall: no such plugin"}}));
+        Click(*window, action);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsError")->isVisible() &&
+                window->Find("chatDialogsError")
+                    ->property("text")
+                    .toString()
+                    .contains("no such plugin"),
+            TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "remove"}}));
+        QCOMPARE(action->property("text"), QVariant("Remove"));
+    }
+
+    // Installed, but the helper of its hook is gone (an AppImage of another
+    // mount): not "Installed", and the button reinstalls.
+    void ThePluginOfTheDialogsWithAMissingHelperNeedsAReinstall() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+             {"dialogPlugin",
+              QJsonObject{{"result", QJsonObject{{"state", "stale"}}}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsAction") != nullptr &&
+                window->Find("chatDialogsAction")->isVisible(),
+            TIMEOUT_MS);
+        QCOMPARE(window->Find("chatDialogsAction")->property("text"),
+                 QVariant("Reinstall"));
+        const QString text =
+            window->Find("chatDialogsText")->property("text").toString();
+        QVERIFY(text.startsWith("Installed, but its helper is gone"));
+        QVERIFY(text.contains("for all sessions"));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "dialogs-stale"));
+        Click(*window, window->Find("chatDialogsAction"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                .last()
+                .value("args")
+                .toObject(),
+            (QJsonObject{{"action", "install"}}), TIMEOUT_MS);
+    }
+
+    // The stale plugin can also be removed: a second button, only in that
+    // state.
+    void ThePluginOfTheDialogsWithAMissingHelperCanBeRemoved() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+             {"dialogPlugin",
+              QJsonObject{{"result", QJsonObject{{"state", "stale"}}}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsRemove") != nullptr &&
+                window->Find("chatDialogsRemove")->isVisible(),
+            TIMEOUT_MS);
+        Click(*window, window->Find("chatDialogsRemove"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                .last()
+                .value("args")
+                .toObject(),
+            (QJsonObject{{"action", "remove"}}), TIMEOUT_MS);
+    }
+
     // The download is in words, as the one of an update: the percent of the
     // bytes that came. Cancel stops it, and the page follows the events.
     void TheChatPageShowsTheDownloadAndCancelsIt() {

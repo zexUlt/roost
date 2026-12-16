@@ -1,0 +1,5 @@
+{
+  "name": "roost",
+  "version": "0.1.0",
+  "description": "Passes the PermissionRequest dialogs of a session to the chat of roost. With no roost running the dialog works as without the plugin."
+}

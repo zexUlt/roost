@@ -66,6 +66,8 @@ class ChatModel : public QAbstractListModel {
     // backend sends it (07-agent-adapters.md, "Фоновая работа"); empty when the
     // event has none.
     Q_PROPERTY(QVariantList work READ work NOTIFY statusChanged)
+    // The card of the dialog that waits for the person, {} when none.
+    Q_PROPERTY(QVariantMap dialog READ dialog NOTIFY statusChanged)
     // The status line of Claude Code from `status`: {rows, padding}, rows of
     // spans as the backend cut them (07-agent-adapters.md); empty when the
     // event has none.
@@ -100,6 +102,7 @@ public:
     QString mode() const { return Mode_; }
     QString modeName() const;
     QVariantList work() const { return Work_; }
+    QVariantMap dialog() const { return Dialog_; }
     QVariantMap statusLine() const { return StatusLine_; }
     QString runtimeState() const { return RuntimeState_; }
     QString runtimeProblem() const { return RuntimeProblem_; }
@@ -195,6 +198,7 @@ private:
     QString ModelId_;
     QString Mode_;
     QVariantList Work_;
+    QVariantMap Dialog_;
     QVariantMap StatusLine_;
     QString RuntimeState_;
     QString RuntimeProblem_;

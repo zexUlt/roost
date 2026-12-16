@@ -230,11 +230,13 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString model = stringOf(payload, "model");
     const QString mode = stringOf(payload, "mode");
     const QVariantList work = payload.value(QStringLiteral("work")).toList();
+    const QVariantMap dialog = ParseDialog(payload.value("dialog").toMap());
     const QVariantMap statusLine =
         payload.value(QStringLiteral("statusLine")).toMap();
     if (State_ != state || Detail_ != detail || Problem_ != problem ||
         ModelId_ != model || Mode_ != mode || Work_ != work ||
-        StatusLine_ != statusLine) {
+        Dialog_ != dialog || StatusLine_ != statusLine) {
+        Dialog_ = dialog;
         State_ = state;
         Detail_ = detail;
         Problem_ = problem;

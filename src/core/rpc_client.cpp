@@ -9,6 +9,7 @@
 
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <unistd.h>
 #ifdef __APPLE__
 #include <sys/un.h>
 #endif
@@ -59,6 +60,30 @@ qint64 PeerPidOf(qintptr descriptor) {
     return credentials.pid;
 #else
     return 0;
+#endif
+}
+
+// The uid of the other end of a connected unix socket; -1 if unknown.
+qint64 PeerUidOf(qintptr descriptor) {
+    if (descriptor < 0) {
+        return -1;
+    }
+#ifdef __APPLE__
+    uid_t uid = 0;
+    gid_t gid = 0;
+    return ::getpeereid(static_cast<int>(descriptor), &uid, &gid) == 0
+               ? static_cast<qint64>(uid)
+               : -1;
+#elif defined(__linux__)
+    ucred credentials{};
+    socklen_t length = sizeof(credentials);
+    if (::getsockopt(static_cast<int>(descriptor), SOL_SOCKET, SO_PEERCRED,
+                     &credentials, &length) != 0) {
+        return -1;
+    }
+    return credentials.uid;
+#else
+    return -1;
 #endif
 }
 
@@ -163,6 +188,7 @@ void RpcClient::Disconnect() {
 void RpcClient::OnConnected() {
     State_ = EState::Connected;
     PeerPid_ = PeerPidOf(Socket_->socketDescriptor());
+    PeerUid_ = PeerUidOf(Socket_->socketDescriptor());
     Socket_->write(std::exchange(Unsent_, {}));
 }
 

@@ -55,6 +55,15 @@ struct AdapterOptions {
     ChatRuntimeOptions Chat;
     // The reading of the sessions (chat_sessions.hpp).
     ChatOptions Reading;
+    // The helper of the `PermissionRequest` hook and the marketplace of the
+    // roost plugin of Claude Code, both of the package; the copy that is
+    // installed from goes to <Chat.DataDir>/claude-plugin. Empty: the answer
+    // of the dialogs in the chat is not offered.
+    QString DialogHook;
+    // The AppImage the backend runs from ($APPIMAGE), empty elsewhere: the hook
+    // command is then `<AppImage> --claude-hook`, not the helper in a mount.
+    QString AppImage;
+    QString Marketplace;
 };
 
 // The Claude adapter (design.md §7): lists Claude Code's background sessions
@@ -207,6 +216,9 @@ private:
     // 0 is answered by onSuccess, and a run of `claude agents` follows.
     // onFailure, if given, sees a run that exited with a code other than 0 and
     // may answer it in place of the generic error: std::nullopt keeps that.
+    // claude.chat.dialogPlugin {action: status | install | remove} -> {state:
+    // installed | absent}, read back from `claude plugin list --json`.
+    QFuture<jsonrpc::Result> RunDialogPlugin(const QJsonValue& args);
     QFuture<jsonrpc::Result> Launch(
         RunRequest request, QString verb,
         std::function<jsonrpc::Result(const RunOutput&)> onSuccess,

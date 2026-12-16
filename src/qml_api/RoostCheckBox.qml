@@ -12,6 +12,9 @@ import QtQuick.Controls
 CheckBox {
     id: control
 
+    // A round box, for one choice among several (a radio button): the same
+    // control, a circle with a dot instead of a square with a tick.
+    property bool round: false
     // The least height; the text and the paddings may make it more.
     property real minHeight: Roost.theme.controlHeight
 
@@ -22,13 +25,14 @@ CheckBox {
     leftPadding: 2 + Roost.theme.cursorRingWidth
     spacing: control.text !== "" ? 8 : 0
     Accessible.name: control.text
+    Accessible.role: control.round ? Accessible.RadioButton : Accessible.CheckBox
 
     indicator: Rectangle {
         x: control.leftPadding
         y: (control.height - height) / 2
         implicitWidth: Math.round(20 * Roost.theme.fontScale)
         implicitHeight: Math.round(20 * Roost.theme.fontScale)
-        radius: Roost.theme.radiusSmall
+        radius: control.round ? width / 2 : Roost.theme.radiusSmall
         color: !control.enabled ? Roost.theme.controlBackground : control.checked ? Roost.theme.primary : Roost.theme.inputBackground
         border.width: 1
         border.color: !control.enabled ? Roost.theme.line : control.checked ? color : Roost.theme.textMuted
@@ -37,10 +41,20 @@ CheckBox {
         Icon {
             objectName: "checkMark"
             anchors.centerIn: parent
-            visible: control.checked
+            visible: control.checked && !control.round
             size: Math.round(14 * Roost.theme.fontScale)
             color: control.enabled ? Roost.theme.primaryText : Roost.theme.textMuted
             paths: '<path d="M5 12l5 5l10 -10"/>'
+        }
+
+        Rectangle {
+            objectName: "radioDot"
+            anchors.centerIn: parent
+            visible: control.checked && control.round
+            width: Math.round(8 * Roost.theme.fontScale)
+            height: width
+            radius: width / 2
+            color: control.enabled ? Roost.theme.primaryText : Roost.theme.textMuted
         }
 
         Rectangle {
@@ -48,7 +62,7 @@ CheckBox {
             anchors.fill: parent
             anchors.margins: -(2 + Roost.theme.cursorRingWidth)
             visible: control.visualFocus
-            radius: Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
+            radius: control.round ? width / 2 : Roost.theme.radiusSmall + 2 + Roost.theme.cursorRingWidth
             color: "transparent"
             border.width: Roost.theme.cursorRingWidth
             border.color: Roost.theme.focus

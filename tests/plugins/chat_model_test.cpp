@@ -127,6 +127,7 @@ private slots:
     void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
+    void TheDialogOfAStatusIsACardUntilTheNextStatusDropsIt();
     void TheStatusLineFollowsTheStatus();
     void AwaitSnapshotStartsOverWithANewRev();
     void ASnapshotWithoutRevIsIgnored();
@@ -530,6 +531,51 @@ void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
     // An item of a kind it does not know does not replace a known one.
     model.applyEvent("items", Items(3, {Text(1, "hologram", "x")}));
     QCOMPARE(Field(model, 1, "text").toString(), "kept");
+}
+
+void ChatModelTest::TheDialogOfAStatusIsACardUntilTheNextStatusDropsIt() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QVERIFY(model.dialog().isEmpty());
+    QSignalSpy status(&model, &ChatModel::statusChanged);
+    model.applyEvent(
+        "status",
+        {{"rev", 2},
+         {"state", "blocked"},
+         {"dialog",
+          QVariantMap{
+              {"id", "7"},
+              {"kind", "permission"},
+              {"tool", "Edit"},
+              {"summary", "/a.txt"},
+              {"noSandbox", true},
+              {"suggestions", QVariantList{"mode acceptEdits", 5}},
+              {"diffs", QVariantList{QVariantMap{{"path", "/a.txt"},
+                                                 {"oldText", "a\nb\n"},
+                                                 {"newText", "a\nc\n"}}}}}}});
+    QCOMPARE(model.dialog().value("id"), "7");
+    QCOMPARE(model.dialog().value("kind"), "permission");
+    QCOMPARE(model.dialog().value("noSandbox"), true);
+    QCOMPARE(model.dialog().value("inBackground"), false);
+    QCOMPARE(model.dialog().value("suggestions").toList(),
+             QVariantList{"mode acceptEdits"});
+    const QVariantList diffs = model.dialog().value("diffs").toList();
+    QCOMPARE(diffs.size(), 1);
+    QVERIFY(!diffs.at(0).toMap().value("hunks").toList().isEmpty());
+    // A card of a kind the model does not know, or with no id, is no card.
+    model.applyEvent("status",
+                     {{"rev", 3},
+                      {"state", "blocked"},
+                      {"dialog", QVariantMap{{"id", "8"}, {"kind", "other"}}}});
+    QVERIFY(model.dialog().isEmpty());
+    model.applyEvent("status",
+                     {{"rev", 4},
+                      {"state", "blocked"},
+                      {"dialog", QVariantMap{{"id", "9"}, {"kind", "plan"}}}});
+    QCOMPARE(model.dialog().value("id"), "9");
+    model.applyEvent("status", {{"rev", 5}, {"state", "working"}});
+    QVERIFY(model.dialog().isEmpty());
+    QCOMPARE(status.count(), 4);
 }
 
 // The status line of Claude Code comes in `status` as the backend cut it, and

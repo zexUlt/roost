@@ -1,0 +1,11 @@
+{
+  "name": "roost",
+  "owner": { "name": "roost" },
+  "plugins": [
+    {
+      "name": "roost",
+      "source": "./roost",
+      "description": "Lets the chat of roost answer the permission, question and plan dialogs of Claude Code sessions"
+    }
+  ]
+}
