@@ -487,6 +487,23 @@ ApplicationWindow {
         return searching || shownKey === key;
     }
 
+    // The room above a page: the pages of the form are 8 apart, and one that is
+    // collapsed (or alone) takes none, which a layout's `spacing` cannot say.
+    function pageGap(key) {
+        if (!searching || !pageShown(key)) {
+            return 0;
+        }
+        for (const other of pageKeys()) {
+            if (other === key) {
+                return 0;
+            }
+            if (pageShown(other)) {
+                return 8;
+            }
+        }
+        return 0;
+    }
+
     // The results in the order of the form: the rows found, page after page,
     // and the commands of Keys at the end of their page.
     function resultList() {
@@ -2431,7 +2448,7 @@ ApplicationWindow {
                 // The always-on bar lies over the right edge: the right ring
                 // (outside the column) stops before it.
                 width: parent.width - 2 * root.ringSpace - scroll.ScrollBar.vertical.width
-                spacing: 8
+                spacing: 0
 
                 Label {
                     id: settingsErrorLine
@@ -2439,6 +2456,7 @@ ApplicationWindow {
                     objectName: "settingsError"
                     Layout.fillWidth: true
                     visible: text !== ""
+                    Layout.bottomMargin: visible ? 8 : 0
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
                     textFormat: Text.PlainText
@@ -2476,7 +2494,7 @@ ApplicationWindow {
                     clip: !root.pageShown("appearance")
                     Accessible.ignored: !root.pageShown("appearance")
                     Layout.maximumHeight: root.pageShown("appearance") ? Number.POSITIVE_INFINITY : 0
-                    Layout.topMargin: root.pageShown("appearance") ? 0 : -pages.spacing
+                    Layout.topMargin: root.pageGap("appearance")
                     spacing: 8
 
                     SectionTitle {
@@ -3038,7 +3056,7 @@ ApplicationWindow {
                     clip: !root.pageShown("updates")
                     Accessible.ignored: !root.pageShown("updates")
                     Layout.maximumHeight: root.pageShown("updates") ? Number.POSITIVE_INFINITY : 0
-                    Layout.topMargin: root.pageShown("updates") ? 0 : -pages.spacing
+                    Layout.topMargin: root.pageGap("updates")
                     spacing: 8
 
                     SectionTitle {
@@ -3218,7 +3236,7 @@ ApplicationWindow {
                     clip: !root.pageShown("plugins")
                     Accessible.ignored: !root.pageShown("plugins")
                     Layout.maximumHeight: root.pageShown("plugins") ? Number.POSITIVE_INFINITY : 0
-                    Layout.topMargin: root.pageShown("plugins") ? 0 : -pages.spacing
+                    Layout.topMargin: root.pageGap("plugins")
                     spacing: 8
 
                     SectionTitle {
@@ -3452,7 +3470,7 @@ ApplicationWindow {
                         clip: !root.pageShown("plugin:" + pluginId)
                         Accessible.ignored: !root.pageShown("plugin:" + pluginId)
                         Layout.maximumHeight: root.pageShown("plugin:" + pluginId) ? Number.POSITIVE_INFINITY : 0
-                        Layout.topMargin: root.pageShown("plugin:" + pluginId) ? 0 : -pages.spacing
+                        Layout.topMargin: root.pageGap("plugin:" + pluginId)
                         spacing: 8
 
                         SectionTitle {
@@ -3537,7 +3555,7 @@ ApplicationWindow {
                     clip: !root.pageShown("keys")
                     Accessible.ignored: !root.pageShown("keys")
                     Layout.maximumHeight: root.pageShown("keys") ? Number.POSITIVE_INFINITY : 0
-                    Layout.topMargin: root.pageShown("keys") ? 0 : -pages.spacing
+                    Layout.topMargin: root.pageGap("keys")
                     spacing: 8
 
                     SectionTitle {

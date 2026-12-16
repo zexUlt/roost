@@ -9853,6 +9853,23 @@ Item {
                 window->Singleton->theme()->uiFont().pointSizeF() < 20.0,
                 TIMEOUT_MS);
 
+            // A row that its author hides is no result: the page says so.
+            for (int i = 0; i < 4; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Backspace);
+            }
+            TypeText(window->Window(), "colors");
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"),
+                                     TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(
+                testing::SaveSnapshot(window->Window(), prefix + "-colors"));
+            for (int i = 0; i < 6; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Backspace);
+            }
+            TypeText(window->Window(), "font");
+            QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                     TIMEOUT_MS);
+
             QTest::keyClick(window->Window(), Qt::Key_Down, Qt::NoModifier);
             TypeText(window->Window(), "zzz");
             QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"),
