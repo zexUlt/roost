@@ -588,29 +588,32 @@ private slots:
     void TheWindowFollowsTheModel_data() {
         QTest::addColumn<QString>("id");
         QTest::addColumn<qint64>("window");
-        const qint64 K = 1000;
-        QTest::newRow("opus-5-5") << "claude-opus-5-5" << 1000 * K;
-        QTest::newRow("opus-5-5 [1m]") << "claude-opus-5-5[1m]" << 1000 * K;
-        QTest::newRow("opus-4-7") << "claude-opus-4-7" << 1000 * K;
-        QTest::newRow("sonnet-5") << "claude-sonnet-5" << 1000 * K;
-        QTest::newRow("sonnet-5 [1m]") << "claude-sonnet-5[1m]" << 1000 * K;
-        QTest::newRow("haiku-5-5") << "claude-haiku-5-5" << 1000 * K;
-        QTest::newRow("haiku-5-5 [1m]") << "claude-haiku-5-5[1m]" << 1000 * K;
-        QTest::newRow("haiku-4-5") << "claude-haiku-4-5" << 200 * K;
-        QTest::newRow("fable-5-2") << "claude-fable-5-2" << 1000 * K;
-        QTest::newRow("fable-5-2 [1m]") << "claude-fable-5-2[1m]" << 1000 * K;
-        QTest::newRow("opus-4-6") << "claude-opus-4-6" << 200 * K;
-        QTest::newRow("opus-4-6 [1m]") << "claude-opus-4-6[1m]" << 1000 * K;
-        QTest::newRow("sonnet-4-6") << "claude-sonnet-4-6" << 200 * K;
-        QTest::newRow("sonnet-4-6 [1m]") << "claude-sonnet-4-6[1m]" << 1000 * K;
+        const qint64 kilo = 1000;
+        QTest::newRow("opus-5-5") << "claude-opus-5-5" << 1000 * kilo;
+        QTest::newRow("opus-5-5 [1m]") << "claude-opus-5-5[1m]" << 1000 * kilo;
+        QTest::newRow("opus-4-7") << "claude-opus-4-7" << 1000 * kilo;
+        QTest::newRow("sonnet-5") << "claude-sonnet-5" << 1000 * kilo;
+        QTest::newRow("sonnet-5 [1m]") << "claude-sonnet-5[1m]" << 1000 * kilo;
+        QTest::newRow("haiku-5-5") << "claude-haiku-5-5" << 1000 * kilo;
+        QTest::newRow("haiku-5-5 [1m]")
+            << "claude-haiku-5-5[1m]" << 1000 * kilo;
+        QTest::newRow("haiku-4-5") << "claude-haiku-4-5" << 200 * kilo;
+        QTest::newRow("fable-5-2") << "claude-fable-5-2" << 1000 * kilo;
+        QTest::newRow("fable-5-2 [1m]")
+            << "claude-fable-5-2[1m]" << 1000 * kilo;
+        QTest::newRow("opus-4-6") << "claude-opus-4-6" << 200 * kilo;
+        QTest::newRow("opus-4-6 [1m]") << "claude-opus-4-6[1m]" << 1000 * kilo;
+        QTest::newRow("sonnet-4-6") << "claude-sonnet-4-6" << 200 * kilo;
+        QTest::newRow("sonnet-4-6 [1m]")
+            << "claude-sonnet-4-6[1m]" << 1000 * kilo;
         QTest::newRow("opus-4 with a date")
-            << "claude-opus-4-20250514" << 200 * K;
+            << "claude-opus-4-20250514" << 200 * kilo;
         QTest::newRow("opus-5-5 with a date")
-            << "claude-opus-5-5-20260101" << 1000 * K;
+            << "claude-opus-5-5-20260101" << 1000 * kilo;
         QTest::newRow("opus-4-6 with a date")
-            << "claude-opus-4-6-20260101" << 200 * K;
-        QTest::newRow("unknown") << "some-model" << 200 * K;
-        QTest::newRow("empty") << "" << 200 * K;
+            << "claude-opus-4-6-20260101" << 200 * kilo;
+        QTest::newRow("unknown") << "some-model" << 200 * kilo;
+        QTest::newRow("empty") << "" << 200 * kilo;
     }
 
     void TheWindowFollowsTheModel() {
