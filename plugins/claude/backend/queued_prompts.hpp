@@ -43,6 +43,11 @@ public:
 
     const std::vector<QueuedPrompt>& Prompts() const { return Prompts_; }
 
+    // The record types, attachment types and notification statuses that the
+    // scan met and does not know, one line for each, once per chat: the name
+    // of the kind and nothing of the file's content.
+    QStringList TakeWarnings();
+
     // The `model` of the last assistant message and the `permissionMode` of
     // the last `permission-mode` record; empty while the file has none.
     const QString& Model() const { return Model_; }
@@ -62,6 +67,7 @@ public:
 
 private:
     void Reset();
+    void NoteKinds(QByteArrayView line);
 
     std::vector<QueuedPrompt> Prompts_;
     QString Model_;
@@ -70,6 +76,8 @@ private:
     qint64 Turns_ = 0;
     qint64 Compactions_ = 0;
     BackgroundWork Work_;
+    // Kept by Reset, like the one of Work_.
+    UnknownKinds Unknown_;
     // The last prompt still takes the keys of the records after it.
     bool Collecting_ = false;
     unsigned long long Inode_ = 0;

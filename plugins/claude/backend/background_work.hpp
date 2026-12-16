@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <vector>
 
@@ -50,6 +51,21 @@ struct WorkItem {
     qint64 UnverifiedSince = 0;
 };
 
+// The kinds that the reader of a transcript meets and does not know: a line
+// for each kind once, with the name of the kind and nothing of the file's
+// content, for the log of the backend.
+class UnknownKinds {
+public:
+    // `what` says what the kind is of ("record type"), `name` is read from
+    // the file: a name that is no identifier is told as `(odd name)`.
+    void Note(const QString& what, QByteArrayView name);
+    QStringList Take();
+
+private:
+    QSet<QString> Seen_;
+    QStringList Warnings_;
+};
+
 class BackgroundWork {
 public:
     // How long a finished shell or monitor stays in the list, ms.
@@ -78,6 +94,9 @@ public:
 
     const std::vector<WorkItem>& Items() const { return Items_; }
 
+    // The statuses of notifications that are not known, once each.
+    QStringList TakeWarnings() { return Unknown_.Take(); }
+
 private:
     WorkItem* Find(const QString& toolUseId, const QString& taskId);
     void Start(const QJsonObject& block, qint64 at);
@@ -90,6 +109,8 @@ private:
     bool WaitsForResult(QByteArrayView line) const;
 
     std::vector<WorkItem> Items_;
+    // Kept by Clear: a status is told once per chat, not once per rescan.
+    UnknownKinds Unknown_;
     // `TaskStop` calls that have no result yet: call id to `task_id`.
     QHash<QString, QString> Stops_;
     // Subagent transcripts: call id to the file, and the metas read so far.
