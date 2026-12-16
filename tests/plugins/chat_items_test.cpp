@@ -193,7 +193,7 @@ QByteArray Result(const QString& id, const QJsonObject& named, qint64 at,
 // `toolUseId` and `status` leave their tags out.
 QByteArray Notice(const QString& taskId, const QString& toolUseId,
                   const QString& status, const QString& summary, qint64 at,
-                  const QString& event = {}) {
+                  const QString& event = {}, const QString& result = {}) {
     QString text = "<task-notification>\n<task-id>" + taskId + "</task-id>\n";
     if (!toolUseId.isEmpty()) {
         text += "<tool-use-id>" + toolUseId + "</tool-use-id>\n";
@@ -204,6 +204,9 @@ QByteArray Notice(const QString& taskId, const QString& toolUseId,
     text += "<summary>" + summary + "</summary>\n";
     if (!event.isEmpty()) {
         text += "<event>" + event + "</event>\n";
+    }
+    if (!result.isEmpty()) {
+        text += "<result>" + result + "</result>\n";
     }
     text += "</task-notification>";
     return Compact(
@@ -1383,6 +1386,29 @@ private slots:
         QCOMPARE(Work(scanner, t0 + 11000 + 30'000),
                  (QStringList{"shell:sh*", "monitor:mon*"}));
         QCOMPARE(Work(scanner, t0 + 15000 + 30'001), (QStringList{}));
+    }
+
+    // A subagent that handed its report back with SubagentHandback is done,
+    // although the notice says that it waits for its own background work.
+    void ASubagentThatHandedBackItsReportEnds() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Use("Agent", "bg",
+                 {{"description", "Fix it"}, {"run_in_background", true}}, t0),
+             Result("bg", {{"isAsync", true}, {"agentId", "agent-bg"}},
+                    t0 + 100)});
+        QCOMPARE(Work(scanner, t0 + 200), (QStringList{"agent:bg"}));
+        FeedAll(
+            scanner,
+            {Notice("agent-bg", "bg", "completed",
+                    "Agent \"Fix it\" is waiting on its own background work",
+                    t0 + 300, {},
+                    "This agent's report was delivered to you as a "
+                    "message from \"agent-bg\" (its SubagentHandback "
+                    "call). Read it there.")});
+        QCOMPARE(Work(scanner, t0 + 400), (QStringList{}));
     }
 
     // A call that did not start anything (its result is an error) is not work;
