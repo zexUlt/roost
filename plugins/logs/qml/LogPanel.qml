@@ -275,6 +275,12 @@ FocusScope {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
+        // No delegates made ahead: the view makes those asynchronously, and a
+        // reset of the model that leaves fewer rows (a filter) makes it cancel
+        // the one in the making by its old index, which Qt warns about
+        // (QQuickItemViewPrivate::clear, qquickitemview.cpp). A line is one
+        // Text: it is made in the frame that shows it.
+        cacheBuffer: 0
         model: logModel
         activeFocusOnTab: true
         keyNavigationEnabled: false
