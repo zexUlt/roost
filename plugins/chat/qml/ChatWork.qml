@@ -292,6 +292,8 @@ RowLayout {
                 "failed": entry.failed === true
             };
         })
+        // The rows are of more than one kind: only then they have headers.
+        readonly property bool sectioned: rows.some(row => row.kind !== rows[0].kind)
         property string cursorId: ""
 
         // Tabler Icons: robot, terminal-2, eye (as in the buttons).
@@ -387,8 +389,8 @@ RowLayout {
                 root.callRequested(id);
             }
 
-            // A list of one kind needs no header.
-            section.property: popup.kinds.length > 1 ? "section" : ""
+            // Headers only when the rows are of more than one kind.
+            section.property: popup.sectioned ? "section" : ""
             section.criteria: ViewSection.FullString
             section.delegate: Text {
                 required property string section
