@@ -1,7 +1,7 @@
 import QtQuick
 
 Column {
-    spacing: 8
+    spacing: Roost.theme.space
     padding: 0
     topPadding: 24
     anchors.leftMargin: -12
@@ -12,7 +12,8 @@ Column {
     leftPadding: 39 // grid-exception: 18-style.md, an icon in the field
     readonly property real rowGap: 3
     text: "spacing: 6"
-    Row { spacing: 8; leftPadding: 4 }
-    Item { anchors.margins: 4 }
-    Item { anchors.margins: 4 /* a gap */ }
+    Row { spacing: Roost.theme.space; leftPadding: Roost.theme.spaceSmall }
+    Item { anchors.margins: Roost.theme.spaceSmall }
+    Item { anchors.margins: -Roost.theme.spaceSmall /* a gap */ }
+    anchors.topMargin: 8 // grid-exception: 18-style.md, a test of the marker
 }

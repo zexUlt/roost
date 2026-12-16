@@ -871,7 +871,7 @@ FocusScope {
                 id: problemText
 
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: Roost.theme.space
                 text: root.chat ? "This session cannot be read: " + root.oneLine(root.chat.problem) : ""
                 wrapMode: Text.Wrap
                 font: Roost.theme.metaFont
@@ -1458,7 +1458,7 @@ FocusScope {
                                 x: 8
                                 y: 4
                                 width: feed.column - 16
-                                spacing: 8
+                                spacing: Roost.theme.space
 
                                 Icon {
                                     Layout.alignment: Qt.AlignVCenter
@@ -1572,7 +1572,7 @@ FocusScope {
                                             readonly property real iconSize: planIcon.size
 
                                             width: planColumn.width
-                                            spacing: 8
+                                            spacing: Roost.theme.space
 
                                             FontMetrics {
                                                 id: planMetrics
@@ -1698,7 +1698,7 @@ FocusScope {
                                 x: 8
                                 y: 4
                                 width: parent.width - 16
-                                spacing: 4
+                                spacing: Roost.theme.spaceSmall
 
                                 Rectangle {
                                     id: pill
@@ -1914,7 +1914,7 @@ FocusScope {
                                         x: 8
                                         y: 8
                                         width: parent.width - 16
-                                        spacing: 4
+                                        spacing: Roost.theme.spaceSmall
 
                                         Column {
                                             width: parent.width
@@ -2103,7 +2103,7 @@ FocusScope {
                 z: 2
                 x: Math.round((feed.column - width) / 2)
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
+                anchors.bottomMargin: Roost.theme.space
                 // Tabler Icons, icons/outline/arrow-down.svg (THIRD_PARTY_LICENSES).
                 paths: '<path d="M12 5l0 14"/><path d="M18 13l-6 6"/><path d="M6 13l6 6"/>'
                 // Not while following: the content grows before the pin is
@@ -2142,8 +2142,8 @@ FocusScope {
             objectName: "chatStateLine"
             Layout.fillWidth: true
             Layout.maximumWidth: root.columnWidth - 16
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignLeft
             visible: root.feedShown && root.stateText !== ""
             spacing: Roost.theme.rowGap * 2
@@ -2238,8 +2238,8 @@ FocusScope {
 
             Layout.fillWidth: true
             Layout.maximumWidth: root.columnWidth - 16
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignLeft
             Layout.preferredHeight: field.implicitHeight
             visible: root.feedShown
@@ -2295,7 +2295,7 @@ FocusScope {
                             wrapMode: TextEdit.Wrap
                             placeholderText: root.dialogOpen ? root.dialogText : "Message"
                             leftPadding: 12
-                            rightPadding: 4
+                            rightPadding: Roost.theme.spaceSmall
                             topPadding: Roost.theme.space
                             bottomPadding: Roost.theme.space
                             font: Roost.theme.uiFont
@@ -2395,8 +2395,8 @@ FocusScope {
             Layout.fillWidth: true
             // In the column of the field, from its left edge.
             Layout.maximumWidth: root.columnWidth - 16
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignLeft
             visible: root.chat !== null && root.feedShown && (root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
@@ -2454,8 +2454,8 @@ FocusScope {
             active: root.feedShown
             Layout.fillWidth: true
             Layout.maximumWidth: root.columnWidth - 16
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignLeft
             onColumnsRequested: columns => root.sendColumns(columns)
             onFocusReturned: input.forceActiveFocus()

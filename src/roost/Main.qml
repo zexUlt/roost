@@ -1036,7 +1036,7 @@ ApplicationWindow {
                 id: bannerRow
 
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: Roost.theme.space
                 spacing: 12
 
                 Label {
@@ -1149,8 +1149,8 @@ ApplicationWindow {
                 id: updateRow
 
                 anchors.fill: parent
-                anchors.margins: 4
-                spacing: 4
+                anchors.margins: Roost.theme.spaceSmall
+                spacing: Roost.theme.spaceSmall
 
                 UpdateStatus {
                     objectName: "updateText"
@@ -1164,7 +1164,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.minimumWidth: Math.max(installButton.implicitWidth, linkButton.implicitWidth, dismissButton.implicitWidth)
                     Layout.preferredWidth: 0
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     FormButton {
                         id: installButton
@@ -1316,7 +1316,7 @@ ApplicationWindow {
 
                 objectName: "problemsList"
                 anchors.fill: parent
-                anchors.margins: 4
+                anchors.margins: Roost.theme.spaceSmall
                 clip: true
                 ScrollBar.vertical: ScrollBar {}
                 model: root.shownProblems

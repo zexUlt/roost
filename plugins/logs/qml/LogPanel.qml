@@ -188,10 +188,10 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 8
+        anchors.margins: Roost.theme.space
         columns: oneRow ? 4 : 3
-        columnSpacing: 8
-        rowSpacing: 8
+        columnSpacing: Roost.theme.space
+        rowSpacing: Roost.theme.space
 
         RoostComboBox {
             id: levelFilter
@@ -269,12 +269,18 @@ FocusScope {
         anchors.right: parent.right
         anchors.top: filters.bottom
         anchors.bottom: parent.bottom
-        anchors.topMargin: 8
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.topMargin: Roost.theme.space
+        anchors.leftMargin: Roost.theme.space
+        anchors.rightMargin: Roost.theme.space
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
+        // No delegates made ahead: the view makes those asynchronously, and a
+        // reset of the model that leaves fewer rows (a filter) makes it cancel
+        // the one in the making by its old index, which Qt warns about
+        // (QQuickItemViewPrivate::clear, qquickitemview.cpp). A line is one
+        // Text: it is made in the frame that shows it.
+        cacheBuffer: 0
         model: logModel
         activeFocusOnTab: true
         keyNavigationEnabled: false
@@ -435,7 +441,7 @@ FocusScope {
         anchors.right: list.right
         anchors.bottom: list.bottom
         anchors.rightMargin: (list.ScrollBar.vertical ? list.ScrollBar.vertical.width : 0) + 8
-        anchors.bottomMargin: 8
+        anchors.bottomMargin: Roost.theme.space
         visible: !root.following
         Accessible.name: "To end"
         onClicked: {
