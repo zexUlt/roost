@@ -75,7 +75,7 @@ PanelCard {
                 // The plate has room around the text (design.md §18, sizes
                 // without tokens).
                 horizontalPadding: 12
-                verticalPadding: 6
+                verticalPadding: 6 // grid-exception: 18-style.md, plate of a tab
                 onClicked: stack.choose(index)
 
                 // The Fusion bevel is replaced: the current tab is a `surface`

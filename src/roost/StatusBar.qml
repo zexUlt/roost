@@ -118,7 +118,7 @@ Rectangle {
                 radius: 3
                 color: Roost.theme.accent
                 anchors.right: parent.horizontalCenter
-                anchors.rightMargin: -11
+                anchors.rightMargin: -11 // grid-exception: the dot sits on the corner of its icon
                 anchors.top: parent.top
                 anchors.topMargin: 4
             }

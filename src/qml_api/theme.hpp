@@ -124,6 +124,10 @@ class Theme : public QObject {
     Q_PROPERTY(int cornerInset READ cornerInset CONSTANT)
     Q_PROPERTY(int radiusControl READ radiusControl CONSTANT)
     Q_PROPERTY(int radiusSmall READ radiusSmall CONSTANT)
+    // The steps of the 4-grid: inside a control, and between controls of a
+    // group.
+    Q_PROPERTY(int spaceSmall READ spaceSmall CONSTANT)
+    Q_PROPERTY(int space READ space CONSTANT)
     Q_PROPERTY(int windowMargin READ windowMargin CONSTANT)
     Q_PROPERTY(int panelGap READ panelGap CONSTANT)
     // The text column of the chat, in characters of its row font, and the
@@ -279,6 +283,8 @@ public:
     }
     static constexpr int radiusControl() { return 6; }
     static constexpr int radiusSmall() { return 5; }
+    static constexpr int spaceSmall() { return 4; }
+    static constexpr int space() { return 8; }
     static constexpr int windowMargin() { return 16; }
     static constexpr int panelGap() { return 12; }
     static constexpr int readableColumns() { return 80; }

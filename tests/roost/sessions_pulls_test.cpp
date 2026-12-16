@@ -513,6 +513,25 @@ private slots:
         QVERIFY(failing->isVisible());
     }
 
+    // The button goes narrow exactly when its full caption does not fit its
+    // room: the threshold is the width of the full button, not a number.
+    void TheButtonGoesNarrowWhenItsFullWidthDoesNotFit() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(PullsButton()->property("caption").toString(),
+                                  "1 · 1 failing", TIMEOUT_MS);
+        const qreal full = PullsButton()->implicitWidth();
+
+        PullsButton()->setProperty("room", full - 1);
+        QTRY_VERIFY_WITH_TIMEOUT(PullsButton()->property("narrow").toBool(),
+                                 TIMEOUT_MS);
+        PullsButton()->setProperty("room", full);
+        QTRY_VERIFY_WITH_TIMEOUT(!PullsButton()->property("narrow").toBool(),
+                                 TIMEOUT_MS);
+    }
+
     void
     TheButtonOfTheHeadShowsTheCountAndTheWorstStateAndIsAbsentWithoutPulls() {
         Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });

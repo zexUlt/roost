@@ -135,7 +135,7 @@ ApplicationWindow {
         Keys.onEscapePressed: root.close()
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
-        spacing: 6
+        spacing: Roost.theme.space
 
         Image {
             objectName: "aboutIcon"

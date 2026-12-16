@@ -2662,7 +2662,7 @@ FocusScope {
             readonly property bool hasCategoryColor: model.colorIndex >= 0
             readonly property color categoryColor: hasCategoryColor ? root.categoryColors[model.colorIndex % root.categoryColors.length] : "transparent"
             // The room of a row above and below its text.
-            readonly property real textPadding: 6
+            readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
 
             width: ListView.view.width
@@ -3526,7 +3526,7 @@ FocusScope {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            padding: 18
+            padding: Roost.theme.panelPadding
             leftPadding: 20
             color: Roost.theme.textMuted
             font: Roost.theme.metaFont
@@ -3675,7 +3675,7 @@ FocusScope {
                     objectName: "sessionsPromptInput"
                     Accessible.name: promptLabel.text
                     anchors.left: promptLabel.right
-                    anchors.leftMargin: 6
+                    anchors.leftMargin: Roost.theme.space
                     anchors.right: parent.right
                     anchors.rightMargin: Roost.theme.panelPadding + 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -3788,7 +3788,7 @@ FocusScope {
         Column {
             anchors.fill: parent
             anchors.margins: 12
-            spacing: 10
+            spacing: Roost.theme.panelGap
 
             Label {
                 objectName: "helpHeading"
