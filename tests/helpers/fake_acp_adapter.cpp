@@ -25,8 +25,7 @@
 // The service session of the limits (design.md §7), steered by quota.json:
 //   {newSession: "error"?,      `session/new` answers an error, else a session
 //                               `quota-session-<n>` (the n-th, over all runs)
-//    lateNew: true?,            the first `session/new` is answered only when
-//                               the next request of the client has come
+//    hangNew: true?,            `session/new` is never answered
 //    stderr: line?,             the second adapter writes it at `initialize`
 //    noCapability: true?,       `initialize` has no `agentCapabilities.quota`
 //    steps: [step...]}          the n-th `quota/status` (over all runs) does
@@ -301,8 +300,8 @@ void WaitForNextRequest() {
 
 void NewSession(const QJsonValue& id) {
     const int n = Count(QStringLiteral("quota-new.count"));
-    if (n == 0 && ReadJson("quota.json").value("lateNew").toBool()) {
-        WaitForNextRequest();
+    if (ReadJson("quota.json").value("hangNew").toBool()) {
+        return;
     }
     if (ReadJson("quota.json").value("newSession").toString() == "error") {
         Reply(id, {{"error", QJsonObject{{"code", -32603},

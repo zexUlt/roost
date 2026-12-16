@@ -332,6 +332,8 @@ struct ChatSessions::Chat {
     std::optional<PendingDialog> Dialog;
     // The status line of Claude Code; made with the first open.
     std::unique_ptr<StatusLine> Line;
+    // The status line has a setting (it is kept while a warm chat has no line).
+    bool LineConfigured = false;
     int Columns = 80;
 };
 
@@ -362,13 +364,19 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
         Runtime_.AdapterAnswered();
         // Lazily, once the reader is ready: the opening of a chat does not
         // wait for it.
-        QuotaReader_.Start();
+        SyncQuota();
     });
     // The adapter of the limits lives as long as the one that reads.
-    connect(&Reader_, &AcpReader::Exited, this, [this] {
+    connect(&Reader_, &AcpReader::Exited, this, [this](bool unexpected) {
         QuotaReader_.Stop();
-        // No restart of it while the reader is gone.
-        Quota_.Stop();
+        // No restart of it while the reader is gone; after a crash the wait
+        // of the backoff is kept, so that a loop of crashes is not a loop of
+        // `claude` processes.
+        if (unexpected) {
+            Quota_.Lost();
+        } else {
+            Quota_.Stop();
+        }
     });
     connect(&Reader_, &AcpReader::Failed, this,
             [this](const QString& problem, bool beforeAnswer) {
@@ -1142,8 +1150,26 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
                         .ManagedSettings = Options_.ManagedSettings},
         Options_.StatusLineDebounce, Options_.StatusLineTimeout);
     Chat* self = &chat;
-    connect(chat.Line.get(), &StatusLine::Changed, this,
-            [this, self] { PublishStatus(*self); });
+    connect(chat.Line.get(), &StatusLine::Changed, this, [this, self] {
+        self->LineConfigured = self->Line->Configured();
+        PublishStatus(*self);
+        SyncQuota();
+    });
+}
+
+// The limits are read only for a status line: with none configured, no second
+// adapter and no `claude` of its own.
+void ChatSessions::SyncQuota() {
+    bool wanted = false;
+    for (const auto& [id, chat] : Chats_) {
+        wanted = wanted || chat->LineConfigured;
+    }
+    if (!wanted) {
+        QuotaReader_.Stop();
+        Quota_.Stop();
+    } else if (Reader_.Initialized()) {
+        Quota_.Begin();
+    }
 }
 
 bool ChatSessions::Close(const QString& id) {
@@ -1168,6 +1194,7 @@ bool ChatSessions::Close(const QString& id) {
         if (Chats_.empty()) {
             Reader_.Stop();
         }
+        SyncQuota();
         return true;
     }
     MakeWarm(chat);
@@ -1191,6 +1218,7 @@ void ChatSessions::MakeWarm(Chat& chat) {
     while (Warm_.size() > Options_.MaxWarmChats) {
         DropWarm(Warm_.front());
     }
+    SyncQuota();
 }
 
 // shortcut: the size is what the file has now against what it had at the close;
@@ -1214,6 +1242,7 @@ void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {
     if (Chats_.empty()) {
         Reader_.Stop();
     }
+    SyncQuota();
 }
 
 void ChatSessions::EndDialog(Chat& chat) {

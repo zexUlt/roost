@@ -13,6 +13,7 @@ namespace {
 QString Key(const char* text) { return QString::fromLatin1(text); }
 
 constexpr qsizetype MAX_SESSION_ID = 256;
+constexpr qint64 MAX_EXPIRY_WAIT_SECONDS = 24 * 3600;
 
 // The options of the Claude Code process of the service session, through the
 // `_meta.claudeCode.options` that the adapter hands to the SDK: nothing is
@@ -63,14 +64,20 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
     });
     connect(&RequestTimer_, &QTimer::timeout, this, [this] {
         const qint64 id = std::exchange(Request_, 0);
-        // A session that is made late has to be closed, so its answer is kept.
-        if (!NewPending_) {
-            Reader_.Abandon(id);
+        if (NewPending_) {
+            // The adapter may be making the session still, with a Claude Code
+            // process, and a second `session/new` would make another. The
+            // kill takes the process group, so what it made goes too.
+            Reader_.Stop();
+            ScheduleRestart();
+            return;
         }
+        Reader_.Abandon(id);
         Failed();
     });
     connect(&Reader_, &AcpReader::Answered, this, &QuotaWatcher::Poll);
-    connect(&Reader_, &AcpReader::Exited, this, &QuotaWatcher::Reset);
+    connect(&Reader_, &AcpReader::Exited, this,
+            [this](bool unexpected) { Reset(unexpected); });
     // The kill that follows takes the Claude Code process with it (one group);
     // this is the polite end for the adapter that gets to read it.
     connect(&Reader_, &AcpReader::Stopping, this, [this] {
@@ -96,10 +103,6 @@ qint64 QuotaWatcher::Send(const QString& method, const QJsonObject& params,
     Request_ = Reader_.Request(
         method, params,
         [this, answer = std::move(answer)](const QJsonObject& response) {
-            if (response.value(Key("id")).toInteger() != Request_) {
-                CloseLate(response);
-                return;
-            }
             Request_ = 0;
             RequestTimer_.stop();
             answer(response);
@@ -112,19 +115,15 @@ qint64 QuotaWatcher::Send(const QString& method, const QJsonObject& params,
     return Request_;
 }
 
-void QuotaWatcher::CloseLate(const QJsonObject& response) {
-    const QString id = response.value(Key("result"))
-                           .toObject()
-                           .value(Key("sessionId"))
-                           .toString();
-    if (!id.isEmpty() && id.size() <= MAX_SESSION_ID) {
-        Reader_.Request(Key("session/close"), {{Key("sessionId"), id}}, {});
-    }
-}
-
 void QuotaWatcher::Poll() {
-    // An adapter with no `quota` capability answers no `quota/status`.
-    if (!Reader_.Initialized() || !Reader_.QuotaAdvertised() || Request_ != 0) {
+    if (!Reader_.Initialized() || Request_ != 0) {
+        return;
+    }
+    // An adapter with no `quota` capability answers no `quota/status`: it is
+    // not left idle, nor started again until the reader of chats ends.
+    if (!Reader_.QuotaAdvertised()) {
+        Disabled_ = true;
+        Reader_.Stop();
         return;
     }
     if (!Session_.isEmpty()) {
@@ -186,8 +185,28 @@ void QuotaWatcher::Reset(bool unexpected) {
     SetLimits({});
     if (unexpected) {
         ScheduleRestart();
+    }
+}
+
+void QuotaWatcher::Stop() {
+    Reset(false);
+    Failures_ = 0;
+    Disabled_ = false;
+}
+
+void QuotaWatcher::Lost() {
+    Reset(false);
+    ++Failures_;
+}
+
+void QuotaWatcher::Begin() {
+    if (Disabled_ || Reader_.Running() || RestartTimer_.isActive()) {
+        return;
+    }
+    if (Failures_ == 0) {
+        Reader_.Start();
     } else {
-        Failures_ = 0;
+        ScheduleRestart();
     }
 }
 
@@ -216,7 +235,10 @@ void QuotaWatcher::ArmExpiry() {
         }
     }
     if (next != 0) {
-        ExpiryTimer_.start(std::chrono::seconds(next - now));
+        // A QTimer takes an int of milliseconds (24 days); at the cap the
+        // timer fires, tells nothing new, and is armed again.
+        ExpiryTimer_.start(std::chrono::seconds(
+            std::min<qint64>(next - now, MAX_EXPIRY_WAIT_SECONDS)));
     }
 }
 

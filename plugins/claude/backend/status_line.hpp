@@ -157,6 +157,9 @@ public:
     // `{rows, padding}`, or an empty object when there is no setting or the
     // command printed nothing.
     QJsonObject Output() const;
+    // There is a `statusLine` setting for the session (Changed comes when it
+    // appears or goes).
+    bool Configured() const { return Setting_.has_value(); }
     // How many times the settings were read: the watcher batches what the
     // files and the directories of the project report.
     qint64 SettingReads() const { return SettingReads_; }

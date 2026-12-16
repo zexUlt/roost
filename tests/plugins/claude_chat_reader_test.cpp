@@ -2431,6 +2431,8 @@ private slots:
     // second process of the adapter, with its own `claude` and no reads.
     void TheAdapterOfTheLimitsIsAnotherProcessWithClaude() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
@@ -2467,6 +2469,8 @@ private slots:
     // chat here: it would keep the reader, and so the limits, alive).
     void StoppingTheReaderStopsTheAdapterOfTheLimits() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend(
             {"--quota-poll-ms", "600000", "--max-warm-chats", "0"}));
         QVERIFY(Backend_.Open().contains("result"));
@@ -2552,6 +2556,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("session/new").size() >= 3,
                                  TIMEOUT_MS);
         QCOMPARE(QuotaRequests("quota/status").size(), 0);
+        // The command has run, so that its input says something.
+        QTRY_VERIFY_WITH_TIMEOUT(!StatusStdin().isEmpty(), TIMEOUT_MS);
         QVERIFY(!StatusStdin().contains("rate_limits"));
     }
 
@@ -2570,6 +2576,7 @@ private slots:
                                  TIMEOUT_MS);
         QCOMPARE(QuotaRequests("session/new").size(), 1);
         QCOMPARE(QuotaRequests("session/close").size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!StatusStdin().isEmpty(), TIMEOUT_MS);
         QVERIFY(!StatusStdin().contains("rate_limits"));
     }
 
@@ -2595,6 +2602,8 @@ private slots:
     // The adapter of the limits that dies by itself is started again.
     void TheAdapterOfTheLimitsIsStartedAgainAfterItDied() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend(
             {"--quota-poll-ms", "100", "--quota-backoff-max-ms", "200"}));
         QVERIFY(Backend_.Open().contains("result"));
@@ -2611,29 +2620,23 @@ private slots:
                                   TIMEOUT_MS);
     }
 
-    // A `session/new` that is answered after the timeout is closed, not left
-    // alive with its `claude`: the fake answers it only when the next request
-    // has come.
-    void ASessionMadeAfterTheTimeoutIsClosed() {
+    // A `session/new` that never answers: the adapter (and the `claude` it
+    // may be making) is stopped and started again, and no second `session/new`
+    // goes to a process that has one open.
+    void AHangingNewSessionRestartsTheAdapterAndIsNeverAskedTwice() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
-              QJsonObject{{"lateNew", true}});
-        QVERIFY(StartBackend(
-            {"--quota-poll-ms", "50", "--quota-request-timeout-ms", "200"}));
+              QJsonObject{{"hangNew", true}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "50", "--quota-backoff-max-ms",
+                              "100", "--quota-request-timeout-ms", "100"}));
         QVERIFY(Backend_.Open().contains("result"));
-        QTRY_VERIFY_WITH_TIMEOUT(
-            [&] {
-                for (const QJsonObject& close :
-                     QuotaRequests("session/close")) {
-                    if (close.value("params")
-                            .toObject()
-                            .value("sessionId")
-                            .toString() == "quota-session-0") {
-                        return true;
-                    }
-                }
-                return false;
-            }(),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaStarts().size() >= 3, TIMEOUT_MS);
+        // The requests are read first: a start is logged before its request.
+        const qsizetype made = QuotaRequests("session/new").size();
+        QVERIFY(made <= QuotaStarts().size());
+        const qint64 first = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(first); }, TIMEOUT_MS));
     }
 
     // `quota/status` that never answers: no limits, the session is closed and
@@ -2661,19 +2664,77 @@ private slots:
                               "session/new", "quota/status"}));
     }
 
-    // An adapter that does not advertise `quota` is asked nothing.
+    // An adapter that does not advertise `quota` is asked nothing, and is
+    // stopped, not left idle.
     void AnAdapterWithoutTheQuotaCapabilityIsAskedNothing() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
               QJsonObject{{"noCapability", true}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "50"}));
         QVERIFY(Backend_.Open().contains("result"));
-        // The adapter answered `initialize` (it is in the log of its
-        // requests), then a poll of the watcher would have asked.
-        QTRY_VERIFY_WITH_TIMEOUT(!QuotaRequests("initialize").isEmpty(),
-                                 TIMEOUT_MS);
-        QVERIFY(Backend_.Close().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        // The barrier: the poll that would have asked is the one that stops
+        // the adapter.
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
         QCOMPARE(QuotaRequests("session/new").size(), 0);
         QCOMPARE(QuotaRequests("quota/status").size(), 0);
+        // Not started again for this run of the reader (a restart waits
+        // 50 ms at most here).
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(QuotaStarts().size(), 1);
+    }
+
+    // No status line configured: no adapter of the limits, and so no `claude`.
+    void WithNoStatusLineTheAdapterOfTheLimitsIsNotStarted() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        QVERIFY(StartBackend({"--quota-poll-ms", "50"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        // The barrier: the reader answered, which is when it would start.
+        QTRY_VERIFY_WITH_TIMEOUT(!AcpRequests("initialize").isEmpty(),
+                                 TIMEOUT_MS);
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(QuotaStarts().size(), 0);
+    }
+
+    // The setting that goes (no status line in any chat) ends the adapter of
+    // the limits while the reader goes on.
+    void TheAdapterOfTheLimitsEndsWhenNoStatusLineIsLeft() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        WriteFile(Path("config/settings.json"), "{}");
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
+        QVERIFY(Alive(Starts().first().value("pid").toInteger()));
+    }
+
+    // A reader that crashes by itself does not make the adapter of the limits
+    // start at once with it each time: the backoff stays (here: an hour).
+    void ACrashOfTheReaderKeepsTheBackoffOfTheLimits() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson"),
+                                QJsonObject{{"crash", true}},
+                                Play("plain_turn.updates.ndjson")});
+        QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        // The next read of the chat crashes the reader; it is started again
+        // and reads. The adapter of the limits went with the crashed one.
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(Starts().size(), 2, TIMEOUT_MS);
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
+        // The barrier: the new reader has read, after its `initialize`.
+        QTRY_VERIFY_WITH_TIMEOUT(Reads() >= 3, TIMEOUT_MS);
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(QuotaStarts().size(), 1);
     }
 
     // A window that has reset leaves the input at its `resets_at`, with no
@@ -2695,10 +2756,26 @@ private slots:
         QCOMPARE(QuotaRequests("quota/status").size(), 1);
     }
 
+    // A window that resets in a month is waited for in steps of a day: a
+    // QTimer takes at most 24 days, and says so in the log if it is asked more.
+    void AWindowFarAwayDoesNotMakeAnOversizedTimer() {
+        // five_hour in 40 days, seven_day in 400.
+        Quota(QJsonArray{Step(Pools(23.5, 41.2, 40 * 86400))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QVERIFY(!Backend_.LogHas("QTimer"));
+        QVERIFY(!Backend_.LogHas("Timer"));
+    }
+
     // The two adapters have their own prefix in the log.
     void TheAdapterOfTheLimitsLogsUnderItsOwnPrefix() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
               QJsonObject{{"stderr", "marker line"}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_VERIFY_WITH_TIMEOUT(

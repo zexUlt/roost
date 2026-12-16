@@ -26,15 +26,20 @@ std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
 // reads the usage through its query; no prompt is ever sent), then
 // `quota/status` is asked at once, then every Poll, and the adapter's own
 // `quota/status_update` is taken when it comes. The owner starts the AcpReader
-// after the one that reads is ready, and stops it (and Stop() here) with that
-// one; this starts it only again after it ended by itself.
+// (Begin) while a chat has a status line to feed, after the one that reads is
+// ready, and stops it (and Stop() here) when none has or with that one; this
+// starts it only again after it ended by itself.
 //
 // A failed or late answer leaves no limits, closes the session, and the next
 // poll waits twice as long as the one before, up to BackoffMax; a good answer
-// starts over. A well-formed answer with no plan limits (an account with no
-// plan: an API key, Bedrock) also leaves no limits, but keeps the session and
-// asks again every BackoffMax. If the adapter ends by itself, it is started
-// again after the same wait. The status line runs again when a window expires.
+// starts over. A `session/new` with no answer in time ends the adapter (the
+// Claude Code process of the session with it) and starts it again after the
+// same wait: a second `session/new` is never sent to a process with one open.
+// An adapter with no `quota` capability is stopped and left stopped. A
+// well-formed answer with no plan limits (an account with no plan: an API key,
+// Bedrock) also leaves no limits, but keeps the session and asks again every
+// BackoffMax. If the adapter ends by itself, it is started again after the same
+// wait. The status line runs again when a window expires.
 class QuotaWatcher : public QObject {
     Q_OBJECT
 
@@ -55,8 +60,16 @@ public:
     // Empty when there is no data.
     const RateLimits& Limits() const { return Limits_; }
 
-    // The owner stopped the adapter (or it is going to): no restart.
-    void Stop() { Reset(false); }
+    // The owner stopped the adapter (or it is going to) for good: no restart,
+    // and the backoff starts over.
+    void Stop();
+    // The reader of chats ended by itself, and the owner stopped the adapter
+    // with it: no restart now, but the backoff goes on, so that a reader that
+    // crashes in a loop does not start `claude` each time at once.
+    void Lost();
+    // Starts the adapter, after the wait of the backoff if there was a
+    // failure; nothing if it runs, or has none of the capability.
+    void Begin();
 
 signals:
     void Changed();
@@ -72,8 +85,6 @@ private:
     void Restart();
     // The timer of the nearest `resets_at`.
     void ArmExpiry();
-    // The answer of a `session/new` that timed out: its session is closed.
-    void CloseLate(const QJsonObject& response);
     void SetLimits(RateLimits limits);
     qint64 Send(const QString& method, const QJsonObject& params,
                 AcpReader::Answer answer);
@@ -87,9 +98,10 @@ private:
     QString Session_;
     RateLimits Limits_;
     qint64 Request_ = 0;
-    // The request that is open is a `session/new`: its answer is waited for
-    // even after the timeout.
+    // The request that is open is a `session/new`.
     bool NewPending_ = false;
+    // The adapter advertised no `quota`: it is not started until Stop.
+    bool Disabled_ = false;
     int Failures_ = 0;
 };
 

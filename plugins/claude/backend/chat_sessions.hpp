@@ -163,6 +163,9 @@ private:
     Chat* FindOpen(const QString& id) const;
     // A closed chat is kept loaded; it is read and published by nobody.
     void MakeWarm(Chat& chat);
+    // Starts or stops the adapter of the limits by whether a chat has a
+    // status line to feed.
+    void SyncQuota();
     // The warm chat goes, and the adapter with the last chat.
     // With `epoch`, only the warm chat of that close.
     void DropWarm(QString id, std::optional<quint64> epoch = std::nullopt);
