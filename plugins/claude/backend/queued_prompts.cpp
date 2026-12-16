@@ -473,16 +473,20 @@ void QueuedPrompts::Feed(QByteArrayView line) {
 }
 
 void QueuedPrompts::FeedSkillListing(QByteArrayView line) {
-    const QJsonObject attachment = QJsonDocument::fromJson(line.toByteArray())
-                                       .object()
-                                       .value(Key("attachment"))
-                                       .toObject();
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    const QJsonObject attachment = record.value(Key("attachment")).toObject();
     if (attachment.value(Key("type")).toString() !=
-        QStringLiteral("skill_listing")) {
+            QStringLiteral("skill_listing") ||
+        record.value(Key("isSidechain")).toBool()) {
         return;
     }
+    QStringList names;
+    for (const QJsonValue name : attachment.value(Key("names")).toArray()) {
+        names.append(name.toString());
+    }
     std::vector<SlashCommand> listed =
-        ParseSkillListing(attachment.value(Key("content")).toString());
+        ParseSkillListing(attachment.value(Key("content")).toString(), names);
     // The first listing of a session (or of a context after a compaction) is
     // whole; a later one has the skills that were not listed yet.
     // shortcut: the later listings are taken as additions (the claim comes

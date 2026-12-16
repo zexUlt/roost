@@ -63,8 +63,13 @@ public:
 
     // The commands of Claude Code of the service session, from the adapter's
     // `available_commands_update` (MCP prompts left out); empty while the
-    // adapter is not running or has told none.
+    // adapter has told none yet; kept when the adapter ends.
     const std::vector<SlashCommand>& Commands() const { return Commands_; }
+
+    // Whether a status line needs the limits. Without it (the process runs for
+    // the commands only) no quota is polled, and the process stops once the
+    // commands have arrived; they are kept for the life of the watcher.
+    void SetStatusWanted(bool wanted);
 
     // The owner stopped the adapter (or it is going to) for good: no restart,
     // and the backoff starts over.
@@ -109,6 +114,7 @@ private:
     bool NewPending_ = false;
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
+    bool StatusWanted_ = true;
     int Failures_ = 0;
 };
 

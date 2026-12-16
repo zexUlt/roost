@@ -1,5 +1,6 @@
 #include "claude/backend/slash_commands.hpp"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QSet>
 #include <QStringList>
@@ -31,8 +32,11 @@ QString Shorten(QString text) {
 
 }  // namespace
 
-std::vector<SlashCommand> ParseSkillListing(const QString& content) {
-    std::vector<SlashCommand> commands;
+std::vector<SlashCommand> ParseSkillListing(const QString& content,
+                                            const QStringList& names) {
+    // `names` is the authority: a line of a description that starts with "- "
+    // is no skill unless the record names it.
+    QHash<QString, QString> descriptions;
     for (const QString& line : content.split(u'\n')) {
         if (!line.startsWith(u"- ")) {
             // Another line of the description above it.
@@ -41,12 +45,20 @@ std::vector<SlashCommand> ParseSkillListing(const QString& content) {
         const QString entry = line.mid(2);
         const qsizetype colon = entry.indexOf(u": ");
         const QString name = (colon < 0 ? entry : entry.left(colon)).trimmed();
-        if (GoodName(name)) {
-            commands.push_back(
-                {.Name = name,
-                 .Description =
-                     colon < 0 ? QString() : Shorten(entry.mid(colon + 2)),
-                 .Hint = {}});
+        if (names.contains(name) && !descriptions.contains(name)) {
+            descriptions.insert(
+                name, colon < 0 ? QString() : Shorten(entry.mid(colon + 2)));
+        }
+    }
+    std::vector<SlashCommand> commands;
+    for (const QString& name : names) {
+        if (GoodName(name) &&
+            std::ranges::none_of(commands, [&](const SlashCommand& listed) {
+                return listed.Name == name;
+            })) {
+            commands.push_back({.Name = name,
+                                .Description = descriptions.value(name),
+                                .Hint = {}});
         }
     }
     return commands;

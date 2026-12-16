@@ -25,7 +25,8 @@ struct SlashCommand {
 // The `content` of a `skill_listing` attachment: lines `- <name>: <text>`
 // (`<name>` may hold a colon, `plugin:name`). The description is cut to its
 // first line and MAX_DESCRIPTION characters.
-std::vector<SlashCommand> ParseSkillListing(const QString& content);
+std::vector<SlashCommand> ParseSkillListing(const QString& content,
+                                            const QStringList& names);
 
 // `params` of a `session/update` notification of the adapter whose update is
 // `available_commands_update`: its commands, but the MCP prompts (`mcp:` names)

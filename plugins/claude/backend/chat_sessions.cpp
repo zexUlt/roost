@@ -1213,9 +1213,12 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
 // with neither, no second adapter and no `claude` of its own.
 void ChatSessions::SyncQuota() {
     bool wanted = false;
+    bool line = false;
     for (const auto& [id, chat] : Chats_) {
+        line = line || chat->LineConfigured;
         wanted = wanted || chat->LineConfigured || chat->CommandsAsked;
     }
+    Quota_.SetStatusWanted(line);
     if (!wanted) {
         QuotaReader_.Stop();
         Quota_.Stop();

@@ -3034,6 +3034,70 @@ private slots:
         QCOMPARE(QuotaRequests("session/new").size(), 0);
     }
 
+    // Run for the commands only, the second adapter polls no quota and ends
+    // once the list is here; the list stays for the next ask.
+    void TheAdapterOfCommandsOnlyEndsWhenTheListHasArrived() {
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        CommandNames();
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("compact"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
+                                 TIMEOUT_MS);
+        QCOMPARE(QuotaRequests("quota/status").size(), 0);
+        // Still here with the process gone, and no new process for the ask.
+        QVERIFY(CommandNames().contains("compact"));
+        QVERIFY(CommandNames().contains("clear"));
+        QCOMPARE(QuotaStarts().size(), 1);
+    }
+
+    // With a status line the process stays, and the quota is polled.
+    void TheAdapterStaysForAStatusLine() {
+        WriteStatusScript("line.sh", "echo line");
+        WriteStatusSetting("config/settings.json", Path("line.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        CommandNames();
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("compact"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaRequests("quota/status").size(), 1,
+                                  TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(::kill(static_cast<pid_t>(pid), 0) == 0);
+    }
+
+    // The record names its skills: a line of a description that starts with
+    // "- " and is not among them is no skill; one named with no line stays.
+    void OnlyTheNamedSkillsOfAListingAreCommands() {
+        Touch(SID1,
+              "{\"type\":\"attachment\",\"isSidechain\":false,\"attachment\":"
+              "{\"type\":\"skill_listing\",\"isInitial\":true,\"content\":"
+              "\"- real: A skill\\n- Note: something\\n  - nested: no\","
+              "\"names\":[\"real\",\"undescribed\"]}}\n");
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QStringList names = CommandNames();
+        QVERIFY(names.contains("real"));
+        QVERIFY(names.contains("undescribed"));
+        QVERIFY(!names.contains("Note"));
+        QVERIFY(!names.contains("nested"));
+        QCOMPARE(CommandNamed("real").value("description").toString(),
+                 "A skill");
+    }
+
+    // A listing of a sidechain (a sub-agent) is not the chat's.
+    void ASidechainSkillListingIsSkipped() {
+        Touch(SID1,
+              "{\"type\":\"attachment\",\"isSidechain\":true,\"attachment\":"
+              "{\"type\":\"skill_listing\",\"isInitial\":true,\"content\":"
+              "\"- side-skill: x\",\"names\":[\"side-skill\"]}}\n");
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(!CommandNames().contains("side-skill"));
+    }
+
     // The session is one that a chat has open.
     void TheCommandsOfAChatThatIsNotOpenAreAnError() {
         QVERIFY(StartBackend());
