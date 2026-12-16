@@ -17,6 +17,13 @@ std::optional<QString> StringOf(const QVariantMap& map, const char* key);
 // True only for a bool `true` at `key`.
 bool IsTrue(const QVariantMap& map, const char* key);
 
+// The text of a user item as parts, [{kind, text}], for the bubble: "text",
+// "pasted" (what Claude Code wraps in `<pasted_content id="X">` ...
+// `</pasted_content id="X">`, the tags and the id left out) and "quote" (a run
+// of lines that start with ">", the marker left out). A tag with no pair (no
+// close, or a close with another id) stays in a text part as it is.
+QVariantList UserTextParts(const QString& text);
+
 // An item of the list of a chat as the backend sends it (07-agent-adapters.md
 // §7 "Chat", "Element"), checked and cut to what the model knows, or nothing
 // when it cannot be one: no `id` or `seq`, a `seq` that is not a whole number
@@ -27,7 +34,8 @@ bool IsTrue(const QVariantMap& map, const char* key);
 // The result has `seq`, `id`, `kind`, `truncated` always, `at` and `parentId`
 // when given, and by kind:
 //  - user, assistant, thinking, notice: `text` ("" when missing); notice also
-//    `level`, "info" unless "error"; user also `imagePath` when given (the
+//    `level`, "info" unless "error"; user also `parts` (UserTextParts) and
+//    `imagePath` when given (the
 //    local file of the picture the message carries);
 //  - plan: `entries`, a list of {content, status} (pending, in_progress or
 //    completed, else pending), the whole plan: each update is a new item at the

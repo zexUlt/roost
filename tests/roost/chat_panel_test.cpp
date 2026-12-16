@@ -4526,6 +4526,56 @@ private slots:
         QVERIFY(output->width() > column + 50);
     }
 
+    // A pasted block of a request is an inset and a "> " line a bar, with no
+    // tags and no id in the bubble.
+    void APastedBlockAndAQuoteInARequestHaveNoMarkup_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void APastedBlockAndAQuoteInARequestHaveNoMarkup() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        Boot({{"open",
+               Result(Snapshot({Message(
+                   0, "user",
+                   "> `quoted`\nwhy?\n<pasted_content id=\"5cd8\">\n"
+                   "log line\n</pasted_content id=\"5cd8\">\nthanks")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        const auto visibleCount = [&](const char* name) {
+            int count = 0;
+            for (QQuickItem* item : ItemsNamed(name)) {
+                count += item->isVisible() ? 1 : 0;
+            }
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRowText").size(), 4,
+                                  TIMEOUT_MS);
+        QStringList shown;
+        for (QQuickItem* text : ItemsNamed("chatRowText")) {
+            shown.append(text->property("text").toString());
+        }
+        QCOMPARE(shown,
+                 QStringList({"`quoted`", "why?", "log line", "thanks"}));
+        QCOMPARE(visibleCount("chatPastedBlock"), 1);
+        QCOMPARE(visibleCount("chatQuoteBar"), 1);
+        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
+    }
+
     // A request is a bubble that ends at the right edge of the column; a long
     // one is at most 85 % of it; the colour and the radius are the tokens.
     void ARequestIsABubbleAtTheRightOfTheColumn() {
@@ -5090,7 +5140,8 @@ private slots:
         QVERIFY(bubble != nullptr);
         const qreal line =
             QFontMetricsF(Theme()->property("rowFont").value<QFont>()).height();
-        const qreal left = text->x();
+        // The text is in a column of the parts: its place is in the bubble.
+        const qreal left = text->mapToItem(bubble, QPointF()).x();
         QCOMPARE(std::fmod(left, 4.0), 0.0);
         QVERIFY2(left >= 0.5 * line - 2,
                  qPrintable(QString("%1 < 0.5 * %2").arg(left).arg(line)));

@@ -1,6 +1,7 @@
 #include "chat/model/item.hpp"
 
 #include <QMetaType>
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QVariantList>
@@ -123,6 +124,82 @@ QVariantMap ParseDialog(const QVariantMap& raw) {
     return card;
 }
 
+namespace {
+
+void AddPart(QVariantList& parts, const char* kind, const QString& text) {
+    if (!text.isEmpty()) {
+        parts.append(QVariantMap{{"kind", kind}, {"text", text}});
+    }
+}
+
+// Text outside the pasted blocks: runs of lines that start with ">" are quotes
+// (the marker and one space after it dropped), the rest is text.
+void AddTextAndQuotes(QVariantList& parts, const QString& text) {
+    QStringList run;
+    bool quoting = false;
+    const auto flush = [&] {
+        AddPart(parts, quoting ? "quote" : "text", run.join('\n'));
+        run.clear();
+    };
+    for (const QString& line : text.split('\n')) {
+        const bool quote = line.startsWith('>');
+        if (quote != quoting) {
+            flush();
+            quoting = quote;
+        }
+        run.append(quote
+                       ? line.mid(line.startsWith(QStringLiteral("> ")) ? 2 : 1)
+                       : line);
+    }
+    flush();
+}
+
+QString WithoutOneNewline(QString text, bool front, bool back) {
+    if (front && text.startsWith('\n')) {
+        text.remove(0, 1);
+    }
+    if (back && text.endsWith('\n')) {
+        text.chop(1);
+    }
+    return text;
+}
+
+}  // namespace
+
+QVariantList UserTextParts(const QString& text) {
+    // The pair is `<pasted_content id="X">` ... `</pasted_content id="X">` with
+    // the same X; a tag with no pair stays in the text as it is.
+    static const QRegularExpression OPEN(
+        QStringLiteral("<pasted_content id=\"([^\"<>]*)\">"));
+    QVariantList parts;
+    qsizetype done = 0;
+    qsizetype from = 0;
+    while (true) {
+        const QRegularExpressionMatch open = OPEN.match(text, from);
+        if (!open.hasMatch()) {
+            break;
+        }
+        const QString close =
+            QStringLiteral("</pasted_content id=\"%1\">").arg(open.captured(1));
+        const qsizetype end = text.indexOf(close, open.capturedEnd());
+        if (end < 0) {
+            from = open.capturedEnd();
+            continue;
+        }
+        AddTextAndQuotes(parts, WithoutOneNewline(
+                                    text.mid(done, open.capturedStart() - done),
+                                    done > 0, true));
+        AddPart(parts, "pasted",
+                WithoutOneNewline(
+                    text.mid(open.capturedEnd(), end - open.capturedEnd()),
+                    true, true));
+        done = end + close.size();
+        from = done;
+    }
+    AddTextAndQuotes(parts, WithoutOneNewline(text.mid(done), done > 0, false));
+    return parts;
+}
+
 std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     const std::optional<qlonglong> seq = WholeNumber(raw.value("seq"));
     const QString id = StringOf(raw, "id").value_or(QString());
@@ -167,6 +244,7 @@ std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     if (!isTool) {
         item.insert("text", StringOf(raw, "text").value_or(QString()));
         if (kind == QStringLiteral("user")) {
+            item.insert("parts", UserTextParts(item.value("text").toString()));
             if (const auto path = StringOf(raw, "imagePath")) {
                 item.insert("imagePath", *path);
             }

@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include "chat/model/diff.hpp"
+#include "chat/model/item.hpp"
 #include "chat/qml_types/chat_model.hpp"
 
 using namespace roost::chat;
@@ -123,6 +124,9 @@ private slots:
     void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
     void AFailureOfAnOldAskKeepsTheNewOneOpen();
     void TheImagePathIsOfAUserItemOnly();
+    void APastedBlockOfAUserItemIsAPartWithNoTags();
+    void APastedTagWithNoPairStaysInTheText();
+    void LinesWithAQuoteMarkAreAQuotePart();
     void UnknownValuesOfAToolFallBackToTheDefaults();
     void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
@@ -447,6 +451,61 @@ void ChatModelTest::TheImagePathIsOfAUserItemOnly() {
     QCOMPARE(Field(model, 0, "imagePath").toString(), "/tmp/a.png");
     QVERIFY(!Field(model, 1, "imagePath").isValid());
     QVERIFY(!Field(model, 2, "imagePath").isValid());
+}
+
+namespace {
+
+// "kind:text" of each part, joined with "|".
+QString Flat(const QString& text) {
+    QStringList flat;
+    for (const QVariant& part : roost::chat::UserTextParts(text)) {
+        flat.append(part.toMap().value("kind").toString() + ":" +
+                    part.toMap().value("text").toString());
+    }
+    return flat.join('|');
+}
+
+}  // namespace
+
+void ChatModelTest::APastedBlockOfAUserItemIsAPartWithNoTags() {
+    QCOMPARE(Flat("see\n<pasted_content id=\"5cd8\">\nlog 1\nlog 2\n"
+                  "</pasted_content id=\"5cd8\">\nand why?"),
+             "text:see|pasted:log 1\nlog 2|text:and why?");
+    QCOMPARE(Flat("<pasted_content id=\"a\">A</pasted_content id=\"a\">"
+                  " x <pasted_content id=\"b\">B</pasted_content id=\"b\">"),
+             "pasted:A|text: x |pasted:B");
+    QCOMPARE(Flat("plain\ntext"), "text:plain\ntext");
+    // The item of the model has them, and the text is as it was.
+    QVariantMap user{
+        {"id", "c0"},
+        {"seq", 0},
+        {"kind", "user"},
+        {"text", "<pasted_content id=\"1\">P</pasted_content id=\"1\">"}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {user}));
+    QCOMPARE(Field(model, 0, "parts").toList().size(), 1);
+    QCOMPARE(Field(model, 0, "parts").toList().at(0).toMap().value("kind"),
+             "pasted");
+    QVERIFY(Field(model, 0, "text").toString().contains("<pasted_content"));
+}
+
+void ChatModelTest::APastedTagWithNoPairStaysInTheText() {
+    QCOMPARE(Flat("a <pasted_content id=\"1\">b"),
+             "text:a <pasted_content id=\"1\">b");
+    QCOMPARE(Flat("<pasted_content id=\"1\">b</pasted_content id=\"2\">"),
+             "text:<pasted_content id=\"1\">b</pasted_content id=\"2\">");
+    // An open with no pair, then a pair.
+    QCOMPARE(Flat("<pasted_content id=\"1\">x <pasted_content id=\"2\">y"
+                  "</pasted_content id=\"2\">"),
+             "text:<pasted_content id=\"1\">x |pasted:y");
+}
+
+void ChatModelTest::LinesWithAQuoteMarkAreAQuotePart() {
+    QCOMPARE(Flat("> `one`\n> two\nreply\n>\n> three"),
+             "quote:`one`\ntwo|text:reply|quote:\nthree");
+    // A quote inside a pasted block is the text of the block.
+    QCOMPARE(Flat("<pasted_content id=\"1\">> q</pasted_content id=\"1\">"),
+             "pasted:> q");
 }
 
 void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {

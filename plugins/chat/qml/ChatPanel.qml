@@ -1190,6 +1190,7 @@ FocusScope {
                             // The local file of the picture of the message;
                             // missing when the backend has no path.
                             required property var imagePath
+                            required property var parts
                             required property int index
 
                             readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
@@ -1235,19 +1236,65 @@ FocusScope {
                                     Accessible.name: "Image in the message"
                                 }
 
-                                Text {
+                                // The text of the request in parts (the model
+                                // gives them): text, a pasted block (an inset)
+                                // and a quote (a bar), all plain text.
+                                Column {
                                     id: userText
 
-                                    objectName: "chatRowText"
                                     visible: !userRow.hasImage
                                     x: bubble.pad
                                     y: bubble.pad
-                                    width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad)
-                                    text: root.clip(userRow.text, root.shownTextCharacters)
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    font: Roost.theme.rowFont
-                                    color: Roost.theme.text
+                                    spacing: 8
+
+                                    Repeater {
+                                        model: userRow.parts
+
+                                        Item {
+                                            id: part
+
+                                            required property var modelData
+                                            readonly property bool isPasted: modelData.kind === "pasted"
+                                            readonly property bool isQuote: modelData.kind === "quote"
+                                            // The room of the text from the left and the top.
+                                            readonly property real inLeft: isPasted ? 8 : isQuote ? 12 : 0
+                                            readonly property real inTop: isPasted ? 8 : 0
+
+                                            width: partText.width + inLeft + (isPasted ? 8 : 0)
+                                            height: partText.height + 2 * inTop
+
+                                            Rectangle {
+                                                objectName: "chatPastedBlock"
+                                                visible: part.isPasted
+                                                anchors.fill: parent
+                                                radius: Roost.theme.radiusControl
+                                                color: Roost.theme.panelBackground
+                                            }
+
+                                            Rectangle {
+                                                objectName: "chatQuoteBar"
+                                                visible: part.isQuote
+                                                width: 4
+                                                height: parent.height
+                                                radius: width / 2
+                                                color: Roost.theme.textMuted
+                                            }
+
+                                            Text {
+                                                id: partText
+
+                                                objectName: "chatRowText"
+                                                x: part.inLeft
+                                                y: part.inTop
+                                                width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad - part.inLeft - (part.isPasted ? 8 : 0))
+                                                text: root.clip(part.modelData.text, root.shownTextCharacters)
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.Wrap
+                                                font: Roost.theme.rowFont
+                                                color: part.isQuote ? Roost.theme.textSecondary : Roost.theme.text
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
