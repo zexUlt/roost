@@ -764,6 +764,66 @@ private slots:
                  "Queued while working.");
     }
 
+    // A prompt that waits in the queue of Claude Code is in the `queued` of
+    // the status from its `enqueue`; it leaves it in the same read that brings
+    // the message, which is then in the items once.
+    void AWaitingPromptIsInTheStatusUntilItsMessageComes() {
+        const QString stream = "queued_waiting.updates.ndjson";
+        Script(SID1, QJsonArray{Play(stream, 0), Play(stream, 1)});
+        QFile transcript(QStringLiteral(FIXTURES_DIR) +
+                         "/claude_acp/queued_waiting.jsonl");
+        QVERIFY(transcript.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = transcript.readAll().split('\n');
+        // The first read: the prompt, the call and the `enqueue`.
+        Touch(SID1, QString::fromUtf8(lines[0] + '\n' + lines[1] + '\n' +
+                                      lines[2] + '\n'));
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        const QJsonArray waiting =
+            result.value("status").toObject().value("queued").toArray();
+        QCOMPARE(waiting.size(), 1);
+        QCOMPARE(waiting.at(0).toObject().value("text").toString(),
+                 "Queued while working.");
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
+        // The read by the cursor: the result, the `remove`, the attachment.
+        Touch(SID1, QString::fromUtf8(lines[3] + '\n' + lines[4] + '\n' +
+                                      lines[5] + '\n' + lines[6] + '\n'));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.chat.s1.status").isEmpty() &&
+                !Backend_.Of("claude.chat.s1.status").last().contains("queued"),
+            TIMEOUT_MS);
+        // The message is in the items of the same read, once.
+        QTRY_VERIFY_WITH_TIMEOUT(!Backend_.Of("claude.chat.s1.items").isEmpty(),
+                                 TIMEOUT_MS);
+        int users = 0;
+        for (const QJsonObject& event : Backend_.Of("claude.chat.s1.items")) {
+            for (const QJsonValue item : event.value("items").toArray()) {
+                users += item.toObject().value("text").toString() ==
+                         "Queued while working.";
+            }
+        }
+        QCOMPARE(users, 1);
+        // The status lost the prompt after the items brought the message: no
+        // moment shows neither.
+        qsizetype message = -1;
+        qsizetype gone = -1;
+        for (qsizetype i = 0; i < Backend_.Events.size(); ++i) {
+            const BusEvent& event = Backend_.Events.at(i);
+            if (event.Name == "claude.chat.s1.items" && message < 0 &&
+                QJsonDocument(event.Payload)
+                    .toJson()
+                    .contains("Queued while working.")) {
+                message = i;
+            }
+            if (event.Name == "claude.chat.s1.status" && gone < 0 &&
+                !event.Payload.contains("queued")) {
+                gone = i;
+            }
+        }
+        QVERIFY(message >= 0);
+        QVERIFY(gone > message);
+    }
+
     // The function that gives the queued prompts is called when the read is
     // sent, not when it is queued: the scan then sees what the adapter sees.
     void QueuedPromptsAreAskedWhenTheReadIsSent() {

@@ -4985,6 +4985,72 @@ private slots:
             Window(), QString::fromLatin1(QTest::currentDataTag())));
     }
 
+    // A prompt that waits in the queue of Claude Code (`status.queued`) is a
+    // request bubble under the last message, marked "Queued", until the status
+    // loses it.
+    void AWaitingPromptIsAQueuedBubbleUnderTheLastMessage_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void AWaitingPromptIsAQueuedBubbleUnderTheLastMessage() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        QJsonObject snapshot = Snapshot(
+            {Message(0, "user", "Fix it"), Message(1, "assistant", "Working.")},
+            "working");
+        snapshot["status"] = QJsonObject{
+            {"state", "working"},
+            {"queued",
+             QJsonArray{QJsonObject{{"text", "Then update the notes."}}}}};
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatQueuedBubble").size(), 1,
+                                  TIMEOUT_MS);
+        QQuickItem* bubble = ItemsNamed("chatQueuedBubble").first();
+        QQuickItem* label = ItemsNamed("chatQueuedLabel").first();
+        QCOMPARE(label->property("text").toString(), QString("Queued"));
+        QCOMPARE(label->property("color").value<QColor>(),
+                 Theme()->property("textMuted").value<QColor>());
+        QCOMPARE(bubble->property("color").value<QColor>(),
+                 Theme()->property("promptBackground").value<QColor>());
+        // Under the last message, at the right edge like a request.
+        qreal assistantBottom = 0;
+        for (QQuickItem* text : ItemsNamed("chatRowText")) {
+            assistantBottom =
+                qMax(assistantBottom, text->mapToItem(Feed(), QPointF()).y());
+        }
+        QVERIFY(bubble->mapToItem(Feed(), QPointF()).y() > assistantBottom);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(bubble->mapToItem(Feed(), QPointF(bubble->width(), 0)).x() -
+                 (ColumnText() + 16 - 8)) <= 1.5,
+            TIMEOUT_MS);
+        QVERIFY(!bubble->activeFocusOnTab());
+        QVERIFY(AccessibleOf(bubble->parentItem())
+                    ->text(QAccessible::Name)
+                    .contains("Queued"));
+        QVERIFY(testing::SaveSnapshot(Window(),
+                                      dark ? "queued_dark" : "queued_light"));
+        // The message came: the status has no queue now.
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatQueuedBubble").size(), 0,
+                                  TIMEOUT_MS);
+    }
+
     // A request is a bubble that ends at the right edge of the column; a long
     // one is at most 85 % of it; the colour and the radius are the tokens.
     void ARequestIsABubbleAtTheRightOfTheColumn() {

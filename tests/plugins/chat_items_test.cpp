@@ -274,6 +274,40 @@ QByteArray Boundary(qint64 at) {
                     {"timestamp", Iso(at)}});
 }
 
+// A `queue-operation` record in the shape of Claude Code 2.1.346; no content
+// when `content` is empty. Hand-written after queued_waiting.jsonl.
+QByteArray Op(const QByteArray& operation, const QString& content,
+              const QByteArray& reason = {}) {
+    // `type` first, as Claude Code writes it: the scan finds the record by it.
+    QJsonObject rest{{"operation", QString::fromUtf8(operation)}};
+    if (!content.isEmpty()) {
+        rest.insert("content", content);
+    }
+    if (!reason.isEmpty()) {
+        rest.insert("reason", QString::fromUtf8(reason));
+    }
+    QByteArray line = QJsonDocument(rest).toJson(QJsonDocument::Compact);
+    line.replace(0, 1, "{\"type\":\"queue-operation\",");
+    return line;
+}
+
+// A `user` record of the chain with the `promptSource` that Claude Code 2.1.346
+// gives it.
+QByteArray UserFrom(const QByteArray& source, const QString& text,
+                    const QByteArray& origin = "human") {
+    return QJsonDocument(
+               QJsonObject{
+                   {"parentUuid", "uuid-1"},
+                   {"isSidechain", false},
+                   {"promptSource", QString::fromUtf8(source)},
+                   {"origin", QJsonObject{{"kind", QString::fromUtf8(origin)}}},
+                   {"type", "user"},
+                   {"message",
+                    QJsonObject{{"role", "user"}, {"content", text}}},
+                   {"uuid", "uuid-2"}})
+        .toJson(QJsonDocument::Compact);
+}
+
 void FeedAll(QueuedPrompts& scanner, const QList<QByteArray>& lines) {
     for (const QByteArray& line : lines) {
         scanner.Feed(line);
@@ -1058,6 +1092,92 @@ private slots:
         QCOMPARE(prompts[1].Uuid, "src-10");
         QCOMPARE(prompts[1].Blocks.size(), 2);
         QCOMPARE(prompts[1].Keys, (QSet<QString>{"msg-3"}));
+    }
+
+    // queued_waiting.jsonl (captured shapes): the prompt waits from its
+    // `enqueue` and leaves with the `queued_command` attachment that the
+    // `remove` named, not at the `remove` itself.
+    void AnAbsorbedPromptWaitsUntilItsAttachment() {
+        QFile file(Fixture("claude_acp/queued_waiting.jsonl"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = file.readAll().split('\n');
+        QueuedPrompts scanner;
+        QStringList seen;
+        for (const QByteArray& line : lines) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            scanner.Feed(line);
+            seen.append(scanner.Waiting().join('|'));
+        }
+        // user, call, enqueue, result, remove, attachment, text.
+        QCOMPARE(seen, (QStringList{"", "", "Queued while working.",
+                                    "Queued while working.",
+                                    "Queued while working.", "", ""}));
+    }
+
+    // An attachment written before its `remove` (the other order of the two
+    // lines) still takes the waiting prompt with its text: no bubble stays.
+    void AnAttachmentBeforeItsRemoveTakesTheWaitingPrompt() {
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Op("enqueue", "First."), Op("enqueue", "Second.")});
+        scanner.Feed(
+            R"({"type":"attachment","uuid":"uuid-1","isSidechain":false,)"
+            R"("attachment":{"type":"queued_command","source_uuid":"src-1",)"
+            R"("commandMode":"prompt","origin":{"kind":"human"},)"
+            R"("prompt":"Second."}})");
+        QCOMPARE(scanner.Waiting(), (QStringList{"First."}));
+    }
+
+    // `dequeue` has no text; the user record that the queue gives says what
+    // was taken: the one with its text, else the oldest.
+    void AQueuedUserRecordTakesTheWaitingPrompt() {
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Op("enqueue", "First."), Op("enqueue", "Second."),
+                          Op("dequeue", {}), UserFrom("queued", "Second.")});
+        QCOMPARE(scanner.Waiting(), (QStringList{"First."}));
+        // An edit in the queue: no text matches, the oldest goes.
+        scanner.Feed(UserFrom("queued", "First, edited."));
+        QVERIFY(scanner.Waiting().isEmpty());
+        // A queued record of a notification is no prompt of the person.
+        scanner.Feed(Op("enqueue", "Third."));
+        scanner.Feed(UserFrom("queued", "Notice.", "task-notification"));
+        QCOMPARE(scanner.Waiting(), (QStringList{"Third."}));
+    }
+
+    void ThePromptsReturnedToTheInputOrStoppedAreNotWaiting() {
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Op("enqueue", "First."), Op("enqueue", "Second."),
+                          Op("popAll", "First.\nSecond.")});
+        QVERIFY(scanner.Waiting().isEmpty());
+        FeedAll(scanner, {Op("enqueue", "Third."),
+                          Op("remove", "Third.", "agent_stopped")});
+        QVERIFY(scanner.Waiting().isEmpty());
+        FeedAll(scanner,
+                {Op("enqueue", "Fourth."), UserFrom("typed", "Fifth.")});
+        QVERIFY(scanner.Waiting().isEmpty());
+    }
+
+    void NotificationsAndPeerMessagesAreNotWaitingPrompts() {
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Op("enqueue",
+                             "<task-notification>\n<task-id>t</task-id>\n"
+                             "</task-notification>"),
+                          Op("enqueue",
+                             "<agent-message from=\"a1\">Hi.</agent-message>"),
+                          Op("enqueue", {}), Op("enqueue", "Mine.")});
+        QCOMPARE(scanner.Waiting(), (QStringList{"Mine."}));
+    }
+
+    void TheWaitingListIsBounded() {
+        QueuedPrompts scanner;
+        for (int i = 0; i < 30; ++i) {
+            scanner.Feed(Op("enqueue", QString::number(i).toUtf8()));
+        }
+        scanner.Feed(Op("enqueue", QByteArray(5000, 'x')));
+        QCOMPARE(scanner.Waiting().size(), 20);
+        QCOMPARE(scanner.Waiting().first(), "11");
+        QCOMPARE(scanner.Waiting().last().size(), 2000);
     }
 
     // queued_real.jsonl has the queue as Claude Code 2.1.346 writes it: with
