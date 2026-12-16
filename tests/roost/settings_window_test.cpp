@@ -3543,7 +3543,10 @@ private slots:
         };
         QTRY_VERIFY_WITH_TIMEOUT(
             KeyRow(*window, "layout.splitRight") != nullptr, TIMEOUT_MS);
-        // The row ends at the bottom edge of the view.
+        // The row ends at the bottom edge of the view. The rows keep taking
+        // their height while the layout settles, so the position is set again
+        // at each try, and the click is made only when the row stands at the
+        // edge, with a reset button that is on.
         const auto rowBottom = [&] {
             return KeyRow(*window, "layout.splitRight")
                 ->mapToItem(
@@ -3551,8 +3554,21 @@ private slots:
                     QPointF(0, KeyRow(*window, "layout.splitRight")->height()))
                 .y();
         };
-        QVERIFY(flickable->setProperty(
-            "contentY", qMax(0.0, rowBottom() - flickable->height())));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                if (KeyRow(*window, "layout.splitRight") == nullptr) {
+                    return false;
+                }
+                flickable->setProperty(
+                    "contentY", qMax(0.0, rowBottom() - flickable->height()));
+                return qAbs(sceneRect(KeyRow(*window, "layout.splitRight"))
+                                .bottom() -
+                            view().bottom()) <= 1 &&
+                       !KeysWriting(*window) &&
+                       IsEnabled(*window, "layout.splitRight",
+                                 "resetKeysButton");
+            }(),
+            TIMEOUT_MS);
         ClickInRow(*window, "layout.splitRight", "resetKeysButton");
         QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
