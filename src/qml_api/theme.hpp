@@ -107,6 +107,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor errorPressed READ errorPressed NOTIFY changed)
     Q_PROPERTY(QColor pressedBackground READ pressedBackground NOTIFY changed)
     Q_PROPERTY(QColor codeBackground READ codeBackground NOTIFY changed)
+    // The bubble of a request in the chat.
+    Q_PROPERTY(QColor promptBackground READ promptBackground NOTIFY changed)
     // The border of a field or a combo box: 3:1 against its neighbour.
     Q_PROPERTY(QColor controlBorder READ controlBorder NOTIFY changed)
     // The shadow of a popup (drawn at a low opacity) and the dim under a modal
@@ -123,6 +125,10 @@ class Theme : public QObject {
     Q_PROPERTY(int radiusSmall READ radiusSmall CONSTANT)
     Q_PROPERTY(int windowMargin READ windowMargin CONSTANT)
     Q_PROPERTY(int panelGap READ panelGap CONSTANT)
+    // The text column of the chat, in characters of its row font, and the
+    // radius of the bubble of a request.
+    Q_PROPERTY(int readableColumns READ readableColumns CONSTANT)
+    Q_PROPERTY(int bubbleRadius READ bubbleRadius CONSTANT)
     Q_PROPERTY(int panelPadding READ panelPadding CONSTANT)
     Q_PROPERTY(int rowHeight READ rowHeight CONSTANT)
     Q_PROPERTY(int rowGap READ rowGap CONSTANT)
@@ -258,6 +264,7 @@ public:
     QColor errorPressed() const { return ErrorPressed_; }
     QColor pressedBackground() const { return PressedBackground_; }
     QColor codeBackground() const { return CodeBackground_; }
+    QColor promptBackground() const { return PromptBackground_; }
     QColor controlBorder() const { return ControlBorder_; }
     QColor shadow() const { return Shadow_; }
     QColor scrim() const { return Scrim_; }
@@ -272,6 +279,8 @@ public:
     static constexpr int radiusSmall() { return 5; }
     static constexpr int windowMargin() { return 16; }
     static constexpr int panelGap() { return 12; }
+    static constexpr int readableColumns() { return 80; }
+    static constexpr int bubbleRadius() { return 12; }
     static constexpr int panelPadding() { return 16; }
     static constexpr int rowHeight() { return 56; }
     static constexpr int rowGap() { return 3; }
@@ -386,6 +395,7 @@ private:
     QColor ErrorPressed_;
     QColor PressedBackground_;
     QColor CodeBackground_;
+    QColor PromptBackground_;
     QColor ControlBorder_;
     QColor Shadow_;
     QColor Scrim_;

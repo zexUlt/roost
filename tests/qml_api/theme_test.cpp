@@ -75,6 +75,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"errorPressed", "#8a1b20"},
     {"pressedBackground", "#e6ecf2"},
     {"codeBackground", "#eef2f6"},
+    {"promptBackground", "#e9f1ff"},
     {"controlBorder", "#7d8b99"},
     {"shadow", "#18232e"},
     {"scrim", "#66000000"},
@@ -234,6 +235,8 @@ private slots:
         const Theme theme;
         const QHash<QByteArray, int> sizes{
             {"radiusCard", 12},
+            {"readableColumns", 80},
+            {"bubbleRadius", 12},
             {"cornerInset", 5},
             {"radiusControl", 6},
             {"radiusSmall", 5},
@@ -435,6 +438,10 @@ private slots:
             {"stateWorking", "codeBackground", 4.5},
             {"warning", "codeBackground", 4.5},
             {"error", "codeBackground", 4.5},
+            // The bubble of a request: its text, and the plain text of a
+            // request that is a picture's caption.
+            {"text", "promptBackground", 4.5},
+            {"textSecondary", "promptBackground", 4.5},
             // The border of a field is found by it alone (WCAG 1.4.11).
             {"controlBorder", "surface", 3.0},
             {"controlBorder", "controlBackground", 3.0},

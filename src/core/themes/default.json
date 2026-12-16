@@ -51,6 +51,7 @@
     "errorPressed": "#8a1b20",
     "pressedBackground": "#e6ecf2",
     "codeBackground": "#eef2f6",
+    "promptBackground": "#e9f1ff",
     "controlBorder": "#7d8b99",
     "shadow": "#18232e",
     "scrim": "#66000000",
