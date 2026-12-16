@@ -1094,7 +1094,8 @@ private slots:
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
         Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
         Touch(SID2);
-        QVERIFY(StartBackend());
+        // No warm chats: this is the close of a chat that is kept nowhere.
+        QVERIFY(StartBackend({"--max-warm-chats", "0"}));
         QVERIFY(Backend_.Open().contains("result"));
         QVERIFY(Backend_.Close().contains("result"));
         // Retry of a panel: close, then open. It does not grow the count.
@@ -1117,6 +1118,111 @@ private slots:
         Touch(SID2);
         QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) > barrierReads, TIMEOUT_MS);
         QCOMPARE(ReadsOf(SID1), closedReads);
+    }
+
+    // How many reads of the session began at the start of its transcript.
+    qsizetype StartReadsOf(const QString& sid) const {
+        qsizetype count = 0;
+        for (const QJsonObject& request : AcpRequests("_session/read")) {
+            const QJsonObject params = request.value("params").toObject();
+            count += params.value("sessionId") == sid &&
+                     params.value("replayFrom")
+                             .toObject()
+                             .value("type")
+                             .toString() == "start";
+        }
+        return count;
+    }
+
+    static bool Alive(qint64 pid) {
+        return ::kill(static_cast<pid_t>(pid), 0) == 0;
+    }
+
+    // A chat closed to zero stays loaded: the open that follows is answered
+    // from its list, the adapter is not started again and the transcript is
+    // not read from its start; what changed is read by the cursor.
+    void AClosedChatIsWarmAndReopensWithNoNewAdapterAndNoReadFromTheStart() {
+        QVERIFY(StartBackend());
+        const QJsonObject first = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(first.value("items").toArray()), "c0,c1");
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(Starts().size(), 1);
+        QVERIFY(Alive(Starts().first().value("pid").toInteger()));
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,c1");
+        // The catch-up is a read by the cursor; it comes after the answer.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID1) >= 2, TIMEOUT_MS);
+        QCOMPARE(Starts().size(), 1);
+        QCOMPARE(StartReadsOf(SID1), 1);
+        QCOMPARE(AcpRequests("_session/read")
+                     .at(1)
+                     .value("params")
+                     .toObject()
+                     .value("replayFrom")
+                     .toObject()
+                     .value("type")
+                     .toString(),
+                 "cursor");
+    }
+
+    // A warm chat has no client: a change of its file is not read and nothing
+    // is published for it; the open that wakes it reads the change by the
+    // cursor.
+    void AWarmChatIsNotReadAndPublishesNothingUntilItIsOpenedAgain() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        const qsizetype warmReads = ReadsOf(SID1);
+        const qsizetype barrierReads = ReadsOf(SID2);
+        const qsizetype events = Backend_.Of("claude.chat.s1.items").size() +
+                                 Backend_.Of("claude.chat.s1.status").size();
+        Touch(SID1);
+        Touch(SID2);
+        // The read of the other chat comes after the change of this one.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) > barrierReads, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), warmReads);
+        QCOMPARE(Backend_.Of("claude.chat.s1.items").size() +
+                     Backend_.Of("claude.chat.s1.status").size(),
+                 events);
+    }
+
+    // At most MAX closed chats stay: the one closed first goes with its cursor.
+    void TheOldestClosedChatGoesWhenTheLimitIsPassed() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend({"--max-warm-chats", "1"}));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QVERIFY(Backend_.Close("s1").contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QVERIFY(Backend_.Close("s2").contains("result"));
+        // s2 is warm and keeps the adapter, s1 went.
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QCOMPARE(StartReadsOf(SID2), 1);
+        QVERIFY(Backend_.Close("s2").contains("result"));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QCOMPARE(StartReadsOf(SID1), 2);
+        QCOMPARE(Starts().size(), 1);
+    }
+
+    // A warm chat that nobody opens goes after its time; with none left the
+    // adapter stops. The time is the flag of the backend; the test waits for
+    // the stop, not for a time.
+    void AnExpiredWarmChatIsDroppedAndTheLastOneStopsTheAdapter() {
+        QVERIFY(StartBackend({"--warm-chat-ms", "3000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        const qint64 pid = Starts().last().value("pid").toInteger();
+        // Warm: the adapter is still there right after the close.
+        QVERIFY(Alive(pid));
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
+        QVERIFY(Backend_.Open().contains("result"));
+        QCOMPARE(Starts().size(), 2);
+        QCOMPARE(StartReadsOf(SID1), 2);
     }
 
     // A close that comes while the open still waits for the first listing

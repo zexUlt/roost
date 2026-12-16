@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include <chrono>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <map>
@@ -33,6 +34,10 @@ inline constexpr std::size_t MAX_SEND_BYTES = 256ULL * 1024;
 inline constexpr std::size_t MAX_IMAGE_BYTES = 5ULL * 1024 * 1024;
 inline constexpr std::size_t MAX_IMAGES_BYTES = 10ULL * 1024 * 1024;
 inline constexpr int MAX_IMAGES = 8;
+// A chat that is closed to zero stays loaded (list, cursor, the adapter): at
+// most this many of them, each for this long, the oldest closed goes first.
+inline constexpr std::size_t MAX_WARM_CHATS = 4;
+inline constexpr std::chrono::milliseconds WARM_CHAT_MS{5 * 60 * 1000};
 
 struct ChatHost {
     // bus.publish of an event of this plugin.
@@ -71,6 +76,8 @@ struct ChatOptions {
     QString ManagedSettings;
     // The pause that batches the events that run the status line again.
     std::chrono::milliseconds StatusLineDebounce{300};
+    std::size_t MaxWarmChats = MAX_WARM_CHATS;
+    std::chrono::milliseconds WarmFor = WARM_CHAT_MS;
 };
 
 // The chats of the sessions that are open (design.md §7, "Chat" and "Chat
@@ -137,6 +144,14 @@ public:
 private:
     struct Chat;
 
+    // The chat of the session if it has an open; a warm one is not.
+    Chat* FindOpen(const QString& id) const;
+    // A closed chat is kept loaded; it is read and published by nobody.
+    void MakeWarm(Chat& chat);
+    // The warm chat goes, and the adapter with the last chat.
+    void DropWarm(const QString& id);
+    void MakeStatusLine(Chat& chat);
+
     bool Ready() const;
     std::optional<AcpStart> Start() const;
     void OnRuntime(const QJsonObject& runtime);
@@ -188,6 +203,8 @@ private:
     // Sessions with a send under way: its pastes and the text go together.
     std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
+    // The warm chats, the oldest closed first.
+    std::deque<QString> Warm_;
 };
 
 }  // namespace roost::claude
