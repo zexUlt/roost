@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
+import "AdapterDownload.js" as Download
 
 // The settings page of the chat plugin (contributes.settings, design.md §5).
 //
@@ -72,12 +73,6 @@ Item {
         return typeof bytes === "number" && bytes > 0 ? " (" + Math.floor(bytes / 1000000) + "\u00a0MB)" : "";
     }
 
-    function percent(runtime) {
-        const whole = runtime.downloadBytes;
-        const got = runtime.receivedBytes;
-        return typeof whole === "number" && whole > 0 && typeof got === "number" ? " " + Math.max(0, Math.min(100, Math.floor(got * 100 / whole))) + "%" : "";
-    }
-
     function version(runtime) {
         return runtime.adapterVersion ? " " + oneLine(runtime.adapterVersion) : "";
     }
@@ -89,7 +84,7 @@ Item {
         case "declined":
             return "Not downloaded: the chat of Claude sessions is off. The terminal works as before.";
         case "installing":
-            return "Downloading Claude ACP adapter" + version(runtime) + "…" + percent(runtime);
+            return "Downloading Claude ACP adapter" + version(runtime) + "…" + Download.share(runtime.downloadBytes, runtime.receivedBytes);
         case "failed":
             return "Chat could not start: " + oneLine(runtime.problem ?? "");
         default:
