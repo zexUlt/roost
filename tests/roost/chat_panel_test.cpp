@@ -912,6 +912,76 @@ private slots:
         QVERIFY(least("minimumWidth") > width);
     }
 
+    // The head of the panel: the title the list shows for the session, then
+    // the line, then the feed.
+    void TheHeadShowsTheTitleOfTheSessionAboveALineAboveTheFeed() {
+        Boot({{"open", Result(Snapshot(QJsonArray{}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatTitle") == nullptr
+                ? QString()
+                : In("chatTitle")->property("text").toString(),
+            QStringLiteral("Chat ") + ONE, TIMEOUT_MS);
+        QQuickItem* head = In("chatHead");
+        QQuickItem* title = In("chatTitle");
+        QQuickItem* line = In("chatHeadSeparator");
+        QQuickItem* feed = Feed();
+        QVERIFY(head != nullptr && title != nullptr && line != nullptr &&
+                feed != nullptr);
+        // A heading for a screen reader.
+        QCOMPARE(AccessibleOf(title)->role(), QAccessible::Heading);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(head) && Shown(line) && Shown(feed),
+                                 TIMEOUT_MS);
+        QVERIFY(Panel()
+                    ->mapRectFromItem(head, head->boundingRect())
+                    .contains(Panel()->mapRectFromItem(title,
+                                                       title->boundingRect())));
+        // One pixel of the colour of the line, under the head, over the feed.
+        QCOMPARE(line->height(), 1.0);
+        const qreal headBottom =
+            head->mapToItem(Panel(), QPointF(0, head->height())).y();
+        const qreal lineTop = line->mapToItem(Panel(), QPointF(0, 0)).y();
+        const qreal feedTop = feed->mapToItem(Panel(), QPointF(0, 0)).y();
+        QVERIFY2(lineTop >= headBottom, "the line is under the head");
+        QVERIFY2(feedTop >= lineTop + 1, "the feed is under the line");
+        QCOMPARE(line->property("color").value<QColor>(),
+                 Theme()->property("line").value<QColor>());
+    }
+
+    // A session that the list does not have shows its id.
+    void TheHeadShowsTheIdWhenTheListHasNoTitle() {
+        Boot({{"open", Result(Snapshot(QJsonArray{}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatTitle")->property("text").toString(),
+                                  QStringLiteral("Chat ") + ONE, TIMEOUT_MS);
+        Panel()->setProperty("session",
+                             QVariantMap{{"agent", "fixchat"}, {"id", "gone"}});
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatTitle")->property("text").toString(),
+                                  QStringLiteral("gone"), TIMEOUT_MS);
+    }
+
+    // A long title is cut with an ellipsis and stays inside the head.
+    void ALongTitleElidesInsideTheHead() {
+        Boot({{"open", Result(Snapshot(QJsonArray{}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Panel()->setProperty(
+            "session",
+            QVariantMap{{"agent", "fixchat"},
+                        {"id", QString("a-very-long-id-").repeated(30)}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            In("chatTitle")->property("truncated").toBool(), TIMEOUT_MS);
+        QVERIFY(In("chatTitle")->width() <= In("chatHead")->width());
+    }
+
     void TheSnapshotAndTheItemsAreShown() {
         QJsonArray items = FromSeq(ItemsOf("claude_plain_turn.items.json"), 0);
         for (const QJsonValue& item :

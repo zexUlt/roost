@@ -25,9 +25,11 @@
 #include <QUrl>
 
 #include <memory>
+#include <optional>
 
 #include "helpers/scoped_env.hpp"
 #include "helpers/sessions_window.hpp"
+#include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/theme.hpp"
 
@@ -51,6 +53,20 @@ public:
 public slots:
     void Opened(const QUrl& url) { Urls.append(url.toString()); }
 };
+
+// The dark theme for the pictures: the test theme lays these tokens over the
+// default ones.
+const QByteArray DARK_THEME =
+    R"({"windowBackground": "#11161c", "windowText": "#e6edf3",
+                "controlBackground": "#1b222a", "inputBackground": "#151b22",
+                "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+                "text": "#e6edf3", "textStrong": "#e6edf3",
+                "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+                "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+                "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+                "line": "#2b3540", "selectedBackground": "#1c2f4d",
+                "hoverBackground": "#212a34", "promptBackground": "#1c2f4d",
+                "codeBackground": "#232d38", "stateWorking": "#6fcf8a"})";
 
 const QString PULL_URL = QStringLiteral("https://github.com/o/r/pull/12");
 
@@ -665,14 +681,30 @@ private slots:
                 ChatPullsButton()->property("full").toString() ==
                     "2 \u00b7 1 failing",
             TIMEOUT_MS);
-        // Beside the state line's place, not over the feed.
+        // In the head, beside the title and over the line and the feed.
+        QQuickItem* head = ChatPanel()->findChild<QQuickItem*>("chatHead");
+        QQuickItem* title = ChatPanel()->findChild<QQuickItem*>("chatTitle");
+        QQuickItem* line =
+            ChatPanel()->findChild<QQuickItem*>("chatHeadSeparator");
         QQuickItem* feed = ChatPanel()->findChild<QQuickItem*>("chatFeed");
-        QVERIFY(feed != nullptr);
+        QVERIFY(head != nullptr && title != nullptr && line != nullptr &&
+                feed != nullptr);
+        QVERIFY(ChatPullsButton()->parentItem() == head);
         QTRY_VERIFY_WITH_TIMEOUT(
             ChatPullsButton()->mapToScene(QPointF(0, 0)).y() +
                     ChatPullsButton()->height() <=
-                feed->mapToScene(QPointF(0, 0)).y(),
+                line->mapToScene(QPointF(0, 0)).y(),
             TIMEOUT_MS);
+        QVERIFY(line->mapToScene(QPointF(0, 1)).y() <=
+                feed->mapToScene(QPointF(0, 0)).y());
+        // The button takes the right end; the title stops before it.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            title->mapToScene(QPointF(title->width(), 0)).x() <=
+                ChatPullsButton()->mapToScene(QPointF(0, 0)).x(),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
+                                  QStringLiteral("Fix the flaky test"),
+                                  TIMEOUT_MS);
 
         // The key of the command opens the list of the chat, not the hidden
         // terminal's.
@@ -694,6 +726,69 @@ private slots:
         Click(ChatPullsButton());
         QTRY_VERIFY_WITH_TIMEOUT(ChatPullsPopup()->property("opened").toBool(),
                                  TIMEOUT_MS);
+    }
+
+    void TheChatHeadIsDrawnInTheLightAndTheDarkThemeAndAtALargeFont_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("light") << false << 0;
+        QTest::newRow("dark") << true << 0;
+        QTest::newRow("large") << false << 26;
+    }
+
+    // The head of the chat with a title and the button, for a person to look
+    // at (ROOST_TEST_SNAPSHOTS names the directory); the button stays in the
+    // head and the head grows with the font.
+    void TheChatHeadIsDrawnInTheLightAndTheDarkThemeAndAtALargeFont() {
+        QFETCH(bool, dark);
+        QFETCH(int, fontSize);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        QJsonArray children;
+        children.append(PutPull(12, "r", "OPEN", Failed()));
+        children.append(PutPull(13, "r", "OPEN", Succeeded()));
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        QJsonObject settings{{"theme", dark ? "test" : "default"}};
+        if (fontSize > 0) {
+            settings["uiFontSize"] = fontSize;
+        }
+        const QFuture<rpc::Result> set =
+            Api_->Store().Set(QStringLiteral("settings"), settings);
+        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            "chat",
+            QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ChatPanel() != nullptr && ChatPanel()->isVisible() &&
+                ChatPullsButton() != nullptr &&
+                ChatPullsButton()->isVisible() &&
+                ChatPullsButton()->property("full").toString() ==
+                    "2 \u00b7 1 failing",
+            TIMEOUT_MS);
+        QQuickItem* head = ChatPanel()->findChild<QQuickItem*>("chatHead");
+        QQuickItem* title = ChatPanel()->findChild<QQuickItem*>("chatTitle");
+        QVERIFY(head != nullptr && title != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
+                                  QStringLiteral("Fix the flaky test"),
+                                  TIMEOUT_MS);
+        // The head holds the button and the title whole.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            head->height() >= ChatPullsButton()->height() &&
+                head->height() >= title->implicitHeight() &&
+                ChatPullsButton()->mapToItem(head, QPointF(0, 0)).x() >= 0 &&
+                title->height() > 0,
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(
+            Window(), dark ? "dark" : (fontSize > 0 ? "large" : "light")));
     }
 
     // The chat that was answered in the terminal is hidden; the key opens the
