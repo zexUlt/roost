@@ -6893,6 +6893,23 @@ private slots:
                                   SlashNames().size(), TIMEOUT_MS);
         QCOMPARE(ItemsNamed("suggestionDetail").first()->property("text"),
                  QVariant("About Review"));
+        // The rows show the slash; the descriptions start at one x.
+        QStringList shown;
+        for (const QQuickItem* name : ItemsNamed("suggestionName")) {
+            shown.append(name->property("text").toString());
+        }
+        QStringList want;
+        for (const QString& name : SlashNames()) {
+            want.append("/" + name);
+        }
+        shown.sort();
+        want.sort();
+        QCOMPARE(shown, want);
+        const QList<QQuickItem*> details = ItemsNamed("suggestionDetail");
+        for (const QQuickItem* detail : details) {
+            QCOMPARE(detail->mapToScene(QPointF(0, 0)).x(),
+                     details.first()->mapToScene(QPointF(0, 0)).x());
+        }
     }
 
     void TheNameTypedFiltersPrefixMatchesBeforeSubsequenceOnes() {
@@ -7071,6 +7088,28 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls("commands").size(), 2, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), (QStringList{"model"}),
                                   TIMEOUT_MS);
+    }
+
+    void AnotherSessionShowsItsOwnCommandsForTheSlashThatIsTyped() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), SlashNames(), TIMEOUT_MS);
+        Answers({{"open", Result(Snapshot(Messages(10, 3), "idle"))},
+                 {"close", Result(QJsonValue())},
+                 {"commands", CommandsAnswer({"only-here", "other"})}});
+        Select(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open").size(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Model() != nullptr && Model()->property("loaded").toBool(),
+            TIMEOUT_MS);
+        // The input still begins with the slash: the list is the new one's,
+        // asked after the chat was open, without a new slash.
+        QCOMPARE(InputText(), QString("/"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashShown(), (QStringList{"only-here", "other"}), TIMEOUT_MS);
     }
 
     void ALongListScrollsToKeepTheChosenRowInView() {

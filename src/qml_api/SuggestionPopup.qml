@@ -21,11 +21,32 @@ Popup {
     property string textRole: ""
     // The field of an object row that is the description; "" for none.
     property string detailRole: ""
+    // Shown before each string; picking still gives the string alone.
+    property string namePrefix: ""
     // The highlighted row, -1 for none.
     property int currentIndex: -1
 
     // The string of the row that was picked.
     signal picked(string text)
+
+    // With descriptions the names have one width, the widest of the rows (at
+    // most half of the list), so that the descriptions start at one x.
+    readonly property real nameWidth: {
+        if (control.detailRole === "") {
+            return 0;
+        }
+        let widest = 0;
+        for (const entry of control.model) {
+            widest = Math.max(widest, metrics.advanceWidth(control.namePrefix + control.textOf(entry)));
+        }
+        return Math.min(Math.ceil(widest), Math.round(control.availableWidth / 2));
+    }
+
+    FontMetrics {
+        id: metrics
+
+        font: Roost.theme.rowFont
+    }
 
     function textOf(entry) {
         return control.textRole === "" ? entry : entry[control.textRole];
@@ -130,10 +151,11 @@ Popup {
                 spacing: 12
 
                 Text {
+                    objectName: "suggestionName"
                     Layout.fillWidth: row.detail === ""
-                    Layout.maximumWidth: row.detail === "" ? -1 : Math.round(row.width / 2)
+                    Layout.preferredWidth: row.detail === "" ? -1 : control.nameWidth
                     Layout.fillHeight: true
-                    text: row.name
+                    text: control.namePrefix + row.name
                     textFormat: Text.PlainText
                     font: Roost.theme.rowFont
                     color: Roost.theme.text

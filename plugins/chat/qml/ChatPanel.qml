@@ -291,6 +291,11 @@ FocusScope {
                 Accessible.announce(noChat ? "This agent has no chat." : "Chat could not start: " + openError, Accessible.Assertive);
             } else {
                 model.applySnapshot(result);
+                // An ask made before the chat was open was refused: ask again.
+                if (input.text.startsWith("/")) {
+                    slashBegun = true;
+                    askCommands();
+                }
             }
         });
     }
@@ -309,6 +314,10 @@ FocusScope {
         noChat = false;
         actionError = "";
         sending = false;
+        // The commands are the session's own.
+        slashCommands = [];
+        slashBegun = false;
+        slashAsked++;
         // The pictures were pasted for this session, not for the next one.
         images = [];
         if (model !== null) {
@@ -434,6 +443,8 @@ FocusScope {
     // begins it asks the backend again (its first answer may lack the
     // adapter's built-ins, and nothing tells when they arrive).
     property bool slashBegun: false
+    // The number of the last ask; an answer to an older one is dropped.
+    property int slashAsked: 0
     // Esc closed the list; it stays closed until the next edit of the input.
     property bool slashClosed: false
     // The text after `/` up to the first space; null when the input is not a
@@ -477,10 +488,11 @@ FocusScope {
         if (!ref) {
             return;
         }
+        const mine = ++slashAsked;
         Roost.commands.run(ref.agent + ".chat.commands", {
             "session": ref.id
         }, (error, result) => {
-            if (!sameRef(openedRef, ref)) {
+            if (mine !== slashAsked) {
                 return;
             }
             slashCommands = !error && result && Array.isArray(result.commands) ? result.commands.filter(command => typeof command.name === "string" && command.name !== "") : [];
@@ -2619,6 +2631,7 @@ FocusScope {
                     model: root.slashMatches
                     textRole: "name"
                     detailRole: "description"
+                    namePrefix: "/"
                     visible: root.slashShown
                     onPicked: name => {
                         input.text = "/" + name + " ";
