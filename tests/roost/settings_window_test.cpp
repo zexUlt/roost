@@ -635,10 +635,23 @@ private:
                                   : now->mapToScene(QPointF(now->width() / 2,
                                                             now->height() / 2));
         };
-        QTRY_VERIFY(scroll
-                        ->mapRectToScene(
-                            QRectF(0, 0, scroll->width(), scroll->height()))
-                        .contains(middle()));
+        // The window reveals the control when the focus moves to it, from the
+        // layout of that moment. A control that has the focus already moves
+        // it to nothing, and a layout that was not ready moves the form to a
+        // wrong place: the reveal is asked for again on each try, as the
+        // window does on the next move of the focus.
+        const auto inView = [&] {
+            return scroll
+                ->mapRectToScene(
+                    QRectF(0, 0, scroll->width(), scroll->height()))
+                .contains(middle());
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            inView() || (QMetaObject::invokeMethod(
+                             window.Object.get(), "revealFocused",
+                             Q_ARG(QVariant, QVariant::fromValue(scroll))),
+                         false),
+            TIMEOUT_MS);
         QTest::mouseClick(window.Window(), Qt::LeftButton, Qt::NoModifier,
                           middle().toPoint());
     }
@@ -1044,9 +1057,21 @@ private:
     // The action of the barrier: HELLO is given Ctrl+Alt+K in the dialog.
     void BarrierWrite(const SettingsWindow& window) {
         QVERIFY(!KeysWriting(window));
+        // The dialog closes when the write ends, and the write ends with the
+        // table or with `keysWriteTimeout` (3 s) as an error that keeps the
+        // dialog open. Two calls to roostd under ASan on a loaded runner can
+        // take longer than that: the timeout is a limit for a hang here.
+        QVERIFY(
+            window.Object->setProperty("keysWriteTimeout", 10 * TIMEOUT_MS));
         QVERIFY(OpenCapture(window, HELLO));
         PressCtrlAlt(window, Qt::Key_K);
-        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(window), TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            !DialogIsOpen(window),
+            qPrintable("the dialog says \"" +
+                       CaptureDialog(window)->property("problem").toString() +
+                       "\", the keys say \"" +
+                       window.Object->property("keysError").toString() + "\""),
+            TIMEOUT_MS);
     }
 
     // The entries of keymap.json as the daemon has written them.
@@ -2694,6 +2719,33 @@ private slots:
         QVERIFY(label->isVisible());
         QVERIFY(label->property("text").toString().contains(
             window->Object->property("error").toString()));
+    }
+
+    // The helper's own order, made fixed: the switch has the keyboard already
+    // (a move of the focus to it reveals nothing) and the form is scrolled
+    // away from it. The click still reaches it.
+    void AClickReachesAControlThatHasTheFocusAndIsOutOfView() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        Choose(*window, "updates");
+        QQuickItem* check = window->Find("updatesCheckSwitch");
+        QVERIFY(check != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(check->width() > 0, TIMEOUT_MS);
+        ResizeWindow(*window,
+                     QSize(MinimumWidth(*window), MinimumHeight(*window)));
+        check->forceActiveFocus(Qt::TabFocusReason);
+        QQuickItem* flick = window->Find("settingsScroll")
+                                ->property("contentItem")
+                                .value<QQuickItem*>();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            flick->property("contentHeight").toDouble() > flick->height() + 20,
+            TIMEOUT_MS);
+        flick->setProperty(
+            "contentY",
+            flick->property("contentHeight").toDouble() - flick->height());
+        Click(*window, check);
+        QTRY_VERIFY_WITH_TIMEOUT(!check->property("checked").toBool(),
+                                 TIMEOUT_MS);
     }
 
     // The switch of the update check is one key of one patch, as the fields
