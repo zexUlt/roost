@@ -55,6 +55,7 @@ qt_add_qml_module(roost_qml_api
         ScrollBar.qml
         SettingsGroup.qml
         SettingsRow.qml
+        SuggestionPopup.qml
         ToEndButton.qml
     NO_CACHEGEN
 )

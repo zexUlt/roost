@@ -10,6 +10,7 @@
 // window there, for a person to look at.
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -2397,6 +2398,215 @@ private slots:
         Tab();
         QTRY_VERIFY_WITH_TIMEOUT(CategoryBox()->hasActiveFocus(), TIMEOUT_MS);
         QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/big/on"));
+    }
+
+    QObject* Suggestions() {
+        return PanelOf(LIST)->findChild<QObject*>("sessionsNewSuggestions");
+    }
+
+    bool SuggestionsOpen() {
+        const QObject* const popup = Suggestions();
+        return popup != nullptr && popup->property("visible").toBool();
+    }
+
+    // Opens the form, goes to the directory field and types `text` there: the
+    // popup of suggestions is up for it.
+    void TypeTheDirectoryAndWaitForTheSuggestions(const QString& text) {
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        RetypeDirectory(text);
+        QTRY_VERIFY_WITH_TIMEOUT(SuggestionsOpen(), TIMEOUT_MS);
+    }
+
+    // The directories that match the typed component are suggested under the
+    // field, without a Tab; files and hidden names are not.
+    void TypingShowsTheMatchingDirectoriesInThePopup() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList(),
+            (QStringList{"~/proj/alpha/", "~/proj/alps/"}), TIMEOUT_MS);
+        QVERIFY(DirectoryField()->hasActiveFocus());
+        // A text that matches nothing takes the popup down.
+        Type("z");
+        QTRY_VERIFY_WITH_TIMEOUT(!SuggestionsOpen(), TIMEOUT_MS);
+    }
+
+    // Down and Enter put the row into the field with a slash; the field keeps
+    // the keyboard and the form stays open.
+    void DownAndEnterPutTheSuggestedDirectoryIntoTheField() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("currentIndex").toInt(), 1, TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/alps/"), TIMEOUT_MS);
+        QVERIFY(FormOpen());
+        QVERIFY(DirectoryField()->hasActiveFocus());
+        // Tab takes the chosen row the same way.
+        RetypeDirectory("~/proj/b");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList(),
+            QStringList{"~/proj/beta/"}, TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("currentIndex").toInt(), 0, TIMEOUT_MS);
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/beta/"), TIMEOUT_MS);
+        QVERIFY(DirectoryField()->hasActiveFocus());
+    }
+
+    // Esc closes the popup and only it; the next Esc closes the form.
+    void EscClosesOnlyThePopup() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!SuggestionsOpen(), TIMEOUT_MS);
+        QVERIFY(FormOpen());
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/al"));
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!FormOpen(), TIMEOUT_MS);
+    }
+
+    // With the popup closed the arrows still walk the favorites.
+    void TheArrowsBrowseTheFavoritesWhileThePopupIsClosed() {
+        FailOnWarnings();
+        const QString proj = Dir_->filePath("home/proj");
+        Start({{"favorites", QJsonArray{proj + "/alpha", proj + "/beta"}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        QVERIFY(!SuggestionsOpen());
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/alpha"), TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/beta"), TIMEOUT_MS);
+        QVERIFY(!SuggestionsOpen());
+    }
+
+    // Tokens laid over the default theme by the test theme of ResolveTheme.
+    static QJsonObject DarkTokens() {
+        QJsonObject tokens;
+        for (const auto& [name, color] :
+             {std::pair{"windowBackground", "#11161c"},
+              {"windowText", "#e6edf3"},
+              {"controlBackground", "#1b222a"},
+              {"inputBackground", "#151b22"},
+              {"panelBackground", "#1a2129"},
+              {"text", "#e6edf3"},
+              {"textStrong", "#e6edf3"},
+              {"textSecondary", "#a9b6c3"},
+              {"textMuted", "#93a1b0"},
+              {"canvas", "#11161c"},
+              {"surface", "#1a2129"},
+              {"line", "#2b3540"},
+              {"hoverBackground", "#212a34"},
+              {"focus", "#7fb0ff"},
+              {"selectedBackground", "#1c2f4d"},
+              {"cursorFocused", "#1e2a3a"},
+              {"cursorUnfocused", "#1a222b"},
+              {"accent", "#7fb0ff"},
+              {"accentTint", "#1c2f4d"},
+              {"selection", "#2a4a7a"},
+              {"warning", "#e0b36a"},
+              {"error", "#ff7b80"},
+              {"primary", "#3d78d8"},
+              {"primaryHover", "#4a86e8"},
+              {"pressedBackground", "#2a3542"},
+              {"codeBackground", "#232d38"},
+              {"promptBackground", "#1c2f4d"},
+              {"stateWorking", "#6fcf8a"},
+              {"primaryText", "#ffffff"},
+              {"controlBorder", "#3a4654"}}) {
+            tokens[name] = color;
+        }
+        return tokens;
+    }
+
+    void ThePopupIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // The pictures for the review (ROOST_TEST_SNAPSHOTS): the popup is up and
+    // the field has the keyboard.
+    void ThePopupIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(QJsonDocument(DarkTokens()).toJson());
+            theme.close();
+            QFile settings(Dir_->filePath("config/settings.json"));
+            QVERIFY(settings.open(QIODevice::WriteOnly));
+            settings.write(
+                QJsonDocument(QJsonObject{{"theme", "test"}}).toJson());
+            settings.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("currentIndex").toInt(), 0, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Suggestions()->property("opened").toBool(),
+                                 TIMEOUT_MS);
+        Snap(dark ? "dark" : "light");
     }
 
     // The favorites are in the document, picked with the arrows in a window
