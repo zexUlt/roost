@@ -119,6 +119,9 @@ jobs:
       - name: Install build tools (Linux)
         if: env.NEEDED == 'true' && runner.os == 'Linux'
         run: |
+          # The image lists the Microsoft repository, which at times answers
+          # 403 and fails the update; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod*
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ninja-build clang-20 libclang-rt-20-dev ccache \
@@ -617,6 +620,9 @@ jobs:
       - name: Install build tools
         run: |
           mkdir -p "$HOME/apt-archives/partial"
+          # As in the test job: the Microsoft repository of the image is not
+          # read.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod*
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             -o Dir::Cache::Archives="$HOME/apt-archives" \

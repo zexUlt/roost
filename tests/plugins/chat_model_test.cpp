@@ -127,6 +127,7 @@ private slots:
     void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
     void StatusAndRuntimeReplaceThePreviousOnes();
+    void TheStatusLineFollowsTheStatus();
     void AwaitSnapshotStartsOverWithANewRev();
     void ASnapshotWithoutRevIsIgnored();
     // The diffs
@@ -531,6 +532,32 @@ void ChatModelTest::UnknownKindsAndFieldsAreSkipped() {
     QCOMPARE(Field(model, 1, "text").toString(), "kept");
 }
 
+// The status line of Claude Code comes in `status` as the backend cut it, and
+// goes with the status that has none.
+void ChatModelTest::TheStatusLineFollowsTheStatus() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QSignalSpy changed(&model, &ChatModel::statusChanged);
+    QVERIFY(model.statusLine().isEmpty());
+    const QVariantMap line{
+        {"rows",
+         // A QVariant, so that a clang before 20 nests the row (CWG 2137).
+         QVariantList{
+             QVariant(QVariantList{QVariantMap{{"t", "main"}, {"fg", 2}}})}},
+        {"padding", 1}};
+    model.applyEvent("status",
+                     {{"rev", 2}, {"state", "idle"}, {"statusLine", line}});
+    QCOMPARE(model.statusLine(), line);
+    QCOMPARE(changed.count(), 1);
+    // The same again: no change.
+    model.applyEvent("status",
+                     {{"rev", 3}, {"state", "idle"}, {"statusLine", line}});
+    QCOMPARE(changed.count(), 1);
+    model.applyEvent("status", {{"rev", 4}, {"state", "idle"}});
+    QVERIFY(model.statusLine().isEmpty());
+    QCOMPARE(changed.count(), 2);
+}
+
 void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
     ChatModel model;
     model.applySnapshot(Snapshot(1, {}));
@@ -549,7 +576,9 @@ void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
 
     model.applyRuntime({{"state", "consent"},
                         {"adapterVersion", "0.40.0"},
-                        {"downloadBytes", 184000000.0}});
+                        {"downloadBytes", 184000000.0},
+                        {"receivedBytes", 1000.0}});
+    QCOMPARE(model.receivedBytes(), 1000);
     QCOMPARE(model.runtimeState(), "consent");
     QCOMPARE(model.adapterVersion(), "0.40.0");
     QCOMPARE(model.downloadBytes(), 184000000);
@@ -559,6 +588,7 @@ void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {
     QCOMPARE(model.runtimeProblem(), "archive sha256 mismatch");
     QCOMPARE(model.adapterVersion(), "");
     QCOMPARE(model.downloadBytes(), 0);
+    QCOMPARE(model.receivedBytes(), 0);
     QCOMPARE(runtime.count(), 2);
 }
 

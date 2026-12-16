@@ -28,8 +28,17 @@ struct RunRequest {
     std::chrono::milliseconds Timeout{60'000};
     // What the errors call the program ("cannot run <Name> <first argument>").
     QString Name = QStringLiteral("claude");
+    // What the errors call the thing the program does ("cannot run <Name>
+    // <Verb>"); empty: the first argument.
+    QString Verb;
     // The whole environment of the run; none: that of this process.
     std::optional<QProcessEnvironment> Environment;
+    // Written to the stdin of the program, which is then closed; none: the
+    // stdin is /dev/null.
+    std::optional<QByteArray> Input;
+    // More stdout, or more stderr, than this fails the run (and kills it); 0:
+    // no limit.
+    qint64 MaxOutput = 0;
 };
 
 // What a run that ended on its own printed. A non-zero ExitCode is not an
@@ -64,6 +73,9 @@ public:
     QFuture<RunResult> Start();
 
 private:
+    QString VerbOf() const {
+        return Request_.Verb.isEmpty() ? Request_.Args.value(0) : Request_.Verb;
+    }
     // Exactly one call ends the run; the process is gone after it.
     void Finish(RunResult result);
 

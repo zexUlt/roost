@@ -38,6 +38,17 @@ struct TestEnvironment {
                         QString::number(QCoreApplication::applicationPid()))
                         .toUtf8());
         }
+        // The managed settings of an organisation, which the claude adapter
+        // reads for the status line. A path that nobody creates: no test
+        // reads the real /etc/claude-code or /Library/Application Support.
+        if (!qEnvironmentVariableIsSet("ROOST_CLAUDE_MANAGED_SETTINGS")) {
+            qputenv("ROOST_CLAUDE_MANAGED_SETTINGS",
+                    QDir::cleanPath(
+                        QDir::tempPath() + "/roost-test-no-managed-" +
+                        QString::number(QCoreApplication::applicationPid()) +
+                        "/managed-settings.json")
+                        .toUtf8());
+        }
         // The data directory of roost (the adapter of the chat, the pictures
         // of a send). Without it a backend takes the real one, which on macOS
         // a changed HOME does not move. A directory of the temp directory,

@@ -71,12 +71,32 @@ QString After(QByteArrayView line, QByteArrayView marker) {
         rest.first(std::max<qsizetype>(0, rest.indexOf('"'))));
 }
 
+// The integer that follows `marker` in `text`; `fallback` when there is none.
+qint64 NumberAfter(QByteArrayView text, QByteArrayView marker,
+                   qint64 fallback = 0) {
+    const qsizetype at = text.indexOf(marker);
+    if (at < 0) {
+        return fallback;
+    }
+    const QByteArrayView rest = text.sliced(at + marker.size());
+    qsizetype end = 0;
+    while (end < rest.size() && rest[end] >= '0' && rest[end] <= '9') {
+        ++end;
+    }
+    bool ok = false;
+    const qint64 value = rest.first(end).toLongLong(&ok);
+    return ok ? value : fallback;
+}
+
 }  // namespace
 
 void QueuedPrompts::Reset() {
     Prompts_.clear();
     Model_.clear();
     Mode_.clear();
+    Usage_.reset();
+    Turns_ = 0;
+    Compactions_ = 0;
     Work_.Clear();
     Collecting_ = false;
     Offset_ = 0;
@@ -171,7 +191,23 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         if (const QString model = After(line, "\"message\":{\"model\":\"");
             !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
             Model_ = model;
+            ++Turns_;
+            // shortcut: the keys are found after `"usage":{` by name, as
+            // Claude Code writes them; a line with another shape gives none.
+            if (const qsizetype at = line.indexOf("\"usage\":{"); at >= 0) {
+                const QByteArrayView usage = line.sliced(at);
+                Usage_ = TokenUsage{
+                    .Input = NumberAfter(usage, "\"input_tokens\":"),
+                    .Output = NumberAfter(usage, "\"output_tokens\":"),
+                    .CacheCreation =
+                        NumberAfter(usage, "\"cache_creation_input_tokens\":"),
+                    .CacheRead =
+                        NumberAfter(usage, "\"cache_read_input_tokens\":")};
+            }
         }
+    }
+    if (line.contains("\"subtype\":\"compact_boundary\"")) {
+        ++Compactions_;
     }
     if (!Collecting_ && !line.contains("queued_command")) {
         return;
