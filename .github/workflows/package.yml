@@ -186,8 +186,15 @@ jobs:
       - name: Compiler cache hits
         run: ccache --show-stats
 
+      # The same as the release job of ci.yml: the same preset, the same
+      # tests at once (cores, one more on macOS), the SDK call bench left out
+      # (ci.yml runs it on its own, with its numbers).
       - name: Test
-        run: ctest --preset release
+        run: |
+          jobs=$(getconf _NPROCESSORS_ONLN)
+          if [ "$RUNNER_OS" = macOS ]; then jobs=$((jobs + 1)); fi
+          echo "Tests at once: $jobs"
+          ctest --preset release --parallel "$jobs" -E '^sdk_call_bench_test$' --no-tests=ignore
         env:
           ROOST_FRAME_BUDGET: report
 
@@ -351,8 +358,13 @@ jobs:
         run: ccache --show-stats
 
       # The frame budget is a timing on real hardware (see ci.yml).
+      # As in the macOS job: the same as the release job of ci.yml.
       - name: Test
-        run: ctest --preset ${{ env.PRESET }}
+        run: |
+          jobs=$(getconf _NPROCESSORS_ONLN)
+          if [ "$RUNNER_OS" = macOS ]; then jobs=$((jobs + 1)); fi
+          echo "Tests at once: $jobs"
+          ctest --preset ${{ env.PRESET }} --parallel "$jobs" -E '^sdk_call_bench_test$' --no-tests=ignore
         env:
           ROOST_FRAME_BUDGET: report
 
