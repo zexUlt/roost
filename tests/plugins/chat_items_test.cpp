@@ -1131,6 +1131,51 @@ private slots:
         QCOMPARE(TextsOf(cursor.Items()), expected);
     }
 
+    // Claude Code writes `source_uuid` on the attachment, and the adapter
+    // gives the prompt as `user_message_chunk`s under that id: the scan takes
+    // it as the id of the prompt, so the prompt is not shown a second time.
+    void AQueuedPromptTheAdapterGivesIsShownOnce() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const QJsonObject image{
+            {"type", "image"},
+            {"source", QJsonObject{{"type", "base64"}, {"data", "AAAA"}}}};
+        WriteAll(
+            path,
+            Record({{"type", "attachment"},
+                    {"uuid", "uuid-q"},
+                    {"attachment",
+                     QJsonObject{
+                         {"type", "queued_command"},
+                         {"source_uuid", "source-q"},
+                         {"prompt", QJsonArray{QJsonObject{{"type", "text"},
+                                                           {"text", "Look."}},
+                                               image}},
+                         {"commandMode", "prompt"},
+                         {"origin", QJsonObject{{"kind", "human"}}}}}}) +
+                TextBlock("msg-2", "The answer."));
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 1U);
+        QCOMPARE(prompts[0].Uuid, QString("source-q"));
+        ChatList list;
+        list.SetQueued(prompts);
+        for (const QJsonObject& content :
+             {QJsonObject{{"type", "text"}, {"text", "Look."}},
+              QJsonObject{{"type", "image"}, {"data", "AAAA"}}}) {
+            list.Apply({{"sessionUpdate", "user_message_chunk"},
+                        {"content", content},
+                        {"messageId", "source-q"}});
+        }
+        QJsonObject answer = Chunk("agent_message_chunk", "The answer.");
+        answer.insert("messageId", "msg-2");
+        list.Apply(answer);
+        list.FlushQueued();
+        QCOMPARE(TextsOf(list.Items()),
+                 (QStringList{"Look.", "[image]", "The answer."}));
+    }
+
     // A prompt with a picture keeps no data of it: it is shown as `[image]`.
     void AnImageOfAQueuedPromptKeepsNoData() {
         QTemporaryDir directory;
