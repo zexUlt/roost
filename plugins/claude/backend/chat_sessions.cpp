@@ -309,6 +309,10 @@ struct ChatSessions::Chat {
     QTimer Timer;
     // A warm chat goes when this runs out.
     QTimer Expire;
+    // Counts the closes to warm: a queued drop is of the one that queued it.
+    quint64 WarmEpoch = 0;
+    // The size of the file when the chat went warm.
+    qint64 SizeAtWarm = 0;
     QElapsedTimer ReadStarted;
     QElapsedTimer LastEnd;
     qint64 LastMilliseconds = 0;
@@ -981,6 +985,15 @@ void ChatSessions::Open(const QString& id, Reply reply) {
             QStringLiteral("session %1 is not in the listing").arg(id)));
         return;
     }
+    if (const auto it = Chats_.find(id); it != Chats_.end() &&
+                                         it->second->Opens == 0 &&
+                                         GrewTooMuch(*it->second)) {
+        // The catch-up would publish more than a cold open answers with: the
+        // warm state goes, and the adapter stays for the open.
+        std::erase(Warm_, id);
+        Reader_.Forget(it->second->TranscriptId);
+        Chats_.erase(it);
+    }
     std::unique_ptr<Chat>& slot = Chats_[id];
     if (!slot) {
         slot = std::make_unique<Chat>();
@@ -990,10 +1003,13 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         Chat* chat = slot.get();
         connect(&chat->Timer, &QTimer::timeout, this,
                 [this, chat] { StartRead(*chat); });
-        // Queued: the chat, with this timer, goes in DropWarm.
-        connect(&chat->Expire, &QTimer::timeout, this, [this, id] {
+        // Queued: the chat, with this timer, goes in DropWarm. An open and a
+        // close between the two make a new warm chat, which is not this one.
+        connect(&chat->Expire, &QTimer::timeout, this, [this, chat, id] {
             QMetaObject::invokeMethod(
-                this, [this, id] { DropWarm(id); }, Qt::QueuedConnection);
+                this,
+                [this, id, epoch = chat->WarmEpoch] { DropWarm(id, epoch); },
+                Qt::QueuedConnection);
         });
         ++slot->Opens;
         MakeStatusLine(*slot);
@@ -1006,11 +1022,15 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         Chat& warm = *slot;
         warm.Expire.stop();
         std::erase(Warm_, id);
+        // Before the first status is made: what the answer says is the state
+        // with no problem, and the catch-up read tells a problem that is still
+        // there as a change.
+        warm.TooLarge = false;
+        warm.Problem.clear();
+        warm.LastStatus = {};
         MakeStatusLine(warm);
         ApplyListing(warm, found);
         ++warm.Opens;
-        warm.TooLarge = false;
-        warm.Problem.clear();
         SyncWatcher();
         ScheduleRead(warm, true);
     } else {
@@ -1086,6 +1106,8 @@ void ChatSessions::MakeWarm(Chat& chat) {
     chat.Dirty = false;
     chat.Line.reset();
     chat.LastStatus = {};
+    ++chat.WarmEpoch;
+    chat.SizeAtWarm = chat.Path.isEmpty() ? 0 : QFileInfo(chat.Path).size();
     Warm_.push_back(chat.Id);
     chat.Expire.start(Options_.WarmFor);
     SyncWatcher();
@@ -1094,9 +1116,19 @@ void ChatSessions::MakeWarm(Chat& chat) {
     }
 }
 
-void ChatSessions::DropWarm(const QString& id) {
+// shortcut: the size is what the file has now against what it had at the close;
+// a change that the last read did not see is not counted. Enough for a bound.
+bool ChatSessions::GrewTooMuch(Chat& chat) {
+    FindTranscript(chat);
+    return !chat.Path.isEmpty() &&
+           QFileInfo(chat.Path).size() - chat.SizeAtWarm >
+               MAX_WARM_GROWTH_BYTES;
+}
+
+void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {
     const auto it = Chats_.find(id);
-    if (it == Chats_.end() || it->second->Opens > 0) {
+    if (it == Chats_.end() || it->second->Opens > 0 ||
+        (epoch && *epoch != it->second->WarmEpoch)) {
         return;
     }
     std::erase(Warm_, id);

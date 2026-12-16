@@ -1165,29 +1165,80 @@ private slots:
                  "cursor");
     }
 
-    // A warm chat has no client: a change of its file is not read and nothing
-    // is published for it; the open that wakes it reads the change by the
-    // cursor.
-    void AWarmChatIsNotReadAndPublishesNothingUntilItIsOpenedAgain() {
+    // A warm chat has no client: a read that was going at the close lands in
+    // its list and publishes nothing; the open that wakes it answers with it.
+    void AWarmChatPublishesNothingUntilItIsOpenedAgain() {
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                QJsonObject{{"file", "tail.updates.ndjson"},
+                                            {"group", 1},
+                                            {"gate", "go"}}});
         Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
         Touch(SID2);
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        // The read stands at the gate.
+        QVERIFY(WaitForReads(2));
         QVERIFY(Backend_.Close().contains("result"));
-        QVERIFY(Backend_.Open("s2").contains("result"));
-        const qsizetype warmReads = ReadsOf(SID1);
-        const qsizetype barrierReads = ReadsOf(SID2);
         const qsizetype events = Backend_.Of("claude.chat.s1.items").size() +
                                  Backend_.Of("claude.chat.s1.status").size();
-        Touch(SID1);
-        Touch(SID2);
-        // The read of the other chat comes after the change of this one.
-        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID2) > barrierReads, TIMEOUT_MS);
-        QCOMPARE(ReadsOf(SID1), warmReads);
+        WriteFile(Control("go"), "");
+        // The read of s2 goes after the one of s1 in the adapter: its answer
+        // is the barrier.
+        QVERIFY(Backend_.Open("s2").contains("result"));
         QCOMPARE(Backend_.Of("claude.chat.s1.items").size() +
                      Backend_.Of("claude.chat.s1.status").size(),
                  events);
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
+        QCOMPARE(StartReadsOf(SID1), 1);
+    }
+
+    // The problem of a chat that went warm is not the problem of the next
+    // open: the answer has none, and the catch-up read that fails again tells
+    // it as a change.
+    void AProblemOfAWarmChatIsToldAgainWhenItIsOpenedAgain() {
+        const QJsonObject failure{
+            {"error",
+             QJsonObject{{"code", -32603},
+                         {"message", "cannot read the transcript"},
+                         {"data", QJsonObject{{"reason", "history_read_failed"},
+                                              {"retryable", true}}}}}};
+        Script(SID1,
+               QJsonArray{Play("plain_turn.updates.ndjson"), failure, failure});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(!Backend_.Open()
+                     .value("result")
+                     .toObject()
+                     .value("status")
+                     .toObject()
+                     .contains("problem"));
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 2),
+                 qUtf8Printable(Backend_.Describe()));
+        QCOMPARE(Backend_.Of("claude.chat.s1.status")
+                     .at(1)
+                     .value("problem")
+                     .toString(),
+                 "cannot read the transcript");
+    }
+
+    // A file that grew by more than a catch-up should publish is read from its
+    // start by a cold open; the adapter stays.
+    void AWarmChatWhoseFileGrewALotIsOpenedCold() {
+        Touch(SID1);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Touch(SID1, QString(300 * 1024, 'x') + "\n");
+        QVERIFY(Backend_.Open().contains("result"));
+        QCOMPARE(StartReadsOf(SID1), 2);
+        QCOMPARE(Starts().size(), 1);
     }
 
     // At most MAX closed chats stay: the one closed first goes with its cursor.
@@ -1213,12 +1264,10 @@ private slots:
     // adapter stops. The time is the flag of the backend; the test waits for
     // the stop, not for a time.
     void AnExpiredWarmChatIsDroppedAndTheLastOneStopsTheAdapter() {
-        QVERIFY(StartBackend({"--warm-chat-ms", "3000"}));
+        QVERIFY(StartBackend({"--warm-chat-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         QVERIFY(Backend_.Close().contains("result"));
         const qint64 pid = Starts().last().value("pid").toInteger();
-        // Warm: the adapter is still there right after the close.
-        QVERIFY(Alive(pid));
         QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
         QVERIFY(Backend_.Open().contains("result"));
         QCOMPARE(Starts().size(), 2);

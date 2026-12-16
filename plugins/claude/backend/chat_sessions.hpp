@@ -8,11 +8,13 @@
 #include <QTimer>
 
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -37,6 +39,8 @@ inline constexpr int MAX_IMAGES = 8;
 // A chat that is closed to zero stays loaded (list, cursor, the adapter): at
 // most this many of them, each for this long, the oldest closed goes first.
 inline constexpr std::size_t MAX_WARM_CHATS = 4;
+// A warm chat whose file grew more than this is opened cold.
+inline constexpr std::int64_t MAX_WARM_GROWTH_BYTES = 256 * 1024;
 inline constexpr std::chrono::milliseconds WARM_CHAT_MS{5 * 60 * 1000};
 
 struct ChatHost {
@@ -149,7 +153,10 @@ private:
     // A closed chat is kept loaded; it is read and published by nobody.
     void MakeWarm(Chat& chat);
     // The warm chat goes, and the adapter with the last chat.
-    void DropWarm(const QString& id);
+    // With `epoch`, only the warm chat of that close.
+    void DropWarm(QString id, std::optional<quint64> epoch = std::nullopt);
+    // The file grew since the close by more than a catch-up should publish.
+    bool GrewTooMuch(Chat& chat);
     void MakeStatusLine(Chat& chat);
 
     bool Ready() const;
