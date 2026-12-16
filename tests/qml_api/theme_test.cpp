@@ -74,6 +74,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"errorHover", "#a32026"},
     {"errorPressed", "#8a1b20"},
     {"pressedBackground", "#e6ecf2"},
+    {"searchMatch", "#fdf0bf"},
     {"codeBackground", "#eef2f6"},
     {"promptBackground", "#e9f1ff"},
     {"controlBorder", "#7d8b99"},
@@ -430,6 +431,11 @@ private slots:
             {"primaryText", "errorPressed", 4.5},
             {"text", "pressedBackground", 4.5},
             {"textSecondary", "pressedBackground", 4.5},
+            // A match of the search of the settings: the name, the help and
+            // the muted text of a row lie on it.
+            {"text", "searchMatch", 4.5},
+            {"textSecondary", "searchMatch", 4.5},
+            {"textMuted", "searchMatch", 4.5},
             // A block of code of the chat: its text and the colours of the
             // code (comment, keyword, string, number, deleted, inserted).
             {"text", "codeBackground", 4.5},

@@ -108,8 +108,10 @@ Item {
     }
 
     // On a window, and shown: an item with no parent counts as visible, and the
-    // window puts the page in its place only after it is made.
-    readonly property bool onScreen: visible && Window.window !== null
+    // window puts the page in its place only after it is made. With a query
+    // the settings window shows all pages (`visible`) and collapses those with
+    // no result: its host says `searchShown`.
+    readonly property bool onScreen: visible && Window.window !== null && (parent?.searchShown ?? true)
 
     // The first show reads; the later ones keep what the events brought.
     function shown() {
