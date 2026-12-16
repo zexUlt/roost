@@ -38,6 +38,8 @@ Button {
     // A round button (the send button of the chat): the radius is half the
     // height. Meant for a square one, as RoostIconButton.
     property bool round: false
+    // The frame of a button that has one (`normal`, a plate that is off).
+    property color frameColor: Roost.theme.line
 
     // Not `primary`, `destructive` or `link`: FormButton keeps those names as
     // its own flags.
@@ -89,7 +91,7 @@ Button {
         radius: control.round ? height / 2 : control.isLink ? Roost.theme.radiusSmall : Roost.theme.radiusControl
         color: control.isLink ? "transparent" : !control.enabled ? (control.isPlain && !control.boxWhenOff ? "transparent" : Roost.theme.controlBackground) : control.isDestructive ? (control.down ? Roost.theme.errorPressed : control.hovered ? Roost.theme.errorHover : Roost.theme.error) : control.isPrimary ? (control.down ? Roost.theme.primaryPressed : control.hovered ? Roost.theme.primaryHover : Roost.theme.primary) : (control.down ? Roost.theme.pressedBackground : control.hovered ? Roost.theme.hoverBackground : control.isPlain ? "transparent" : Roost.theme.surface)
         border.width: control.isPlain && (control.enabled || !control.boxWhenOff) ? 0 : 1
-        border.color: (control.isPrimary || control.isDestructive) && control.enabled ? color : Roost.theme.line
+        border.color: (control.isPrimary || control.isDestructive) && control.enabled ? color : control.frameColor
 
         // The ring of the focus, outside with a gap of 2 px.
         Rectangle {

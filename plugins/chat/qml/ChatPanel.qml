@@ -1007,7 +1007,11 @@ FocusScope {
                         scrollBy(pageStep());
                         break;
                     case Qt.Key_Home:
-                        scrollBy(-contentHeight);
+                        // Not a scroll by the height: before the rows are
+                        // measured it is an estimate, and originY moves.
+                        positionViewAtBeginning();
+                        root.following = isAtEnd();
+                        maybeLoadOlder();
                         break;
                     case Qt.Key_End:
                         scrollBy(contentHeight);
@@ -2017,6 +2021,8 @@ FocusScope {
                 tip: "Latest"
                 round: true
                 variant: "normal"
+                // It lies over code blocks: `line` is lost on them in the dark theme.
+                frameColor: Roost.theme.controlBorder
                 focusPolicy: Qt.NoFocus
                 z: 2
                 x: Math.round((feed.column - width) / 2)
@@ -2167,12 +2173,13 @@ FocusScope {
                 id: field
 
                 objectName: "chatInputField"
-                // The buttons sit as far from the edge as from the top of a
-                // field of the least height.
-                readonly property real inset: (Roost.theme.fieldHeight - Roost.theme.iconButtonSize) / 2
+                // The buttons sit as far from the frame on every side, at any
+                // font: the ring of a focused button (2 + cursorRingWidth out),
+                // the 1 px frame and a pixel of air.
+                readonly property real inset: 2 + Roost.theme.cursorRingWidth + 2
 
                 anchors.fill: parent
-                implicitHeight: Math.max(Roost.theme.fieldHeight, inputRow.implicitHeight + 2)
+                implicitHeight: Math.max(Roost.theme.fieldHeight, inputRow.implicitHeight + 2 * inset)
                 radius: Roost.theme.bubbleRadius
                 color: Roost.theme.inputBackground
                 border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
@@ -2182,6 +2189,8 @@ FocusScope {
                     id: inputRow
 
                     anchors.fill: parent
+                    anchors.topMargin: field.inset
+                    anchors.bottomMargin: field.inset
                     anchors.rightMargin: field.inset
                     spacing: Roost.theme.rowGap * 2
 
@@ -2307,6 +2316,11 @@ FocusScope {
 
             objectName: "chatFooter"
             Layout.fillWidth: true
+            // In the column of the field, from its left edge.
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
             visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
 
@@ -2316,9 +2330,12 @@ FocusScope {
                 text: root.chat !== null ? root.chat.modelName : ""
                 elide: Text.ElideRight
                 // Shrinks in a narrow panel; the cap is the label's own width,
-                // not the row's, so there is no layout loop.
+                // not the row's, so there is no layout loop. It asks for the
+                // whole text, rounded up: the layout makes a label of a
+                // fraction of a pixel less than its text, and elides it.
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
                 Accessible.role: Accessible.StaticText
@@ -2338,7 +2355,8 @@ FocusScope {
                 text: root.chat !== null ? root.chat.modeName : ""
                 elide: Text.ElideRight
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 font: Roost.theme.metaFont
                 color: {
                     switch (root.chat !== null ? root.chat.mode : "") {
@@ -2383,6 +2401,10 @@ FocusScope {
             chat: root.feedShown ? root.chat : null
             active: root.feedShown
             Layout.fillWidth: true
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
             onColumnsRequested: columns => root.sendColumns(columns)
             onFocusReturned: input.forceActiveFocus()
             onTextTyped: text => {
