@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQml.Models
 import Roost.Api
 import RoostChat
+import "AdapterDownload.js" as Download
 
 // The panel chat.view (design.md §5, 07-agent-adapters.md "Chat", ADR 015): the
 // chat of the session in its input `session`, a SessionRef {agent, id}. The
@@ -759,7 +760,7 @@ FocusScope {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                    font: Roost.theme.metaFont
+                    font: Roost.theme.withWeight(Roost.theme.metaFont, Roost.theme.metaFont.weight, true)
                     color: root.noChat ? Roost.theme.textSecondary : root.lineKind === "failed" ? Roost.theme.error : Roost.theme.text
                     text: {
                         const chat = root.chat;
@@ -775,7 +776,7 @@ FocusScope {
                         case "declined":
                             return "Chat is off: the Claude ACP adapter is not downloaded.";
                         case "installing":
-                            return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…";
+                            return "Downloading Claude ACP adapter" + (chat.adapterVersion ? " " + root.oneLine(chat.adapterVersion) : "") + "…" + Download.share(chat.downloadBytes, chat.receivedBytes);
                         case "failed":
                             return "Chat could not start: " + root.oneLine(chat ? chat.runtimeProblem : "");
                         default:

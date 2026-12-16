@@ -76,6 +76,8 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QString runtimeProblem READ runtimeProblem NOTIFY runtimeChanged)
     Q_PROPERTY(QString adapterVersion READ adapterVersion NOTIFY runtimeChanged)
     Q_PROPERTY(qlonglong downloadBytes READ downloadBytes NOTIFY runtimeChanged)
+    // The bytes that came so far; 0 when the runtime has no count.
+    Q_PROPERTY(qlonglong receivedBytes READ receivedBytes NOTIFY runtimeChanged)
 
 public:
     explicit ChatModel(QObject* parent = nullptr);
@@ -103,6 +105,7 @@ public:
     QString runtimeProblem() const { return RuntimeProblem_; }
     QString adapterVersion() const { return AdapterVersion_; }
     qlonglong downloadBytes() const { return DownloadBytes_; }
+    qlonglong receivedBytes() const { return ReceivedBytes_; }
 
     // Drops the kept events and starts keeping events again, for the next
     // `open`: the first one of the panel, the one after
@@ -197,6 +200,7 @@ private:
     QString RuntimeProblem_;
     QString AdapterVersion_;
     qlonglong DownloadBytes_ = 0;
+    qlonglong ReceivedBytes_ = 0;
 };
 
 }  // namespace roost::chat
