@@ -65,6 +65,13 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
                                                 const QStringList& command,
                                                 const QString& target);
 
+// Whether the hooks.json in the installed copy `copy` is what
+// PrepareMarketplace would write now from `source` with `command`. True when
+// either file is not readable (the state is then what `claude plugin list`
+// says).
+bool HooksJsonIsCurrent(const QString& source, const QStringList& command,
+                        const QString& copy);
+
 // Whether the helper that the hook command of the hooks.json at `path` runs
 // is there. True when the file is not there or not readable: that is not a
 // command that is gone (the state is then what `claude plugin list` says).

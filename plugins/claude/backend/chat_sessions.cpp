@@ -339,8 +339,11 @@ struct ChatSessions::Chat {
     // The status line has a setting (it is kept while a warm chat has no line).
     bool LineConfigured = false;
     int Columns = 80;
-    // The window of the last Stop hook of the roost plugin; lost with the chat.
+    // The window of the last Stop hook of the roost plugin and the model of
+    // the transcript when it came (a `/model` switch makes it stale); lost with
+    // the chat and with the transcript.
     std::optional<qint64> HookWindow;
+    QString HookModel;
 };
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
@@ -601,7 +604,9 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Mode = chat.Queued.Mode();
     session.Usage = chat.Queued.Usage();
     session.WideWindow = chat.Queued.WideWindow();
-    session.HookWindow = chat.HookWindow;
+    if (chat.HookModel == session.ModelId) {
+        session.HookWindow = chat.HookWindow;
+    }
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
@@ -995,6 +1000,8 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
         chat.Timer.stop();
         chat.Path.clear();
         chat.Queued = {};
+        chat.HookWindow.reset();
+        chat.HookModel.clear();
         chat.Inode = 0;
         chat.TooLarge = false;
         chat.NoFile = false;
@@ -1313,6 +1320,7 @@ jsonrpc::Result ChatSessions::SetHookWindow(const QJsonObject& args) {
     for (auto& [id, chat] : Chats_) {
         if (chat->TranscriptId == transcript.toString()) {
             chat->HookWindow = *window;
+            chat->HookModel = chat->Queued.Model();
             if (chat->Loaded) {
                 FeedStatusLine(*chat);
             }

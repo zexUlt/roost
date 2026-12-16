@@ -2344,6 +2344,63 @@ private slots:
                  200000);
     }
 
+    int StatusWindow() const {
+        return StatusStdin()
+            .value("context_window")
+            .toObject()
+            .value("context_window_size")
+            .toInt();
+    }
+    // A write of the assistant of `sid` with the model `model`.
+    void AnAssistantMessageOf(const QString& sid, const QString& model) {
+        Touch(sid, "{\"message\":{\"model\":\"" + model +
+                       "\",\"usage\":{\"input_tokens\":6,"
+                       "\"cache_creation_input_tokens\":1000,"
+                       "\"cache_read_input_tokens\":19000,"
+                       "\"output_tokens\":7}},\"type\":\"assistant\"}\n");
+    }
+
+    // `/model`: the window of the hook is of the model it came with; when the
+    // transcript shows another model the table decides again.
+    void AModelSwitchDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID1, "claude-opus-4-7");
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
+    // `/clear` is another transcript: the window of the old one goes.
+    void ANewTranscriptDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID2, "claude-opus-5-5");
+        Agents({Entry("s1", "working", SID2)});
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
     // A command that never ends is killed with what it started, and the chat
     // goes on.
     void AHangingStatusLineIsKilled() {

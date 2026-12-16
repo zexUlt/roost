@@ -762,6 +762,10 @@ private slots:
                  QString("'%1'").arg(DIALOG_HOOK_PATH));
         QVERIFY(stop.value("timeout").toInt() > 0 &&
                 stop.value("timeout").toInt() <= 10);
+        // Its output is not needed: the end of a turn does not wait for it.
+        // The permission hook answers, so it is synchronous.
+        QVERIFY(stop.value("async").toBool());
+        QVERIFY(!hook.contains("async"));
         QCOMPARE(state("status"), QString("installed"));
         QCOMPARE(state("remove"), QString("absent"));
         QVERIFY(Calls().contains("plugin uninstall roost@roost"));
@@ -864,6 +868,35 @@ private slots:
         QVERIFY(QFile::copy(DIALOG_HOOK_PATH, hook));
         QCOMPARE(PluginState("install"), QString("installed"));
         QVERIFY(Calls().contains("plugin uninstall roost@roost"));
+        QCOMPARE(PluginState("status"), QString("installed"));
+    }
+
+    // The copy that Claude Code reads is written only by Install: one from an
+    // older roost has no Stop hook, and reads back "stale" (the reinstall
+    // writes it), while a current one is "installed".
+    void ACopyWithoutTheStopHookIsStaleUntilReinstalled() {
+        QVERIFY(StartBackend());
+        QCOMPARE(PluginState("install"), QString("installed"));
+        QCOMPARE(PluginState("status"), QString("installed"));
+        const QString path = Path("data/claude-plugin/roost/hooks/hooks.json");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonObject hooks = document.value("hooks").toObject();
+        hooks.remove("Stop");
+        document.insert("hooks", hooks);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(document).toJson());
+        file.close();
+        QCOMPARE(PluginState("status"), QString("stale"));
+        QCOMPARE(PluginState("install"), QString("installed"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(QJsonDocument::fromJson(file.readAll())
+                    .object()
+                    .value("hooks")
+                    .toObject()
+                    .contains("Stop"));
         QCOMPARE(PluginState("status"), QString("installed"));
     }
 
