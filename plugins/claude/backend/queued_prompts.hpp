@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QByteArrayView>
+#include <QHash>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <optional>
@@ -43,6 +45,11 @@ public:
 
     const std::vector<QueuedPrompt>& Prompts() const { return Prompts_; }
 
+    // The prompts of the person that wait in the queue of Claude Code (it is
+    // busy), oldest first: they come from `queue-operation` records and leave
+    // when Claude Code takes them. At most MAX_WAITING, the text cut.
+    const QStringList& Waiting() const { return Waiting_; }
+
     // The record types, attachment types and notification statuses that the
     // scan met and does not know, one line for each, once per chat: the name
     // of the kind and nothing of the file's content.
@@ -71,8 +78,17 @@ public:
 private:
     void Reset();
     void NoteKinds(QByteArrayView line);
+    void FeedQueueOperation(QByteArrayView line);
+    void FeedUserSource(QByteArrayView line);
+    // Takes the waiting prompt with this text, else the oldest.
+    void DropWaiting(const QString& text, bool anyIfNone);
 
     std::vector<QueuedPrompt> Prompts_;
+    QStringList Waiting_;
+    // `commandUuid` -> text of a prompt that a `remove` took in mid-turn: it
+    // leaves Waiting_ with its `queued_command` attachment, not before, so
+    // that the chat shows it in one place or the other.
+    QHash<QString, QString> Absorbed_;
     QString Model_;
     QString Mode_;
     std::optional<TokenUsage> Usage_;

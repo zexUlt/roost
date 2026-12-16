@@ -402,6 +402,29 @@ def queued_real():
     return t, None, {}
 
 
+def queued_waiting():
+    # A prompt sent while Claude Code works waits in its queue: the first read
+    # has only the `enqueue` record (the adapter gives nothing for it), the read
+    # by the cursor has the `remove` that takes it in mid-turn and the
+    # `queued_command` attachment that the adapter gives as the message.
+    t = Transcript()
+    t.user("Neutral sample prompt.")
+    t.tool("toolu-2", "Bash", {"command": "echo hello"})
+    t.raw("queue-operation", operation="enqueue", timestamp="2026-01-01T00:00:02.000Z",
+          content="Queued while working.")
+    split = len(t.entries)
+    t.result("toolu-2", "hello")
+    t.raw("queue-operation", operation="remove", timestamp="2026-01-01T00:00:03.000Z",
+          content="Queued while working.", reason="absorbed_mid_turn", commandUuid="src-1",
+          deliveryId="delivery-1")
+    t.attach({"type": "queued_command", "prompt": "Queued while working.", "source_uuid": "src-1",
+              "delivery_id": "delivery-1", "commandMode": "prompt", "origin": {"kind": "human"},
+              "humanTurn": True, "timestamp": "2026-01-01T00:00:03.000Z"},
+             renderedRole="system")
+    t.text("Neutral sample text.")
+    return t, split, {}
+
+
 def notice_real():
     # What the end of background work looks like in the main transcript:
     # notifications as user records with an origin, with every child tag Claude
@@ -505,7 +528,7 @@ def record_zoo():
 
 
 CASES = [plain_turn, thinking_turn, user_blocks, interrupt, tool_call, edit_call, write_call, tool_pending, tool_error, plan, compact,
-         agent_call, tail, question_rejected, agent_async, queued_real, notice_real, pasted_text, big_usage, record_zoo]
+         agent_call, tail, question_rejected, agent_async, queued_real, queued_waiting, notice_real, pasted_text, big_usage, record_zoo]
 
 
 class Adapter:

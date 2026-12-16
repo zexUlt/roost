@@ -18,6 +18,8 @@ namespace roost::claude {
 namespace {
 
 constexpr qint64 CHUNK_BYTES = 1024 * 1024;
+constexpr qsizetype MAX_WAITING = 20;
+constexpr qsizetype MAX_WAITING_TEXT = 2000;
 
 QString Key(const char* name) { return QString::fromLatin1(name); }
 
@@ -93,6 +95,8 @@ qint64 NumberAfter(QByteArrayView text, QByteArrayView marker,
 
 void QueuedPrompts::Reset() {
     Prompts_.clear();
+    Waiting_.clear();
+    Absorbed_.clear();
     Model_.clear();
     Mode_.clear();
     Usage_.reset();
@@ -242,9 +246,96 @@ void QueuedPrompts::NoteKinds(QByteArrayView line) {
     }
 }
 
+void QueuedPrompts::DropWaiting(const QString& text, bool anyIfNone) {
+    qsizetype at = Waiting_.indexOf(text.left(MAX_WAITING_TEXT));
+    if (at < 0 && anyIfNone && !Waiting_.isEmpty()) {
+        at = 0;
+    }
+    if (at >= 0) {
+        Waiting_.removeAt(at);
+    }
+}
+
+// The queue of Claude Code 2.1.346: `enqueue` has the text in `content`;
+// `remove` with `absorbed_mid_turn` names the command, whose `queued_command`
+// attachment follows; `popAll` and `remove` with `agent_stopped` empty it for
+// the person. `dequeue` has neither text nor id, so it is not read: the user
+// record with `promptSource: "queued"` (FeedUserSource) says what was taken.
+void QueuedPrompts::FeedQueueOperation(QByteArrayView line) {
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    const QString operation = record.value(Key("operation")).toString();
+    const QJsonValue content = record.value(Key("content"));
+    if (operation == QStringLiteral("enqueue")) {
+        // Task notifications and peer messages use the same queue.
+        const QString text = content.toString();
+        if (!content.isString() || text.trimmed().isEmpty() ||
+            text.startsWith(QStringLiteral("<task-notification")) ||
+            text.startsWith(QStringLiteral("<agent-message"))) {
+            return;
+        }
+        Waiting_.append(text.left(MAX_WAITING_TEXT));
+        if (Waiting_.size() > MAX_WAITING) {
+            Waiting_.removeFirst();
+        }
+    } else if (operation == QStringLiteral("popAll")) {
+        Waiting_.clear();
+    } else if (operation == QStringLiteral("remove")) {
+        const QString reason = record.value(Key("reason")).toString();
+        const QString command = record.value(Key("commandUuid")).toString();
+        if (reason == QStringLiteral("agent_stopped")) {
+            Waiting_.clear();
+        } else if (reason == QStringLiteral("absorbed_mid_turn") &&
+                   !command.isEmpty() && content.isString()) {
+            if (Absorbed_.size() >= MAX_WAITING) {
+                Absorbed_.clear();
+            }
+            Absorbed_.insert(command, content.toString());
+        }
+    }
+}
+
+// A user record says where its prompt came from: `queued` is one taken from
+// the queue at the end of a turn, `typed` one sent to an idle session.
+void QueuedPrompts::FeedUserSource(QByteArrayView line) {
+    const QString source = After(line, "\"promptSource\":\"");
+    if (source == QStringLiteral("typed")) {
+        Waiting_.clear();
+        Absorbed_.clear();
+    } else if (source == QStringLiteral("queued")) {
+        const QJsonObject record =
+            QJsonDocument::fromJson(line.toByteArray()).object();
+        const QString origin = record.value(Key("origin"))
+                                   .toObject()
+                                   .value(Key("kind"))
+                                   .toString();
+        if (!origin.isEmpty() && origin != QStringLiteral("human")) {
+            return;
+        }
+        const QJsonValue content =
+            record.value(Key("message")).toObject().value(Key("content"));
+        QString text = content.toString();
+        for (const QJsonValue block : content.toArray()) {
+            if (block.toObject().value(Key("type")).toString() ==
+                QStringLiteral("text")) {
+                text += block.toObject().value(Key("text")).toString();
+            }
+        }
+        DropWaiting(text, true);
+    }
+}
+
 void QueuedPrompts::Feed(QByteArrayView line) {
     NoteKinds(line);
     Work_.Feed(line);
+    if (line.startsWith("{\"type\":\"queue-operation\"")) {
+        FeedQueueOperation(line);
+        return;
+    }
+    if (line.contains("\"promptSource\":\"") &&
+        line.contains("\"type\":\"user\"")) {
+        FeedUserSource(line);
+    }
     // The mode is the last `permissionMode` of a `permission-mode` record or
     // of a `user` one: some sessions have only the latter. `"type":"user"`
     // with bare quotes does not occur in an escaped string of a tool result.
@@ -300,6 +391,16 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         const QJsonObject attachment =
             record.value(Key("attachment")).toObject();
         const QString uuid = record.value(Key("uuid")).toString();
+        if (const auto it = Absorbed_.constFind(
+                attachment.value(Key("source_uuid")).toString());
+            it != Absorbed_.cend()) {
+            DropWaiting(it.value(), false);
+            Absorbed_.erase(it);
+        } else if (const QJsonValue prompt = attachment.value(Key("prompt"));
+                   prompt.isString()) {
+            // The attachment before its `remove`: no Queued bubble stays.
+            DropWaiting(prompt.toString(), false);
+        }
         // Task notifications and the prompts of other sessions are no
         // message of the person.
         if (attachment.value(Key("type")).toString() !=

@@ -1277,13 +1277,77 @@ FocusScope {
                 // feed (ChatDialogCard.qml).
                 footer: Item {
                     width: feed.width
-                    height: dialogCard.visible ? dialogCard.height + Roost.theme.panelGap : 0
+                    height: queuedColumn.height + (dialogCard.visible ? dialogCard.height + Roost.theme.panelGap : 0)
+
+                    // The prompts that wait in the queue of Claude Code, which
+                    // is busy (`status.queued`): a request bubble marked as
+                    // queued, until the message is in the feed.
+                    Column {
+                        id: queuedColumn
+
+                        width: feed.width
+
+                        Repeater {
+                            model: root.chat !== null ? root.chat.queued : []
+
+                            Item {
+                                id: queuedRow
+
+                                required property var modelData
+
+                                width: queuedColumn.width
+                                height: queuedBubble.height + Roost.theme.panelGap
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: "Queued: " + modelData.text
+
+                                Rectangle {
+                                    id: queuedBubble
+
+                                    objectName: "chatQueuedBubble"
+
+                                    readonly property real most: (feed.column - 16) * 0.85
+                                    readonly property int pad: 4 * Math.max(2, Math.round(codeTextMetrics.height / 8))
+                                    y: Roost.theme.panelGap
+                                    x: feed.columnLeft + feed.column - 8 - width
+                                    width: Math.min(most, Math.max(queuedText.implicitWidth, queuedLabel.implicitWidth) + 2 * pad)
+                                    height: queuedText.height + queuedLabel.height + Roost.theme.spaceSmall + 2 * pad
+                                    radius: Roost.theme.bubbleRadius
+                                    color: Roost.theme.promptBackground
+
+                                    Text {
+                                        id: queuedText
+
+                                        objectName: "chatQueuedText"
+                                        x: queuedBubble.pad
+                                        y: queuedBubble.pad
+                                        width: Math.min(implicitWidth, queuedBubble.most - 2 * queuedBubble.pad)
+                                        text: root.clip(queuedRow.modelData.text, root.shownTextCharacters)
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        font: Roost.theme.rowFont
+                                        color: Roost.theme.text
+                                    }
+
+                                    Text {
+                                        id: queuedLabel
+
+                                        objectName: "chatQueuedLabel"
+                                        x: queuedBubble.pad
+                                        y: queuedBubble.pad + queuedText.height + Roost.theme.spaceSmall
+                                        text: "Queued"
+                                        font: Roost.theme.smallFont
+                                        color: Roost.theme.textMuted
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     ChatDialogCard {
                         id: dialogCard
 
                         x: feed.columnLeft + 8
-                        y: Roost.theme.panelGap
+                        y: queuedColumn.height + Roost.theme.panelGap
                         width: feed.column - 16
                         dialog: root.chat !== null ? root.chat.dialog : ({})
                         rows: root.diffRows(dialog.diffs, dialog.summary, Infinity)

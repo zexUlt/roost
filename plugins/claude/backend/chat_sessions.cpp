@@ -518,6 +518,13 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
         status.insert(Key("dialog"), card);
     }
     // From the transcript, as the last read left it.
+    if (!chat.Queued.Waiting().isEmpty()) {
+        QJsonArray queued;
+        for (const QString& text : chat.Queued.Waiting()) {
+            queued.append(QJsonObject{{Key("text"), text}});
+        }
+        status.insert(Key("queued"), queued);
+    }
     if (!chat.Queued.Model().isEmpty()) {
         status.insert(Key("model"), chat.Queued.Model());
     }
