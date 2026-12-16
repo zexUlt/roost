@@ -6886,12 +6886,17 @@ private slots:
                                  : key == "plugins"  ? "pluginsPage"
                                                      : "pluginSettings";
             QQuickItem* shown = nullptr;
-            for (QQuickItem* candidate : window->FindAll(page)) {
-                if (candidate->isVisible()) {
-                    shown = candidate;
-                }
-            }
-            QVERIFY2(shown != nullptr, qPrintable(page));
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    shown = nullptr;
+                    for (QQuickItem* candidate : window->FindAll(page)) {
+                        if (candidate->isVisible()) {
+                            shown = candidate;
+                        }
+                    }
+                    return shown != nullptr;
+                }(),
+                qPrintable(page), TIMEOUT_MS);
             const auto inWindow = [&] {
                 const QRectF at = shown->mapRectToScene(
                     QRectF(0, 0, shown->width(), shown->height()));
@@ -6916,13 +6921,22 @@ private slots:
                                   : key == "updates"  ? "updatesCheckSwitch"
                                   : key == "plugins"  ? "pluginSwitch"
                                                       : "fixtureField";
-            QQuickItem* control = window->Find(first);
-            // On macOS the Keys page starts with the group of Option as Alt.
-            if (key == "keys" && window->Find("optionAsAltBox") != nullptr &&
-                window->Find("optionAsAltBox")->isVisible()) {
-                control = window->Find("optionAsAltBox");
-            }
-            QVERIFY2(control != nullptr, qPrintable(first));
+            // The first control may be a delegate of a list that roostd fills
+            // (the Plugins page) or a slot that loads: wait for it, then take
+            // it. On macOS the Keys page starts with the group of Option as
+            // Alt.
+            QQuickItem* control = nullptr;
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    control = window->Find(first);
+                    if (key == "keys" &&
+                        window->Find("optionAsAltBox") != nullptr &&
+                        window->Find("optionAsAltBox")->isVisible()) {
+                        control = window->Find("optionAsAltBox");
+                    }
+                    return control != nullptr;
+                }(),
+                qPrintable(first), TIMEOUT_MS);
             QTRY_VERIFY2_WITH_TIMEOUT(
                 [&] {
                     const QRectF at = control->mapRectToScene(

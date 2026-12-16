@@ -2957,9 +2957,18 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_question"));
         // Other on the multi select adds a text to the labels.
         const QList<QQuickItem*> others = ItemsNamed("chatDialogOther");
+        const double contentBefore =
+            Feed()->property("contentHeight").toDouble();
         Click(others.at(1));
         QTRY_VERIFY_WITH_TIMEOUT(Shown(ItemsNamed("chatDialogOtherText").at(1)),
                                  TIMEOUT_MS);
+        // The field grows the card, and the feed then pins the new end (a
+        // queued call): the Submit button moves under a click made before
+        // that. Wait until the feed has grown and rests at its end.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Feed()->property("contentHeight").toDouble() > contentBefore &&
+                !Feed()->property("pinQueued").toBool() && FeedAtEnd(),
+            TIMEOUT_MS);
         ItemsNamed("chatDialogOtherText").at(1)->forceActiveFocus();
         Type("huge");
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_question_other"));
@@ -5285,13 +5294,28 @@ private slots:
         // Page up and down a little, so that rows are made and pooled.
         QTest::keyClick(Window(), Qt::Key_PageDown);
         QTest::keyClick(Window(), Qt::Key_PageUp);
+        // The list may rest with the point just under its top in the spacing
+        // between two rows (a page step on estimated heights lands anywhere),
+        // where indexAt() is -1: look down the spacing to the first row.
         const auto topRow = [&] {
-            int top = -1;
-            QMetaObject::invokeMethod(
-                Feed(), "indexAt", Q_RETURN_ARG(int, top), Q_ARG(double, 0),
-                Q_ARG(double, Feed()->property("contentY").toDouble() + 1));
-            return top;
+            const double contentY = Feed()->property("contentY").toDouble();
+            for (int dy = 1; dy <= 1 + roost::Theme::rowGap() + 1; ++dy) {
+                int top = -1;
+                QMetaObject::invokeMethod(
+                    Feed(), "indexAt", Q_RETURN_ARG(int, top), Q_ARG(double, 0),
+                    Q_ARG(double, contentY + dy));
+                if (top >= 0) {
+                    return top;
+                }
+            }
+            return -1;
         };
+        // The state the flake was: the view rests with its top point in the
+        // spacing under the first row. The keyboard must still find the pills.
+        QTRY_VERIFY_WITH_TIMEOUT(topRow() >= 0 && RowItem(topRow()) != nullptr,
+                                 TIMEOUT_MS);
+        const QQuickItem* first = RowItem(topRow());
+        Feed()->setProperty("contentY", first->y() + first->height() + 1);
         QTRY_VERIFY_WITH_TIMEOUT(topRow() >= 0, TIMEOUT_MS);
         // Tab from the feed: the pills in the order of their rows, none twice.
         QList<int> seen;
