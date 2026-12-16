@@ -6,8 +6,9 @@ import Roost.Api
 // The background work of the session in the footer of the chat (ChatPanel.qml):
 // a count of the running subagents, and of the background shell commands and
 // monitors, each with its own list in one popup: the button that opens it
-// sets the kinds it shows (07-agent-adapters.md, "Фоновая работа"). `chat.work` is what the backend sends in `status`: the running
-// entries and those that ended a moment ago. A subagent that is done is gone
+// sets the kinds it shows (07-agent-adapters.md, "Фоновая работа").
+// `chat.work` is what the backend sends in `status`: the running entries and
+// those that ended a moment ago. A subagent that is done is gone
 // from it; a shell or a monitor stays for `keepFinishedMs` with how it ended.
 // The counts are of what runs; a finished one shows only when none of its kind
 // runs, as "1 shell failed" or "1 shell done", so that it can be reached.
