@@ -21,7 +21,8 @@
       { "id": "claude.chat.interrupt", "title": "Interrupt a Claude session from its chat", "internal": true },
       { "id": "claude.chat.dialog", "title": "A dialog of a Claude session, from the hook of the roost plugin", "internal": true },
       { "id": "claude.chat.answer", "title": "The answer of the person to a dialog card", "internal": true },
-      { "id": "claude.chat.dialogPlugin", "title": "State, install or remove of the roost plugin of Claude Code", "internal": true }
+      { "id": "claude.chat.dialogPlugin", "title": "State, install or remove of the roost plugin of Claude Code", "internal": true },
+      { "id": "claude.chat.columns", "title": "Tell the Claude chat the width of its column", "internal": true }
     ],
     "keybindings": [
       { "command": "claude.respawn", "key": "Ctrl+Shift+R", "mac": "Cmd+R" },

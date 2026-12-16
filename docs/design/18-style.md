@@ -27,6 +27,7 @@
 | `primary`, `primaryHover`, `primaryText` | главная кнопка, под мышью, её текст | `#2e66ce`, `#2658b5`, `#ffffff` |
 | `primaryPressed`, `errorHover`, `errorPressed` | главная кнопка нажатая; кнопка необратимого действия под мышью; она же нажатая; белый текст 4.5:1 на всех | `#1f4c9e`, `#a32026`, `#8a1b20` |
 | `pressedBackground` | тихая кнопка и строка нажатые (темнее `hoverBackground`); `text` и `textSecondary` на нём 4.5:1 | `#e6ecf2` |
+| `searchMatch` | фон совпадения в поиске по настройкам (не `selection`: тот читается как выделенный текст); `text`, `textSecondary` и `textMuted` на нём 4.5:1 | `#fdf0bf` |
 | `codeBackground` | блок кода в чате (`ChatCodeBlocks`); `text`, `textSecondary`, `accent`, `stateWorking`, `warning`, `error` на нём 4.5:1 | `#eef2f6` |
 | `promptBackground` | пузырь запроса в чате и закреплённая полоса последнего запроса; `text` и `textSecondary` на нём 4.5:1 | `#e9f1ff` |
 | `controlBorder` | рамка поля ввода и списка выбора, 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
@@ -86,6 +87,9 @@
 | `panelPadding` | 16 | отступ внутри карточки (у заголовка 20) |
 | `rowHeight` | 56 | строка списка (наименьшая: при крупном шрифте строка растёт) |
 | `rowGap` | 3 | шаг между строками |
+| `controlHeight` | 34 | наименьшая высота кнопки, пункта меню, флажка |
+| `fieldHeight` | 38 | наименьшая высота поля, списка выбора, переключателя |
+| `iconButtonSize` | 28 | кнопка только со значком, ссылка-кнопка; наименьшая высота мелкого контрола в строке |
 | `focusRingWidth` | 3 | кольцо фокуса карточки |
 | `cursorRingWidth` | 2 | кольцо курсора строки |
 
@@ -158,7 +162,7 @@
 | `ScrollBar` (`src/qml_api/ScrollBar.qml`, `Roost.Api`) | полоса прокрутки всего окна: списки, ленты, `ScrollView` и `Flickable`; клавиатуру не берёт | ширина 6, ручка `radius` 3 цвета `textMuted`, нажатая `textSecondary`, без `opacity`; фона нет; `AlwaysOn`, пока содержимое не помещается (`size < 1`), иначе `AlwaysOff` |
 | `RoostButton` (`src/qml_api/RoostButton.qml`, `Roost.Api`: его видят оболочка и плагины) | кнопка с подписью, `variant`: `normal` (по умолчанию), `primary`, `destructive`, `quiet`, `link`; подпись `text` или `tip`; у кнопки с `key` подсказка «название · клавиша» | как `FormButton`: высота не меньше `minHeight` (34, у `link` 28; вырастает с текстом), отступы 12 (у `link` 4), `rowFont`, `radiusControl`; `normal`: фон `surface`, рамка `line` 1, под мышью `hoverBackground`, нажатая `pressedBackground`, недоступная `controlBackground`; `primary`: `primary`, `primaryHover`, `primaryPressed`, текст `primaryText`; `destructive`: `error`, `errorHover`, `errorPressed`, текст `primaryText`; `quiet`: без фона и рамки, под мышью `hoverBackground`; `link`: текст без фона, `radiusSmall`; кольцо фокуса снаружи с зазором 2 (`focusRing`); Return и Enter нажимают, как Space; роль `Button`, имя, `onPressAction`; указатель — стрелка, у `link` рука |
 | `RoostIconButton` (`src/qml_api/RoostIconButton.qml`, `Roost.Api`) | `RoostButton` `quiet` из одного значка `Icon` (`paths`, 16×16 по умолчанию); `tip` — имя для читателя экрана и подсказка через 600 мс, `key` — клавиша команды | квадрат 28 (владелец задаёт размер), `minHeight` 28; значок `textSecondary`, под мышью `text`, недоступный `textMuted`; `Icon` называется `<objectName>Icon` |
-| `ToEndButton` (`src/qml_api/ToEndButton.qml`, `Roost.Api`; `RoostButton` со своим содержимым) | кнопка «к концу» ленты, которая растёт вниз (значок `arrow-down` Tabler и подпись: чат «Latest», журнал «To end»; цвет значка — токен подписи); не берёт фокус и не стоит в порядке Tab; место и показ задаёт панель | как `RoostButton`: высота 34, отступы 12, `rowFont`, фон `surface`, рамка `line` 1, под мышью `hoverBackground`, нажатая `pressedBackground` |
+| `ToEndButton` (`src/qml_api/ToEndButton.qml`, `Roost.Api`; `RoostButton` со своим содержимым) | кнопка «к концу» ленты, которая растёт вниз (значок `arrow-down` Tabler и подпись «To end» в журнале; чат берёт круглую `RoostIconButton` с `round` и рамкой `controlBorder` (`frameColor`): `line` теряется на блоке кода в тёмной теме; цвет значка — токен подписи); не берёт фокус и не стоит в порядке Tab; место и показ задаёт панель | как `RoostButton`: высота 34, отступы 12, `rowFont`, фон `surface`, рамка `line` 1, под мышью `hoverBackground`, нажатая `pressedBackground` |
 
 Тень меню и списка PR — три слоя цвета `shadow` с прозрачностью 0.04, каждый на пиксель шире предыдущего и сдвинут вниз на 2: без модуля эффектов. Затемнение под модальным окном (диалоги, палитра, список PR) — `Overlay.modal` цвета `scrim`.
 

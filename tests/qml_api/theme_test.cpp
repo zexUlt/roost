@@ -74,6 +74,7 @@ constexpr DefaultColor DEFAULT_COLORS[] = {
     {"errorHover", "#a32026"},
     {"errorPressed", "#8a1b20"},
     {"pressedBackground", "#e6ecf2"},
+    {"searchMatch", "#fdf0bf"},
     {"codeBackground", "#eef2f6"},
     {"promptBackground", "#e9f1ff"},
     {"controlBorder", "#7d8b99"},
@@ -234,13 +235,23 @@ private slots:
         FailOnWarnings();
         const Theme theme;
         const QHash<QByteArray, int> sizes{
-            {"radiusCard", 12},     {"readableColumns", 80},
-            {"bubbleRadius", 12},   {"cornerInset", 5},
-            {"radiusControl", 6},   {"radiusSmall", 5},
-            {"windowMargin", 16},   {"panelGap", 12},
-            {"panelPadding", 16},   {"rowHeight", 56},
-            {"rowGap", 3},          {"focusRingWidth", 3},
+            {"radiusCard", 12},
+            {"readableColumns", 80},
+            {"bubbleRadius", 12},
+            {"cornerInset", 5},
+            {"radiusControl", 6},
+            {"radiusSmall", 5},
+            {"windowMargin", 16},
+            {"panelGap", 12},
+            {"panelPadding", 16},
+            {"rowHeight", 56},
+            {"rowGap", 3},
+            {"focusRingWidth", 3},
             {"cursorRingWidth", 2},
+            {"controlHeight", 34},
+            {"fieldHeight", 38},
+            {"iconButtonSize", 28},
+            {"compactControlHeight", 32},
         };
         int found = 0;
         const QMetaObject& meta = Theme::staticMetaObject;
@@ -285,6 +296,20 @@ private slots:
         QCOMPARE(theme.titleFont().pointSizeF(), 40.0);
         QCOMPARE(theme.rowFont().pointSizeF(), 24.0);
         QCOMPARE(theme.smallFont().pointSizeF(), 21.0);
+    }
+
+    // The scale of the marks of the controls is the size of the font of the
+    // interface against the default one, never below 1.
+    void TheFontScaleIsTheUiFontAgainstTheDefaultOne() {
+        FailOnWarnings();
+        Theme theme;
+        const qreal base = theme.defaultUiFont().pointSizeF();
+        QVERIFY(base > 0);
+        QCOMPARE(theme.fontScale(), 1.0);
+        theme.followFonts({{"uiFontSize", base * 2}});
+        QCOMPARE(theme.fontScale(), 2.0);
+        theme.followFonts({{"uiFontSize", base / 2 < 6 ? 6.0 : base / 2}});
+        QCOMPARE(theme.fontScale(), 1.0);
     }
 
     // `withWeight` changes the weight and nothing else: the size stays in
@@ -406,6 +431,11 @@ private slots:
             {"primaryText", "errorPressed", 4.5},
             {"text", "pressedBackground", 4.5},
             {"textSecondary", "pressedBackground", 4.5},
+            // A match of the search of the settings: the name, the help and
+            // the muted text of a row lie on it.
+            {"text", "searchMatch", 4.5},
+            {"textSecondary", "searchMatch", 4.5},
+            {"textMuted", "searchMatch", 4.5},
             // A block of code of the chat: its text and the colours of the
             // code (comment, keyword, string, number, deleted, inserted).
             {"text", "codeBackground", 4.5},

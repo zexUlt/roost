@@ -231,9 +231,11 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString mode = stringOf(payload, "mode");
     const QVariantList work = payload.value(QStringLiteral("work")).toList();
     const QVariantMap dialog = ParseDialog(payload.value("dialog").toMap());
+    const QVariantMap statusLine =
+        payload.value(QStringLiteral("statusLine")).toMap();
     if (State_ != state || Detail_ != detail || Problem_ != problem ||
         ModelId_ != model || Mode_ != mode || Work_ != work ||
-        Dialog_ != dialog) {
+        Dialog_ != dialog || StatusLine_ != statusLine) {
         Dialog_ = dialog;
         State_ = state;
         Detail_ = detail;
@@ -241,6 +243,7 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
         ModelId_ = model;
         Mode_ = mode;
         Work_ = work;
+        StatusLine_ = statusLine;
         emit statusChanged();
     }
 }
@@ -255,12 +258,16 @@ void ChatModel::applyRuntime(const QVariantMap& payload) {
     const QString version = stringOf(payload, "adapterVersion");
     const qlonglong bytes =
         WholeNumber(payload.value("downloadBytes")).value_or(0);
+    const qlonglong received =
+        WholeNumber(payload.value("receivedBytes")).value_or(0);
     if (RuntimeState_ != state || RuntimeProblem_ != problem ||
-        AdapterVersion_ != version || DownloadBytes_ != bytes) {
+        AdapterVersion_ != version || DownloadBytes_ != bytes ||
+        ReceivedBytes_ != received) {
         RuntimeState_ = state;
         RuntimeProblem_ = problem;
         AdapterVersion_ = version;
         DownloadBytes_ = bytes;
+        ReceivedBytes_ = received;
         emit runtimeChanged();
     }
 }

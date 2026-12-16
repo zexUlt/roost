@@ -7,6 +7,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
@@ -248,6 +249,56 @@ private slots:
         QVERIFY(!create->isVisible());
         QTRY_COMPARE_WITH_TIMEOUT(Window_->activeFocusItem(), close,
                                   TIMEOUT_MS);
+    }
+
+    // At uiFontSize 26 the dialog keeps its buttons and its text inside its
+    // card, and no text of it is cut: the dialog is as high as its content
+    // (or as the window allows, and then it scrolls).
+    void TheDialogAtAGreatFontKeepsItsContentInside() {
+        auto* singleton =
+            Engine_->singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        singleton->theme()->followFonts({{"uiFontSize", 26}});
+        QMetaObject::invokeMethod(Window_, "reportBug");
+        QTRY_VERIFY(Dialog()->property("visible").toBool());
+        auto* create = Window_->findChild<QQuickItem*>("createButton");
+        auto* cancel = Window_->findChild<QQuickItem*>("cancelButton");
+        QVERIFY(create != nullptr && cancel != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(create->isVisible() && create->width() > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window_, "font26"));
+        const auto inside = [&](const QQuickItem* item) {
+            const QRectF card(Dialog()->property("x").toDouble(),
+                              Dialog()->property("y").toDouble(),
+                              Dialog()->property("width").toDouble(),
+                              Dialog()->property("height").toDouble());
+            return card.contains(item->mapRectToScene(item->boundingRect()));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const QQuickItem* button : {create, cancel}) {
+                    // The buttons are as high as their text.
+                    const QFontMetricsF metrics(
+                        button->property("font").value<QFont>());
+                    if (button->height() < metrics.height() ||
+                        !inside(button)) {
+                        return false;
+                    }
+                }
+                return true;
+            }(),
+            TIMEOUT_MS);
+        QList<QQuickItem*> todo{Window_->contentItem()};
+        while (!todo.isEmpty()) {
+            const QQuickItem* item = todo.takeLast();
+            todo.append(item->childItems());
+            // The text of the dialog: what lies in its card.
+            if (item->isVisible() && inside(item) &&
+                item->metaObject()->indexOfProperty("truncated") >= 0) {
+                QVERIFY2(!item->property("truncated").toBool(),
+                         qPrintable(item->objectName() + ": " +
+                                    item->property("text").toString()));
+            }
+        }
     }
 
     void TheDialogListsTheFilesAndWritesTheZip() {

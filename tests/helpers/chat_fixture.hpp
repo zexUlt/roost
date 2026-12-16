@@ -44,8 +44,9 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
             QJsonObject{{"id", "fixture.echo"}, {"title", "fixture.echo"}},
             QJsonObject{{"id", "fixture.crash"}, {"title", "fixture.crash"}}};
     }
-    for (const char* verb : {"open", "close", "history", "send", "interrupt",
-                             "setup", "runtime", "dialogPlugin", "answer"}) {
+    for (const char* verb :
+         {"open", "close", "history", "send", "interrupt", "setup", "runtime",
+          "dialogPlugin", "answer", "columns"}) {
         if (!chat) {
             break;
         }

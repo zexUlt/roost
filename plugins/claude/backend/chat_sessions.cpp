@@ -23,6 +23,7 @@
 
 #include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/queued_prompts.hpp"
+#include "claude/backend/status_line.hpp"
 #include "common/backend_process.hpp"
 
 namespace roost::claude {
@@ -279,6 +280,7 @@ struct ChatSessions::Chat {
     // From the listing.
     QString TranscriptId;
     QString Cwd;
+    QString Title;
     QString State;
     QString WaitingFor;
     QString Status;
@@ -321,6 +323,9 @@ struct ChatSessions::Chat {
         bool Seen = false;
     };
     std::optional<PendingDialog> Dialog;
+    // The status line of Claude Code; made with the first open.
+    std::unique_ptr<StatusLine> Line;
+    int Columns = 80;
 };
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
@@ -436,6 +441,11 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Queued.Mode().isEmpty()) {
         status.insert(Key("mode"), chat.Queued.Mode());
     }
+    if (chat.Line) {
+        if (const QJsonObject line = chat.Line->Output(); !line.isEmpty()) {
+            status.insert(Key("statusLine"), line);
+        }
+    }
     // A session that is over runs nothing, though a call in its transcript
     // may have no end.
     // shortcut: that a live session with a background task is neither `done`
@@ -481,6 +491,45 @@ void ChatSessions::PublishStatus(Chat& chat) {
     }
     chat.LastStatus = status;
     PublishEvent(chat, Key("status"), status);
+}
+
+void ChatSessions::FeedStatusLine(Chat& chat) {
+    if (!chat.Line) {
+        return;
+    }
+    StatusLineSession session;
+    session.SessionId = chat.TranscriptId;
+    // A session with no name of its own is listed under its id.
+    session.SessionName = chat.Title == chat.Id ? QString() : chat.Title;
+    session.TranscriptPath = chat.Path;
+    session.Cwd = chat.Cwd;
+    session.ModelId = chat.Queued.Model();
+    session.Mode = chat.Queued.Mode();
+    session.Usage = chat.Queued.Usage();
+    session.Turns = chat.Queued.Turns();
+    session.Compactions = chat.Queued.Compactions();
+    session.Columns = chat.Columns;
+    chat.Line->SetSession(session);
+}
+
+jsonrpc::Result ChatSessions::SetColumns(const QString& id,
+                                         const QJsonValue& columns) {
+    const auto it = Chats_.find(id);
+    if (it == Chats_.end()) {
+        return InvalidParams(
+            QStringLiteral("the chat of the session is not open"));
+    }
+    const auto width = jsonrpc::ToInteger(columns);
+    if (!width || *width < 1 || *width > 1000) {
+        return InvalidParams(
+            QStringLiteral("columns is an integer from 1 to 1000"));
+    }
+    Chat& chat = *it->second;
+    chat.Columns = static_cast<int>(*width);
+    if (chat.Loaded) {
+        FeedStatusLine(chat);
+    }
+    return QJsonValue();
 }
 
 void ChatSessions::PublishReset(Chat& chat) {
@@ -753,6 +802,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     // next read from the start.
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
     chat.Queued.Work().RefreshSteps(chat.Path);
+    FeedStatusLine(chat);
     if (!read.FromStart) {
         chat.List->SetQueued(queued);
         for (const QJsonObject& update : read.Updates) {
@@ -800,6 +850,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     const bool changed = !chat.TranscriptId.isEmpty() &&
                          chat.TranscriptId != found->TranscriptId;
     chat.Cwd = found->WorkingDirectory;
+    chat.Title = found->Title;
     chat.State = found->State;
     chat.WaitingFor = found->WaitingFor;
     chat.Status = found->Status;
@@ -828,6 +879,9 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
         chat.Problem.clear();
     }
     chat.TranscriptId = found->TranscriptId;
+    if (chat.Loaded) {
+        FeedStatusLine(chat);
+    }
     if (chat.Loaded && !changed) {
         // The change of what the session waits for: the one `tool`, and no
         // read.
@@ -914,6 +968,20 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         connect(&chat->Timer, &QTimer::timeout, this,
                 [this, chat] { StartRead(*chat); });
         ++slot->Opens;
+        // The user's settings and the file of the trusted workspaces, where
+        // Claude Code keeps them: in CLAUDE_CONFIG_DIR, else in the home.
+        const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        slot->Line = std::make_unique<StatusLine>(
+            StatusLineFiles{
+                .UserSettings =
+                    ConfigDirectory() + QStringLiteral("/settings.json"),
+                .ClaudeJson =
+                    (configured.isEmpty() ? QDir::homePath() : configured) +
+                    QStringLiteral("/.claude.json"),
+                .ManagedSettings = Options_.ManagedSettings},
+            Options_.StatusLineDebounce, Options_.StatusLineTimeout);
+        connect(slot->Line.get(), &StatusLine::Changed, this,
+                [this, chat] { PublishStatus(*chat); });
         ApplyListing(*slot, found);
         SyncWatcher();
     } else {

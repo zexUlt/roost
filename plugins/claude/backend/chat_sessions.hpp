@@ -64,6 +64,13 @@ struct ChatOptions {
     // is ready; replace it when one appears (the `[Image #N]` mark in the
     // input of the session, or a state of the listing).
     std::chrono::milliseconds PasteSettle{1'000};
+    // A run of the status line command longer than this is killed.
+    std::chrono::milliseconds StatusLineTimeout{5'000};
+    // The managed settings of an organisation, where the status line is read
+    // from too.
+    QString ManagedSettings;
+    // The pause that batches the events that run the status line again.
+    std::chrono::milliseconds StatusLineDebounce{300};
 };
 
 // The chats of the sessions that are open (design.md §7, "Chat" and "Chat
@@ -106,6 +113,10 @@ public:
     void Send(const QString& id, const QJsonValue& text,
               const QJsonValue& images, Reply reply);
     void Interrupt(const QString& id, Reply reply);
+    // The width of the chat column in characters, which the status line
+    // command reads as COLUMNS; InvalidParams for a chat that is not open.
+    plugin::jsonrpc::Result SetColumns(const QString& id,
+                                       const QJsonValue& columns);
 
     // The request of the `PermissionRequest` hook of the roost plugin
     // (chat_dialogs.hpp) for the chat whose transcript id is its `session_id`.
@@ -155,6 +166,8 @@ private:
     QJsonObject OpenResult(const Chat& chat) const;
     QJsonObject StatusOf(const Chat& chat) const;
     void PublishStatus(Chat& chat);
+    // Gives the status line what the chat knows of its session.
+    void FeedStatusLine(Chat& chat);
     // Publishes an event of the session with the next `rev`.
     void PublishEvent(Chat& chat, const QString& kind, QJsonObject payload);
     void PublishItems(Chat& chat, const std::vector<QJsonObject>& items);

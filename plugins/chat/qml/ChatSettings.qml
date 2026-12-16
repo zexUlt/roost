@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Roost.Api
+import "AdapterDownload.js" as Download
 
 // The settings page of the chat plugin (contributes.settings, design.md §5).
 //
@@ -35,6 +36,7 @@ Item {
     property string pluginId
 
     implicitHeight: column.implicitHeight
+    Layout.minimumWidth: Math.max(adapterSection.leastWidth, dialogsSection.leastWidth, sessionsSection.leastWidth)
 
     // shortcut: only claude has a reader to download; when a second agent has
     // one, the page walks the agents with the capability chat of plugins.list.
@@ -88,12 +90,6 @@ Item {
         return typeof bytes === "number" && bytes > 0 ? " (" + Math.floor(bytes / 1000000) + "\u00a0MB)" : "";
     }
 
-    function percent(runtime) {
-        const whole = runtime.downloadBytes;
-        const got = runtime.receivedBytes;
-        return typeof whole === "number" && whole > 0 && typeof got === "number" ? " " + Math.max(0, Math.min(100, Math.floor(got * 100 / whole))) + "%" : "";
-    }
-
     function version(runtime) {
         return runtime.adapterVersion ? " " + oneLine(runtime.adapterVersion) : "";
     }
@@ -105,7 +101,7 @@ Item {
         case "declined":
             return "Not downloaded: the chat of Claude sessions is off. The terminal works as before.";
         case "installing":
-            return "Downloading Claude ACP adapter" + version(runtime) + "…" + percent(runtime);
+            return "Downloading Claude ACP adapter" + version(runtime) + "…" + Download.share(runtime.downloadBytes, runtime.receivedBytes);
         case "failed":
             return "Chat could not start: " + oneLine(runtime.problem ?? "");
         default:
@@ -160,8 +156,10 @@ Item {
     }
 
     // On a window, and shown: an item with no parent counts as visible, and the
-    // window puts the page in its place only after it is made.
-    readonly property bool onScreen: visible && Window.window !== null
+    // window puts the page in its place only after it is made. With a query
+    // the settings window shows all pages (`visible`) and collapses those with
+    // no result: its host says `searchShown`.
+    readonly property bool onScreen: visible && Window.window !== null && (parent?.searchShown ?? true)
 
     // The first show reads; the later ones keep what the events brought.
     function shown() {
@@ -332,6 +330,8 @@ Item {
         }
 
         SettingsGroup {
+            id: dialogsSection
+
             objectName: "chatDialogsSection"
             visible: root.dialogState !== "" || root.dialogError !== ""
             title: "Dialogs"
@@ -363,6 +363,8 @@ Item {
         }
 
         SettingsGroup {
+            id: sessionsSection
+
             title: "Sessions"
 
             SettingsRow {

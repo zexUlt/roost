@@ -14,8 +14,9 @@ RoostButton {
     property real iconSize: 16
 
     variant: "quiet"
-    implicitWidth: 28
-    minHeight: 28
+    // Grows with a picture that grows with the font.
+    implicitWidth: Math.max(Roost.theme.iconButtonSize, control.iconSize + 12)
+    minHeight: control.implicitWidth
     leftPadding: 0
     rightPadding: 0
 
@@ -24,7 +25,7 @@ RoostButton {
             objectName: control.objectName + "Icon"
             anchors.centerIn: parent
             size: control.iconSize
-            color: !control.enabled ? Roost.theme.textMuted : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+            color: !control.enabled ? Roost.theme.textMuted : control.isPrimary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
             paths: control.paths
         }
     }

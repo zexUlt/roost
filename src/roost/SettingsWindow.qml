@@ -203,30 +203,83 @@ ApplicationWindow {
     // its keys are for, from the commands of the plugins and the table.
     readonly property var keyRows: buildKeyRows(plugins, keymap)
     // The same rows in groups, one for each category: [{title, rows}].
+    // Only the commands that `keysFilter` finds, when it is set.
     readonly property var keyGroups: {
         const groups = [];
+        let title = "";
+        let group = null;
         for (const row of keyRows) {
             if (row.heading !== "") {
-                groups.push({
-                    "title": row.heading,
-                    "rows": []
-                });
+                title = row.heading;
+                group = null;
             }
-            groups[groups.length - 1].rows.push(row);
+            if (keysFilterWords.length > 0 && !matchesWords(keyRowText(row), keysFilterWords)) {
+                continue;
+            }
+            if (group === null) {
+                group = {
+                    "title": title,
+                    "rows": []
+                };
+                groups.push(group);
+            }
+            group.rows.push(row);
         }
         return groups;
     }
-    // The width of a combo box and of a short field in a row of a page.
-    readonly property real comboWidth: 280
+    // The width of a combo box and of a short field in a row of a page: the
+    // number, or what the font asks when it is more (20 letters and the room
+    // of the padding and the arrow; the placeholder of a size field and the
+    // padding), so that a large font does not cut what the control shows.
+    readonly property real comboWidth: Math.max(280, Math.ceil(20 * formMetrics.averageCharacterWidth) + 24 + Math.round(20 * Roost.theme.fontScale))
     // The least width of a combo box when the window is narrow: the page shown
     // asks no more than the Keys page does, so the least size of the window
     // does not change with the page.
     readonly property real comboLeast: 120
-    readonly property real fieldWidth: 120
+    readonly property real fieldWidth: {
+        void formMetrics.font;
+        // The longest of the placeholders: the two sizes and the scrollback.
+        const longest = Math.max(formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)), formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)), formMetrics.advanceWidth("default: 10000"));
+        return Math.max(120, Math.ceil(longest) + 24 + 2 * Roost.theme.cursorRingWidth);
+    }
     // The row the capture dialog is for, null when it is closed; and what a
     // key that another command holds waits with until "Move key".
     property var capturing: null
     property var held: null
+    // The search (21-ui.md, "Настройки"): what is typed in the field of the
+    // list, its words in lower case, and whether there is a query.
+    readonly property string searchText: searchField.text
+    readonly property var searchWords: searchText.trim() === "" ? [] : searchText.trim().toLowerCase().split(/\s+/)
+    readonly property bool searching: searchWords.length > 0
+    // The rows of the pages that told the window about themselves
+    // (SettingsRow.reportTo), in the order they were made.
+    property var searchRows: []
+    // The result that Up and Down of the field stopped on; the first one
+    // while it is none or is not found any more.
+    property Item currentResult: null
+    // The Keys page shows only the commands that this finds, when it is set.
+    property string keysFilter: ""
+    readonly property var keysFilterWords: keysFilter.trim() === "" ? [] : keysFilter.trim().toLowerCase().split(/\s+/)
+    // The commands of Keys that the query finds, by name, id and key.
+    readonly property var keyMatches: searching ? keyRows.filter(row => matchesWords(keyRowText(row), searchWords)) : []
+    // How many results each category has, {key: count}, with a query.
+    readonly property var categoryMatches: {
+        const counts = {};
+        if (searching) {
+            for (const category of categories) {
+                counts[category.key] = matchCount(category.key);
+            }
+        }
+        return counts;
+    }
+    readonly property int resultTotal: Object.values(categoryMatches).reduce((sum, count) => sum + count, 0)
+    // The result that Enter goes to: a row of a page, or the block of the
+    // commands of Keys.
+    readonly property Item activeResult: {
+        const list = resultList();
+        return list.includes(currentResult) ? currentResult : (list.length > 0 ? list[0] : null);
+    }
+
     // The category that the user chose last, kept while the window lives:
     // "appearance", "keys", "updates", "plugins" or "plugin:<id>". The window opens on it.
     property string currentKey: "appearance"
@@ -331,7 +384,236 @@ ApplicationWindow {
     }
 
     function chooseCategory(key) {
+        // The chosen one again, with a query: its page is already the shown
+        // one, so only the scroll follows.
+        const again = key === shownKey;
         currentKey = key;
+        if (again && searching) {
+            scrollToPage(key);
+        }
+    }
+
+    // A SettingsRow tells the window that it is there (and that it is gone).
+    function registerRow(row) {
+        searchRows = searchRows.concat([row]);
+    }
+
+    function unregisterRow(row) {
+        searchRows = searchRows.filter(one => one !== row);
+    }
+
+    function matchesWords(text, words) {
+        const lower = text.toLowerCase();
+        return words.every(word => lower.includes(word));
+    }
+
+    // What the query is looked for in, for a command of Keys.
+    function keyRowText(row) {
+        return row.title + "\n" + row.command + "\n" + row.keys.map(key => key.text).join("\n");
+    }
+
+    function escapeMarkup(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    // The text as rich text, escaped, with every word of the query that it
+    // has on the colour `searchMatch`.
+    function markup(text) {
+        const lower = text.toLowerCase();
+        const marks = new Array(text.length).fill(false);
+        // A letter that changes its length in lower case shifts the places:
+        // such a text is shown with no marks.
+        if (lower.length === text.length) {
+            for (const word of searchWords) {
+                for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
+                    marks.fill(true, at, at + word.length);
+                }
+            }
+        }
+        const open = '<span style="background-color:' + String(Roost.theme.searchMatch) + '">';
+        let out = "";
+        let marked = false;
+        for (let at = 0; at < text.length; ++at) {
+            if (marks[at] !== marked) {
+                out += marked ? "</span>" : open;
+                marked = marks[at];
+            }
+            out += escapeMarkup(text[at]);
+        }
+        return marked ? out + "</span>" : out;
+    }
+
+    // The item of a category's page: the page of the window, or the section
+    // of a plugin.
+    function pageOf(key) {
+        void pluginRepeater.count;
+        switch (key) {
+        case "appearance":
+            return appearancePage;
+        case "updates":
+            return updatesPage;
+        case "plugins":
+            return pluginsPage;
+        case "keys":
+            return keysPage;
+        }
+        for (let at = 0; at < pluginRepeater.count; ++at) {
+            const section = pluginRepeater.itemAt(at);
+            if (section && "plugin:" + section.pluginId === key) {
+                return section;
+            }
+        }
+        return null;
+    }
+
+    // The pages in the order they are on the form.
+    function pageKeys() {
+        return ["appearance", "updates", "plugins"].concat(settingsPages.map(page => "plugin:" + page.pluginId), ["keys"]);
+    }
+
+    function matchCount(key) {
+        const page = pageOf(key);
+        let count = key === "keys" ? keyMatches.length : 0;
+        for (const row of searchRows) {
+            if (row.found && isInside(row, page)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // With a query, a page is on the form if it has a result; else the
+    // chosen one is.
+    function pageShown(key) {
+        return searching ? (categoryMatches[key] ?? 0) > 0 : shownKey === key;
+    }
+
+    // With a query every page is `visible`, a page with no result collapsed:
+    // a row asks whether its author shows it (`visible`), and a page hidden by
+    // `visible` would answer no for every row, so it could never match again.
+    function pageVisible(key) {
+        return searching || shownKey === key;
+    }
+
+    // The room above a page: the pages of the form are 8 apart, and one that is
+    // collapsed (or alone) takes none, which a layout's `spacing` cannot say.
+    function pageGap(key) {
+        if (!searching || !pageShown(key)) {
+            return 0;
+        }
+        for (const other of pageKeys()) {
+            if (other === key) {
+                return 0;
+            }
+            if (pageShown(other)) {
+                return 8;
+            }
+        }
+        return 0;
+    }
+
+    // The results in the order of the form: the rows found, page after page,
+    // and the commands of Keys at the end of their page.
+    function resultList() {
+        const list = [];
+        if (!searching) {
+            return list;
+        }
+        for (const key of pageKeys()) {
+            const page = pageOf(key);
+            for (const row of searchRows) {
+                if (row.found && isInside(row, page)) {
+                    list.push(row);
+                }
+            }
+            if (key === "keys" && keyMatches.length > 0) {
+                list.push(keysResults);
+            }
+        }
+        return list;
+    }
+
+    // Up (-1) or Down (1) of the search field: the next result.
+    function stepResult(step) {
+        const list = resultList();
+        if (list.length === 0) {
+            return;
+        }
+        const next = Math.max(0, Math.min(list.length - 1, Math.max(0, list.indexOf(activeResult)) + step));
+        currentResult = list[next];
+        revealItem(scroll, currentResult);
+    }
+
+    // Enter of the search field: the keyboard goes to the control of the
+    // result, to the Keys page for the commands.
+    function openResult() {
+        const result = activeResult;
+        if (result === null) {
+            return;
+        }
+        if (result === keysResults) {
+            openKeysFiltered();
+            return;
+        }
+        const control = result.firstControl();
+        if (control) {
+            control.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
+    // The Keys page with the commands that the query finds, the query cleared.
+    function openKeysFiltered() {
+        keysFilter = searchText.trim();
+        searchField.text = "";
+        chooseCategory("keys");
+        Qt.callLater(() => {
+            const row = groupRepeater.itemAt(0)?.rowRepeater.itemAt(0);
+            (row?.resultControl ?? categoryList).forceActiveFocus(Qt.TabFocusReason);
+        });
+    }
+
+    // Escape: the query goes; the keyboard stays where it was if that place
+    // is still on the form, else it is the list's.
+    function clearSearch() {
+        searchField.text = "";
+        const now = activeFocusItem;
+        if (now === null || now === contentItem || !now.visible) {
+            categoryList.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
+    // The key of the search: shows the window and puts the keyboard in the
+    // field, with its text selected.
+    function focusSearch() {
+        if (!visible) {
+            open();
+        }
+        searchField.forceActiveFocus(Qt.ShortcutFocusReason);
+        searchField.selectAll();
+    }
+
+    // With a query, a click on a category goes to its page, which is on the
+    // form with the others.
+    function scrollToPage(key) {
+        const page = pageOf(key);
+        if (page === null || !pageShown(key)) {
+            return;
+        }
+        const flick = scroll.contentItem;
+        flick.contentY = Math.max(0, Math.min(page.mapToItem(flick.contentItem, 0, 0).y, flick.contentHeight - flick.height));
+    }
+
+    // Told to a reader of the screen: how many results the query has.
+    function announceResults() {
+        if (!searching) {
+            return;
+        }
+        searchAnnouncer.announce(resultTotal === 0 ? 'No settings match "' + searchText.trim() + '"' : resultTotal + (resultTotal === 1 ? " setting found" : " settings found"));
+    }
+    onSearchTextChanged: {
+        currentResult = null;
+        scroll.contentItem.contentY = 0;
+        Qt.callLater(announceResults);
     }
 
     function isInside(item, container) {
@@ -517,6 +799,10 @@ ApplicationWindow {
     // keys until Tab).
     onCategoryIndexChanged: categoryList.follow()
     onShownKeyChanged: {
+        if (searching) {
+            scrollToPage(shownKey);
+            return;
+        }
         scroll.contentItem.contentY = 0;
         if (isInside(root.activeFocusItem, scroll.contentItem.contentItem)) {
             categoryList.forceActiveFocus(Qt.TabFocusReason);
@@ -1642,6 +1928,9 @@ ApplicationWindow {
 
     onVisibleChanged: {
         if (!visible) {
+            // The query and the filter of Keys go with the window.
+            searchField.text = "";
+            keysFilter = "";
             // The list of the installed families is read again at the next
             // opening of the window.
             installedFamilies = [];
@@ -1650,6 +1939,12 @@ ApplicationWindow {
         }
         if (!visible) {
             return;
+        }
+        // The keyboard is in the window, on its list, as it was not left in
+        // it by a close (the keys of the window, the search among them, are
+        // found by the item that has the keyboard).
+        if (!isInside(activeFocusItem, content)) {
+            categoryList.forceActiveFocus(Qt.TabFocusReason);
         }
         if (shownOnce) {
             if (Roost.connected) {
@@ -1705,8 +2000,12 @@ ApplicationWindow {
     // What the ring of a focused control takes outside of it: the gap and the
     // ring (design.md §18). The scroll area leaves it free.
     readonly property int ringSpace: 2 + Roost.theme.cursorRingWidth
-    // The height of a row of the list of categories.
-    readonly property real categoryRowHeight: 34
+    // The room round the block of the commands that the search finds: as a
+    // row has it.
+    readonly property real resultPadding: 12
+    // The height of a row of the list of categories: `controlHeight`, or the
+    // line of its name with 8 above and below at a large font.
+    readonly property real categoryRowHeight: Math.max(Roost.theme.controlHeight, Math.ceil(categoryMetrics.height) + 16)
     // The padding of a row of the list, at each side of its name.
     readonly property real categoryPadding: 12
     // The icon of a row, the gap after it and the gap before "experimental".
@@ -1714,11 +2013,6 @@ ApplicationWindow {
     readonly property real categoryGap: 8
     // The height of the heading "Plugin pages".
     readonly property real categorySectionHeight: 30
-    // What a row of the list asks for, without the padding: the icon, the name,
-    // and for an experimental one the muted word.
-    function categoryTextWidth(category) {
-        return categoryIconSize + categoryGap + categoryMetrics.advanceWidth(category.title) + (category.experimental ? categoryGap + experimentalMetrics.advanceWidth("experimental") : 0);
-    }
     // The bottom of the first control of a page, from the top of the scroll
     // area: the title of the page, the head of the group and the first row of
     // it (its text wrapped at the least width of the row), with the padding.
@@ -1833,6 +2127,25 @@ ApplicationWindow {
     // writes on editingFinished, which it emits when it loses the focus.
     onClosing: contentItem.forceActiveFocus()
 
+    // The key of the search is a command of the keymap (shell.searchSettings,
+    // `when` settings.window, the panel type of `content` below).
+    // `Roost.commands` is null in a window that has no API (some tests).
+    Component.onCompleted: {
+        if (Roost.commands !== null) {
+            Roost.commands.registerCommand("shell.searchSettings", () => root.focusSearch());
+        }
+    }
+
+    // Says a text to the reader of the screen: an attached `Accessible` is of
+    // an item, not of the window.
+    Item {
+        id: searchAnnouncer
+
+        function announce(text) {
+            Accessible.announce(text, Accessible.Polite);
+        }
+    }
+
     // Cmd+W (Ctrl+W on Linux) closes the window. While the capture dialog is
     // open the key is the answer of the user, as every key there: the modal
     // popup takes it before the shortcut. The shortcut is always enabled (the
@@ -1869,17 +2182,17 @@ ApplicationWindow {
         border.color: Roost.theme.line
     }
 
-    // The width of the longest name of a category, in the font of its row.
+    FontMetrics {
+        id: formMetrics
+
+        font: Roost.theme.uiFont
+    }
+
+    // The line of the name of a category, in the font of its row.
     FontMetrics {
         id: categoryMetrics
 
         font: Roost.theme.rowFont
-    }
-
-    FontMetrics {
-        id: experimentalMetrics
-
-        font: Roost.theme.metaFont
     }
 
     RowLayout {
@@ -1890,139 +2203,234 @@ ApplicationWindow {
         // to the shown value) and the capture dialog take it first, so only an
         // Escape that nobody accepted comes up here. Not a Shortcut: it would
         // take the Escape of the family text before the box.
-        Keys.onEscapePressed: root.close()
+        Keys.onEscapePressed: {
+            if (root.searching) {
+                root.clearSearch();
+            } else {
+                root.close();
+            }
+        }
+        // The place of the keys of the window in the keymap: the key of the
+        // search has this `when` (KeyMatcher::PanelTypeOf).
+        objectName: "settingsPanel"
+        readonly property string panelType: "settings.window"
         anchors.fill: parent
         anchors.margins: root.contentMargin
         spacing: 0
 
-        // The categories: Up and Down choose one and the page follows at
-        // once; Tab goes on into the page.
-        ListView {
-            id: categoryList
-
-            objectName: "categoryList"
-            // The longest name and the padding of its row; the list shows
-            // every category.
-            Layout.minimumWidth: {
-                void categoryMetrics.font;
-                void experimentalMetrics.font;
-                return Math.ceil(root.categories.reduce((widest, c) => Math.max(widest, root.categoryTextWidth(c)), 0)) + 2 * root.categoryPadding;
-            }
-            Layout.preferredWidth: 150
-            Layout.minimumHeight: root.categories.length * root.categoryRowHeight + (root.categories.some(c => c.group === "plugin") ? root.categorySectionHeight : 0)
-            Layout.margins: root.listInset
+        // The search field and, under it, the categories.
+        ColumnLayout {
             Layout.fillHeight: true
-            focus: true
-            activeFocusOnTab: true
-            clip: true
-            interactive: false
-            keyNavigationEnabled: false
-            boundsBehavior: Flickable.StopAtBounds
-            model: root.categories
-            // The heading of the pages of the plugins, after the built-in ones.
-            section.property: "group"
-            section.criteria: ViewSection.FullString
-            section.delegate: Item {
-                required property string section
+            spacing: 0
 
-                objectName: "categorySection"
-                width: ListView.view.width
-                height: section === "plugin" ? root.categorySectionHeight : 0
-                visible: section === "plugin"
+            RoostField {
+                id: searchField
 
-                Label {
-                    anchors.left: parent.left
-                    anchors.leftMargin: root.categoryPadding
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 4
-                    font: Roost.theme.metaFont
-                    color: Roost.theme.textMuted
-                    visible: section === "plugin"
-                    text: "Plugin pages"
-                    Accessible.role: Accessible.Heading
+                objectName: "settingsSearch"
+                Layout.fillWidth: true
+                // The list is as wide as the field: its placeholder is not cut.
+                Layout.minimumWidth: Math.ceil(implicitWidth)
+                Layout.margins: root.listInset
+                Layout.bottomMargin: 0
+                label: "Search settings"
+                placeholderText: "Search settings"
+                // A new query looks through all the commands and groups, not
+                // through what "Show N in Keys" left. Not the empty text:
+                // openKeysFiltered clears the field after it sets the filter.
+                onTextChanged: {
+                    if (text !== "") {
+                        root.keysFilter = "";
+                    }
+                }
+                Keys.onUpPressed: root.stepResult(-1)
+                Keys.onDownPressed: root.stepResult(1)
+                Keys.onReturnPressed: root.openResult()
+                Keys.onEnterPressed: root.openResult()
+                // The first Escape takes the query away; with none, it comes
+                // up to the window, which closes.
+                Keys.onEscapePressed: event => {
+                    event.accepted = root.searching;
+                    if (event.accepted) {
+                        root.clearSearch();
+                    }
                 }
             }
-            // The row of the shown category. A view resets its current row to
-            // the first one when its model changes, while `categoryIndex`
-            // stays, so a binding is not enough: the row is set again at each
-            // change of the shown category and of the model.
-            function follow() {
-                currentIndex = root.categoryIndex;
-            }
-            Component.onCompleted: follow()
-            onModelChanged: follow()
-            onCountChanged: follow()
-            Keys.onUpPressed: root.stepCategory(-1)
-            Keys.onDownPressed: root.stepCategory(1)
-            Accessible.role: Accessible.List
-            Accessible.name: "Settings categories"
 
-            delegate: ItemDelegate {
-                id: category
+            // The categories: Up and Down choose one and the page follows at
+            // once; Tab goes on into the page.
+            ListView {
+                id: categoryList
 
-                required property int index
-                required property var modelData
-
-                objectName: "categoryItem"
-                width: ListView.view.width
-                implicitHeight: root.categoryRowHeight
-                leftPadding: root.categoryPadding
-                rightPadding: root.categoryPadding
-                focusPolicy: Qt.NoFocus
-                highlighted: ListView.isCurrentItem
-                font: Roost.theme.rowFont
-                text: modelData.title
-                onClicked: root.chooseCategory(modelData.key)
-                Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.experimental ? modelData.title + ", experimental" : modelData.title
-                Accessible.selectable: true
-                Accessible.selected: ListView.isCurrentItem
-
-                contentItem: RowLayout {
-                    spacing: root.categoryGap
-
-                    Icon {
-                        objectName: "categoryIcon"
-                        size: root.categoryIconSize
-                        color: category.highlighted ? Roost.theme.text : Roost.theme.textSecondary
-                        paths: root.categoryIcons[category.modelData.icon]
+                objectName: "categoryList"
+                // The longest name and the padding of its row; the list shows
+                // every category.
+                Layout.minimumWidth: {
+                    let widest = 0;
+                    for (let i = 0; i < categoryMeasure.count; ++i) {
+                        widest = Math.max(widest, categoryMeasure.itemAt(i)?.need ?? 0);
                     }
+                    return widest + 2 * root.categoryPadding;
+                }
+                Layout.preferredWidth: 150
+                Layout.fillWidth: true
+                Layout.minimumHeight: root.categories.length * root.categoryRowHeight + (root.categories.some(c => c.group === "plugin") ? root.categorySectionHeight : 0)
+                Layout.margins: root.listInset
+                Layout.fillHeight: true
+                focus: true
+                activeFocusOnTab: true
+                clip: true
+                interactive: false
+                keyNavigationEnabled: false
+                boundsBehavior: Flickable.StopAtBounds
+
+                // What a row of the list asks for, without the padding: the icon, the name
+                // and for an experimental one the muted word. Measured by a Text of the same
+                // font and text as the one in the row (not by the advance of the font, which
+                // is not what the layout of the text comes to), so the list is as wide as
+                // the names need, by construction.
+                Item {
+                    visible: false
 
                     Text {
-                        objectName: "categoryTitle"
-                        Layout.fillWidth: true
-                        text: category.text
-                        font: category.font
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                        color: Roost.theme.text
-                    }
+                        id: experimentalMeasure
 
-                    // The mark of a plugin that is not finished: muted, at the
-                    // right edge, not glued to the name.
-                    Text {
-                        objectName: "categoryExperimental"
-                        visible: category.modelData.experimental
-                        text: "experimental"
                         font: Roost.theme.metaFont
-                        verticalAlignment: Text.AlignVCenter
-                        color: Roost.theme.textMuted
+                        text: "experimental"
+                    }
+
+                    Repeater {
+                        id: categoryMeasure
+
+                        model: root.categories
+
+                        delegate: Text {
+                            required property var modelData
+                            readonly property real need: root.categoryIconSize + root.categoryGap + Math.ceil(implicitWidth) + (modelData.experimental ? root.categoryGap + Math.ceil(experimentalMeasure.implicitWidth) : 0)
+
+                            font: Roost.theme.rowFont
+                            text: modelData.title
+                        }
                     }
                 }
 
-                background: Rectangle {
-                    radius: Roost.theme.radiusControl
-                    color: category.highlighted ? Roost.theme.selectedBackground : (category.hovered ? Roost.theme.hoverBackground : "transparent")
+                model: root.categories
+                // The heading of the pages of the plugins, after the built-in ones.
+                section.property: "group"
+                section.criteria: ViewSection.FullString
+                section.delegate: Item {
+                    required property string section
 
-                    // The ring of the keyboard, inside the row: the list clips.
-                    Rectangle {
-                        objectName: "focusRing"
-                        anchors.fill: parent
-                        visible: category.highlighted && (category.activeFocus || categoryList.activeFocus)
+                    objectName: "categorySection"
+                    width: ListView.view.width
+                    height: section === "plugin" ? root.categorySectionHeight : 0
+                    visible: section === "plugin"
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.leftMargin: root.categoryPadding
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 4
+                        font: Roost.theme.metaFont
+                        color: Roost.theme.textMuted
+                        visible: section === "plugin"
+                        text: "Plugin pages"
+                        Accessible.role: Accessible.Heading
+                    }
+                }
+                // The row of the shown category. A view resets its current row to
+                // the first one when its model changes, while `categoryIndex`
+                // stays, so a binding is not enough: the row is set again at each
+                // change of the shown category and of the model.
+                function follow() {
+                    currentIndex = root.categoryIndex;
+                }
+                Component.onCompleted: follow()
+                onModelChanged: follow()
+                onCountChanged: follow()
+                Keys.onUpPressed: root.stepCategory(-1)
+                Keys.onDownPressed: root.stepCategory(1)
+                Accessible.role: Accessible.List
+                Accessible.name: "Settings categories"
+
+                delegate: ItemDelegate {
+                    id: category
+
+                    required property int index
+                    required property var modelData
+
+                    objectName: "categoryItem"
+                    width: ListView.view.width
+                    implicitHeight: root.categoryRowHeight
+                    leftPadding: root.categoryPadding
+                    rightPadding: root.categoryPadding
+                    focusPolicy: Qt.NoFocus
+                    highlighted: ListView.isCurrentItem
+                    font: Roost.theme.rowFont
+                    text: modelData.title
+                    onClicked: root.chooseCategory(modelData.key)
+                    Accessible.role: Accessible.ListItem
+                    // With a query: how many results the category has.
+                    readonly property int matches: root.categoryMatches[modelData.key] ?? 0
+                    readonly property bool muted: root.searching && matches === 0
+                    Accessible.name: (modelData.experimental ? modelData.title + ", experimental" : modelData.title) + (root.searching ? ", " + (matches === 1 ? "1 result" : matches + " results") : "")
+                    Accessible.selectable: true
+                    Accessible.selected: ListView.isCurrentItem
+
+                    contentItem: RowLayout {
+                        spacing: root.categoryGap
+
+                        Icon {
+                            objectName: "categoryIcon"
+                            size: root.categoryIconSize
+                            color: category.muted ? Roost.theme.textMuted : (category.highlighted ? Roost.theme.text : Roost.theme.textSecondary)
+                            paths: root.categoryIcons[category.modelData.icon]
+                        }
+
+                        Text {
+                            objectName: "categoryTitle"
+                            Layout.fillWidth: true
+                            text: category.text
+                            font: category.font
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                            color: category.muted ? Roost.theme.textMuted : Roost.theme.text
+                        }
+
+                        Text {
+                            objectName: "categoryCount"
+                            visible: root.searching && category.matches > 0
+                            text: category.matches
+                            font: Roost.theme.metaFont
+                            verticalAlignment: Text.AlignVCenter
+                            color: Roost.theme.accent
+                        }
+
+                        // The mark of a plugin that is not finished: muted, at the
+                        // right edge, not glued to the name.
+                        Text {
+                            objectName: "categoryExperimental"
+                            visible: category.modelData.experimental
+                            text: "experimental"
+                            font: Roost.theme.metaFont
+                            verticalAlignment: Text.AlignVCenter
+                            color: Roost.theme.textMuted
+                        }
+                    }
+
+                    background: Rectangle {
                         radius: Roost.theme.radiusControl
-                        color: "transparent"
-                        border.width: Roost.theme.cursorRingWidth
-                        border.color: Roost.theme.focus
+                        color: category.highlighted && !category.muted ? Roost.theme.selectedBackground : (category.hovered ? Roost.theme.hoverBackground : "transparent")
+
+                        // The ring of the keyboard, inside the row: the list clips.
+                        Rectangle {
+                            objectName: "focusRing"
+                            anchors.fill: parent
+                            visible: category.highlighted && (category.activeFocus || categoryList.activeFocus)
+                            radius: Roost.theme.radiusControl
+                            color: "transparent"
+                            border.width: Roost.theme.cursorRingWidth
+                            border.color: Roost.theme.focus
+                        }
                     }
                 }
             }
@@ -2085,7 +2493,7 @@ ApplicationWindow {
                 // The always-on bar lies over the right edge: the right ring
                 // (outside the column) stops before it.
                 width: parent.width - 2 * root.ringSpace - scroll.ScrollBar.vertical.width
-                spacing: 8
+                spacing: 0
 
                 Label {
                     id: settingsErrorLine
@@ -2093,6 +2501,7 @@ ApplicationWindow {
                     objectName: "settingsError"
                     Layout.fillWidth: true
                     visible: text !== ""
+                    Layout.bottomMargin: visible ? 8 : 0
                     wrapMode: Text.Wrap
                     color: Roost.theme.error
                     textFormat: Text.PlainText
@@ -2110,15 +2519,33 @@ ApplicationWindow {
                     }
                 }
 
+                Label {
+                    objectName: "searchEmpty"
+                    Layout.fillWidth: true
+                    visible: root.searching && root.resultTotal === 0
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: Roost.theme.textSecondary
+                    text: 'No settings match "' + root.searchText.trim() + '"'
+                }
+
                 ColumnLayout {
+                    id: appearancePage
+
                     objectName: "appearancePage"
                     Layout.fillWidth: true
-                    visible: root.shownKey === "appearance"
+                    visible: root.pageVisible("appearance")
+                    enabled: !root.searching || root.pageShown("appearance")
+                    clip: !root.pageShown("appearance")
+                    Accessible.ignored: !root.pageShown("appearance")
+                    Layout.maximumHeight: root.pageShown("appearance") ? Number.POSITIVE_INFINITY : 0
+                    Layout.topMargin: root.pageGap("appearance")
                     spacing: 8
 
                     SectionTitle {
                         id: appearanceTitle
 
+                        Accessible.ignored: !root.pageShown("appearance")
                         text: "Appearance"
                     }
 
@@ -2131,7 +2558,9 @@ ApplicationWindow {
                             id: fontRow
 
                             measureWidth: root.rowWidth
-                            controlLeast: root.comboLeast
+                            // A name longer than the usual width keeps its width: the window is
+                            // not narrower than the box that shows it whole.
+                            controlLeast: terminalFamilyBox.shownWidth > root.comboWidth ? terminalFamilyBox.shownWidth : root.comboLeast
                             title: "Terminal font"
                             help: "Used in every terminal. Monospace families are listed; any name can be typed."
                             returnTo: terminalFamilyBox
@@ -2158,10 +2587,13 @@ ApplicationWindow {
 
                                 objectName: "terminalFamilyBox"
                                 Accessible.name: fontRow.title
-                                Layout.preferredWidth: root.comboWidth
+                                // As wide as the shown name asks when that is more than the
+                                // usual width: the field scrolls a longer text, and its start is cut.
+                                readonly property real shownWidth: Math.max(root.comboWidth, Math.ceil(formMetrics.advanceWidth(root.shownFamilyText)) + leftPadding + rightPadding + contentItem.leftPadding + contentItem.rightPadding)
+                                Layout.preferredWidth: shownWidth
                                 // Fills down to its least when the row is narrow, up to its width.
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: root.comboWidth
+                                Layout.maximumWidth: shownWidth
                                 Layout.minimumWidth: root.comboLeast
                                 editable: true
                                 onActivated: index => root.commitFamily(textAt(index))
@@ -2539,8 +2971,8 @@ ApplicationWindow {
                                             readonly property string presetName: modelData.toLowerCase() === Roost.theme.focusBaseText.toLowerCase() ? "Base" : modelData.toLowerCase() === Roost.theme.focusContrastText.toLowerCase() ? "Contrast" : ""
 
                                             objectName: "focusSwatch" + index
-                                            implicitWidth: 28
-                                            implicitHeight: 28
+                                            implicitWidth: Roost.theme.iconButtonSize
+                                            implicitHeight: Roost.theme.iconButtonSize
                                             activeFocusOnTab: swatchRow.focused === index || (swatchRow.focused < 0 && swatchRow.entry === index)
                                             onActiveFocusChanged: {
                                                 if (activeFocus) {
@@ -2614,7 +3046,7 @@ ApplicationWindow {
 
                                 objectName: "focusPresetBox"
                                 Accessible.name: focusRow.title
-                                Layout.preferredWidth: root.fieldWidth
+                                Layout.preferredWidth: Math.max(root.fieldWidth, widestWidth)
                                 model: ["Base", "Contrast", "Custom"]
                                 onActivated: index => {
                                     const preset = root.focusPresets[index];
@@ -2666,12 +3098,20 @@ ApplicationWindow {
                 }
 
                 ColumnLayout {
+                    id: updatesPage
+
                     objectName: "updatesPage"
                     Layout.fillWidth: true
-                    visible: root.shownKey === "updates"
+                    visible: root.pageVisible("updates")
+                    enabled: !root.searching || root.pageShown("updates")
+                    clip: !root.pageShown("updates")
+                    Accessible.ignored: !root.pageShown("updates")
+                    Layout.maximumHeight: root.pageShown("updates") ? Number.POSITIVE_INFINITY : 0
+                    Layout.topMargin: root.pageGap("updates")
                     spacing: 8
 
                     SectionTitle {
+                        Accessible.ignored: !root.pageShown("updates")
                         text: "Updates"
                     }
 
@@ -2710,7 +3150,7 @@ ApplicationWindow {
                             id: updatesBetaRow
 
                             objectName: "updatesBetaRow"
-                            visible: root.betaBuildsAvailable
+                            present: root.betaBuildsAvailable
                             title: "Beta builds"
                             help: "Also offer test builds of trunk."
                             returnTo: updatesBetaSwitch
@@ -2788,7 +3228,7 @@ ApplicationWindow {
                             id: updatesOfferRow
 
                             objectName: "updatesOfferRow"
-                            visible: Roost.updates.newest !== "" || Roost.updates.installBusy
+                            present: Roost.updates.newest !== "" || Roost.updates.installBusy
                             title: "Update"
                             help: Roost.updates.newest !== "" ? "A newer roost is out. Dismissing it in the window does not hide it here." : ""
                             footer: [
@@ -2839,12 +3279,20 @@ ApplicationWindow {
                 }
 
                 ColumnLayout {
+                    id: pluginsPage
+
                     objectName: "pluginsPage"
                     Layout.fillWidth: true
-                    visible: root.shownKey === "plugins"
+                    visible: root.pageVisible("plugins")
+                    enabled: !root.searching || root.pageShown("plugins")
+                    clip: !root.pageShown("plugins")
+                    Accessible.ignored: !root.pageShown("plugins")
+                    Layout.maximumHeight: root.pageShown("plugins") ? Number.POSITIVE_INFINITY : 0
+                    Layout.topMargin: root.pageGap("plugins")
                     spacing: 8
 
                     SectionTitle {
+                        Accessible.ignored: !root.pageShown("plugins")
                         text: "Plugins"
                     }
 
@@ -3031,7 +3479,7 @@ ApplicationWindow {
                                     objectName: "pluginSwitch"
                                     // As high as the reset button of the row, not as a
                                     // switch of a form: a row of a name is not taller.
-                                    minHeight: 28
+                                    minHeight: Roost.theme.iconButtonSize
                                     // A plugin that the window needs cannot be switched
                                     // off; one that a hand edit already switched off can
                                     // be switched on.
@@ -3058,6 +3506,8 @@ ApplicationWindow {
                 }
 
                 Repeater {
+                    id: pluginRepeater
+
                     model: root.settingsPages
 
                     delegate: ColumnLayout {
@@ -3068,10 +3518,16 @@ ApplicationWindow {
 
                         objectName: "pluginSettings"
                         Layout.fillWidth: true
-                        visible: root.shownKey === "plugin:" + pluginId
+                        visible: root.pageVisible("plugin:" + pluginId)
+                        enabled: !root.searching || root.pageShown("plugin:" + pluginId)
+                        clip: !root.pageShown("plugin:" + pluginId)
+                        Accessible.ignored: !root.pageShown("plugin:" + pluginId)
+                        Layout.maximumHeight: root.pageShown("plugin:" + pluginId) ? Number.POSITIVE_INFINITY : 0
+                        Layout.topMargin: root.pageGap("plugin:" + pluginId)
                         spacing: 8
 
                         SectionTitle {
+                            Accessible.ignored: !root.pageShown("plugin:" + section.pluginId)
                             text: root.pluginTitle(section.pluginId)
                         }
 
@@ -3079,6 +3535,10 @@ ApplicationWindow {
                             id: host
 
                             property Item page: section.modelData.page
+                            // False while a query collapses the page: it is
+                            // `visible` then, for its rows to be found, and
+                            // does no work for the screen (ChatSettings.onScreen).
+                            readonly property bool searchShown: !root.searching || root.pageShown("plugin:" + section.pluginId)
 
                             function attach() {
                                 if (page === null) {
@@ -3148,13 +3608,126 @@ ApplicationWindow {
 
                     objectName: "keysPage"
                     Layout.fillWidth: true
-                    visible: root.shownKey === "keys"
+                    visible: root.pageVisible("keys")
+                    enabled: !root.searching || root.pageShown("keys")
+                    clip: !root.pageShown("keys")
+                    Accessible.ignored: !root.pageShown("keys")
+                    Layout.maximumHeight: root.pageShown("keys") ? Number.POSITIVE_INFINITY : 0
+                    Layout.topMargin: root.pageGap("keys")
                     spacing: 8
 
                     SectionTitle {
                         id: keysTitle
 
+                        Accessible.ignored: !root.pageShown("keys")
                         text: "Keys"
+                    }
+
+                    // The page opened from the search: the commands that it
+                    // found, and the way back to all of them.
+                    RowLayout {
+                        objectName: "keysFilterLine"
+                        Layout.fillWidth: true
+                        visible: root.keysFilter !== "" && !root.searching
+                        spacing: 8
+
+                        Label {
+                            objectName: "keysFilterText"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            color: Roost.theme.textSecondary
+                            text: (root.keyGroups.length === 0 ? "No commands match " : "Commands matching ") + '"' + root.keysFilter.trim() + '"'
+                        }
+
+                        FormButton {
+                            objectName: "keysFilterClear"
+                            text: "Show all"
+                            onClicked: {
+                                root.keysFilter = "";
+                                // The line goes with the filter, and the keyboard
+                                // with it: to the list, which is always there.
+                                categoryList.forceActiveFocus(Qt.TabFocusReason);
+                            }
+                        }
+                    }
+
+                    // With a query: the commands that it finds, by name and
+                    // key, and the button that opens Keys on them.
+                    Item {
+                        id: keysResults
+
+                        readonly property bool current: root.activeResult === keysResults
+
+                        objectName: "keysResults"
+                        Layout.fillWidth: true
+                        visible: root.searching && root.keyMatches.length > 0
+                        implicitHeight: resultsColumn.implicitHeight
+
+                        ColumnLayout {
+                            id: resultsColumn
+
+                            anchors.fill: parent
+                            spacing: 8
+
+                            Label {
+                                Layout.fillWidth: true
+                                color: Roost.theme.text
+                                font: Roost.theme.groupFont
+                                text: "Commands"
+                                Accessible.role: Accessible.Heading
+                            }
+
+                            // A card, as the rows above it have.
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: linesColumn.implicitHeight + 2 * root.resultPadding + 2
+                                radius: Roost.theme.radiusCard
+                                color: Roost.theme.surface
+                                border.width: 1
+                                border.color: Roost.theme.line
+
+                                // The cursor of the results: the fill of a selected
+                                // row; the ring is the keyboard's, and it is in the field.
+                                Rectangle {
+                                    objectName: "keysResultsCursor"
+                                    anchors.fill: parent
+                                    anchors.margins: 1
+                                    visible: keysResults.current
+                                    radius: Roost.theme.radiusControl
+                                    color: Roost.theme.selectedBackground
+                                }
+
+                                ColumnLayout {
+                                    id: linesColumn
+
+                                    anchors.fill: parent
+                                    anchors.margins: root.resultPadding + 1
+                                    spacing: 4
+
+                                    Repeater {
+                                        model: root.keyMatches.slice(0, 6)
+
+                                        delegate: Label {
+                                            required property var modelData
+
+                                            objectName: "keysResultLine"
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.Wrap
+                                            textFormat: Text.RichText
+                                            text: root.markup(modelData.title) + (modelData.keys.length > 0 ? '  <small><font color="' + String(Roost.theme.textMuted) + '">' + root.markup(modelData.keys.map(key => key.text).join(", ")) + "</font></small>" : "")
+                                            Accessible.name: modelData.title + (modelData.keys.length > 0 ? ", " + modelData.keys.map(key => key.text).join(", ") : "")
+                                        }
+                                    }
+
+                                    FormButton {
+                                        objectName: "keysShowButton"
+                                        text: "Show " + root.keyMatches.length + " in Keys"
+                                        onClicked: root.openKeysFiltered()
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Option as Alt is a key setting, on macOS only.
@@ -3162,7 +3735,9 @@ ApplicationWindow {
                         id: optionAsAltGroup
 
                         objectName: "optionAsAltGroup"
-                        visible: Qt.platform.os === "osx"
+                        // Not on the page that the search opened: it shows
+                        // the commands.
+                        visible: Qt.platform.os === "osx" && root.keysFilter === ""
                         title: "Terminal"
 
                         SettingRow {
@@ -3171,6 +3746,7 @@ ApplicationWindow {
                             measureWidth: root.rowWidth
                             controlLeast: root.comboLeast
                             objectName: "optionAsAltRow"
+                            present: Qt.platform.os === "osx"
                             title: "Option as Alt"
                             help: "Which Option keys type Alt in the terminal: Option+B sends Alt+B. Off types the characters of the layout."
                             returnTo: optionAsAltBox
@@ -3205,6 +3781,7 @@ ApplicationWindow {
                     SettingsGroup {
                         id: keymapGroup
 
+                        visible: root.keysFilter === ""
                         title: "Keymap file"
 
                         SettingRow {
@@ -3312,6 +3889,7 @@ ApplicationWindow {
                             readonly property Repeater rowRepeater: keyRepeater
 
                             objectName: "keymapGroup"
+                            visible: !root.searching
                             title: modelData.title
                             titleLabel.objectName: "keymapCategory"
 
@@ -3352,6 +3930,9 @@ ApplicationWindow {
                                     // The heading of the category, which revealFocused
                                     // brings into view with the first row of it.
                                     readonly property Item headingLabel: index === 0 ? keyGroup.titleLabel : null
+                                    // Where the keyboard goes from the search: not the × of a key,
+                                    // a second Enter of which would remove it.
+                                    readonly property Item resultControl: addButton
 
                                     // The control that the keyboard goes to for a row after a
                                     // change: the × of the first of `chords` that the row
@@ -3369,6 +3950,7 @@ ApplicationWindow {
                                     }
 
                                     objectName: "keymapRow"
+                                    searchable: false
                                     controlLeast: keysPage.chipMinimum + controlBoxSpacing + addButton.implicitWidth
                                     title: modelData.title
                                     help: modelData.command + (modelData.when ? "  (" + modelData.when + ")" : "")
@@ -3483,8 +4065,8 @@ ApplicationWindow {
                                                     id: removeKeyButton
 
                                                     objectName: "removeKeyButton"
-                                                    implicitWidth: 28
-                                                    implicitHeight: 28
+                                                    implicitWidth: Roost.theme.iconButtonSize
+                                                    minHeight: Roost.theme.iconButtonSize
                                                     leftPadding: 0
                                                     rightPadding: 0
                                                     text: "\u00d7"

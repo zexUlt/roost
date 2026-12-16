@@ -68,12 +68,18 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QVariantList work READ work NOTIFY statusChanged)
     // The card of the dialog that waits for the person, {} when none.
     Q_PROPERTY(QVariantMap dialog READ dialog NOTIFY statusChanged)
+    // The status line of Claude Code from `status`: {rows, padding}, rows of
+    // spans as the backend cut them (07-agent-adapters.md); empty when the
+    // event has none.
+    Q_PROPERTY(QVariantMap statusLine READ statusLine NOTIFY statusChanged)
     // The readiness of the reader of the agent from the last `runtime`:
     // consent, declined, installing, failed or ready; empty before the first.
     Q_PROPERTY(QString runtimeState READ runtimeState NOTIFY runtimeChanged)
     Q_PROPERTY(QString runtimeProblem READ runtimeProblem NOTIFY runtimeChanged)
     Q_PROPERTY(QString adapterVersion READ adapterVersion NOTIFY runtimeChanged)
     Q_PROPERTY(qlonglong downloadBytes READ downloadBytes NOTIFY runtimeChanged)
+    // The bytes that came so far; 0 when the runtime has no count.
+    Q_PROPERTY(qlonglong receivedBytes READ receivedBytes NOTIFY runtimeChanged)
 
 public:
     explicit ChatModel(QObject* parent = nullptr);
@@ -97,10 +103,12 @@ public:
     QString modeName() const;
     QVariantList work() const { return Work_; }
     QVariantMap dialog() const { return Dialog_; }
+    QVariantMap statusLine() const { return StatusLine_; }
     QString runtimeState() const { return RuntimeState_; }
     QString runtimeProblem() const { return RuntimeProblem_; }
     QString adapterVersion() const { return AdapterVersion_; }
     qlonglong downloadBytes() const { return DownloadBytes_; }
+    qlonglong receivedBytes() const { return ReceivedBytes_; }
 
     // Drops the kept events and starts keeping events again, for the next
     // `open`: the first one of the panel, the one after
@@ -191,10 +199,12 @@ private:
     QString Mode_;
     QVariantList Work_;
     QVariantMap Dialog_;
+    QVariantMap StatusLine_;
     QString RuntimeState_;
     QString RuntimeProblem_;
     QString AdapterVersion_;
     qlonglong DownloadBytes_ = 0;
+    qlonglong ReceivedBytes_ = 0;
 };
 
 }  // namespace roost::chat
