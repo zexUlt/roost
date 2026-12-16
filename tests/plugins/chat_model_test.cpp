@@ -456,13 +456,21 @@ void ChatModelTest::TheImagePathIsOfAUserItemOnly() {
 namespace {
 
 // "kind:text" of each part, joined with "|".
-QString Flat(const QString& text) {
+QString FlatParts(const QVariantList& parts) {
     QStringList flat;
-    for (const QVariant& part : roost::chat::UserTextParts(text)) {
-        flat.append(part.toMap().value("kind").toString() + ":" +
-                    part.toMap().value("text").toString());
+    for (const QVariant& part : parts) {
+        const QVariantMap map = part.toMap();
+        // A pasted part shows its own parts in brackets.
+        flat.append(map.value("kind").toString() + ":" +
+                    (map.contains("parts")
+                         ? "[" + FlatParts(map.value("parts").toList()) + "]"
+                         : map.value("text").toString()));
     }
     return flat.join('|');
+}
+
+QString Flat(const QString& text) {
+    return FlatParts(roost::chat::UserTextParts(text));
 }
 
 }  // namespace
@@ -470,10 +478,10 @@ QString Flat(const QString& text) {
 void ChatModelTest::APastedBlockOfAUserItemIsAPartWithNoTags() {
     QCOMPARE(Flat("see\n<pasted_content id=\"5cd8\">\nlog 1\nlog 2\n"
                   "</pasted_content id=\"5cd8\">\nand why?"),
-             "text:see|pasted:log 1\nlog 2|text:and why?");
+             "text:see|pasted:[text:log 1\nlog 2]|text:and why?");
     QCOMPARE(Flat("<pasted_content id=\"a\">A</pasted_content id=\"a\">"
                   " x <pasted_content id=\"b\">B</pasted_content id=\"b\">"),
-             "pasted:A|text: x |pasted:B");
+             "pasted:[text:A]|text: x |pasted:[text:B]");
     QCOMPARE(Flat("plain\ntext"), "text:plain\ntext");
     // The item of the model has them, and the text is as it was.
     QVariantMap user{
@@ -497,15 +505,19 @@ void ChatModelTest::APastedTagWithNoPairStaysInTheText() {
     // An open with no pair, then a pair.
     QCOMPARE(Flat("<pasted_content id=\"1\">x <pasted_content id=\"2\">y"
                   "</pasted_content id=\"2\">"),
-             "text:<pasted_content id=\"1\">x |pasted:y");
+             "text:<pasted_content id=\"1\">x |pasted:[text:y]");
 }
 
 void ChatModelTest::LinesWithAQuoteMarkAreAQuotePart() {
     QCOMPARE(Flat("> `one`\n> two\nreply\n>\n> three"),
              "quote:`one`\ntwo|text:reply|quote:\nthree");
-    // A quote inside a pasted block is the text of the block.
+    // A quote inside a pasted block is a quote part of the block, the rest of
+    // the paste stays as it is.
+    QCOMPARE(Flat("<pasted_content id=\"1\">\nhead\n> `a`\n> b\ntail\n"
+                  "</pasted_content id=\"1\">\nwhy?"),
+             "pasted:[text:head|quote:`a`\nb|text:tail]|text:why?");
     QCOMPARE(Flat("<pasted_content id=\"1\">> q</pasted_content id=\"1\">"),
-             "pasted:> q");
+             "pasted:[quote:q]");
 }
 
 void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {

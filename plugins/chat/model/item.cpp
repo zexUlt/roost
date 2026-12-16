@@ -132,8 +132,9 @@ void AddPart(QVariantList& parts, const char* kind, const QString& text) {
     }
 }
 
-// Text outside the pasted blocks: runs of lines that start with ">" are quotes
-// (the marker and one space after it dropped), the rest is text.
+// Runs of lines that start with ">" are quotes (the marker and one space after
+// it dropped), the rest is text. The same inside a pasted block: text copied
+// from a terminal is often a quote itself.
 void AddTextAndQuotes(QVariantList& parts, const QString& text) {
     QStringList run;
     bool quoting = false;
@@ -189,10 +190,14 @@ QVariantList UserTextParts(const QString& text) {
         AddTextAndQuotes(parts, WithoutOneNewline(
                                     text.mid(done, open.capturedStart() - done),
                                     done > 0, true));
-        AddPart(parts, "pasted",
-                WithoutOneNewline(
-                    text.mid(open.capturedEnd(), end - open.capturedEnd()),
-                    true, true));
+        QVariantList inner;
+        AddTextAndQuotes(
+            inner, WithoutOneNewline(
+                       text.mid(open.capturedEnd(), end - open.capturedEnd()),
+                       true, true));
+        if (!inner.isEmpty()) {
+            parts.append(QVariantMap{{"kind", "pasted"}, {"parts", inner}});
+        }
         done = end + close.size();
         from = done;
     }

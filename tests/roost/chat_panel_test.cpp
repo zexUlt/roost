@@ -4527,15 +4527,22 @@ private slots:
     }
 
     // A pasted block of a request is an inset and a "> " line a bar, with no
-    // tags and no id in the bubble.
+    // tags and no id in the bubble; a paste that is a quote itself (text copied
+    // from a terminal) has the bar inside the inset and no ">" at all.
     void APastedBlockAndAQuoteInARequestHaveNoMarkup_data() {
         QTest::addColumn<bool>("dark");
-        QTest::newRow("light") << false;
-        QTest::newRow("dark") << true;
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("light") << false << 0;
+        QTest::newRow("dark") << true << 0;
+        QTest::newRow("large") << false << 26;
     }
 
     void APastedBlockAndAQuoteInARequestHaveNoMarkup() {
         QFETCH(bool, dark);
+        QFETCH(int, fontSize);
+        if (fontSize > 0) {
+            QVERIFY(WriteSettings({{"uiFontSize", fontSize}}));
+        }
         std::optional<ScopedEnv> themeFile;
         if (dark) {
             QFile theme(Dir_->filePath("dark-theme.json"));
@@ -4549,13 +4556,25 @@ private slots:
         Boot({{"open",
                Result(Snapshot({Message(
                    0, "user",
-                   "> `quoted`\nwhy?\n<pasted_content id=\"5cd8\">\n"
-                   "log line\n</pasted_content id=\"5cd8\">\nthanks")}))}});
+                   "<pasted_content id=\"5cd8\">\n"
+                   "> The build finished with `3 warnings` and no errors, so\n"
+                   "> the next step is to run the whole suite once more and\n"
+                   "> `compare the timings` with the run from yesterday "
+                   "morning\n"
+                   "> before anything is merged into the main branch.\n"
+                   "</pasted_content id=\"5cd8\">\nwhy is it slower?")}))}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        WaitForAWidePanel();
+        if (fontSize > 0) {
+            // The column of 80 letters of the large font is wider than 1400.
+            Window()->resize(2400, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > ColumnText() + 200,
+                                     TIMEOUT_MS);
+        } else {
+            WaitForAWidePanel();
+        }
         const auto visibleCount = [&](const char* name) {
             int count = 0;
             for (QQuickItem* item : ItemsNamed(name)) {
@@ -4563,17 +4582,33 @@ private slots:
             }
             return count;
         };
-        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRowText").size(), 4,
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRowText").size(), 2,
                                   TIMEOUT_MS);
         QStringList shown;
         for (QQuickItem* text : ItemsNamed("chatRowText")) {
-            shown.append(text->property("text").toString());
+            const QString shownText = text->property("text").toString();
+            QVERIFY(!shownText.contains("<pasted_content"));
+            for (const QString& line : shownText.split('\n')) {
+                QVERIFY2(!line.startsWith('>'), qPrintable(line));
+            }
+            shown.append(shownText);
         }
-        QCOMPARE(shown,
-                 QStringList({"`quoted`", "why?", "log line", "thanks"}));
+        QVERIFY(shown.at(0).startsWith("The build finished"));
+        QVERIFY(shown.at(0).contains("`3 warnings`"));
+        QCOMPARE(shown.at(1), "why is it slower?");
         QCOMPARE(visibleCount("chatPastedBlock"), 1);
         QCOMPARE(visibleCount("chatQuoteBar"), 1);
-        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
+        // The bar is inside the inset.
+        QQuickItem* inset = ItemsNamed("chatPastedBlock").first();
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* item : ItemsNamed("chatQuoteBar")) {
+            bar = item->isVisible() ? item : bar;
+        }
+        QVERIFY(bar != nullptr);
+        QVERIFY(inset->boundingRect().contains(
+            inset->mapRectFromItem(bar, bar->boundingRect())));
+        QVERIFY(testing::SaveSnapshot(
+            Window(), QString::fromLatin1(QTest::currentDataTag())));
     }
 
     // A request is a bubble that ends at the right edge of the column; a long

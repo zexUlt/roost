@@ -1255,13 +1255,12 @@ FocusScope {
 
                                             required property var modelData
                                             readonly property bool isPasted: modelData.kind === "pasted"
-                                            readonly property bool isQuote: modelData.kind === "quote"
-                                            // The room of the text from the left and the top.
-                                            readonly property real inLeft: isPasted ? 8 : isQuote ? 12 : 0
-                                            readonly property real inTop: isPasted ? 8 : 0
+                                            // A pasted block has lines of its own: a paste may be a quote.
+                                            readonly property var lines: isPasted ? modelData.parts : [modelData]
+                                            readonly property real inset: isPasted ? 8 : 0
 
-                                            width: partText.width + inLeft + (isPasted ? 8 : 0)
-                                            height: partText.height + 2 * inTop
+                                            width: body.width + 2 * inset
+                                            height: body.height + 2 * inset
 
                                             Rectangle {
                                                 objectName: "chatPastedBlock"
@@ -1271,27 +1270,49 @@ FocusScope {
                                                 color: Roost.theme.panelBackground
                                             }
 
-                                            Rectangle {
-                                                objectName: "chatQuoteBar"
-                                                visible: part.isQuote
-                                                width: 4
-                                                height: parent.height
-                                                radius: width / 2
-                                                color: Roost.theme.textMuted
-                                            }
+                                            Column {
+                                                id: body
 
-                                            Text {
-                                                id: partText
+                                                x: part.inset
+                                                y: part.inset
+                                                spacing: part.isPasted ? 4 : 0
 
-                                                objectName: "chatRowText"
-                                                x: part.inLeft
-                                                y: part.inTop
-                                                width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad - part.inLeft - (part.isPasted ? 8 : 0))
-                                                text: root.clip(part.modelData.text, root.shownTextCharacters)
-                                                textFormat: Text.PlainText
-                                                wrapMode: Text.Wrap
-                                                font: Roost.theme.rowFont
-                                                color: part.isQuote ? Roost.theme.textSecondary : Roost.theme.text
+                                                Repeater {
+                                                    model: part.lines
+
+                                                    Item {
+                                                        id: line
+
+                                                        required property var modelData
+                                                        readonly property bool isQuote: modelData.kind === "quote"
+                                                        readonly property real inLeft: isQuote ? 12 : 0
+
+                                                        width: lineText.width + inLeft
+                                                        height: lineText.height
+
+                                                        Rectangle {
+                                                            objectName: "chatQuoteBar"
+                                                            visible: line.isQuote
+                                                            width: 4
+                                                            height: parent.height
+                                                            radius: width / 2
+                                                            color: Roost.theme.textMuted
+                                                        }
+
+                                                        Text {
+                                                            id: lineText
+
+                                                            objectName: "chatRowText"
+                                                            x: line.inLeft
+                                                            width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad - 2 * part.inset - line.inLeft)
+                                                            text: root.clip(line.modelData.text, root.shownTextCharacters)
+                                                            textFormat: Text.PlainText
+                                                            wrapMode: Text.Wrap
+                                                            font: Roost.theme.rowFont
+                                                            color: line.isQuote ? Roost.theme.textSecondary : Roost.theme.text
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

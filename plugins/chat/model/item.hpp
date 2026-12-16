@@ -20,8 +20,10 @@ bool IsTrue(const QVariantMap& map, const char* key);
 // The text of a user item as parts, [{kind, text}], for the bubble: "text",
 // "pasted" (what Claude Code wraps in `<pasted_content id="X">` ...
 // `</pasted_content id="X">`, the tags and the id left out) and "quote" (a run
-// of lines that start with ">", the marker left out). A tag with no pair (no
-// close, or a close with another id) stays in a text part as it is.
+// of lines that start with ">", the marker left out). A "pasted" part has
+// `parts` of its own ("text" and "quote", no `text`): a paste may be a quote.
+// A tag with no pair (no close, or a close with another id) stays in a text
+// part as it is.
 QVariantList UserTextParts(const QString& text);
 
 // An item of the list of a chat as the backend sends it (07-agent-adapters.md
