@@ -480,6 +480,21 @@ private:
             .toDouble(-1);
     }
 
+    // Of the second adapter, the one of the limits (the fake keeps its own
+    // files).
+    QList<QJsonObject> QuotaRequests(const QString& method) const {
+        QList<QJsonObject> found;
+        for (const QJsonObject& line :
+             ReadLines(Control("quota-requests.ndjson"))) {
+            if (line.value("method").toString() == method) {
+                found.append(line);
+            }
+        }
+        return found;
+    }
+    QList<QJsonObject> QuotaStarts() const {
+        return ReadLines(Control("quota-starts.ndjson"));
+    }
     QList<QJsonObject> Starts() const {
         return ReadLines(Control("starts.ndjson"));
     }
@@ -2241,6 +2256,53 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() >= 3, TIMEOUT_MS);
     }
 
+    // The adapter that reads chats runs no `claude`: the limits come from a
+    // second process of the adapter, with its own `claude` and no reads.
+    void TheAdapterOfTheLimitsIsAnotherProcessWithClaude() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const QList<QJsonObject> readers = Starts();
+        QCOMPARE(readers.size(), 1);
+        const QJsonObject quota = QuotaStarts().first();
+        QVERIFY(quota.value("pid").toInteger() !=
+                readers.first().value("pid").toInteger());
+        const QJsonObject environment = quota.value("env").toObject();
+        QCOMPARE(environment.value("CLAUDE_CODE_EXECUTABLE").toString(),
+                 Path("home/bin/claude"));
+        // The directory of `claude` for the `node` of a script, after the
+        // system's.
+        QCOMPARE(environment.value("PATH").toString(),
+                 "/usr/bin:/bin:" + Path("home/bin"));
+        QCOMPARE(environment.value("CLAUDE_AGENT_ACP_PROTOCOL").toString(),
+                 "v1");
+        QVERIFY(quota.value("args").toArray().isEmpty());
+        // Each adapter does its own work: the reader no session of the
+        // limits, the other no read.
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("quota/status").size() == 1,
+                                 TIMEOUT_MS);
+        QCOMPARE(AcpRequests("session/new").size(), 0);
+        QCOMPARE(AcpRequests("quota/status").size(), 0);
+        QCOMPARE(QuotaRequests("_session/read").size(), 0);
+    }
+
+    // The adapter of the limits lives as long as the one that reads.
+    void StoppingTheReaderStopsTheAdapterOfTheLimits() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const qint64 reader = Starts().last().value("pid").toInteger();
+        const qint64 quota = QuotaStarts().last().value("pid").toInteger();
+        QVERIFY(Backend_.Close().contains("result"));
+        for (const qint64 pid : {reader, quota}) {
+            QVERIFY(QTest::qWaitFor(
+                [&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; },
+                TIMEOUT_MS));
+        }
+    }
+
     // The limits of the adapter's `quota/status` are `rate_limits` of the
     // status line input, in the units of the doc, from the plan pool only.
     void TheLimitsOfTheAdapterAreRateLimitsOfTheStatusLine() {
@@ -2263,7 +2325,7 @@ private slots:
         QCOMPARE(limits.keys().size(), 2);
         // The service session: no transcript, no settings, no MCP, in the
         // home directory, no prompt.
-        const QList<QJsonObject> made = AcpRequests("session/new");
+        const QList<QJsonObject> made = QuotaRequests("session/new");
         QCOMPARE(made.size(), 1);
         const QJsonObject params = made.first().value("params").toObject();
         QCOMPARE(params.value("cwd").toString(), Path("home"));
@@ -2277,8 +2339,8 @@ private slots:
         QCOMPARE(options.value("persistSession"), false);
         QVERIFY(options.value("settingSources").toArray().isEmpty());
         QCOMPARE(options.value("strictMcpConfig"), true);
-        QCOMPARE(AcpRequests("session/prompt").size(), 0);
-        QCOMPARE(AcpRequests("quota/status").size(), 1);
+        QCOMPARE(QuotaRequests("session/prompt").size(), 0);
+        QCOMPARE(QuotaRequests("quota/status").size(), 1);
     }
 
     // No data, or an answer that fails, is no `rate_limits`.
@@ -2290,7 +2352,7 @@ private slots:
         QVERIFY(Backend_.Open().contains("result"));
         // The barrier: the answer has come, and the command has run with
         // it.
-        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("quota/status").size() == 1,
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("quota/status").size() == 1,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!StatusRuns().isEmpty(), TIMEOUT_MS);
         AnAssistantMessage();
@@ -2306,16 +2368,16 @@ private slots:
             {"--quota-poll-ms", "200", "--quota-backoff-max-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QElapsedTimer clock;
-        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("session/new").size() >= 1,
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("session/new").size() >= 1,
                                  TIMEOUT_MS);
         clock.start();
-        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("session/new").size() >= 4,
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("session/new").size() >= 4,
                                  TIMEOUT_MS);
         // 200, 400 and 800 ms after the failures; a fixed 200 ms would be
         // 600 ms in all, and what is seen is late by a poll of this test.
         QVERIFY2(clock.elapsed() >= 1100,
                  qPrintable(QString::number(clock.elapsed())));
-        QCOMPARE(AcpRequests("quota/status").size(), 0);
+        QCOMPARE(QuotaRequests("quota/status").size(), 0);
         QVERIFY(!StatusStdin().contains("rate_limits"));
     }
 
@@ -2328,7 +2390,7 @@ private slots:
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 30, TIMEOUT_MS);
         // One service session, however many reads.
-        QCOMPARE(AcpRequests("session/new").size(), 1);
+        QCOMPARE(QuotaRequests("session/new").size(), 1);
     }
 
     // The adapter's own push is taken at once (the poll is an hour away).
@@ -2339,7 +2401,7 @@ private slots:
         QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 55, TIMEOUT_MS);
-        QCOMPARE(AcpRequests("quota/status").size(), 1);
+        QCOMPARE(QuotaRequests("quota/status").size(), 1);
     }
 
     // The width of the chat column in characters is COLUMNS of the command.
@@ -2492,10 +2554,7 @@ private slots:
         QCOMPARE(keys, (QStringList{"CLAUDE_AGENT_ACP_PROTOCOL",
                                     "CLAUDE_CODE_EXECUTABLE",
                                     "CLAUDE_CONFIG_DIR", "HOME", "PATH"}));
-        // The `claude` of the person, which only the service session of the
-        // limits runs, and the directory it is in for its `node`.
-        QCOMPARE(environment.value("PATH").toString(),
-                 "/usr/bin:/bin:" + Path("home/bin"));
+        QCOMPARE(environment.value("PATH").toString(), "/usr/bin:/bin");
         QCOMPARE(environment.value("CLAUDE_AGENT_ACP_PROTOCOL").toString(),
                  "v1");
         QCOMPARE(environment.value("HOME").toString(), Path("home"));
@@ -2503,7 +2562,9 @@ private slots:
                  Path("config"));
         const QString executable =
             environment.value("CLAUDE_CODE_EXECUTABLE").toString();
-        QCOMPARE(executable, Path("home/bin/claude"));
+        QCOMPARE(executable,
+                 Path("data/claude-acp/" + VERSION + "/claude-not-installed"));
+        QVERIFY(!QFileInfo::exists(executable));
         QVERIFY(starts.first().value("args").toArray().isEmpty());
         const QJsonObject initialize = AcpRequests("initialize").first();
         QCOMPARE(

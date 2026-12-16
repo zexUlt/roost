@@ -110,6 +110,14 @@ public:
         return State_ == EState::Idle || State_ == EState::Reading;
     }
 
+    // Starts the adapter with no read queued (the adapter of the limits);
+    // Answered comes when it has initialized. Nothing if it runs.
+    void Start() {
+        if (State_ == EState::Stopped) {
+            StartProcess();
+        }
+    }
+
     // A request of the client outside the queue of reads (the service session
     // of quota_status.hpp): sent at once, whatever a read is doing. `answer`
     // gets the whole response, and is never called if the adapter stops

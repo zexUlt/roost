@@ -54,9 +54,9 @@ struct ChatHost {
 
 struct ChatOptions {
     AcpReader::Options Reader;
-    // The `claude` of the person (a name looked up in PATH, or a path). The
-    // adapter runs it only for the service session of the limits (design.md
-    // §7); the reading of transcripts does not.
+    // The `claude` of the person (a name looked up in PATH, or a path). Only
+    // the second adapter, the one of the limits, gets it (design.md §7); the
+    // adapter that reads transcripts never runs `claude`.
     QString ClaudeProgram = QStringLiteral("claude");
     // The poll of the limits of the account for the status line.
     std::chrono::milliseconds QuotaPoll{90'000};
@@ -148,6 +148,10 @@ private:
 
     bool Ready() const;
     std::optional<AcpStart> Start() const;
+    // The second instance of the adapter, for the service session of the
+    // limits: with the person's `claude`; nullopt without one.
+    std::optional<AcpStart> QuotaStart() const;
+    std::optional<AcpStart> AdapterStart(const QString& claude) const;
     // The `claude` that the adapter runs; empty when there is none.
     QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
@@ -188,6 +192,7 @@ private:
     ChatHost Host_;
     ChatOptions Options_;
     AcpReader Reader_;
+    AcpReader QuotaReader_;
     QuotaWatcher Quota_;
     QFileSystemWatcher Watcher_;
     std::vector<Session> Listing_;

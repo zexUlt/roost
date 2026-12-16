@@ -13,13 +13,15 @@
 namespace roost::claude {
 
 // The rate limits of the account for the status line (design.md §7, "Chat
-// Claude"): `quota/status` of the ACP adapter, read through one service
-// session of the adapter that only exists for this. The session is made at the
+// Claude"): `quota/status` of a second ACP adapter process (the one that
+// reads chats runs no `claude`), read through one service session of it. The
+// session is made at the
 // first poll (`session/new` starts a Claude Code process, and `quota/status`
 // reads the usage through its query; no prompt is ever sent), then
 // `quota/status` is asked at once, then every Poll, and the adapter's own
 // `quota/status_update` is taken when it comes. This never starts the adapter:
-// it follows the AcpReader, which runs while a chat is open.
+// the owner starts the AcpReader after the one that reads is ready, and stops
+// it with that one.
 //
 // A failed, late or empty answer leaves no limits. After a failure the next
 // poll waits twice as long as the one before, up to BackoffMax; an answer with

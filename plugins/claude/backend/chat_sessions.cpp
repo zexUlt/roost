@@ -336,7 +336,8 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
       Host_(std::move(host)),
       Options_(options),
       Reader_([this] { return Start(); }, options.Reader),
-      Quota_(Reader_,
+      QuotaReader_([this] { return QuotaStart(); }, options.Reader),
+      Quota_(QuotaReader_,
              {.Poll = options.QuotaPoll,
               .BackoffMax = options.QuotaBackoffMax,
               .RequestTimeout = options.QuotaRequestTimeout,
@@ -352,8 +353,15 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
         }
     });
     connect(&Runtime_, &ChatRuntime::Changed, this, &ChatSessions::OnRuntime);
-    connect(&Reader_, &AcpReader::Answered, this,
-            [this] { Runtime_.AdapterAnswered(); });
+    connect(&Reader_, &AcpReader::Answered, this, [this] {
+        Runtime_.AdapterAnswered();
+        // Lazily, once the reader is ready: the opening of a chat does not
+        // wait for it.
+        QuotaReader_.Start();
+    });
+    // The adapter of the limits lives as long as the one that reads.
+    connect(&Reader_, &AcpReader::Exited, this,
+            [this] { QuotaReader_.Stop(); });
     connect(&Reader_, &AcpReader::Failed, this,
             [this](const QString& problem, bool beforeAnswer) {
                 // An adapter of this very install that dies before it says a
@@ -390,18 +398,27 @@ QString ChatSessions::ClaudePath() const {
     return QStandardPaths::findExecutable(Options_.ClaudeProgram);
 }
 
-std::optional<AcpStart> ChatSessions::Start() const {
+std::optional<AcpStart> ChatSessions::Start() const { return AdapterStart({}); }
+
+std::optional<AcpStart> ChatSessions::QuotaStart() const {
+    const QString claude = ClaudePath();
+    if (claude.isEmpty()) {
+        return std::nullopt;
+    }
+    return AdapterStart(claude);
+}
+
+std::optional<AcpStart> ChatSessions::AdapterStart(
+    const QString& claude) const {
     const QString program = Runtime_.AdapterProgram();
     if (program.isEmpty()) {
         return std::nullopt;
     }
-    // Nothing is inherited: the adapter gets what design.md §7 lists. Its
-    // `claude` is the person's, which only the service session of the limits
-    // runs (the adapter starts a Claude Code process for a session, never for
-    // a read); without one the path leads nowhere. A `claude` that is a
-    // script (npm) needs its `node`: the directory of `claude` goes into PATH
-    // after the system's, nothing else.
-    const QString claude = ClaudePath();
+    // Nothing is inherited: the adapter gets what design.md §7 lists. The
+    // path of `claude` leads nowhere, so that the adapter does not run one.
+    // The adapter of the limits is the one that gets the person's `claude`
+    // (and the directory of it in PATH after the system's, for the `node` of a
+    // script): it runs one for its service session, the reader never does.
     QProcessEnvironment environment;
     environment.insert(Key("HOME"), QDir::homePath());
     environment.insert(Key("PATH"), claude.isEmpty()

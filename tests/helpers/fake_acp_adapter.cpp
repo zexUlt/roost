@@ -35,6 +35,10 @@
 //
 // It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
 // (each request, as it came) into the same directory.
+//
+// A start whose CLAUDE_CODE_EXECUTABLE is set and no `claude-not-installed` is
+// the second adapter, the one of the limits: it writes quota-starts.ndjson and
+// quota-requests.ndjson instead, and `initialize.json` does not steer it.
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -69,8 +73,16 @@ QJsonObject ReadJson(const QString& name) {
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 
+bool IsQuotaInstance() {
+    const QString executable = qEnvironmentVariable("CLAUDE_CODE_EXECUTABLE");
+    return !executable.isEmpty() &&
+           !executable.endsWith(QStringLiteral("claude-not-installed"));
+}
+
 void Append(const QString& name, const QByteArray& line) {
-    QFile file(ControlDirectory() + u'/' + name);
+    QFile file(ControlDirectory() + u'/' +
+               (IsQuotaInstance() ? QStringLiteral("quota-") : QString()) +
+               name);
     if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
         file.write(line + '\n');
     }
@@ -131,7 +143,8 @@ QList<QByteArray> Group(const QString& file, int group) {
 }
 
 void Initialize(const QJsonValue& id) {
-    const QJsonObject control = ReadJson("initialize.json");
+    const QJsonObject control =
+        IsQuotaInstance() ? QJsonObject{} : ReadJson("initialize.json");
     const QString mode = control.value("mode").toString("ok");
     // Tells a test which mode this start read: starts.ndjson comes before it.
     Append("initialize.ndjson", QJsonDocument(QJsonObject{{"mode", mode}})
