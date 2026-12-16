@@ -773,6 +773,64 @@ private slots:
         QCOMPARE(context.value("remaining_percentage").toInt(), remaining);
     }
 
+    // The window that Claude Code reports in the Stop hook (CHANGELOG 2.1.345,
+    // sdk.d.ts of @anthropic-ai/claude-agent-sdk 0.3.348) wins over the table;
+    // the percent stays of the auto-compact window: 400k of a 1M window.
+    void TheWindowOfTheHookIsTheWindow_data() {
+        QTest::addColumn<qint64>("hookWindow");
+        QTest::addColumn<int>("window");
+        QTest::addColumn<int>("used");
+        QTest::newRow("1M") << qint64(1000000) << 1000000 << 25;
+        QTest::newRow("200k") << qint64(200000) << 200000 << 50;
+    }
+
+    void TheWindowOfTheHookIsTheWindow() {
+        QFETCH(qint64, hookWindow);
+        QFETCH(int, window);
+        QFETCH(int, used);
+        StatusLineSession session;
+        session.ModelId = "claude-opus-4-6[1m]";
+        session.Usage = TokenUsage{.Input = 100000};
+        session.HookWindow = hookWindow;
+        const QJsonObject context =
+            QJsonDocument::fromJson(StatusLineJson(session))
+                .object()
+                .value("context_window")
+                .toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), window);
+        QCOMPARE(context.value("used_percentage").toInt(), used);
+    }
+
+    // The hook says 200k for a model that the table takes for 1M.
+    void TheHookWindowBeatsTheTable() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-5-5";
+        session.Usage = TokenUsage{.Input = 100000};
+        session.HookWindow = 200000;
+        const QJsonObject context =
+            QJsonDocument::fromJson(StatusLineJson(session))
+                .object()
+                .value("context_window")
+                .toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 50);
+    }
+
+    // No report of the hook (no plugin, an older Claude Code, a restarted
+    // backend): the table, as before.
+    void WithoutAHookWindowTheTableDecides() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-4-6";
+        session.Usage = TokenUsage{.Input = 100000};
+        const QJsonObject context =
+            QJsonDocument::fromJson(StatusLineJson(session))
+                .object()
+                .value("context_window")
+                .toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 50);
+    }
+
     void NoUsageNoModelNoName() {
         StatusLineSession session;
         session.SessionId = "sid";

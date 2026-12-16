@@ -268,6 +268,10 @@ std::expected<QString, QString> WritePicture(const QString& directory,
     return path;
 }
 
+// The bounds of the window that the Stop hook reports.
+constexpr qint64 MIN_WINDOW = 1000;
+constexpr qint64 MAX_WINDOW = 100'000'000;
+
 const Session* Find(const std::vector<Session>& sessions, const QString& id) {
     const auto it = std::ranges::find(sessions, id, &Session::Id);
     return it == sessions.end() ? nullptr : &*it;
@@ -338,6 +342,11 @@ struct ChatSessions::Chat {
     // commands runs for it, as for a status line.
     bool CommandsAsked = false;
     int Columns = 80;
+    // The window of the last Stop hook of the roost plugin and the model of
+    // the transcript when it came (a `/model` switch makes it stale); lost with
+    // the chat and with the transcript.
+    std::optional<qint64> HookWindow;
+    QString HookModel;
 };
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
@@ -605,6 +614,9 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Mode = chat.Queued.Mode();
     session.Usage = chat.Queued.Usage();
     session.WideWindow = chat.Queued.WideWindow();
+    if (chat.HookModel == session.ModelId) {
+        session.HookWindow = chat.HookWindow;
+    }
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
@@ -1032,6 +1044,8 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
         chat.Timer.stop();
         chat.Path.clear();
         chat.Queued = {};
+        chat.HookWindow.reset();
+        chat.HookModel.clear();
         chat.Inode = 0;
         chat.TooLarge = false;
         chat.NoFile = false;
@@ -1334,6 +1348,32 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
         return;
     }
     reply(QJsonValue());
+}
+
+jsonrpc::Result ChatSessions::SetHookWindow(const QJsonObject& args) {
+    const QJsonValue model = args.value(Key("model"));
+    const QJsonValue size = args.value(Key("context_window_size"));
+    const QJsonValue transcript = args.value(Key("session_id"));
+    // The input is of a socket: bounded strings, an integer in a sane range.
+    const auto window = jsonrpc::ToInteger(size);
+    if (!transcript.isString() || transcript.toString().size() > 64 ||
+        !model.isString() || model.toString().size() > 128 || !window ||
+        *window < MIN_WINDOW || *window > MAX_WINDOW) {
+        return InvalidParams(QStringLiteral(
+            "claude.chat.window takes {session_id, model, "
+            "context_window_size}: strings up to 64 and 128 characters, an "
+            "integer from 1000 to 100000000"));
+    }
+    for (auto& [id, chat] : Chats_) {
+        if (chat->TranscriptId == transcript.toString()) {
+            chat->HookWindow = *window;
+            chat->HookModel = chat->Queued.Model();
+            if (chat->Loaded) {
+                FeedStatusLine(*chat);
+            }
+        }
+    }
+    return QJsonValue();
 }
 
 void ChatSessions::Answer(const QString& id, const QString& dialog,

@@ -214,6 +214,8 @@ public:
     }
     bool Listen(const QString& path) { return Server_.listen(path); }
     int Commands() const { return Commands_; }
+    // The params of every commands.run that the helper sent.
+    QList<QJsonObject> Params;
     // What a stranger on the socket would answer to the first commands.run,
     // instead of the adapter.
     std::optional<QJsonObject> Forged;
@@ -240,6 +242,7 @@ private:
                 continue;
             }
             ++Commands_;
+            Params.append(request.value("params").toObject());
             if (Forged) {
                 socket->write(
                     *EncodeFrame(EFrameKind::Rpc,
@@ -741,6 +744,28 @@ private slots:
                                      .toObject();
         QCOMPARE(hook.value("command").toString(),
                  QString("'%1'").arg(DIALOG_HOOK_PATH));
+        // The Stop hook runs the same helper, with a short timeout.
+        hooks.seek(0);
+        const QJsonObject stop = QJsonDocument::fromJson(hooks.readAll())
+                                     .object()
+                                     .value("hooks")
+                                     .toObject()
+                                     .value("Stop")
+                                     .toArray()
+                                     .at(0)
+                                     .toObject()
+                                     .value("hooks")
+                                     .toArray()
+                                     .at(0)
+                                     .toObject();
+        QCOMPARE(stop.value("command").toString(),
+                 QString("'%1'").arg(DIALOG_HOOK_PATH));
+        QVERIFY(stop.value("timeout").toInt() > 0 &&
+                stop.value("timeout").toInt() <= 10);
+        // Its output is not needed: the end of a turn does not wait for it.
+        // The permission hook answers, so it is synchronous.
+        QVERIFY(stop.value("async").toBool());
+        QVERIFY(!hook.contains("async"));
         QCOMPARE(state("status"), QString("installed"));
         QCOMPARE(state("remove"), QString("absent"));
         QVERIFY(Calls().contains("plugin uninstall roost@roost"));
@@ -843,6 +868,35 @@ private slots:
         QVERIFY(QFile::copy(DIALOG_HOOK_PATH, hook));
         QCOMPARE(PluginState("install"), QString("installed"));
         QVERIFY(Calls().contains("plugin uninstall roost@roost"));
+        QCOMPARE(PluginState("status"), QString("installed"));
+    }
+
+    // The copy that Claude Code reads is written only by Install: one from an
+    // older roost has no Stop hook, and reads back "stale" (the reinstall
+    // writes it), while a current one is "installed".
+    void ACopyWithoutTheStopHookIsStaleUntilReinstalled() {
+        QVERIFY(StartBackend());
+        QCOMPARE(PluginState("install"), QString("installed"));
+        QCOMPARE(PluginState("status"), QString("installed"));
+        const QString path = Path("data/claude-plugin/roost/hooks/hooks.json");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonObject hooks = document.value("hooks").toObject();
+        hooks.remove("Stop");
+        document.insert("hooks", hooks);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(document).toJson());
+        file.close();
+        QCOMPARE(PluginState("status"), QString("stale"));
+        QCOMPARE(PluginState("install"), QString("installed"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(QJsonDocument::fromJson(file.readAll())
+                    .object()
+                    .value("hooks")
+                    .toObject()
+                    .contains("Stop"));
         QCOMPARE(PluginState("status"), QString("installed"));
     }
 
@@ -1011,6 +1065,86 @@ private slots:
     // What the helper prints is checked against its own request: a stranger
     // that listens on the socket path cannot make Claude Code run another
     // command or add rules.
+    // The Stop hook input of Claude Code: `session_id`, `model` and
+    // `context_window.context_window_size` (CHANGELOG 2.1.345, sdk.d.ts of
+    // @anthropic-ai/claude-agent-sdk 0.3.348), with the common fields and the
+    // reply of the model, which are none of roostd's business. Written by hand
+    // after those docs.
+    static QJsonObject StopInput() {
+        return {{"session_id", SID1},
+                {"transcript_path", "/home/u/.claude/projects/p/t.jsonl"},
+                {"cwd", "/work/p1"},
+                {"permission_mode", "default"},
+                {"hook_event_name", "Stop"},
+                {"stop_hook_active", false},
+                {"last_assistant_message", "a secret reply"},
+                {"model", "claude-opus-4-6[1m]"},
+                {"context_window", QJsonObject{{"context_window_size", 1000000},
+                                               {"used_percentage", 12}}}};
+    }
+
+    // The helper on a Stop sends the three fields and nothing else, prints
+    // nothing and exits 0.
+    void AStopSendsTheWindowAndNothingElse() {
+        Roostd_->Forged = QJsonObject{};
+        auto helper = StartHelper(Path("roostd.sock"), StopInput());
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+        QCOMPARE(Roostd_->Params.size(), 1);
+        QCOMPARE(Roostd_->Params.first(),
+                 (QJsonObject{
+                     {"command", "claude.chat.window"},
+                     {"args", QJsonObject{{"session_id", SID1},
+                                          {"model", "claude-opus-4-6[1m]"},
+                                          {"context_window_size", 1000000}}}}));
+    }
+
+    // Input that is not the window of a model: nothing goes to roostd.
+    void AStopWithOutOfBoundsInputSendsNothing_data() {
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QJsonValue>("value");
+        QTest::newRow("no window") << "context_window" << QJsonValue();
+        QTest::newRow("zero")
+            << "context_window"
+            << QJsonValue(QJsonObject{{"context_window_size", 0}});
+        QTest::newRow("huge")
+            << "context_window"
+            << QJsonValue(QJsonObject{{"context_window_size", 1e12}});
+        QTest::newRow("fraction")
+            << "context_window"
+            << QJsonValue(QJsonObject{{"context_window_size", 1.5}});
+        QTest::newRow("text")
+            << "context_window"
+            << QJsonValue(QJsonObject{{"context_window_size", "1000000"}});
+        QTest::newRow("no model") << "model" << QJsonValue();
+        QTest::newRow("long model") << "model" << QJsonValue(QString(500, 'm'));
+        QTest::newRow("long session")
+            << "session_id" << QJsonValue(QString(500, 's'));
+    }
+
+    void AStopWithOutOfBoundsInputSendsNothing() {
+        QFETCH(QString, field);
+        QFETCH(QJsonValue, value);
+        Roostd_->Forged = QJsonObject{};
+        QJsonObject input = StopInput();
+        input.insert(field, value);
+        auto helper = StartHelper(Path("roostd.sock"), input);
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+        // The helper has exited: whatever it sent, roostd has it.
+        QCOMPARE(Roostd_->Params.size(), 0);
+    }
+
+    // No roostd on the socket: silent, exit 0.
+    void AStopWithNoRoostdIsSilent() {
+        auto helper = StartHelper(Path("nobody.sock"), StopInput());
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+    }
+
     void AForgedDecisionIsNoOutput_data() {
         QTest::addColumn<QJsonObject>("decision");
         QTest::addColumn<bool>("question");

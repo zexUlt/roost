@@ -124,6 +124,10 @@ struct StatusLineSession {
     // The file showed more than 200k tokens in the context at some turn: the
     // window is 1M, also after `/compact` brought the tokens down.
     bool WideWindow = false;
+    // The window that Claude Code reported in the Stop hook of the roost
+    // plugin (`context_window.context_window_size`); the table and the guess
+    // above are used only without it.
+    std::optional<qint64> HookWindow;
     qint64 Turns = 0;
     qint64 Compactions = 0;
     // The width of the chat column in characters, from the window.
