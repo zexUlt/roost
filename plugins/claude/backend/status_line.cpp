@@ -18,11 +18,10 @@ namespace {
 constexpr qint64 MAX_FILE_BYTES = 64LL * 1024 * 1024;
 constexpr int MAX_PADDING = 20;
 constexpr qsizetype MAX_OSC_CHARS = 4096;
-// The window of Claude Code the percentages are of, until the id says
-// otherwise. shortcut: 200k for every model; the 1M window of a `[1m]` model
-// shows as over 100%, as the transcript does not say which one the session
-// has.
-constexpr qint64 CONTEXT_WINDOW_TOKENS = 200'000;
+constexpr qint64 DEFAULT_WINDOW_TOKENS = 200'000;
+constexpr qint64 WIDE_WINDOW_TOKENS = 1'000'000;
+// `exceeds_200k_tokens` is a fixed 200k threshold, whatever the window is.
+constexpr qint64 EXCEEDS_TOKENS = 200'000;
 
 QString Key(const char* text) { return QString::fromLatin1(text); }
 
@@ -552,13 +551,23 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
         const TokenUsage& usage = *session.Usage;
         const qint64 input =
             usage.Input + usage.CacheCreation + usage.CacheRead;
-        const qint64 used = input * 100 / CONTEXT_WINDOW_TOKENS;
+        // The transcript names the API model, without Claude Code's `[1m]`, so
+        // the window is known to be wide from the id if it has the suffix, or
+        // from the tokens: more than 200k in the context cannot be in a 200k
+        // window. shortcut: a 1M session that never went over 200k shows the
+        // percentages of 200k.
+        const qint64 window =
+            session.WideWindow || input > DEFAULT_WINDOW_TOKENS ||
+                    session.ModelId.endsWith(QStringLiteral("[1m]"))
+                ? WIDE_WINDOW_TOKENS
+                : DEFAULT_WINDOW_TOKENS;
+        const qint64 used = input * 100 / window;
         root.insert(
             Key("context_window"),
             QJsonObject{
                 {Key("total_input_tokens"), input},
                 {Key("total_output_tokens"), usage.Output},
-                {Key("context_window_size"), CONTEXT_WINDOW_TOKENS},
+                {Key("context_window_size"), window},
                 {Key("used_percentage"), used},
                 {Key("remaining_percentage"), std::max<qint64>(0, 100 - used)},
                 {Key("current_usage"),
@@ -568,7 +577,7 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
                      {Key("cache_creation_input_tokens"), usage.CacheCreation},
                      {Key("cache_read_input_tokens"), usage.CacheRead}}}});
         root.insert(Key("exceeds_200k_tokens"),
-                    input + usage.Output > CONTEXT_WINDOW_TOKENS);
+                    input + usage.Output > EXCEEDS_TOKENS);
     }
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }

@@ -93,6 +93,9 @@ struct StatusLineSession {
     QString ModelId;
     QString Mode;
     std::optional<TokenUsage> Usage;
+    // The file showed more than 200k tokens in the context at some turn: the
+    // window is 1M, also after `/compact` brought the tokens down.
+    bool WideWindow = false;
     qint64 Turns = 0;
     qint64 Compactions = 0;
     // The width of the chat column in characters, from the window.

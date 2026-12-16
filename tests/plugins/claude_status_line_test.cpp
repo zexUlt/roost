@@ -536,6 +536,55 @@ private slots:
         QVERIFY(!json.contains("version"));
     }
 
+    // The transcript names the model without `[1m]`: 342k tokens in the
+    // context cannot be in a window of 200k.
+    void MoreThan200kTokensMakeTheWindow1M() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-5-5";
+        session.Usage = TokenUsage{.Input = 2,
+                                   .Output = 500,
+                                   .CacheCreation = 2000,
+                                   .CacheRead = 340000};
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        const QJsonObject context = json.value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+        QCOMPARE(context.value("used_percentage").toInt(), 34);
+        QCOMPARE(context.value("remaining_percentage").toInt(), 66);
+        // The threshold is 200k whatever the window is.
+        QVERIFY(json.value("exceeds_200k_tokens").toBool());
+    }
+
+    void TheWindowStaysWideAfterCompactAndWithTheSuffix() {
+        StatusLineSession session;
+        session.Usage = TokenUsage{.Input = 100000};
+        session.WideWindow = true;
+        QJsonObject context = QJsonDocument::fromJson(StatusLineJson(session))
+                                  .object()
+                                  .value("context_window")
+                                  .toObject();
+        QCOMPARE(context.value("used_percentage").toInt(), 10);
+        session.WideWindow = false;
+        session.ModelId = "claude-opus-5-5[1m]";
+        context = QJsonDocument::fromJson(StatusLineJson(session))
+                      .object()
+                      .value("context_window")
+                      .toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+    }
+
+    void A200kSessionKeepsItsWindow() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-5-5";
+        session.Usage = TokenUsage{.Input = 150000};
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        const QJsonObject context = json.value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 75);
+        QVERIFY(!json.value("exceeds_200k_tokens").toBool());
+    }
+
     void NoUsageNoModelNoName() {
         StatusLineSession session;
         session.SessionId = "sid";
