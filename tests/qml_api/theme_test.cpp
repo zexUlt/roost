@@ -236,7 +236,7 @@ private slots:
         const Theme theme;
         const QHash<QByteArray, int> sizes{
             {"radiusCard", 12},
-            {"readableColumns", 80},
+            {"readableColumns", 100},
             {"bubbleRadius", 12},
             {"cornerInset", 5},
             {"radiusControl", 6},

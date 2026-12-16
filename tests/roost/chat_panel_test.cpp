@@ -646,7 +646,7 @@ private:
     }
 
     // settings.json of the case, before Boot: a small font keeps the column of
-    // the feed (80 characters of it) narrower than any window of CI.
+    // the feed (100 characters of it) narrower than any window of CI.
     bool WriteSettings(const QJsonObject& settings) {
         if (!QDir().mkpath(Dir_->filePath("config"))) {
             return false;
@@ -659,10 +659,10 @@ private:
         return true;
     }
 
-    // The width of the text of the column: 80 characters of the row font.
+    // The width of the text of the column: 100 characters of the row font.
     qreal ColumnText() {
-        return 80 * QFontMetricsF(Theme()->property("rowFont").value<QFont>())
-                        .averageCharWidth();
+        return 100 * QFontMetricsF(Theme()->property("rowFont").value<QFont>())
+                         .averageCharWidth();
     }
 
     // The panel is wider than the column, with room to spare.
@@ -3380,9 +3380,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatInterrupt")->isVisible(), TIMEOUT_MS);
     }
 
-    // On a wide window the field is the width of the text above it: its left
-    // edge is the text's, its right edge is where the text ends, 80
-    // characters of the row font on, not 8 more.
+    // On a wide window the column of the feed is in the middle: the room at
+    // its left and right is the same, and it is 100 characters of the row font
+    // and 16 wide. The field is the width of the text above it, on the same
+    // edges (the text's edges, 8 inside the column).
     void TheInputIsInTheColumnOnAWideWindow() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
@@ -3391,12 +3392,29 @@ private slots:
         }
         Open();
         WaitForAWidePanel();
-        const qreal column = ColumnText();
-        QTRY_VERIFY2_WITH_TIMEOUT(
-            qAbs(InFeed(In("chatInputField")).right() - (column + 8)) <= 1.5,
-            qPrintable(QString::number(InFeed(In("chatInputField")).right())),
+        const qreal column = ColumnText() + 16;
+        QQuickItem* text = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (text = AssistantText("<p")) != nullptr &&
+                qAbs(InFeed(text).width() - (column - 16)) <= 1.5,
             TIMEOUT_MS);
-        QVERIFY(qAbs(InFeed(In("chatInputField")).left() - 8) <= 1.5);
+        const qreal feedWidth = Feed()->width();
+        const qreal freeLeft = InFeed(text).left() - 8;
+        const qreal freeRight = feedWidth - (InFeed(text).right() + 8);
+        QVERIFY2(freeLeft > 50, qPrintable(QString::number(freeLeft)));
+        QVERIFY2(qAbs(freeLeft - freeRight) <= 1.5,
+                 qPrintable(QString("%1 %2").arg(freeLeft).arg(freeRight)));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            qAbs(InFeed(In("chatInputField")).left() - InFeed(text).left()) <=
+                    1.5 &&
+                qAbs(InFeed(In("chatInputField")).right() -
+                     InFeed(text).right()) <= 1.5,
+            qPrintable(QString("%1 %2 / %3 %4")
+                           .arg(InFeed(In("chatInputField")).left())
+                           .arg(InFeed(In("chatInputField")).right())
+                           .arg(InFeed(text).left())
+                           .arg(InFeed(text).right())),
+            TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "input_wide"));
     }
 
@@ -3449,7 +3467,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ToEndShown(), TIMEOUT_MS);
         NextFrame();
         const QRectF button = InFeed(In("chatToEnd"));
-        QVERIFY(qAbs(button.center().x() - (ColumnText() + 16) / 2) <= 1.5);
+        QVERIFY(qAbs(button.center().x() - Feed()->width() / 2) <= 1.5);
         QVERIFY(In("chatToEnd")->property("round").toBool());
         QCOMPARE(button.width(), button.height());
         QVERIFY(testing::SaveSnapshot(Window(), "to_end_wide"));
@@ -4851,8 +4869,9 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "tools"));
     }
 
-    // The text of the feed stops at 80 characters of the row font, at the left
-    // edge, however wide the window is; tool output keeps the whole width.
+    // The text of the feed stops at 100 characters of the row font, in the
+    // middle of the feed, however wide the window is; tool output keeps the
+    // whole width.
     void TheTextStopsAtTheColumnOnAWideWindow() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         const QString words = QString("word ").repeated(60);
@@ -4942,8 +4961,8 @@ private slots:
         }
         Open();
         if (fontSize > 0) {
-            // The column of 80 letters of the large font is wider than 1400.
-            Window()->resize(2400, Window()->height());
+            // The column of 100 letters of the large font is wider than 2400.
+            Window()->resize(3200, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > ColumnText() + 200,
                                      TIMEOUT_MS);
         } else {
@@ -5015,7 +5034,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(
                 qAbs(
                     bubble->mapToItem(Feed(), QPointF(bubble->width(), 0)).x() -
-                    (column - 8)) <= 1.5,
+                    ((Feed()->width() - column) / 2 + column - 8)) <= 1.5,
                 TIMEOUT_MS);
             QVERIFY2(right < Feed()->width() - 100, "not at the feed's edge");
             QCOMPARE(bubble->property("color").value<QColor>(),
@@ -5581,7 +5600,8 @@ private slots:
         QJsonObject failed = Tool(1, "failed");
         failed["title"] =
             "cmake --build build/dev --target chat_panel_test --parallel 4 -- "
-            "VERBOSE=1 CXX_FLAGS=-Wall";
+            "VERBOSE=1 CXX_FLAGS=-Wall " +
+            QString("EXTRA_FLAGS=-Wextra ").repeated(12);
         failed["output"] = "boom";
         Boot({{"open", Result(Snapshot({Message(0, "user", "go"), failed}))}});
         if (QTest::currentTestFailed()) {
@@ -5660,11 +5680,13 @@ private slots:
         QQuickItem* strip = In("chatPinnedPrompt");
         QQuickItem* text = In("chatPinnedPromptText");
         const qreal column = ColumnText();
+        const qreal left = (Feed()->width() - (column + 16)) / 2;
         QTRY_VERIFY2_WITH_TIMEOUT(
             qAbs(strip->mapToItem(Feed(), QPointF(strip->width(), 0)).x() -
-                 (column + 8)) <= 1.5,
+                 (left + column + 8)) <= 1.5,
             qPrintable(QString::number(strip->width())), TIMEOUT_MS);
-        QVERIFY(qAbs(strip->mapToItem(Feed(), QPointF(0, 0)).x() - 8) <= 1.5);
+        QVERIFY(qAbs(strip->mapToItem(Feed(), QPointF(0, 0)).x() -
+                     (left + 8)) <= 1.5);
         QVERIFY(text->width() <= column);
         QCOMPARE(strip->property("color").value<QColor>(),
                  Theme()->property("promptBackground").value<QColor>());
