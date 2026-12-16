@@ -2347,6 +2347,120 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
     }
 
+    // The Stop hook of the roost plugin reports the window of the model: the
+    // status line gets it instead of the table's, and a malformed report is
+    // refused and changes nothing.
+    void TheWindowOfTheStopHookIsInTheStatusLine() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 1, TIMEOUT_MS);
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 2, TIMEOUT_MS);
+        // The table says 1M for claude-opus-5-5: 20006 of 400k.
+        QJsonObject context = StatusStdin().value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+        QCOMPARE(context.value("used_percentage").toInt(), 5);
+
+        // The input of the hook as documented (CHANGELOG 2.1.345, sdk.d.ts of
+        // @anthropic-ai/claude-agent-sdk 0.3.348): `model` and
+        // `context_window.context_window_size`; the helper passes these three.
+        const QJsonObject reported{{"session_id", SID1},
+                                   {"model", "claude-opus-5-5"},
+                                   {"context_window_size", 200000}};
+        QVERIFY(
+            Backend_.Run("claude.chat.window", reported).contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 3, TIMEOUT_MS);
+        context = StatusStdin().value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 10);
+
+        for (const QJsonValue& bad :
+             {QJsonValue(0), QJsonValue(-5), QJsonValue(1.5),
+              QJsonValue(1000000000), QJsonValue("1000000"), QJsonValue()}) {
+            QJsonObject wrong = reported;
+            wrong.insert("context_window_size", bad);
+            QVERIFY(
+                Backend_.Run("claude.chat.window", wrong).contains("error"));
+        }
+        QJsonObject longModel = reported;
+        longModel.insert("model", QString(1000, 'm'));
+        QVERIFY(
+            Backend_.Run("claude.chat.window", longModel).contains("error"));
+        // A session with no chat: nothing to keep, no error.
+        QJsonObject other = reported;
+        other.insert("session_id", "99999999-9999-4999-8999-999999999999");
+        QVERIFY(Backend_.Run("claude.chat.window", other).contains("result"));
+        // The barrier: a run that a refused report would have caused comes
+        // before this one.
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 4, TIMEOUT_MS);
+        QCOMPARE(StatusStdin()
+                     .value("context_window")
+                     .toObject()
+                     .value("context_window_size")
+                     .toInt(),
+                 200000);
+    }
+
+    int StatusWindow() const {
+        return StatusStdin()
+            .value("context_window")
+            .toObject()
+            .value("context_window_size")
+            .toInt();
+    }
+    // A write of the assistant of `sid` with the model `model`.
+    void AnAssistantMessageOf(const QString& sid, const QString& model) {
+        Touch(sid, "{\"message\":{\"model\":\"" + model +
+                       "\",\"usage\":{\"input_tokens\":6,"
+                       "\"cache_creation_input_tokens\":1000,"
+                       "\"cache_read_input_tokens\":19000,"
+                       "\"output_tokens\":7}},\"type\":\"assistant\"}\n");
+    }
+
+    // `/model`: the window of the hook is of the model it came with; when the
+    // transcript shows another model the table decides again.
+    void AModelSwitchDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID1, "claude-opus-4-7");
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
+    // `/clear` is another transcript: the window of the old one goes.
+    void ANewTranscriptDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID2, "claude-opus-5-5");
+        Agents({Entry("s1", "working", SID2)});
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
     // A command that never ends is killed with what it started, and the chat
     // goes on.
     void AHangingStatusLineIsKilled() {

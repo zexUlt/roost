@@ -5714,7 +5714,8 @@ private slots:
                  QVariant("Reinstall"));
         const QString text =
             window->Find("chatDialogsText")->property("text").toString();
-        QVERIFY(text.startsWith("Installed, but its helper is gone"));
+        QVERIFY(text.startsWith(
+            "Installed, but out of date or its helper is gone"));
         QVERIFY(text.contains("for all sessions"));
         QVERIFY(testing::SaveSnapshot(window->Window(), "dialogs-stale"));
         Click(*window, window->Find("chatDialogsAction"));

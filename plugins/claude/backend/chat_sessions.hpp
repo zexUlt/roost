@@ -146,6 +146,11 @@ public:
     // or null when the request is not for an open chat, a newer dialog of the
     // chat replaces it, or the dialog closes in the terminal first.
     void Dialog(const QJsonObject& request, Reply reply);
+    // The window of the model that the `Stop` hook of the plugin reports for
+    // the chats of transcript `session_id` (status line, design.md §7);
+    // InvalidParams for input out of bounds, null otherwise, also for a
+    // session with no chat. Kept in memory, per chat.
+    plugin::jsonrpc::Result SetHookWindow(const QJsonObject& args);
     // The answer of the person to the card `dialog` of session `id`
     // (DecisionOfAnswer); InvalidParams for a card that is gone.
     void Answer(const QString& id, const QString& dialog,

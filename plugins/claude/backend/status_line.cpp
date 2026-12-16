@@ -652,9 +652,9 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
         const TokenUsage& usage = *session.Usage;
         const qint64 input =
             usage.Input + usage.CacheCreation + usage.CacheRead;
-        const qint64 window = ContextWindowTokens(
+        const qint64 window = session.HookWindow.value_or(ContextWindowTokens(
             session.ModelId,
-            session.WideWindow || input > DEFAULT_WINDOW_TOKENS);
+            session.WideWindow || input > DEFAULT_WINDOW_TOKENS));
         // Since Claude Code v2.1.336 `used_percentage` is of the auto-compact
         // window (https://code.claude.com/docs/en/statusline, "Context window
         // fields"), `auto` capped at the model window. The settings
@@ -742,7 +742,8 @@ void StatusLine::SetSession(const StatusLineSession& session) {
         session.Turns != Session_.Turns ||
         session.Compactions != Session_.Compactions ||
         session.Mode != Session_.Mode || session.Columns != Session_.Columns ||
-        session.Limits != Session_.Limits || session.Cwd != Session_.Cwd;
+        session.Limits != Session_.Limits || session.Cwd != Session_.Cwd ||
+        session.HookWindow != Session_.HookWindow;
     Session_ = session;
     HaveSession_ = true;
     if (first || moved) {
