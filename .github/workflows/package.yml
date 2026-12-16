@@ -281,6 +281,9 @@ jobs:
       # fails on one it cannot find), and fuse3, to run the AppImage.
       - name: Install build tools
         run: |
+          # The image lists the Microsoft repository, which at times answers
+          # 403 and fails the update; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod*
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ninja-build clang-20 libclang-rt-20-dev ccache \
