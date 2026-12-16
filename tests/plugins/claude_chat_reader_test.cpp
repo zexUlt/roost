@@ -615,6 +615,18 @@ private slots:
         QCOMPARE(from.value("cursorId").toString(), "cursor-0");
     }
 
+    // A record type the scan does not know reaches the log of the backend,
+    // with its name.
+    void AnUnknownRecordTypeIsInTheLogOfTheBackend() {
+        Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson", 0)});
+        Touch(SID1, "{\"type\":\"future-kind\"}\n");
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("record type \"future-kind\" is not known"),
+            TIMEOUT_MS);
+    }
+
     // A prompt sent during a turn is in the transcript as an attachment, which
     // the adapter does not give: the backend puts it in its place, in a read
     // by a cursor and in the read from the start after a close.

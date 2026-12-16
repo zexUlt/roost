@@ -820,11 +820,19 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
             }
         }
     };
+    // The kinds of the transcript that the scan does not know: its own set
+    // makes it once per chat.
+    const auto logKinds = [&chat] {
+        for (const QString& warning : chat.Queued.TakeWarnings()) {
+            qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
+        }
+    };
     // What the scan sees is no less than what the adapter read: it ran before.
     // shortcut: an answer written between the scan when the read from the start
     // was sent and the adapter's own read puts its prompt at the end, until the
     // next read from the start.
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
+    logKinds();
     chat.Queued.Work().RefreshSteps(chat.Path);
     FeedStatusLine(chat);
     // The pictures of a send are files of the directory of the chat; an image

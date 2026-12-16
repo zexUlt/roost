@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace roost::claude {
@@ -124,6 +125,33 @@ QString LastStep(const QString& path) {
 }
 
 }  // namespace
+
+void UnknownKinds::Note(const QString& what, QByteArrayView name) {
+    static const QRegularExpression IDENTIFIER(
+        QStringLiteral("^[A-Za-z0-9_.-]{1,40}$"));
+    const QString text = QString::fromUtf8(name);
+    const QString shown =
+        IDENTIFIER.match(text).hasMatch() ? text : QStringLiteral("(odd name)");
+    if (Seen_.contains(what + QLatin1Char('/') + shown)) {
+        return;
+    }
+    // A bound for a file that makes up names: the last line says it, once.
+    if (Seen_.size() > MAX_KINDS) {
+        return;
+    }
+    if (Seen_.size() == MAX_KINDS) {
+        Seen_.insert(QString());
+        Warnings_.append(
+            QStringLiteral("transcript: further unknown kinds are not logged"));
+        return;
+    }
+    Seen_.insert(what + QLatin1Char('/') + shown);
+    Warnings_.append(
+        QStringLiteral("transcript %1 \"%2\" is not known; ignored")
+            .arg(what, shown));
+}
+
+QStringList UnknownKinds::Take() { return std::exchange(Warnings_, {}); }
 
 void BackgroundWork::Clear() {
     CompactPending_ = false;
@@ -353,12 +381,19 @@ void BackgroundWork::Finish(const QJsonObject& record) {
 }
 
 void BackgroundWork::Notify(const QString& text, qint64 at) {
+    const QString status = TagOf(text, Key("status"));
+    // The statuses that the code below tells apart; any other is read as a
+    // stop. Told even for a notification of no known task.
+    if (const QString known = QStringLiteral("completed failed stopped killed");
+        !status.isEmpty() && !known.split(QLatin1Char(' ')).contains(status)) {
+        Unknown_.Note(QStringLiteral("task-notification status"),
+                      status.toUtf8());
+    }
     WorkItem* item =
         Find(TagOf(text, Key("tool-use-id")), TagOf(text, Key("task-id")));
     if (item == nullptr || item->Ended) {
         return;
     }
-    const QString status = TagOf(text, Key("status"));
     const QString summary = TagOf(text, Key("summary"));
     // No `status`: an event of a monitor, or a subagent that was resumed. A
     // subagent that finished its turn but waits for its own background work
