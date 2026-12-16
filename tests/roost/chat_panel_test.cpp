@@ -2941,8 +2941,9 @@ private slots:
         }
         Open();
         ShowDialog(PermissionDialog("A"), 2);
-        // Long, so that the check below is not a race against the guard.
-        Card()->setProperty("swapGuardMs", 3000);
+        // A guard that does not end by itself during the test, so that the
+        // checks below are no race against it; it is ended below.
+        Card()->setProperty("swapGuardMs", 3600000);
         ShowDialog(PermissionDialog("B"), 3);
         QTRY_COMPARE_WITH_TIMEOUT(Card()->property("dialogId").toString(),
                                   QString("B"), TIMEOUT_MS);
@@ -2951,6 +2952,8 @@ private slots:
         Barrier();
         QVERIFY(Calls("answer").isEmpty());
 
+        // A running Timer restarts with its new interval: the guard ends.
+        Card()->setProperty("swapGuardMs", 1);
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogAllow"), TIMEOUT_MS);
         Click(In("chatDialogAllow"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
