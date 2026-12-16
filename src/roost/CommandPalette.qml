@@ -94,22 +94,29 @@ Popup {
     // The height of a palette row (design.md §18): 47, or the two lines of its
     // text and the paddings when the font is larger; the least the list may
     // have. Both lines may hold a label of the meta font (the key, "captures
-    // input").
-    readonly property real rowHeight: Math.max(47, Math.max(titleMetrics.height, keyMetrics.height) + Math.max(sourceMetrics.height, keyMetrics.height) + 1 + 8)
-    FontMetrics {
-        id: titleMetrics
+    // input"). Measured with labels as the row's: a label rounds its line,
+    // FontMetrics does not.
+    readonly property real rowHeight: Math.max(47, Math.max(titleProbe.implicitHeight, keyProbe.implicitHeight) + Math.max(sourceProbe.implicitHeight, keyProbe.implicitHeight) + 1 + 8)
+    Label {
+        id: titleProbe
 
+        visible: false
         font: root.demiBold(Roost.theme.rowFont)
+        text: "M"
     }
-    FontMetrics {
-        id: keyMetrics
+    Label {
+        id: keyProbe
 
+        visible: false
         font: Roost.theme.metaFont
+        text: "M"
     }
-    FontMetrics {
-        id: sourceMetrics
+    Label {
+        id: sourceProbe
 
+        visible: false
         font: Roost.theme.smallFont
+        text: "M"
     }
     // The card never gets higher than this: half of the window, but not below
     // the fixed parts and one row, and not above what the window leaves after
