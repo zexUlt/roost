@@ -545,7 +545,7 @@ void ChatModelTest::TheStatusLineFollowsTheStatus() {
         {"padding", 1}};
     model.applyEvent("status",
                      {{"rev", 2}, {"state", "idle"}, {"statusLine", line}});
-    QCOMPARE(model.statusLine(), line);
+    QCOMPARE(model.statusLine(), QJsonObject::fromVariantMap(line));
     QCOMPARE(changed.count(), 1);
     // The same again: no change.
     model.applyEvent("status",
