@@ -1116,6 +1116,19 @@ private slots:
                                     "Queued while working.", "", ""}));
     }
 
+    // An attachment written before its `remove` (the other order of the two
+    // lines) still takes the waiting prompt with its text: no bubble stays.
+    void AnAttachmentBeforeItsRemoveTakesTheWaitingPrompt() {
+        QueuedPrompts scanner;
+        FeedAll(scanner, {Op("enqueue", "First."), Op("enqueue", "Second.")});
+        scanner.Feed(
+            R"({"type":"attachment","uuid":"uuid-1","isSidechain":false,)"
+            R"("attachment":{"type":"queued_command","source_uuid":"src-1",)"
+            R"("commandMode":"prompt","origin":{"kind":"human"},)"
+            R"("prompt":"Second."}})");
+        QCOMPARE(scanner.Waiting(), (QStringList{"First."}));
+    }
+
     // `dequeue` has no text; the user record that the queue gives says what
     // was taken: the one with its text, else the oldest.
     void AQueuedUserRecordTakesTheWaitingPrompt() {

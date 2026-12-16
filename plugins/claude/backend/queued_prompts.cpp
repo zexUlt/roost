@@ -396,6 +396,10 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             it != Absorbed_.cend()) {
             DropWaiting(it.value(), false);
             Absorbed_.erase(it);
+        } else if (const QJsonValue prompt = attachment.value(Key("prompt"));
+                   prompt.isString()) {
+            // The attachment before its `remove`: no Queued bubble stays.
+            DropWaiting(prompt.toString(), false);
         }
         // Task notifications and the prompts of other sessions are no
         // message of the person.
