@@ -5,14 +5,15 @@ import Roost.Api
 
 // The background work of the session in the footer of the chat (ChatPanel.qml):
 // a count of the running subagents, and of the background shell commands and
-// monitors, and one list of them in a popup (07-agent-adapters.md, "Фоновая
-// работа"). `chat.work` is what the backend sends in `status`: the running
-// entries and those that ended a moment ago. A subagent that is done is gone
+// monitors, each with its own list in one popup: the button that opens it
+// sets the kinds it shows (07-agent-adapters.md, "Фоновая работа").
+// `chat.work` is what the backend sends in `status`: the running entries and
+// those that ended a moment ago. A subagent that is done is gone
 // from it; a shell or a monitor stays for `keepFinishedMs` with how it ended.
 // The counts are of what runs; a finished one shows only when none of its kind
 // runs, as "1 shell failed" or "1 shell done", so that it can be reached.
 //
-// Each count is a button that takes the focus; Enter or Space opens the list.
+// Each count is a button that takes the focus; Enter or Space opens its list.
 // Up and Down move the cursor, Enter or a click on a row asks the panel to show
 // its call (`callRequested(id)`) and closes, Escape or a press outside closes;
 // the keyboard goes back to the button.
@@ -129,11 +130,16 @@ RowLayout {
         // The room its content needs when its texts are cut to nothing: the
         // icons.
         property real contentMinimum: 18
+        // The kinds of entries its list shows.
+        property var listKinds: []
         // Shrinks in a narrow panel, its texts elide.
         Layout.fillWidth: true
         Layout.maximumWidth: implicitWidth
         Layout.minimumWidth: leftPadding + rightPadding + contentMinimum
-        onClicked: popup.open()
+        onClicked: {
+            popup.kinds = listKinds;
+            popup.open();
+        }
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
 
@@ -195,6 +201,7 @@ RowLayout {
 
     FooterButton {
         objectName: "chatFooterAgents"
+        listKinds: ["agent"]
         visible: root.agents > 0
         Accessible.name: root.plural(root.agents, "agent") + ", show the list"
         ToolTip.visible: hovered
@@ -211,6 +218,7 @@ RowLayout {
 
     FooterButton {
         objectName: "chatFooterTasks"
+        listKinds: ["shell", "monitor"]
         visible: root.shells + root.shellsEnded + root.monitors + root.monitorsEnded > 0
         contentMinimum: (root.shells + root.shellsEnded > 0 ? groupShells.compactWidth : 0) + (root.monitors + root.monitorsEnded > 0 ? groupMonitors.compactWidth : 0) + (root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0 ? dot.implicitWidth + 8 : 0)
         Accessible.name: [root.shells + root.shellsEnded > 0 ? groupShells.words : "", root.monitors + root.monitorsEnded > 0 ? groupMonitors.words : ""].filter(part => part !== "").join(", ") + ", show the list"
@@ -259,7 +267,9 @@ RowLayout {
 
         // Rows of the list: {id, kind, section, title, meta, startedAt,
         // endedAt, failed}.
-        readonly property var rows: root.shown.map(entry => {
+        // The kinds the list shows, set by the button that opens it.
+        property var kinds: ["agent", "shell", "monitor"]
+        readonly property var rows: root.shown.filter(entry => kinds.includes(entry.kind)).map(entry => {
             const section = {
                 "agent": "Subagents",
                 "shell": "Shells",
@@ -282,6 +292,8 @@ RowLayout {
                 "failed": entry.failed === true
             };
         })
+        // The rows are of more than one kind: only then they have headers.
+        readonly property bool sectioned: rows.some(row => row.kind !== rows[0].kind)
         property string cursorId: ""
 
         // Tabler Icons: robot, terminal-2, eye (as in the buttons).
@@ -360,7 +372,7 @@ RowLayout {
             highlightMoveDuration: 0
             ScrollBar.vertical: ScrollBar {}
             Accessible.role: Accessible.List
-            Accessible.name: "Background work"
+            Accessible.name: popup.kinds.includes("agent") ? "Subagents" : "Shells and monitors"
             onCurrentIndexChanged: popup.cursorId = currentIndex >= 0 && currentIndex < popup.rows.length ? popup.rows[currentIndex].id : ""
 
             Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
@@ -377,7 +389,8 @@ RowLayout {
                 root.callRequested(id);
             }
 
-            section.property: "section"
+            // Headers only when the rows are of more than one kind.
+            section.property: popup.sectioned ? "section" : ""
             section.criteria: ViewSection.FullString
             section.delegate: Text {
                 required property string section
