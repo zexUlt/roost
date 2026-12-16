@@ -541,7 +541,9 @@ void ChatModelTest::TheStatusLineFollowsTheStatus() {
     QVERIFY(model.statusLine().isEmpty());
     const QVariantMap line{
         {"rows",
-         QVariantList{QVariantList{QVariantMap{{"t", "main"}, {"fg", 2}}}}},
+         // A QVariant, so that a clang before 20 nests the row (CWG 2137).
+         QVariantList{
+             QVariant(QVariantList{QVariantMap{{"t", "main"}, {"fg", 2}}})}},
         {"padding", 1}};
     model.applyEvent("status",
                      {{"rev", 2}, {"state", "idle"}, {"statusLine", line}});

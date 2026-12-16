@@ -2515,6 +2515,13 @@ private slots:
 
     // The spans of a coloured status line of two rows, as the backend sends
     // them.
+    // Rows of one row: QJsonArray{QJsonArray{...}} is a copy, not a nest, to
+    // a clang before 20 (CWG 2137), as Apple clang 17 of the CI.
+    static QJsonArray OneRow(const QJsonArray& spans) {
+        QJsonArray rows;
+        rows.append(spans);
+        return rows;
+    }
     static QJsonObject StatusLineOf(const QJsonArray& rows, int padding = 0) {
         return {{"rows", rows}, {"padding", padding}};
     }
@@ -2618,7 +2625,7 @@ private slots:
     // the program makes does not take it from the input; a printable key goes
     // back to the input.
     void TheSelectionOfTheStatusLineIsCopiedByTheKeyOfCopy() {
-        const QJsonArray rows{QJsonArray{Span("copyme and more")}};
+        const QJsonArray rows = OneRow({Span("copyme and more")});
         Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
               {"columns", Result(QJsonValue())}});
         if (QTest::currentTestFailed()) {
@@ -2674,7 +2681,7 @@ private slots:
     // the keyboard after a selection hands it back to the input, so what is
     // typed next is not lost.
     void TheKeyboardGoesBackToTheInputWhenTheRowUnderASelectionIsReplaced() {
-        const QJsonArray rows{QJsonArray{Span("copyme and more")}};
+        const QJsonArray rows = OneRow({Span("copyme and more")});
         Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
               {"columns", Result(QJsonValue())}});
         if (QTest::currentTestFailed()) {
@@ -2702,7 +2709,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
 
         // The same status with another text: the rows are made anew.
-        const QJsonArray later{QJsonArray{Span("another row")}};
+        const QJsonArray later = OneRow({Span("another row")});
         Publish(ONE + ".status", {{"rev", 2},
                                   {"state", "idle"},
                                   {"model", "claude-opus-5-5"},
