@@ -23,8 +23,13 @@ bool IsTrue(const QVariantMap& map, const char* key);
 // of lines that start with ">", the marker left out). A "pasted" part has
 // `parts` of its own ("text" and "quote", no `text`): a paste may be a quote.
 // A tag with no pair (no close, or a close with another id) stays in a text
-// part as it is.
+// part as it is. "\r\n" is "\n". The work is bounded: the text is cut at 65536
+// characters and the parts at about 64, the rest of the lines is one text part.
 QVariantList UserTextParts(const QString& text);
+
+// The text of the parts as the bubble shows it (no tags, no quote marks), one
+// part to a line; for the one-line preview of the message.
+QString UserTextShown(const QVariantList& parts);
 
 // An item of the list of a chat as the backend sends it (07-agent-adapters.md
 // §7 "Chat", "Element"), checked and cut to what the model knows, or nothing

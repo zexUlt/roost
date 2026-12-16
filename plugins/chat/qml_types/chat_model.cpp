@@ -119,6 +119,8 @@ void ChatModel::refreshLastUser() {
     if (row != LastUserRow_ || text != LastUserText_) {
         LastUserRow_ = row;
         LastUserText_ = text;
+        LastUserShown_ =
+            row < 0 ? QString() : UserTextShown(last->value("parts").toList());
         emit lastUserChanged();
     }
 }

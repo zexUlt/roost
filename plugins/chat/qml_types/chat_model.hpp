@@ -44,6 +44,9 @@ class ChatModel : public QAbstractListModel {
     // list has none. The panel pins it above the feed once it has scrolled out.
     Q_PROPERTY(int lastUserRow READ lastUserRow NOTIFY lastUserChanged)
     Q_PROPERTY(QString lastUserText READ lastUserText NOTIFY lastUserChanged)
+    // The same text as the bubble shows it: no `<pasted_content>` tags, no ">"
+    // quote marks. `lastUserText` stays the original.
+    Q_PROPERTY(QString lastUserShown READ lastUserShown NOTIFY lastUserChanged)
     // The state of the session from the last `status`: working, blocked, idle,
     // done, failed or removed; empty before the first. `detail` is what a
     // blocked session waits for, `problem` why the session is not read; both
@@ -94,6 +97,7 @@ public:
     qlonglong rev() const { return Rev_; }
     int lastUserRow() const { return LastUserRow_; }
     QString lastUserText() const { return LastUserText_; }
+    QString lastUserShown() const { return LastUserShown_; }
     QString state() const { return State_; }
     QString detail() const { return Detail_; }
     QString problem() const { return Problem_; }
@@ -186,6 +190,7 @@ private:
     qlonglong Rev_ = 0;
     int LastUserRow_ = -1;
     QString LastUserText_;
+    QString LastUserShown_;
     // The `rev` of the last snapshot or reset: older answers of `history` were
     // read from a list that is gone.
     qlonglong ResetRev_ = 0;

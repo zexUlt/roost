@@ -1245,7 +1245,7 @@ FocusScope {
                                     visible: !userRow.hasImage
                                     x: bubble.pad
                                     y: bubble.pad
-                                    spacing: 8
+                                    spacing: Roost.theme.space
 
                                     Repeater {
                                         model: userRow.parts
@@ -1257,7 +1257,8 @@ FocusScope {
                                             readonly property bool isPasted: modelData.kind === "pasted"
                                             // A pasted block has lines of its own: a paste may be a quote.
                                             readonly property var lines: isPasted ? modelData.parts : [modelData]
-                                            readonly property real inset: isPasted ? 8 : 0
+                                            // The room round a pasted block and the gap after a quote bar grow with the font, like the bubble.
+                                            readonly property real inset: isPasted ? bubble.pad : 0
 
                                             width: body.width + 2 * inset
                                             height: body.height + 2 * inset
@@ -1275,7 +1276,7 @@ FocusScope {
 
                                                 x: part.inset
                                                 y: part.inset
-                                                spacing: part.isPasted ? 4 : 0
+                                                spacing: part.isPasted ? Roost.theme.spaceSmall : 0
 
                                                 Repeater {
                                                     model: part.lines
@@ -1285,7 +1286,7 @@ FocusScope {
 
                                                         required property var modelData
                                                         readonly property bool isQuote: modelData.kind === "quote"
-                                                        readonly property real inLeft: isQuote ? 12 : 0
+                                                        readonly property real inLeft: isQuote ? bubble.pad + Roost.theme.spaceSmall : 0
 
                                                         width: lineText.width + inLeft
                                                         height: lineText.height
@@ -1293,7 +1294,7 @@ FocusScope {
                                                         Rectangle {
                                                             objectName: "chatQuoteBar"
                                                             visible: line.isQuote
-                                                            width: 4
+                                                            width: Roost.theme.spaceSmall
                                                             height: parent.height
                                                             radius: width / 2
                                                             color: Roost.theme.textMuted
@@ -2134,7 +2135,7 @@ FocusScope {
                     x: 8
                     y: 8
                     width: parent.width - 16
-                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserText.trim(), 400)).trim() : ""
+                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserShown.trim(), 400)).trim() : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: 2

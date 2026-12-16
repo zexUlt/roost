@@ -1843,6 +1843,19 @@ private slots:
         QVERIFY(!ToEndShown());
     }
 
+    // The strip shows the text as the bubble does: no tags, no ">" marks.
+    void ThePinnedPromptHasNoPasteTagsAndNoQuoteMarks() {
+        BootPrompt(0,
+                   "<pasted_content id=\"5cd8\">\n> log 1\nlog 2\n"
+                   "</pasted_content id=\"5cd8\">\n> why?");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
+                 QString("log 1 log 2 why?"));
+    }
+
     void AClickOnThePinnedPromptScrollsToItAndKeepsTheInput() {
         BootPrompt(5);
         if (QTest::currentTestFailed()) {
