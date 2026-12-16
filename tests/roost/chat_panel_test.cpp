@@ -946,7 +946,7 @@ private slots:
         // The feed makes the delegates of its cache buffer asynchronously (a
         // resize or a scroll starts them): an engine destroyed with some in
         // the incubator warns "still in the process of being created".
-        if (Window() != nullptr) {
+        if (HasWindow() && Window() != nullptr) {
             (void)QTest::qWaitFor(
                 [&] {
                     return Window()
