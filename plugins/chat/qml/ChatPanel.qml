@@ -378,6 +378,19 @@ FocusScope {
         input.forceActiveFocus();
     }
 
+    // The width of the column in characters: the status line command reads it
+    // as COLUMNS. A session that is not open answers with an error, which is
+    // of no use to the person.
+    function sendColumns(columns) {
+        const ref = openedRef;
+        if (ref) {
+            Roost.commands.run(ref.agent + ".chat.columns", {
+                "session": ref.id,
+                "columns": columns
+            }, error => {});
+        }
+    }
+
     function interrupt() {
         if (!canInterrupt) {
             return;
@@ -2334,6 +2347,20 @@ FocusScope {
                 maxWidth: root.width - 2 * Roost.theme.panelGap
                 Layout.fillWidth: true
                 onCallRequested: id => root.showCall(id)
+            }
+        }
+
+        // The status line of Claude Code under the footer; none without a
+        // setting.
+        ChatStatusLine {
+            chat: root.feedShown ? root.chat : null
+            active: root.feedShown
+            Layout.fillWidth: true
+            onColumnsRequested: columns => root.sendColumns(columns)
+            onFocusReturned: input.forceActiveFocus()
+            onTextTyped: text => {
+                input.forceActiveFocus();
+                input.insert(input.cursorPosition, text);
             }
         }
     }

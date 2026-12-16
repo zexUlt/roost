@@ -12,6 +12,7 @@
 #include <csignal>
 
 #include "claude/backend/adapter.hpp"
+#include "claude/backend/status_line.hpp"
 #include "common/backend_process.hpp"
 
 int main(int argc, char** argv) {
@@ -60,6 +61,11 @@ int main(int argc, char** argv) {
         "paste-settle-ms",
         "Milliseconds between the last pasted picture and the text of a send.",
         "ms");
+    const QCommandLineOption statusLineTimeoutMs(
+        "status-line-timeout-ms",
+        "Milliseconds a run of the status line command may take before it is "
+        "killed.",
+        "ms");
     const QCommandLineOption acpLockWaitMs(
         "acp-lock-wait-ms",
         "Milliseconds to wait for the lock of the chat adapter install that "
@@ -76,7 +82,7 @@ int main(int argc, char** argv) {
     parser.addOptions({imagesDir, pollMs, timeoutMs, commandTimeoutMs,
                        newSessionTimeoutMs, jobsDir, acpStallMs, acpLockPollMs,
                        acpLockWaitMs, acpTar, acpTimeoutMs, interruptGapMs,
-                       pasteSettleMs});
+                       pasteSettleMs, statusLineTimeoutMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -139,6 +145,15 @@ int main(int argc, char** argv) {
         parser.value(acpTimeoutMs), options.Reading.Reader.Timeout);
     options.Reading.PasteSettle = roost::plugin::Milliseconds(
         parser.value(pasteSettleMs), options.Reading.PasteSettle);
+    options.Reading.StatusLineTimeout = roost::plugin::Milliseconds(
+        parser.value(statusLineTimeoutMs), options.Reading.StatusLineTimeout);
+    // The managed settings of an organisation: the system path, or the one of
+    // the variable (tests give a file of their own, none is read from the
+    // real system directory).
+    options.Reading.ManagedSettings =
+        qEnvironmentVariableIsSet("ROOST_CLAUDE_MANAGED_SETTINGS")
+            ? qEnvironmentVariable("ROOST_CLAUDE_MANAGED_SETTINGS")
+            : roost::claude::DefaultManagedSettingsPath();
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
     QNetworkProxyFactory::setUseSystemConfiguration(true);
