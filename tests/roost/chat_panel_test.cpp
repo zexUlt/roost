@@ -4870,8 +4870,8 @@ private slots:
     }
 
     // The text of the feed stops at 100 characters of the row font, in the
-    // middle of the feed, however wide the window is; tool output keeps the
-    // whole width.
+    // middle of the feed, however wide the window is, as the tool
+    // output does.
     void TheTextStopsAtTheColumnOnAWideWindow() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         const QString words = QString("word ").repeated(60);
@@ -4913,10 +4913,48 @@ private slots:
         QQuickItem* pill = Named("chatToolPill");
         QVERIFY(pill != nullptr);
         QVERIFY(pill->width() <= column + 17);
-        // The output is the width of the feed, not of the column.
+        // The output block has the edges of the text of the column, as the
+        // pill and the message have.
         QQuickItem* output = Named("chatToolOutput");
         QVERIFY(output != nullptr);
-        QVERIFY(output->width() > column + 50);
+        QQuickItem* body = Named("chatToolBody");
+        QVERIFY(body != nullptr);
+        QVERIFY(output->width() <= column + 1);
+        const QPointF bodyLeft = body->mapToScene(QPointF(0, 0));
+        const QPointF textLeft = assistant->mapToScene(QPointF(0, 0));
+        const QPointF pillLeft = pill->mapToScene(QPointF(0, 0));
+        QVERIFY2(qAbs(bodyLeft.x() - textLeft.x()) <= 1,
+                 qPrintable(
+                     QString("%1 vs %2").arg(bodyLeft.x()).arg(textLeft.x())));
+        QVERIFY(qAbs(bodyLeft.x() - pillLeft.x()) <= 1);
+        QVERIFY2(qAbs(bodyLeft.x() + body->width() -
+                      (textLeft.x() + assistant->width())) <= 1,
+                 qPrintable(QString("%1 vs %2")
+                                .arg(bodyLeft.x() + body->width())
+                                .arg(textLeft.x() + assistant->width())));
+    }
+
+    // A long line of the output wraps inside the narrower block: every
+    // character is in the text, and the text is not wider than the block.
+    void ALongOutputLineWrapsInTheColumnBlock() {
+        QJsonObject bash = Tool(2, "failed");
+        const QString line = QString("0123456789").repeated(30);
+        bash["output"] = line;
+        Boot({{"open", Result(Snapshot({bash}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatToolOutput") != nullptr &&
+                                     Shown(Named("chatToolOutput")),
+                                 TIMEOUT_MS);
+        QQuickItem* output = Named("chatToolOutput");
+        QCOMPARE(output->property("text").toString(), line);
+        QVERIFY(output->property("lineCount").toInt() > 1);
+        QVERIFY(output->property("contentWidth").toReal() <=
+                output->width() + 1);
+        QVERIFY(!output->property("truncated").toBool());
     }
 
     // A pasted block of a request is an inset and a "> " line a bar, with no

@@ -2112,8 +2112,10 @@ FocusScope {
                                     id: toolBody
 
                                     objectName: "chatToolBody"
-                                    width: parent.width
                                     height: bodyColumn.implicitHeight + 16
+                                    // The same edges as the pill: the column.
+                                    x: feed.columnLeft
+                                    width: Math.min(parent.width, feed.column - 16)
                                     visible: toolRow.open && toolRow.hasBody
                                     radius: Roost.theme.radiusControl
                                     color: Roost.theme.codeBackground
