@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QByteArray>
 #include <QByteArrayView>
+#include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -11,7 +13,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 // The chat of a Claude session: what the `session/update` notifications of
@@ -27,6 +31,8 @@ inline constexpr std::size_t MAX_INPUT_BYTES = 64 * 1024;
 inline constexpr std::size_t MAX_DIFF_FIELD_BYTES = 256 * 1024;
 inline constexpr std::size_t MAX_DIFFS_BYTES = 512 * 1024;
 inline constexpr int MAX_TITLE_CHARS = 200;
+// The largest picture that is matched to a file (what Claude Code takes).
+inline constexpr qint64 MAX_PICTURE_BYTES = 5LL * 1024 * 1024;
 // All items of one session in memory, as JSON; more evicts the oldest.
 inline constexpr std::size_t MAX_LIST_BYTES = 64ULL * 1024 * 1024;
 
@@ -96,6 +102,18 @@ public:
     // came for the records after them.
     void FlushQueued();
 
+    // Gives the image items of user messages that have no `imagePath` (no
+    // "[Image: source: ...]" followed them, as with a prompt that Claude Code
+    // queued) the file of `directory` that has the same bytes: the files that a
+    // send of roost wrote. Only a `.png` of up to MAX_PICTURE_BYTES with the
+    // size of the image is read. A picture that Claude Code re-encoded finds
+    // no file and stays `[image]`.
+    // A file is hashed once while its size and mtime stay; the directory is
+    // listed only while an image waits for its file.
+    void ResolvePictures(const QString& directory);
+    // How many files ResolvePictures has hashed so far.
+    int PictureHashCount() const { return PictureHashCount_; }
+
     // The `seq` the next new item gets.
     std::int64_t NextSeq() const { return NextSeq_; }
 
@@ -133,6 +151,17 @@ private:
     // of them.
     std::deque<std::int64_t> ImagesWithoutPath_;
     QString ImageMessage_;
+    // `seq` of an image item -> size and SHA-1 of its decoded data, for
+    // ResolvePictures; the data itself is not kept.
+    std::map<std::int64_t, std::pair<qint64, QByteArray>> ImageDigests_;
+    struct PictureHash {
+        qint64 Size = -1;
+        QDateTime Mtime;
+        QByteArray Digest;
+    };
+    // path -> SHA-1 of the file, for ResolvePictures.
+    QHash<QString, PictureHash> PictureHashes_;
+    int PictureHashCount_ = 0;
     std::vector<QueuedPrompt> Queued_;
     // Key of an update -> index in Queued_ of the first prompt that has it.
     QHash<QString, std::size_t> QueuedKeys_;
