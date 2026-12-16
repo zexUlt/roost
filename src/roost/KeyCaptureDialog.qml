@@ -84,7 +84,7 @@ Dialog {
     }
 
     contentItem: ColumnLayout {
-        spacing: 8
+        spacing: Roost.theme.space
 
         // Takes every pressed key while capturing; Escape is left to the
         // popup, which closes.
@@ -192,7 +192,7 @@ Dialog {
     footer: DialogButtonBox {
         padding: Roost.theme.panelPadding
         topPadding: 0
-        spacing: 8
+        spacing: Roost.theme.space
         background: null
 
         FormButton {

@@ -65,8 +65,8 @@ Item {
     // $HOME, shown as "~"); shell integration (#385) will tell the real one.
     readonly property string headText: (terminal.title !== "" ? terminal.title : "Shell") + " — " + (directory !== "" ? directory : "~")
 
-    readonly property int verticalPadding: 4
-    readonly property int horizontalPadding: 8
+    readonly property int verticalPadding: Roost.theme.spaceSmall
+    readonly property int horizontalPadding: Roost.theme.space
     readonly property real lineHeight: probe.implicitHeight
     readonly property real headerHeight: lineHeight + 2 * verticalPadding
     // The height of the strip when it is open: about ten lines, and not more
@@ -270,7 +270,7 @@ Item {
             anchors.leftMargin: area.horizontalPadding
             anchors.rightMargin: area.horizontalPadding
             height: area.headerHeight
-            spacing: 4
+            spacing: Roost.theme.spaceSmall
 
             Label {
                 objectName: "shellHeadText"

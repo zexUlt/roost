@@ -188,10 +188,10 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 8
+        anchors.margins: Roost.theme.space
         columns: oneRow ? 4 : 3
-        columnSpacing: 8
-        rowSpacing: 8
+        columnSpacing: Roost.theme.space
+        rowSpacing: Roost.theme.space
 
         RoostComboBox {
             id: levelFilter
@@ -269,9 +269,9 @@ FocusScope {
         anchors.right: parent.right
         anchors.top: filters.bottom
         anchors.bottom: parent.bottom
-        anchors.topMargin: 8
-        anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.topMargin: Roost.theme.space
+        anchors.leftMargin: Roost.theme.space
+        anchors.rightMargin: Roost.theme.space
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
@@ -435,7 +435,7 @@ FocusScope {
         anchors.right: list.right
         anchors.bottom: list.bottom
         anchors.rightMargin: (list.ScrollBar.vertical ? list.ScrollBar.vertical.width : 0) + 8
-        anchors.bottomMargin: 8
+        anchors.bottomMargin: Roost.theme.space
         visible: !root.following
         Accessible.name: "To end"
         onClicked: {

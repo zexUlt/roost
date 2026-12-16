@@ -2160,7 +2160,7 @@ FocusScope {
         footer: DialogButtonBox {
             padding: Roost.theme.panelPadding
             topPadding: 0
-            spacing: 8
+            spacing: Roost.theme.space
             background: null
 
             RoostButton {
@@ -2267,7 +2267,7 @@ FocusScope {
         footer: DialogButtonBox {
             padding: Roost.theme.panelPadding
             topPadding: 0
-            spacing: 8
+            spacing: Roost.theme.space
             background: null
 
             RoostButton {
@@ -2416,8 +2416,8 @@ FocusScope {
                         // The text of a chip starts where the title does (20),
                         // and three chips with counts of two digits fit the
                         // panel of 200.
-                        leftPadding: 4
-                        rightPadding: 4
+                        leftPadding: Roost.theme.spaceSmall
+                        rightPadding: Roost.theme.spaceSmall
                         topPadding: 0
                         bottomPadding: 0
                         font: Roost.theme.withWeight(Roost.theme.metaFont, current ? Font.DemiBold : Roost.theme.metaFont.weight, true)
@@ -2450,7 +2450,7 @@ FocusScope {
         anchors.leftMargin: Roost.theme.panelPadding
         anchors.rightMargin: Roost.theme.panelPadding
         anchors.top: head.bottom
-        anchors.topMargin: 8
+        anchors.topMargin: Roost.theme.space
         // The list ends above the list of unavailable agents, and above the
         // footer.
         anchors.bottom: unavailable.visible ? unavailable.top : footer.top
@@ -2476,7 +2476,7 @@ FocusScope {
             anchors.top: list.top
             anchors.bottom: list.bottom
             anchors.left: list.right
-            anchors.leftMargin: 4
+            anchors.leftMargin: Roost.theme.spaceSmall
             // The bar left the list for the padding: it follows the list's
             // `visible` (the new-session form hides the list) itself.
             visible: list.visible && list.contentHeight > list.height && list.height > width
@@ -2830,7 +2830,7 @@ FocusScope {
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: Roost.theme.space
 
                 // Tabler Icons, icons/outline/pin.svg (THIRD_PARTY_LICENSES).
                 Icon {
@@ -2847,7 +2847,7 @@ FocusScope {
                     objectName: "headerUnread"
                     visible: row.isHeader && row.model.folded && row.model.unreadCount > 0
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
+                    spacing: Roost.theme.spaceSmall
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -3195,7 +3195,7 @@ FocusScope {
                     anchors.top: newTitle.bottom
                     anchors.topMargin: 20
                     width: parent.width - 40
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     Label {
                         color: Roost.theme.textSecondary
@@ -3217,7 +3217,7 @@ FocusScope {
                     }
 
                     Label {
-                        topPadding: 8
+                        topPadding: Roost.theme.space
                         color: Roost.theme.textSecondary
                         font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                         text: "Name"
@@ -3238,7 +3238,7 @@ FocusScope {
                     }
 
                     Label {
-                        topPadding: 8
+                        topPadding: Roost.theme.space
                         color: Roost.theme.textSecondary
                         font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                         text: "Agent"
@@ -3277,7 +3277,7 @@ FocusScope {
                     }
 
                     Label {
-                        topPadding: 8
+                        topPadding: Roost.theme.space
                         visible: root.modesOf(root.draftAgent).length > 0
                         color: Roost.theme.textSecondary
                         font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
@@ -3308,7 +3308,7 @@ FocusScope {
                     }
 
                     Label {
-                        topPadding: 8
+                        topPadding: Roost.theme.space
                         color: Roost.theme.textSecondary
                         font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                         text: "Directory"
@@ -3407,7 +3407,7 @@ FocusScope {
                     }
 
                     Label {
-                        topPadding: 8
+                        topPadding: Roost.theme.space
                         color: Roost.theme.textSecondary
                         font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                         text: "Category"
@@ -3606,7 +3606,7 @@ FocusScope {
             width: parent.width
             leftPadding: Roost.theme.panelPadding
             rightPadding: Roost.theme.panelPadding
-            bottomPadding: 4
+            bottomPadding: Roost.theme.spaceSmall
             visible: text !== ""
             color: sessionsList.readOnly ? Roost.theme.error : Roost.theme.warning
             font: Roost.theme.metaFont
@@ -3634,7 +3634,7 @@ FocusScope {
             objectName: "sessionsPrompt"
             width: parent.width
             visible: root.promptKind !== ""
-            bottomPadding: 4
+            bottomPadding: Roost.theme.spaceSmall
 
             Item {
                 width: parent.width
@@ -3649,7 +3649,7 @@ FocusScope {
                     anchors.fill: parent
                     anchors.leftMargin: Roost.theme.panelPadding
                     anchors.rightMargin: Roost.theme.panelPadding
-                    anchors.bottomMargin: 4
+                    anchors.bottomMargin: Roost.theme.spaceSmall
                     radius: Roost.theme.radiusControl
                     color: Roost.theme.inputBackground
                     border.width: promptInput.activeFocus ? Roost.theme.cursorRingWidth : 1
@@ -3736,7 +3736,7 @@ FocusScope {
             width: parent.width
             leftPadding: Roost.theme.panelPadding
             rightPadding: Roost.theme.panelPadding
-            bottomPadding: 4
+            bottomPadding: Roost.theme.spaceSmall
             visible: root.notice !== ""
             color: Roost.theme.textSecondary
             font: Roost.theme.metaFont
@@ -3753,7 +3753,7 @@ FocusScope {
             width: parent.width
             leftPadding: Roost.theme.panelPadding
             rightPadding: Roost.theme.panelPadding
-            bottomPadding: 4
+            bottomPadding: Roost.theme.spaceSmall
             visible: root.noticeError !== ""
             color: Roost.theme.error
             font: Roost.theme.metaFont

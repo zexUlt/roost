@@ -567,7 +567,7 @@ Item {
         id: column
 
         width: parent.width
-        spacing: 8
+        spacing: Roost.theme.space
 
         SettingsGroup {
             id: eventsGroup
@@ -721,7 +721,7 @@ Item {
                         objectName: "variablesList"
                         Layout.fillWidth: true
                         visible: root.variablesOpen && customBox.checked
-                        spacing: 4
+                        spacing: Roost.theme.spaceSmall
 
                         Repeater {
                             model: root.variables
@@ -797,7 +797,7 @@ Item {
 
                 RowLayout {
                     objectName: "commandUndoLine"
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     Component.onCompleted: root.undoItem = this
 
@@ -970,11 +970,11 @@ Item {
 
                             anchors.fill: parent
                             anchors.margins: 12
-                            spacing: 8
+                            spacing: Roost.theme.space
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: Roost.theme.space
 
                                 RoostField {
                                     id: nameField
