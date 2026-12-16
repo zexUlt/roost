@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
@@ -193,7 +194,7 @@ QByteArray Result(const QString& id, const QJsonObject& named, qint64 at,
 // `toolUseId` and `status` leave their tags out.
 QByteArray Notice(const QString& taskId, const QString& toolUseId,
                   const QString& status, const QString& summary, qint64 at,
-                  const QString& event = {}) {
+                  const QString& event = {}, const QString& result = {}) {
     QString text = "<task-notification>\n<task-id>" + taskId + "</task-id>\n";
     if (!toolUseId.isEmpty()) {
         text += "<tool-use-id>" + toolUseId + "</tool-use-id>\n";
@@ -204,6 +205,9 @@ QByteArray Notice(const QString& taskId, const QString& toolUseId,
     text += "<summary>" + summary + "</summary>\n";
     if (!event.isEmpty()) {
         text += "<event>" + event + "</event>\n";
+    }
+    if (!result.isEmpty()) {
+        text += "<result>" + result + "</result>\n";
     }
     text += "</task-notification>";
     return Compact(
@@ -1131,6 +1135,127 @@ private slots:
         QCOMPARE(TextsOf(cursor.Items()), expected);
     }
 
+    // Claude Code writes `source_uuid` on the attachment, and the adapter
+    // gives the prompt as `user_message_chunk`s under that id: the scan takes
+    // it as the id of the prompt, so the prompt is not shown a second time.
+    void AQueuedPromptTheAdapterGivesIsShownOnce() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("t.jsonl");
+        const QJsonObject image{
+            {"type", "image"},
+            {"source", QJsonObject{{"type", "base64"}, {"data", "AAAA"}}}};
+        WriteAll(
+            path,
+            Record({{"type", "attachment"},
+                    {"uuid", "uuid-q"},
+                    {"attachment",
+                     QJsonObject{
+                         {"type", "queued_command"},
+                         {"source_uuid", "source-q"},
+                         {"prompt", QJsonArray{QJsonObject{{"type", "text"},
+                                                           {"text", "Look."}},
+                                               image}},
+                         {"commandMode", "prompt"},
+                         {"origin", QJsonObject{{"kind", "human"}}}}}}) +
+                TextBlock("msg-2", "The answer."));
+        QueuedPrompts scanner;
+        const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
+        QCOMPARE(prompts.size(), 1U);
+        QCOMPARE(prompts[0].Uuid, QString("source-q"));
+        ChatList list;
+        list.SetQueued(prompts);
+        for (const QJsonObject& content :
+             {QJsonObject{{"type", "text"}, {"text", "Look."}},
+              QJsonObject{{"type", "image"}, {"data", "AAAA"}}}) {
+            list.Apply({{"sessionUpdate", "user_message_chunk"},
+                        {"content", content},
+                        {"messageId", "source-q"}});
+        }
+        QJsonObject answer = Chunk("agent_message_chunk", "The answer.");
+        answer.insert("messageId", "msg-2");
+        list.Apply(answer);
+        list.FlushQueued();
+        QCOMPARE(TextsOf(list.Items()),
+                 (QStringList{"Look.", "[image]", "The answer."}));
+    }
+
+    // The image of a prompt that Claude Code queued has no "[Image: source:]"
+    // after it: the file that roost wrote for the send is found by its bytes.
+    // `files` are written into the directory of the pictures first.
+    static QString PathOfQueuedImage(const QMap<QString, QByteArray>& files,
+                                     const QByteArray& sent) {
+        QTemporaryDir directory;
+        if (!directory.isValid()) {
+            return "no directory";
+        }
+        for (auto it = files.begin(); it != files.end(); ++it) {
+            WriteAll(directory.filePath(it.key()), it.value());
+        }
+        ChatList list;
+        list.Apply(
+            {{"sessionUpdate", "user_message_chunk"},
+             {"content",
+              QJsonObject{{"type", "image"},
+                          {"data", QString::fromLatin1(sent.toBase64())}}},
+             {"messageId", "source-q"}});
+        list.ResolvePictures(directory.path());
+        const QJsonObject item = list.Items().front();
+        return item.value("imagePath")
+            .toString()
+            .replace(directory.path(), "<dir>");
+    }
+
+    void AnImageOfAQueuedPromptShowsTheFileOfTheSend() {
+        QCOMPARE(
+            PathOfQueuedImage({{"a.png", "PNGDATA1"}, {"b.png", "OTHER!!!"}},
+                              "PNGDATA1"),
+            QString("<dir>/a.png"));
+    }
+
+    void AnImageWithNoFileStaysAnImage() {
+        QCOMPARE(PathOfQueuedImage({}, "PNGDATA1"), QString());
+    }
+
+    void AFileOfTheSameSizeButOtherBytesIsNoMatch() {
+        QCOMPARE(PathOfQueuedImage({{"a.png", "PNGDATA2"}}, "PNGDATA1"),
+                 QString());
+    }
+
+    // An image that no file matches costs one hash of each file, not one per
+    // read; a new image or a new file is looked at again.
+    void AnImageThatNeverMatchesHashesEachFileOnce() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        WriteAll(directory.filePath("a.png"), "OTHER!!!");
+        ChatList list;
+        const auto sendImage = [&list](const QByteArray& bytes) {
+            list.Apply(
+                {{"sessionUpdate", "user_message_chunk"},
+                 {"content",
+                  QJsonObject{{"type", "image"},
+                              {"data", QString::fromLatin1(bytes.toBase64())}}},
+                 {"messageId", "source-q"}});
+        };
+        sendImage("PNGDATA1");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        list.ResolvePictures(directory.path());
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        // A new image: the listing runs again, the old file is not hashed.
+        sendImage("PNGDATA2");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        // A file that came later is found, hashed once.
+        WriteAll(directory.filePath("b.png"), "PNGDATA1");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 2);
+        const QString found =
+            list.Items().front().value("imagePath").toString();
+        QVERIFY(found.endsWith("b.png"));
+    }
+
     // A prompt with a picture keeps no data of it: it is shown as `[image]`.
     void AnImageOfAQueuedPromptKeepsNoData() {
         QTemporaryDir directory;
@@ -1383,6 +1508,29 @@ private slots:
         QCOMPARE(Work(scanner, t0 + 11000 + 30'000),
                  (QStringList{"shell:sh*", "monitor:mon*"}));
         QCOMPARE(Work(scanner, t0 + 15000 + 30'001), (QStringList{}));
+    }
+
+    // A subagent that handed its report back with SubagentHandback is done,
+    // although the notice says that it waits for its own background work.
+    void ASubagentThatHandedBackItsReportEnds() {
+        const qint64 t0 = 1'800'000'000'000;
+        QueuedPrompts scanner;
+        FeedAll(
+            scanner,
+            {Use("Agent", "bg",
+                 {{"description", "Fix it"}, {"run_in_background", true}}, t0),
+             Result("bg", {{"isAsync", true}, {"agentId", "agent-bg"}},
+                    t0 + 100)});
+        QCOMPARE(Work(scanner, t0 + 200), (QStringList{"agent:bg"}));
+        FeedAll(
+            scanner,
+            {Notice("agent-bg", "bg", "completed",
+                    "Agent \"Fix it\" is waiting on its own background work",
+                    t0 + 300, {},
+                    "This agent's report was delivered to you as a "
+                    "message from \"agent-bg\" (its SubagentHandback "
+                    "call). Read it there.")});
+        QCOMPARE(Work(scanner, t0 + 400), (QStringList{}));
     }
 
     // A call that did not start anything (its result is an error) is not work;
