@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 
@@ -331,6 +332,8 @@ struct ChatSessions::Chat {
     std::optional<PendingDialog> Dialog;
     // The status line of Claude Code; made with the first open.
     std::unique_ptr<StatusLine> Line;
+    // The status line has a setting (it is kept while a warm chat has no line).
+    bool LineConfigured = false;
     int Columns = 80;
 };
 
@@ -340,10 +343,41 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
       Runtime_(runtime),
       Host_(std::move(host)),
       Options_(options),
-      Reader_([this] { return Start(); }, options.Reader) {
+      Reader_([this] { return Start(); }, options.Reader),
+      QuotaReader_([this] { return QuotaStart(); },
+                   QuotaReaderOptions(options)),
+      Quota_(QuotaReader_, {.Poll = options.QuotaPoll,
+                            .BackoffMax = options.QuotaBackoffMax,
+                            .RequestTimeout = options.QuotaRequestTimeout,
+                            .Cwd = QDir::homePath(),
+                            .Now = [this] { return Now(); }}) {
+    // The limits changed: every status line runs again, as for a new turn.
+    connect(&Quota_, &QuotaWatcher::Changed, this, [this] {
+        for (auto& [id, chat] : Chats_) {
+            if (chat->Loaded) {
+                FeedStatusLine(*chat);
+            }
+        }
+    });
     connect(&Runtime_, &ChatRuntime::Changed, this, &ChatSessions::OnRuntime);
-    connect(&Reader_, &AcpReader::Answered, this,
-            [this] { Runtime_.AdapterAnswered(); });
+    connect(&Reader_, &AcpReader::Answered, this, [this] {
+        Runtime_.AdapterAnswered();
+        // Lazily, once the reader is ready: the opening of a chat does not
+        // wait for it.
+        SyncQuota();
+    });
+    // The adapter of the limits lives as long as the one that reads.
+    connect(&Reader_, &AcpReader::Exited, this, [this](bool unexpected) {
+        QuotaReader_.Stop();
+        // No restart of it while the reader is gone; after a crash the wait
+        // of the backoff is kept, so that a loop of crashes is not a loop of
+        // `claude` processes.
+        if (unexpected) {
+            Quota_.Lost();
+        } else {
+            Quota_.Stop();
+        }
+    });
     connect(&Reader_, &AcpReader::Failed, this,
             [this](const QString& problem, bool beforeAnswer) {
                 // An adapter of this very install that dies before it says a
@@ -382,24 +416,61 @@ QString ChatSessions::ConfigDirectory() const {
                                 : configured;
 }
 
-std::optional<AcpStart> ChatSessions::Start() const {
+QString ChatSessions::ClaudePath() const {
+    return QStandardPaths::findExecutable(Options_.ClaudeProgram);
+}
+
+qint64 ChatSessions::Now() const {
+    return Options_.Clock ? Options_.Clock()
+                          : QDateTime::currentSecsSinceEpoch();
+}
+
+AcpReader::Options ChatSessions::QuotaReaderOptions(
+    const ChatOptions& options) {
+    AcpReader::Options reader = options.Reader;
+    reader.LogName = "claude-acp quota";
+    return reader;
+}
+
+std::optional<AcpStart> ChatSessions::Start() const { return AdapterStart({}); }
+
+std::optional<AcpStart> ChatSessions::QuotaStart() const {
+    const QString claude = ClaudePath();
+    if (claude.isEmpty()) {
+        return std::nullopt;
+    }
+    return AdapterStart(claude);
+}
+
+std::optional<AcpStart> ChatSessions::AdapterStart(
+    const QString& claude) const {
     const QString program = Runtime_.AdapterProgram();
     if (program.isEmpty()) {
         return std::nullopt;
     }
-    // Nothing is inherited: the adapter gets what design.md §7 lists. The
+    // The reader gets what design.md §7 lists and nothing is inherited. The
     // path of `claude` leads nowhere, so that the adapter does not run one.
+    // The adapter of the limits runs the person's `claude` for its service
+    // session, the way `claude agents` runs it: with the whole environment of
+    // the backend (USER, LANG, TMPDIR, proxies, certificates and ANTHROPIC_*
+    // that its login may need).
     QProcessEnvironment environment;
-    environment.insert(Key("HOME"), QDir::homePath());
-    environment.insert(Key("PATH"), Key("/usr/bin:/bin"));
-    if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        !config.isEmpty()) {
-        environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
+    if (claude.isEmpty()) {
+        environment.insert(Key("HOME"), QDir::homePath());
+        environment.insert(Key("PATH"), Key("/usr/bin:/bin"));
+        if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            !config.isEmpty()) {
+            environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
+        }
+    } else {
+        environment = QProcessEnvironment::systemEnvironment();
     }
     environment.insert(Key("CLAUDE_AGENT_ACP_PROTOCOL"), Key("v1"));
-    environment.insert(
-        Key("CLAUDE_CODE_EXECUTABLE"),
-        Runtime_.AdapterDirectory() + QStringLiteral("/claude-not-installed"));
+    environment.insert(Key("CLAUDE_CODE_EXECUTABLE"),
+                       claude.isEmpty()
+                           ? Runtime_.AdapterDirectory() +
+                                 QStringLiteral("/claude-not-installed")
+                           : claude);
     return AcpStart{.Program = program,
                     .Version = Runtime_.AdapterVersion(),
                     .Environment = environment};
@@ -527,6 +598,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
+    session.Limits = Quota_.Limits().Live(Now());
     chat.Line->SetSession(session);
 }
 
@@ -820,11 +892,19 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
             }
         }
     };
+    // The kinds of the transcript that the scan does not know: its own set
+    // makes it once per chat.
+    const auto logKinds = [&chat] {
+        for (const QString& warning : chat.Queued.TakeWarnings()) {
+            qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
+        }
+    };
     // What the scan sees is no less than what the adapter read: it ran before.
     // shortcut: an answer written between the scan when the read from the start
     // was sent and the adapter's own read puts its prompt at the end, until the
     // next read from the start.
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
+    logKinds();
     chat.Queued.Work().RefreshSteps(chat.Path);
     FeedStatusLine(chat);
     // The pictures of a send are files of the directory of the chat; an image
@@ -1078,8 +1158,26 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
                         .ManagedSettings = Options_.ManagedSettings},
         Options_.StatusLineDebounce, Options_.StatusLineTimeout);
     Chat* self = &chat;
-    connect(chat.Line.get(), &StatusLine::Changed, this,
-            [this, self] { PublishStatus(*self); });
+    connect(chat.Line.get(), &StatusLine::Changed, this, [this, self] {
+        self->LineConfigured = self->Line->Configured();
+        PublishStatus(*self);
+        SyncQuota();
+    });
+}
+
+// The limits are read only for a status line: with none configured, no second
+// adapter and no `claude` of its own.
+void ChatSessions::SyncQuota() {
+    bool wanted = false;
+    for (const auto& [id, chat] : Chats_) {
+        wanted = wanted || chat->LineConfigured;
+    }
+    if (!wanted) {
+        QuotaReader_.Stop();
+        Quota_.Stop();
+    } else if (Reader_.Initialized()) {
+        Quota_.Begin();
+    }
 }
 
 bool ChatSessions::Close(const QString& id) {
@@ -1104,6 +1202,7 @@ bool ChatSessions::Close(const QString& id) {
         if (Chats_.empty()) {
             Reader_.Stop();
         }
+        SyncQuota();
         return true;
     }
     MakeWarm(chat);
@@ -1127,6 +1226,7 @@ void ChatSessions::MakeWarm(Chat& chat) {
     while (Warm_.size() > Options_.MaxWarmChats) {
         DropWarm(Warm_.front());
     }
+    SyncQuota();
 }
 
 // shortcut: the size is what the file has now against what it had at the close;
@@ -1150,6 +1250,7 @@ void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {
     if (Chats_.empty()) {
         Reader_.Stop();
     }
+    SyncQuota();
 }
 
 void ChatSessions::EndDialog(Chat& chat) {

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
 #include <utility>
@@ -167,7 +168,82 @@ const std::vector<QueuedPrompt>& QueuedPrompts::Scan(const QString& path) {
     return Prompts_;
 }
 
+QStringList QueuedPrompts::TakeWarnings() {
+    QStringList warnings = Unknown_.Take();
+    warnings.append(Work_.TakeWarnings());
+    return warnings;
+}
+
+void QueuedPrompts::NoteKinds(QByteArrayView line) {
+    // The record types and attachment types of Claude Code 2.1.346.
+    static const QSet<QString> RECORDS{"user",
+                                       "assistant",
+                                       "attachment",
+                                       "system",
+                                       "queue-operation",
+                                       "api-request",
+                                       "api-request-blob",
+                                       "api-request-shape",
+                                       "api-request-route",
+                                       "ai-title",
+                                       "agent-name",
+                                       "mode",
+                                       "permission-mode",
+                                       "pr-link",
+                                       "atis-latch",
+                                       "last-prompt",
+                                       "relocated",
+                                       "worktree-state",
+                                       "file-history-snapshot",
+                                       "file-history-delta",
+                                       "tools-used"};
+    static const QSet<QString> ATTACHMENTS{"queued_command",
+                                           "prompt_snapshot",
+                                           "deferred_tools_delta",
+                                           "hook_success",
+                                           "task_reminder",
+                                           "nested_memory",
+                                           "environment",
+                                           "instructions",
+                                           "model",
+                                           "auto_mode",
+                                           "date",
+                                           "hook_additional_context",
+                                           "agent_listing_delta",
+                                           "mcp_instructions_delta",
+                                           "skill_listing",
+                                           "session_context",
+                                           "remote_session_change",
+                                           "edited_text_file",
+                                           "silent_turn_reminder",
+                                           "deferred_tools_record",
+                                           "compact_file_reference",
+                                           "total_tokens_reminder",
+                                           "task_status",
+                                           "thinking_drop",
+                                           "read_truncation_notice"};
+    // A record outside the chain starts with its type. shortcut: a record
+    // with a parent has its type among many keys, which is not found without
+    // a parse; only its attachment type is read, by the marker. Do it by a
+    // parse if a type of such records shows up that matters.
+    static constexpr QByteArrayView RECORD = "{\"type\":\"";
+    static constexpr QByteArrayView ATTACHMENT = "\"attachment\":{\"type\":\"";
+    if (line.startsWith(RECORD)) {
+        const QString type = After(line, RECORD);
+        if (!RECORDS.contains(type)) {
+            Unknown_.Note(QStringLiteral("record type"), type.toUtf8());
+        }
+    } else if (line.startsWith("{\"parentUuid\"") &&
+               line.contains(ATTACHMENT)) {
+        const QString type = After(line, ATTACHMENT);
+        if (!ATTACHMENTS.contains(type)) {
+            Unknown_.Note(QStringLiteral("attachment type"), type.toUtf8());
+        }
+    }
+}
+
 void QueuedPrompts::Feed(QByteArrayView line) {
+    NoteKinds(line);
     Work_.Feed(line);
     // The mode is the last `permissionMode` of a `permission-mode` record or
     // of a `user` one: some sessions have only the latter. `"type":"user"`

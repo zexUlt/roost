@@ -22,6 +22,7 @@
 #include "claude/backend/agents.hpp"
 #include "claude/backend/chat_items.hpp"
 #include "claude/backend/chat_runtime.hpp"
+#include "claude/backend/quota_status.hpp"
 #include "common/json_rpc.hpp"
 
 namespace roost::claude {
@@ -62,6 +63,16 @@ struct ChatHost {
 
 struct ChatOptions {
     AcpReader::Options Reader;
+    // The `claude` of the person (a name looked up in PATH, or a path). Only
+    // the second adapter, the one of the limits, gets it (design.md §7); the
+    // adapter that reads transcripts never runs `claude`.
+    QString ClaudeProgram = QStringLiteral("claude");
+    // The poll of the limits of the account for the status line.
+    std::chrono::milliseconds QuotaPoll{90'000};
+    std::chrono::milliseconds QuotaBackoffMax{30 * 60'000};
+    std::chrono::milliseconds QuotaRequestTimeout{60'000};
+    // The clock of the limits (Unix epoch seconds); empty: the machine's.
+    std::function<qint64()> Clock;
     // Esc is sent at most once in this time.
     std::chrono::milliseconds InterruptGap{1'000};
     // Where the pictures of a send are kept, <ImagesDir>/<session>/<name>.png.
@@ -152,6 +163,9 @@ private:
     Chat* FindOpen(const QString& id) const;
     // A closed chat is kept loaded; it is read and published by nobody.
     void MakeWarm(Chat& chat);
+    // Starts or stops the adapter of the limits by whether a chat has a
+    // status line to feed.
+    void SyncQuota();
     // The warm chat goes, and the adapter with the last chat.
     // With `epoch`, only the warm chat of that close.
     void DropWarm(QString id, std::optional<quint64> epoch = std::nullopt);
@@ -160,7 +174,15 @@ private:
     void MakeStatusLine(Chat& chat);
 
     bool Ready() const;
+    qint64 Now() const;
+    static AcpReader::Options QuotaReaderOptions(const ChatOptions& options);
     std::optional<AcpStart> Start() const;
+    // The second instance of the adapter, for the service session of the
+    // limits: with the person's `claude`; nullopt without one.
+    std::optional<AcpStart> QuotaStart() const;
+    std::optional<AcpStart> AdapterStart(const QString& claude) const;
+    // The `claude` that the adapter runs; empty when there is none.
+    QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
     void ApplyListing(Chat& chat, const Session* found);
     void ScheduleRead(Chat& chat, bool immediately);
@@ -199,6 +221,8 @@ private:
     ChatHost Host_;
     ChatOptions Options_;
     AcpReader Reader_;
+    AcpReader QuotaReader_;
+    QuotaWatcher Quota_;
     QFileSystemWatcher Watcher_;
     std::vector<Session> Listing_;
     bool Listed_ = false;

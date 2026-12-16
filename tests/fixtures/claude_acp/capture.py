@@ -78,7 +78,7 @@ class Transcript:
             "userType": "external",
             "cwd": CWD,
             "sessionId": SESSION,
-            "version": "2.1.325",
+            "version": "2.1.346",
             "gitBranch": "main",
             "type": kind,
             "message": message,
@@ -88,6 +88,19 @@ class Transcript:
         entry.update(extra)
         self.entries.append(entry)
         self.parent = uuid
+        return entry
+
+    def raw(self, kind, **fields):
+        """A record that is not in the chain: it has no uuid and no parent."""
+        entry = {"type": kind, "sessionId": SESSION}
+        entry.update(fields)
+        self.entries.append(entry)
+        return entry
+
+    def attach(self, attachment, **extra):
+        """An `attachment` record, with the fields Claude Code puts around it."""
+        entry = self.add("attachment", None, attachment=attachment, entrypoint="cli", **extra)
+        entry.pop("message")
         return entry
 
     def user(self, content, **extra):
@@ -308,8 +321,191 @@ def tail():
     return t, split, {}
 
 
+# The cases below have the shapes of records of Claude Code 2.1.346, seen in
+# real transcripts and anonymized: the keys, the tags and the kinds of values
+# are the real ones, every text, path and id is made up (see README).
+
+
+def notice_text(task, status, summary, tool_use=None, children=(), event=None):
+    """The text of a <task-notification>, with the children Claude Code writes."""
+    text = "<task-notification>\n<task-id>%s</task-id>\n" % task
+    if tool_use:
+        text += "<tool-use-id>%s</tool-use-id>\n" % tool_use
+    text += "<output-file>/work/sample/tasks/%s.output</output-file>\n" % task
+    if status:
+        text += "<status>%s</status>\n" % status
+    text += "<summary>%s</summary>\n" % summary
+    if event:
+        text += "<event>%s</event>\n" % event
+    for child in children:
+        text += child + "\n"
+    return text + "</task-notification>"
+
+
+AGENT_CHILDREN = [
+    "<note>Neutral note.</note>",
+    "<result>Neutral subagent answer.</result>",
+    "<usage><subagent_tokens>1000</subagent_tokens><tool_uses>3</tool_uses>"
+    "<duration_ms>2000</duration_ms></usage>",
+]
+NOTICE_ORIGIN = {"kind": "task-notification", "producer": "session-task"}
+PEER_WRAPPER = ("Another Claude session sent a message:\n<agent-message from=\"a0001\">%s</agent-message>\n\n"
+                "Neutral explanation that the message is not from the person.")
+
+
+def queued_real():
+    # The queue as Claude Code 2.1.346 writes it: every `queued_command` has
+    # source_uuid and delivery_id, the queue-operation records name the command
+    # that they remove, and the origin tells a person from a peer, a
+    # coordinator and a task notification.
+    t = Transcript()
+    t.user("Neutral sample prompt.")
+    t.raw("queue-operation", operation="enqueue", timestamp="2026-01-01T00:00:01.000Z",
+          content="Queued while working.")
+    t.tool("toolu-2", "Bash", {"command": "echo hello"})
+    t.raw("queue-operation", operation="dequeue", timestamp="2026-01-01T00:00:02.000Z")
+    t.result("toolu-2", "hello")
+    t.attach({"type": "queued_command", "prompt": "Queued while working.", "source_uuid": "src-1",
+              "delivery_id": "delivery-1", "commandMode": "prompt", "origin": {"kind": "human"},
+              "humanTurn": True, "timestamp": "2026-01-01T00:00:03.000Z"},
+             renderedRole="user")
+    t.raw("queue-operation", operation="remove", timestamp="2026-01-01T00:00:03.000Z",
+          content="Queued while working.", reason="absorbed_mid_turn", commandUuid="src-1",
+          deliveryId="delivery-1")
+    t.attach({"type": "queued_command",
+              "prompt": [{"type": "text", "text": "Queued with a picture [Image #1] and "
+                          "<pasted_content id=\"paste-1\">Neutral pasted text.</pasted_content id=\"paste-1\">"},
+                         {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                      "data": "iVBORw0KGgo="}}],
+              "source_uuid": "src-2", "delivery_id": "delivery-2", "commandMode": "prompt",
+              "origin": {"kind": "human"}, "humanTurn": True, "imagePasteIds": [1],
+              "timestamp": "2026-01-01T00:00:04.000Z"})
+    t.raw("queue-operation", operation="remove", timestamp="2026-01-01T00:00:04.000Z",
+          content="Queued with a picture", reason="absorbed_mid_turn", commandUuid="src-2",
+          deliveryId="delivery-2")
+    t.attach({"type": "queued_command", "prompt": PEER_WRAPPER % "Neutral peer message.",
+              "source_uuid": "src-3", "delivery_id": "delivery-3", "commandMode": "prompt",
+              "isMeta": True, "reminderId": "reminder-1", "origin": {"kind": "peer"},
+              "timestamp": "2026-01-01T00:00:05.000Z"})
+    t.attach({"type": "queued_command",
+              "prompt": notice_text("task-1", "completed", "Neutral task completed", "toolu-9",
+                                    AGENT_CHILDREN),
+              "source_uuid": "src-4", "delivery_id": "delivery-4", "commandMode": "task-notification",
+              "origin": NOTICE_ORIGIN, "rowSource": "row-1", "runId": "run-1",
+              "timestamp": "2026-01-01T00:00:06.000Z",
+              "usage": {"totalTokens": 1000, "toolUses": 3, "durationMs": 2000}})
+    t.attach({"type": "queued_command", "prompt": "Neutral coordinator reminder.", "isMeta": True,
+              "reminderId": "reminder-2", "origin": {"kind": "coordinator"}})
+    t.raw("queue-operation", operation="remove", timestamp="2026-01-01T00:00:07.000Z",
+          content="Neutral task notice", reason="delivered_to_agent")
+    t.text("Neutral sample text.")
+    return t, None, {}
+
+
+def notice_real():
+    # What the end of background work looks like in the main transcript:
+    # notifications as user records with an origin, with every child tag Claude
+    # Code writes; a failed shell, a finished subagent that handed back, a
+    # monitor event with no status, a subagent that waits for its own work,
+    # and the hand-back of a subagent as a message of a peer.
+    t = Transcript()
+    t.user("Neutral sample prompt.", origin={"kind": "human"}, promptId="prompt-1", permissionMode="auto")
+    t.tool("toolu-2", "Bash", {"command": "sleep 100", "run_in_background": True})
+    t.result("toolu-2", "Command running in background with ID: task-sh",
+             toolUseResult={"backgroundTaskId": "task-sh", "interrupted": False, "isImage": False,
+                            "noOutputExpected": False, "stderr": "", "stdout": ""})
+    t.tool("toolu-3", "Agent", {"description": "Neutral task", "prompt": "Neutral subagent prompt.",
+                                "subagent_type": "general-purpose", "run_in_background": True})
+    t.result("toolu-3", [{"type": "text", "text": "Async agent launched successfully.\nagentId: a0001"}],
+             toolUseResult={"isAsync": True, "status": "async_launched", "agentId": "a0001",
+                            "description": "Neutral task", "prompt": "Neutral subagent prompt.",
+                            "outputFile": "/work/sample/tasks/a0001.output", "canReadOutputFile": True})
+    t.text("Neutral text while the work runs.")
+    run = dict(NOTICE_ORIGIN, runId="run-1")
+    t.user(notice_text("task-sh", "failed", 'Background command "Neutral command" failed with exit code 1',
+                       "toolu-2"), origin=run)
+    t.user(notice_text("a0001", "completed", 'Agent "Neutral task" is waiting on its own background work',
+                       "toolu-3"), origin=run)
+    t.user(notice_text("a0001", "completed", 'Agent "Neutral task" completed', "toolu-3",
+                       AGENT_CHILDREN + ["<worktree>", "<worktreePath>/work/sample/wt</worktreePath>",
+                                         "<worktreeBranch>sample-branch</worktreeBranch>", "</worktree>"]),
+           origin=run)
+    t.user(notice_text("task-mon", None, 'Monitor "Neutral" stream ended', event="Neutral event"),
+           origin=NOTICE_ORIGIN)
+    t.user(PEER_WRAPPER % "Neutral hand-back of a subagent.", isMeta=True,
+           origin={"kind": "peer", "from": "a0001", "senderTaskId": "a0001", "body": "Neutral hand-back.",
+                   "handback": True, "handbackReportText": "Neutral hand-back.", "name": "sample-agent",
+                   "handbackToolUseId": "toolu-3"},
+           promptSource="agent", turnOrigin="peer")
+    t.text("Neutral text after the end of the work.")
+    return t, None, {}
+
+
+def pasted_text():
+    # A prompt with a pasted block: Claude Code closes the tag with the id
+    # again, which is no XML.
+    t = Transcript()
+    t.user("Neutral text before <pasted_content id=\"paste-1\">Neutral pasted text.\nSecond line.</pasted_content "
+           "id=\"paste-1\"> and after.", origin={"kind": "human"}, promptId="prompt-1")
+    t.text("Neutral sample text.")
+    return t, None, {}
+
+
+def big_usage():
+    # Models and usage as they are in a long session: the context over 200k
+    # tokens, two real model ids, a synthetic message of an error.
+    t = Transcript()
+    t.user("Neutral sample prompt.")
+    for model, usage in [
+            ("claude-opus-5-5", {"input_tokens": 4, "cache_creation_input_tokens": 324183,
+                                 "cache_read_input_tokens": 366705, "output_tokens": 13405}),
+            ("claude-sonnet-5", {"input_tokens": 4, "cache_creation_input_tokens": 100,
+                                 "cache_read_input_tokens": 250000, "output_tokens": 50}),
+            ("<synthetic>", {"input_tokens": 0, "output_tokens": 0})]:
+        entry = t.text("Neutral sample text.")
+        entry["message"]["model"] = model
+        entry["message"]["usage"] = usage
+    return t, None, {}
+
+
+def record_zoo():
+    # One record of every kind the census of a long session has, so that the
+    # reader's list of the kinds it knows is checked against real names.
+    t = Transcript()
+    t.raw("ai-title", aiTitle="Neutral title")
+    t.raw("agent-name", agentName="Neutral title")
+    t.raw("mode", mode="normal")
+    t.raw("atis-latch", atis="x")
+    t.raw("api-request-route", provider="neutral", credential="neutral")
+    t.raw("worktree-state", worktreeSession={})
+    t.raw("relocated", relocatedCwd="/work/sample")
+    t.raw("tools-used", tools=["Bash"])
+    t.raw("pr-link", prNumber=1, prUrl="https://example.invalid/pr/1", prRepository="sample/sample",
+          timestamp="2026-01-01T00:00:00.000Z")
+    t.raw("file-history-snapshot", messageId="uuid-1", snapshot={}, isSnapshotUpdate=False)
+    t.raw("file-history-delta", messageId="uuid-1", snapshotMessageId="uuid-1", backup={},
+          trackingPath="/work/sample/a.txt", timestamp="2026-01-01T00:00:00.000Z")
+    t.raw("api-request", id="req-1", params={}, timestamp="2026-01-01T00:00:00.000Z")
+    t.raw("api-request-blob", hash="blob-1", message={"role": "user", "content": []})
+    t.raw("api-request-shape", shape={}, shapeHash="shape-1", timestamp="2026-01-01T00:00:00.000Z")
+    t.user("Neutral sample prompt.")
+    for kind in ["hook_success", "hook_additional_context", "environment", "model", "deferred_tools_delta",
+                 "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions",
+                 "session_context", "date", "remote_session_change", "prompt_snapshot", "task_reminder",
+                 "nested_memory", "deferred_tools_record", "silent_turn_reminder", "edited_text_file",
+                 "compact_file_reference", "task_status", "thinking_drop", "total_tokens_reminder",
+                 "read_truncation_notice"]:
+        t.attach({"type": kind})
+    t.add("system", None, subtype="turn_duration", durationMs=1000, messageCount=2, isMeta=False).pop("message")
+    t.add("system", None, subtype="stop_hook_summary", hookCount=0, hookInfos=[], hookErrors=[],
+          preventedContinuation=False, level="suggestion").pop("message")
+    t.text("Neutral sample text.")
+    t.raw("last-prompt", lastPrompt="Neutral sample prompt.", leafUuid="uuid-1")
+    return t, None, {}
+
+
 CASES = [plain_turn, thinking_turn, user_blocks, interrupt, tool_call, edit_call, write_call, tool_pending, tool_error, plan, compact,
-         agent_call, tail, question_rejected, agent_async]
+         agent_call, tail, question_rejected, agent_async, queued_real, notice_real, pasted_text, big_usage, record_zoo]
 
 
 class Adapter:

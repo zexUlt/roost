@@ -8,6 +8,37 @@ step 4.4), capture.py takes the pinned version and sha256 from it instead of
 its own constants, and this note moves there.
 
 queued_prompt.jsonl and queued_prompt.updates.ndjson are written by hand, not
-captured: the adapter gives no update for a `queued_command` attachment, so
-the stream has none, and the three groups are the first read, the read by its
-cursor and the read from the start of the same transcript.
+captured: its `queued_command` attachments have no
+source_uuid, and the adapter 0.117.1 gives no update for such an attachment, so
+the stream has none; the three groups are the first read, the read by its
+cursor and the read from the start of the same transcript. For an attachment of
+a person that has a source_uuid, as real ones do, the adapter gives an update
+(messageId = source_uuid); see queued_real for the captured form.
+
+queued_real, notice_real, pasted_text, big_usage and record_zoo are captured
+like the others, but their transcripts have the shapes of real records of
+Claude Code 2.1.346, anonymized: the record types and their keys, the
+attachment types, the tags of user text (`pasted_content` closed with its id,
+`task-notification` with its children, `agent-message`), the statuses, the
+model ids and the token counts are the real ones; every text, path and id is
+made up, and ids are fresh and consistent inside a fixture. No real content
+goes into the repository. To see which shapes a new Claude Code writes, count
+them in a few of your own transcripts and compare with the cases of
+capture.py:
+
+    # in a scratch script, over <session>.jsonl and its subagents/*.jsonl
+    # (outside the repository), and print only counts, never values:
+    #   - Counter of the `type` of every record, with its sorted keys;
+    #   - Counter of `attachment.type`, with the keys of the attachment;
+    #   - Counter of the tags (`<name>`) in the text of `user` records and in
+    #     the `prompt` of `queued_command`, and of the children of
+    #     `<task-notification>` with the values of `<status>`;
+    #   - Counter of `message.model` and the maximum of every `usage` number.
+
+A kind that is in the counts and not in the cases is a gap: add a case to
+capture.py in its shape, with neutral texts, and run the script. The reader
+logs a record type, attachment type or notification status it does not know
+once per chat (a warning with the name of the kind and no content), so a new
+Claude Code shows in the log panel before it shows in a bug. Recapturing
+changes the cursors of every `*.updates.ndjson` (they are random per run); copy
+only the files of the cases that changed.

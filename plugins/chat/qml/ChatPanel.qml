@@ -90,7 +90,7 @@ FocusScope {
     // the font: a line of the input and the feed asks for the room of its
     // letters, so a large interface font makes the panel wider and taller.
     readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(32 * panelMetrics.averageCharacterWidth)
-    readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
+    readonly property real minimumHeight: head.height + 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
 
     // Set by the loader before it destroys the panel (the owner is still
     // alive then): the session is closed while its commands have an owner.
@@ -222,7 +222,10 @@ FocusScope {
     }
 
     onWantedChanged: sync()
-    onSessionChanged: sync()
+    onSessionChanged: {
+        refreshInfo();
+        sync();
+    }
 
     // `close` whose failure nobody needs: the session is gone either way.
     function runClose(ref) {
@@ -720,20 +723,101 @@ FocusScope {
                 return null;
             });
         }
+        refreshInfo();
         makePullsButton();
         sync();
     }
+
+    // {title, cwd, state} of the shown session in Roost.sessions, or null when
+    // it is not listed (yet) or the window has no API; the roles are the fields
+    // of sessions.list in order: agent, id, title, cwd, state. The twin of
+    // `info` in TerminalPanel.qml: plugins cannot share QML code.
+    property var info: null
+
+    // The shown session in rows `first`..`last` of Roost.sessions, or null.
+    function findInfo(first, last) {
+        let found = null;
+        if (session && Roost.sessions !== null) {
+            const count = Roost.sessions.rowCount();
+            for (let row = Math.max(0, first); row <= Math.min(last, count - 1); ++row) {
+                const at = Roost.sessions.index(row, 0);
+                if (Roost.sessions.data(at, Qt.UserRole) === session.agent && Roost.sessions.data(at, Qt.UserRole + 1) === session.id) {
+                    found = {
+                        "title": Roost.sessions.data(at, Qt.UserRole + 2),
+                        "cwd": Roost.sessions.data(at, Qt.UserRole + 3),
+                        "state": Roost.sessions.data(at, Qt.UserRole + 4)
+                    };
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    // The whole model, for a change of the session or of the rows.
+    function refreshInfo() {
+        setInfo(findInfo(0, Number.MAX_SAFE_INTEGER));
+    }
+
+    // A change of rows `first`..`last`: only a row that is the session can
+    // bring news of it.
+    function refreshRows(first, last) {
+        const found = findInfo(first, last);
+        if (found !== null) {
+            setInfo(found);
+        }
+    }
+
+    // `info` changes only when the title, cwd or state does: the bindings of
+    // the head wake on an assignment, equal or not.
+    function setInfo(found) {
+        const same = found === null || info === null ? found === info : found.title === info.title && found.cwd === info.cwd && found.state === info.state;
+        if (!same) {
+            info = found;
+        }
+    }
+
+    // The words of the meta line; the twin of `stateWord` in TerminalPanel.qml.
+    function stateWord(state) {
+        return state === "blocked" || state === "needs_input" ? "waiting" : state;
+    }
+
+    Connections {
+        target: Roost.sessions
+
+        function onModelReset() {
+            root.refreshInfo();
+        }
+        function onRowsInserted() {
+            root.refreshInfo();
+        }
+        function onRowsRemoved() {
+            root.refreshInfo();
+        }
+        function onDataChanged(topLeft, bottomRight) {
+            root.refreshRows(topLeft.row, bottomRight.row);
+        }
+    }
+
+    // The title the list shows for the session, its id if it has none.
+    readonly property string headTitle: !session ? "No session" : oneLine(info && info.title ? info.title : session.id)
+
+    // `state · cwd`, as the head of the terminal; empty without a listed session.
+    readonly property string headMeta: !session || !info ? "" : oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "))
 
     // The button of the pull requests, or null while the plugin `pulls` is off.
     property var pullsButton: null
 
     function makePullsButton() {
         try {
-            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", pullsRow, "PullsButton");
-            button.anchors.right = pullsRow.right;
-            button.anchors.verticalCenter = pullsRow.verticalCenter;
+            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", head, "PullsButton");
+            button.anchors.right = head.right;
+            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelPadding);
+            button.anchors.verticalCenter = head.verticalCenter;
             button.session = Qt.binding(() => root.session);
-            button.maxWidth = Qt.binding(() => root.width - 2 * Roost.theme.panelPadding);
+            button.maxWidth = Qt.binding(() => root.width - 32);
+            // Room for the title (titleMin), the icon and the full words.
+            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding);
             pullsButton = button;
         } catch (error) {
             // The plugin `pulls` being off is a normal state, not a warning.
@@ -772,9 +856,77 @@ FocusScope {
         }
     }
 
+    // The head, as the head of the terminal (TerminalPanel.qml), so that the
+    // title does not move when a terminal is replaced by a chat: 76 high, or
+    // as high as the two lines with the padding when a large font needs more;
+    // the title starts at 20, the button of the pull requests (PullsButton of
+    // the module RoostPulls, the plugin `pulls`; not there while that plugin
+    // is off) is at the right end.
+    Item {
+        id: head
+
+        objectName: "chatHead"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
+        // Where the title starts: the panel padding, no button before it.
+        readonly property real headingX: 20
+        // Room for the title, which elides.
+        readonly property real titleMin: 80
+
+        Column {
+            id: heading
+
+            anchors.left: parent.left
+            anchors.leftMargin: head.headingX
+            anchors.right: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.left : parent.right
+            anchors.rightMargin: Roost.theme.panelPadding
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+                objectName: "chatTitle"
+                width: parent.width
+                textFormat: Text.PlainText
+                text: root.headTitle
+                font: Roost.theme.headingFont
+                color: Roost.theme.text
+                elide: Text.ElideRight
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+
+            Text {
+                objectName: "chatMeta"
+                width: parent.width
+                visible: text !== ""
+                textFormat: Text.PlainText
+                text: root.headMeta
+                font: Roost.theme.metaFont
+                color: Roost.theme.textSecondary
+                // The end of a path is the part that tells.
+                elide: Text.ElideMiddle
+            }
+        }
+    }
+
+    // The line between the head and the feed; `line`, the hairline between
+    // the parts of one card.
+    Rectangle {
+        id: headSeparator
+
+        objectName: "chatHeadSeparator"
+        anchors.top: head.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 1
+        color: Roost.theme.line
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
+        anchors.topMargin: head.height + 1 + Roost.theme.panelGap
         spacing: Roost.theme.panelGap
 
         // The runtime instead of the feed: one line, and the way to the page
@@ -877,20 +1029,6 @@ FocusScope {
                 font: Roost.theme.metaFont
                 color: Roost.theme.problemsText
             }
-        }
-
-        // The pull requests of the session (PullsButton of the module
-        // RoostPulls, the plugin `pulls`, as in the head of the terminal): a
-        // row of its own above the feed, at the right, only while the session
-        // has one, so that the button covers nothing. Not there while that
-        // plugin is off.
-        Item {
-            id: pullsRow
-
-            objectName: "chatPullsRow"
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.pullsButton !== null ? root.pullsButton.implicitHeight : 0
-            visible: root.pullsButton !== null && root.pullsButton.count > 0
         }
 
         Item {

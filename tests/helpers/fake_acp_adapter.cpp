@@ -22,8 +22,29 @@
 //       {gate: name}     (any step) waits until the file `name` is in this
 //                        directory; a gate the test opens, not a time
 //
+// The service session of the limits (design.md §7), steered by quota.json:
+//   {newSession: "error"?,      `session/new` answers an error, else a session
+//                               `quota-session-<n>` (the n-th, over all runs)
+//    hangNew: true?,            `session/new` is never answered
+//    stderr: line?,             the second adapter writes it at `initialize`
+//    noCapability: true?,       `initialize` has no `agentCapabilities.quota`
+//    steps: [step...]}          the n-th `quota/status` (over all runs) does
+//                               steps[min(n, last)]:
+//       {pools: [...]}   the answer `{pools}`; with `push: {pools}` it sends
+//                        `quota/status_update` right after the answer
+//       {empty: true}    `{pools: []}`
+//       {error: {code, message}}
+//       {hang: true}     no answer, ever
+//       {waitForNext: true}  (any step) answers only when the next request of
+//                        the client has come (it timed out and went on)
+// `session/close` is answered with `{}`.
+//
 // It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
 // (each request, as it came) into the same directory.
+//
+// A start whose CLAUDE_CODE_EXECUTABLE is set and no `claude-not-installed` is
+// the second adapter, the one of the limits: it writes quota-starts.ndjson and
+// quota-requests.ndjson instead, and `initialize.json` does not steer it.
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -36,6 +57,7 @@
 #include <QProcessEnvironment>
 #include <QThread>
 
+#include <poll.h>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -58,8 +80,16 @@ QJsonObject ReadJson(const QString& name) {
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 
+bool IsQuotaInstance() {
+    const QString executable = qEnvironmentVariable("CLAUDE_CODE_EXECUTABLE");
+    return !executable.isEmpty() &&
+           !executable.endsWith(QStringLiteral("claude-not-installed"));
+}
+
 void Append(const QString& name, const QByteArray& line) {
-    QFile file(ControlDirectory() + u'/' + name);
+    QFile file(ControlDirectory() + u'/' +
+               (IsQuotaInstance() ? QStringLiteral("quota-") : QString()) +
+               name);
     if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
         file.write(line + '\n');
     }
@@ -120,7 +150,8 @@ QList<QByteArray> Group(const QString& file, int group) {
 }
 
 void Initialize(const QJsonValue& id) {
-    const QJsonObject control = ReadJson("initialize.json");
+    const QJsonObject control =
+        IsQuotaInstance() ? QJsonObject{} : ReadJson("initialize.json");
     const QString mode = control.value("mode").toString("ok");
     // Tells a test which mode this start read: starts.ndjson comes before it.
     Append("initialize.ndjson", QJsonDocument(QJsonObject{{"mode", mode}})
@@ -135,12 +166,22 @@ void Initialize(const QJsonValue& id) {
         Reply(id, {{"result", QJsonObject{{"protocolVersion", 1}}}});
         return;
     }
-    Reply(id,
-          {{"result",
-            QJsonObject{
-                {"protocolVersion", 1},
-                {"_meta", QJsonObject{{"sessionRead",
-                                       QJsonObject{{"supported", true}}}}}}}});
+    const QString stderrLine =
+        ReadJson("quota.json").value("stderr").toString();
+    if (IsQuotaInstance() && !stderrLine.isEmpty()) {
+        std::fprintf(stderr, "%s\n", qUtf8Printable(stderrLine));
+        std::fflush(stderr);
+    }
+    const bool capable = !ReadJson("quota.json").value("noCapability").toBool();
+    Reply(
+        id,
+        {{"result",
+          QJsonObject{
+              {"protocolVersion", 1},
+              {"agentCapabilities",
+               capable ? QJsonObject{{"quota", QJsonObject{}}} : QJsonObject{}},
+              {"_meta", QJsonObject{{"sessionRead",
+                                     QJsonObject{{"supported", true}}}}}}}});
 }
 
 void ReadSession(const QJsonValue& id, const QJsonObject& params) {
@@ -234,6 +275,85 @@ void Read(const QJsonValue& id, const QJsonObject& params) {
     mark("end");
 }
 
+// The n-th call of `name` (over all runs), from 0.
+int Count(const QString& name) {
+    int n = 0;
+    {
+        QFile counter(ControlDirectory() + u'/' + name);
+        if (counter.open(QIODevice::ReadOnly)) {
+            n = counter.readAll().trimmed().toInt();
+        }
+    }
+    QFile counter(ControlDirectory() + u'/' + name);
+    if (counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        counter.write(QByteArray::number(n + 1));
+    }
+    return n;
+}
+
+// Until the client has written the next line (or closed the pipe).
+void WaitForNextRequest() {
+    pollfd input{STDIN_FILENO, POLLIN, 0};
+    while (::poll(&input, 1, 10) == 0) {
+    }
+}
+
+void NewSession(const QJsonValue& id) {
+    const int n = Count(QStringLiteral("quota-new.count"));
+    if (ReadJson("quota.json").value("hangNew").toBool()) {
+        return;
+    }
+    if (ReadJson("quota.json").value("newSession").toString() == "error") {
+        Reply(id, {{"error", QJsonObject{{"code", -32603},
+                                         {"message", "cannot start claude"}}}});
+        return;
+    }
+    Reply(id, {{"result",
+                QJsonObject{{"sessionId",
+                             QStringLiteral("quota-session-%1").arg(n)}}}});
+}
+
+void QuotaStatus(const QJsonValue& id) {
+    int n = 0;
+    {
+        QFile counter(ControlDirectory() + QStringLiteral("/quota.count"));
+        if (counter.open(QIODevice::ReadOnly)) {
+            n = counter.readAll().trimmed().toInt();
+        }
+    }
+    {
+        QFile counter(ControlDirectory() + QStringLiteral("/quota.count"));
+        if (counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            counter.write(QByteArray::number(n + 1));
+        }
+    }
+    const QJsonArray steps = ReadJson("quota.json").value("steps").toArray();
+    const QJsonObject step =
+        steps.isEmpty() ? QJsonObject{{"empty", true}}
+                        : steps.at(qMin(n, steps.size() - 1)).toObject();
+    if (step.value("waitForNext").toBool()) {
+        WaitForNextRequest();
+    }
+    if (step.value("hang").toBool()) {
+        Hang();
+    }
+    if (step.contains("error")) {
+        Reply(id, {{"error", step.value("error")}});
+        return;
+    }
+    Reply(id, {{"result",
+                QJsonObject{{"pools", step.value("empty").toBool()
+                                          ? QJsonArray{}
+                                          : step.value("pools").toArray()}}}});
+    if (step.contains("push")) {
+        Out(QJsonDocument(
+                QJsonObject{{"jsonrpc", "2.0"},
+                            {"method", "quota/status_update"},
+                            {"params", step.value("push").toObject()}})
+                .toJson(QJsonDocument::Compact));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -274,6 +394,12 @@ int main(int argc, char** argv) {
             Initialize(message.value("id"));
         } else if (method == "_session/read") {
             Read(message.value("id"), message.value("params").toObject());
+        } else if (method == "session/new") {
+            NewSession(message.value("id"));
+        } else if (method == "quota/status") {
+            QuotaStatus(message.value("id"));
+        } else if (method == "session/close") {
+            Reply(message.value("id"), {{"result", QJsonObject{}}});
         } else if (message.contains("id") && !message.contains("method")) {
             // The answer of the client to a request of ours: none is made.
         } else if (message.contains("id")) {
