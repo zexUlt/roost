@@ -103,16 +103,13 @@ Column {
     }
 
     Repeater {
-        // By count, the spans read from rows: the modelData of an array model
-        // came as a reference object, with no iterator, on the macOS CI.
-        model: root.rows.length
+        model: root.rows
 
         delegate: Item {
             id: row
 
-            required property int index
-            readonly property var spans: root.rows[index] ?? []
-            readonly property string plain: root.plainText(spans)
+            required property var modelData
+            readonly property string plain: root.plainText(modelData)
 
             objectName: "chatStatusLineRow"
             width: root.width
@@ -146,7 +143,7 @@ Column {
                     cursorVisible: false
                     wrapMode: TextEdit.NoWrap
                     textFormat: TextEdit.RichText
-                    text: root.rowHtml(row.spans)
+                    text: root.rowHtml(row.modelData)
                     font: Roost.theme.metaFont
                     color: Roost.theme.textSecondary
                     selectionColor: Roost.theme.selection
@@ -155,9 +152,6 @@ Column {
                     Accessible.name: "Status line " + row.plain
 
                     Component.onDestruction: if (activeFocus)
-                        root.focusReturned()
-                    // A row kept by the count gets new text instead.
-                    onTextChanged: if (activeFocus)
                         root.focusReturned()
 
                     onSelectedTextChanged: if (selectedText !== "" && hover.hovered)
