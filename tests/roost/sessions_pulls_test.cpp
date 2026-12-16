@@ -56,17 +56,24 @@ public slots:
 
 // The dark theme for the pictures: the test theme lays these tokens over the
 // default ones.
-const QByteArray DARK_THEME =
-    R"({"windowBackground": "#11161c", "windowText": "#e6edf3",
-                "controlBackground": "#1b222a", "inputBackground": "#151b22",
-                "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
-                "text": "#e6edf3", "textStrong": "#e6edf3",
-                "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
-                "accent": "#7fb0ff", "accentTint": "#1c2f4d",
-                "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
-                "line": "#2b3540", "selectedBackground": "#1c2f4d",
-                "hoverBackground": "#212a34", "promptBackground": "#1c2f4d",
-                "codeBackground": "#232d38", "stateWorking": "#6fcf8a"})";
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
 
 const QString PULL_URL = QStringLiteral("https://github.com/o/r/pull/12");
 
