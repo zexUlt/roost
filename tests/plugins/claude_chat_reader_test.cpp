@@ -2425,9 +2425,13 @@ private slots:
         QVERIFY(
             QFile::rename(Path("home/bin/claude"), Path("home/claude.away")));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        // Any answer says that the backend is built, with no `claude` yet.
+        QVERIFY(!Backend_.Close().isEmpty());
         QVERIFY(
             QFile::rename(Path("home/claude.away"), Path("home/bin/claude")));
-        QVERIFY(Backend_.Open().contains("result"));
+        // Until the first listing with the `claude` that is there now.
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.Open().contains("result"),
+                                 TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
     }
 
@@ -2522,7 +2526,9 @@ private slots:
         Quota(QJsonArray{Step(Pools(23.5, 41.2, 1))});
         WriteStatusScript("limits.sh", "echo ok");
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
-        QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
+        // No listing either: it feeds the status line too.
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "3600000", "--poll-ms", "3600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
         SetClock(CLOCK + 1);
