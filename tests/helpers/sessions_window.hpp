@@ -201,6 +201,9 @@ public:
     // session through the API.
     void CloseWindow();
 
+    bool HasWindow() const {
+        return Engine_ && !Engine_->rootObjects().isEmpty();
+    }
     QObject* Root() { return Engine_->rootObjects().first(); }
     QQuickWindow* Window() { return qobject_cast<QQuickWindow*>(Root()); }
 

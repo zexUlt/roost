@@ -28,6 +28,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlIncubator>
 #include <QQmlProperty>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
@@ -942,6 +943,18 @@ private slots:
         Config_.emplace("ROOST_CONFIG", Dir_->filePath("config").toUtf8());
     }
     void cleanup() {
+        // The feed makes the delegates of its cache buffer asynchronously (a
+        // resize or a scroll starts them): an engine destroyed with some in
+        // the incubator warns "still in the process of being created".
+        if (HasWindow() && Window() != nullptr) {
+            (void)QTest::qWaitFor(
+                [&] {
+                    return Window()
+                               ->incubationController()
+                               ->incubatingObjectCount() == 0;
+                },
+                TIMEOUT_MS);
+        }
         Teardown();
         Config_.reset();
         Socket_.reset();
