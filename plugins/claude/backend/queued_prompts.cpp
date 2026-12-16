@@ -225,8 +225,8 @@ void QueuedPrompts::NoteKinds(QByteArrayView line) {
     // with a parent has its type among many keys, which is not found without
     // a parse; only its attachment type is read, by the marker. Do it by a
     // parse if a type of such records shows up that matters.
-    constexpr QByteArrayView RECORD = "{\"type\":\"";
-    constexpr QByteArrayView ATTACHMENT = "\"attachment\":{\"type\":\"";
+    static constexpr QByteArrayView RECORD = "{\"type\":\"";
+    static constexpr QByteArrayView ATTACHMENT = "\"attachment\":{\"type\":\"";
     if (line.startsWith(RECORD)) {
         const QString type = After(line, RECORD);
         if (!RECORDS.contains(type)) {

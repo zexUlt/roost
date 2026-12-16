@@ -1048,14 +1048,14 @@ private slots:
             scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl"));
         // The task notification and the prompt of a peer are no prompts.
         QCOMPARE(prompts.size(), 2U);
-        QCOMPARE(prompts[0].Uuid, "uuid-4");
+        QCOMPARE(prompts[0].Uuid, "src-4");
         QCOMPARE(prompts[0].Blocks.size(), 1);
         QCOMPARE(prompts[0].Blocks[0].toObject().value("text").toString(),
                  "Queued while working.");
         // The empty thinking is not shown, so its message and the call after
         // it are the keys; the keys end with the call.
         QCOMPARE(prompts[0].Keys, (QSet<QString>{"msg-2", "toolu-3"}));
-        QCOMPARE(prompts[1].Uuid, "uuid-10");
+        QCOMPARE(prompts[1].Uuid, "src-10");
         QCOMPARE(prompts[1].Blocks.size(), 2);
         QCOMPARE(prompts[1].Keys, (QSet<QString>{"msg-3"}));
     }
@@ -1081,14 +1081,8 @@ private slots:
                 texts.append(item.value("text").toString());
             }
         }
-        // BUG, found by the real shape: the scan keys a prompt by the uuid of
-        // its record, the adapter gives it under the source_uuid, so it is
-        // shown twice. Remove the line when the scan takes the source_uuid.
-        QEXPECT_FAIL("", "a prompt with source_uuid is shown twice", Continue);
         QCOMPARE(texts.filter("Queued while working.").size(), 1);
-        QEXPECT_FAIL("", "a prompt with source_uuid is shown twice", Continue);
         QCOMPARE(texts.filter("Queued with a picture").size(), 1);
-        QEXPECT_FAIL("", "a prompt with source_uuid is shown twice", Continue);
         QCOMPARE(texts.filter("[image]").size(), 1);
         QVERIFY(list.TakeWarnings().isEmpty());
     }
@@ -1435,8 +1429,8 @@ private slots:
         QueuedPrompts scanner;
         const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
         QCOMPARE(prompts.size(), 2U);
-        QCOMPARE(prompts[0].Uuid, "uuid-1");
-        QCOMPARE(prompts[1].Uuid, "uuid-2");
+        QCOMPARE(prompts[0].Uuid, "src-uuid-1");
+        QCOMPARE(prompts[1].Uuid, "src-uuid-2");
         // The offset is past the giant line: the next scan feeds nothing twice.
         QCOMPARE(scanner.Scan(path).size(), 2U);
     }
@@ -1994,8 +1988,8 @@ private slots:
         QVERIFY(QFile::rename(other, path));
         const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
         QCOMPARE(prompts.size(), 2U);
-        QCOMPARE(prompts[0].Uuid, "uuid-2");
-        QCOMPARE(prompts[1].Uuid, "uuid-3");
+        QCOMPARE(prompts[0].Uuid, "src-uuid-2");
+        QCOMPARE(prompts[1].Uuid, "src-uuid-3");
     }
 
     // The prompt sits where the first item of the records after it is, though
@@ -2043,11 +2037,11 @@ private slots:
         list.SetQueued(scanner.Scan(Fixture("claude_acp/queued_prompt.jsonl")));
         const auto& reads = Reads("queued_prompt");
         ApplyRead(list, reads[0]);
-        // An adapter that has learned to give it.
+        // The adapter gives it under the source_uuid of the attachment.
         list.Apply({{"sessionUpdate", "user_message_chunk"},
                     {"content", QJsonObject{{"type", "text"},
                                             {"text", "Queued while working."}}},
-                    {"messageId", "uuid-4"}});
+                    {"messageId", "src-4"}});
         ApplyRead(list, reads[1]);
         list.FlushQueued();
         int count = 0;
