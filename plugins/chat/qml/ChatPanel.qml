@@ -1190,6 +1190,7 @@ FocusScope {
                             // The local file of the picture of the message;
                             // missing when the backend has no path.
                             required property var imagePath
+                            required property var parts
                             required property int index
 
                             readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
@@ -1235,19 +1236,87 @@ FocusScope {
                                     Accessible.name: "Image in the message"
                                 }
 
-                                Text {
+                                // The text of the request in parts (the model
+                                // gives them): text, a pasted block (an inset)
+                                // and a quote (a bar), all plain text.
+                                Column {
                                     id: userText
 
-                                    objectName: "chatRowText"
                                     visible: !userRow.hasImage
                                     x: bubble.pad
                                     y: bubble.pad
-                                    width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad)
-                                    text: root.clip(userRow.text, root.shownTextCharacters)
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    font: Roost.theme.rowFont
-                                    color: Roost.theme.text
+                                    spacing: Roost.theme.space
+
+                                    Repeater {
+                                        model: userRow.parts
+
+                                        Item {
+                                            id: part
+
+                                            required property var modelData
+                                            readonly property bool isPasted: modelData.kind === "pasted"
+                                            // A pasted block has lines of its own: a paste may be a quote.
+                                            readonly property var lines: isPasted ? modelData.parts : [modelData]
+                                            // The room round a pasted block and the gap after a quote bar grow with the font, like the bubble.
+                                            readonly property real inset: isPasted ? bubble.pad : 0
+
+                                            width: body.width + 2 * inset
+                                            height: body.height + 2 * inset
+
+                                            Rectangle {
+                                                objectName: "chatPastedBlock"
+                                                visible: part.isPasted
+                                                anchors.fill: parent
+                                                radius: Roost.theme.radiusControl
+                                                color: Roost.theme.panelBackground
+                                            }
+
+                                            Column {
+                                                id: body
+
+                                                x: part.inset
+                                                y: part.inset
+                                                spacing: part.isPasted ? Roost.theme.spaceSmall : 0
+
+                                                Repeater {
+                                                    model: part.lines
+
+                                                    Item {
+                                                        id: line
+
+                                                        required property var modelData
+                                                        readonly property bool isQuote: modelData.kind === "quote"
+                                                        readonly property real inLeft: isQuote ? bubble.pad + Roost.theme.spaceSmall : 0
+
+                                                        width: lineText.width + inLeft
+                                                        height: lineText.height
+
+                                                        Rectangle {
+                                                            objectName: "chatQuoteBar"
+                                                            visible: line.isQuote
+                                                            width: Roost.theme.spaceSmall
+                                                            height: parent.height
+                                                            radius: width / 2
+                                                            color: Roost.theme.textMuted
+                                                        }
+
+                                                        Text {
+                                                            id: lineText
+
+                                                            objectName: "chatRowText"
+                                                            x: line.inLeft
+                                                            width: Math.min(implicitWidth, bubble.most - 2 * bubble.pad - 2 * part.inset - line.inLeft)
+                                                            text: root.clip(line.modelData.text, root.shownTextCharacters)
+                                                            textFormat: Text.PlainText
+                                                            wrapMode: Text.Wrap
+                                                            font: Roost.theme.rowFont
+                                                            color: line.isQuote ? Roost.theme.textSecondary : Roost.theme.text
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2066,7 +2135,7 @@ FocusScope {
                     x: 8
                     y: 8
                     width: parent.width - 16
-                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserText.trim(), 400)).trim() : ""
+                    text: root.chat ? root.oneLine(root.clip(root.chat.lastUserShown.trim(), 400)).trim() : ""
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
