@@ -2762,7 +2762,7 @@ private slots:
     // the column, on a wide window; the model is not cut.
     void TheFooterAndTheStatusLineAreInTheColumnOfTheField() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
-        const QJsonArray rows{QJsonArray{Span("main ", 2), Span("3 changed")}};
+        const QJsonArray rows = OneRow({Span("main ", 2), Span("3 changed")});
         QJsonObject snapshot =
             WithStatusLine(StatusLineOf(rows), Messages(0, 2));
         snapshot["status"] = QJsonObject{{"state", "idle"},
