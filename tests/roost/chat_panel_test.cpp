@@ -614,8 +614,12 @@ private:
         QQuickItem* feed = Feed();
         feed->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
-        QTest::keyClick(Window(), Qt::Key_Home);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
+        // Home goes to originY, which the list still moves while it makes the
+        // rows (the estimate of the tall ones): press it until row 0 is in
+        // view.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (QTest::keyClick(Window(), Qt::Key_Home), Shown(RowItem(0))),
+            TIMEOUT_MS);
     }
 
     // The background work of a session as the backend sends it in `status`: a
@@ -1709,11 +1713,11 @@ private slots:
                 accessible->text(QAccessible::Name).contains("Latest"));
         // The arrow is the Tabler arrow-down, not a font glyph.
         QQuickItem* arrow =
-            In("chatToEnd")->findChild<QQuickItem*>("toEndIcon");
+            In("chatToEnd")->findChild<QQuickItem*>("chatToEndIcon");
         QVERIFY(arrow != nullptr);
         QVERIFY(arrow->property("paths").toString().contains("M12 5l0 14"));
         QVERIFY(arrow->property("paths").toString().contains("M18 13l-6 6"));
-        QCOMPARE(In("chatToEnd")->property("text").toString(),
+        QCOMPARE(In("chatToEnd")->property("tip").toString(),
                  QString("Latest"));
     }
 
@@ -2539,6 +2543,154 @@ private slots:
         }
     }
 
+    // The rectangle of an item in the coordinates of the feed.
+    QRectF InFeed(QQuickItem* item) {
+        if (item == nullptr) {
+            return {};
+        }
+        return Feed()->mapRectFromItem(
+            item, QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // Stop and Send are inside the field, at its right edge, Stop left of
+    // Send, and keep their keys: Enter sends, a click on Send sends, a click
+    // on Stop interrupts.
+    void StopAndSendSitInsideTheFieldAndKeepTheirKeys() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "working"))},
+              {"send", Result(QJsonValue())},
+              {"interrupt", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSend")), TIMEOUT_MS);
+        NextFrame();
+        const QRectF field = InFeed(In("chatInputField"));
+        const QRectF stop = InFeed(In("chatInterrupt"));
+        const QRectF send = InFeed(In("chatSend"));
+        QVERIFY(field.contains(stop));
+        QVERIFY(field.contains(send));
+        QVERIFY(stop.right() <= send.left());
+        // The text is left of both, inside the field as well.
+        const QRectF text = InFeed(In("chatInput"));
+        QVERIFY(field.contains(text));
+        QVERIFY(text.right() <= stop.left() + 1);
+        // Send is round; the buttons are one size, from the token.
+        QVERIFY(In("chatSend")->property("round").toBool());
+        QVERIFY(send.width() >= Theme()->property("iconButtonSize").toReal());
+        QVERIFY(testing::SaveSnapshot(Window(), "input_working"));
+
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        Type("by the key");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("send").at(0).value("args").toObject().value("text"),
+                 QJsonValue("by the key"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatInput")->property("text").toString(),
+                                  QString(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        Type("by the click");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 2, TIMEOUT_MS);
+        QCOMPARE(Calls("send").at(1).value("args").toObject().value("text"),
+                 QJsonValue("by the click"));
+
+        Click(In("chatInterrupt"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("interrupt").size(), 1, TIMEOUT_MS);
+    }
+
+    // Stop is there only while a turn runs, and Tab goes from the field to
+    // Stop, then to Send, in the order of the eye.
+    void StopIsHiddenWhenIdleAndTabGoesFieldStopSend() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "working"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
+        In("chatInput")->forceActiveFocus();
+        Type("x");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInterrupt")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatSend")->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(In("chatSend")->property("visualFocus").toBool());
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "idle"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatInterrupt")->isVisible(), TIMEOUT_MS);
+    }
+
+    // On a wide window the field is the width of the text above it: its left
+    // edge is the text's, its right edge is where the text ends, 80
+    // characters of the row font on, not 8 more.
+    void TheInputIsInTheColumnOnAWideWindow() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        const qreal column = ColumnText();
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            qAbs(InFeed(In("chatInputField")).right() - (column + 8)) <= 1.5,
+            qPrintable(QString::number(InFeed(In("chatInputField")).right())),
+            TIMEOUT_MS);
+        QVERIFY(qAbs(InFeed(In("chatInputField")).left() - 8) <= 1.5);
+        QVERIFY(testing::SaveSnapshot(Window(), "input_wide"));
+    }
+
+    // "Working…" is on a line of its own above the field while a turn runs,
+    // in the column, and goes with the turn.
+    void WorkingIsAboveTheFieldWhileATurnRuns() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "working"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        WaitForAWidePanel();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStateText")), TIMEOUT_MS);
+        QCOMPARE(In("chatStateText")->property("text").toString(),
+                 QString("Working…"));
+        QVERIFY(Shown(In("chatStateIcon")));
+        QTRY_VERIFY_WITH_TIMEOUT(InFeed(In("chatStateText")).bottom() <=
+                                     InFeed(In("chatInputField")).top() + 0.5,
+                                 TIMEOUT_MS);
+        QVERIFY(qAbs(InFeed(In("chatStateIcon")).left() - 8) <= 1.5);
+        QVERIFY(InFeed(In("chatStateText")).right() <= ColumnText() + 8 + 1.5);
+        QVERIFY(testing::SaveSnapshot(Window(), "state_working"));
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "idle"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(In("chatStateText")), TIMEOUT_MS);
+    }
+
+    // The "to end" button is round and in the middle of the column.
+    void TheToEndButtonIsInTheMiddleOfTheColumn() {
+        QVERIFY(WriteSettings({{"uiFontSize", 8}}));
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForAWidePanel();
+        ScrollToTopKeepingTheInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ToEndShown(), TIMEOUT_MS);
+        NextFrame();
+        const QRectF button = InFeed(In("chatToEnd"));
+        QVERIFY(qAbs(button.center().x() - (ColumnText() + 16) / 2) <= 1.5);
+        QVERIFY(In("chatToEnd")->property("round").toBool());
+        QCOMPARE(button.width(), button.height());
+        QVERIFY(testing::SaveSnapshot(Window(), "to_end_wide"));
+    }
+
     void SendIsOffWhileTheSessionIsBlocked() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
               {"send", Result(QJsonValue())}});
@@ -3332,8 +3484,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
         Type("go");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
-        // Tab leaves the field and goes to Send, with the ring; Enter presses
-        // it.
+        // Tab leaves the field and goes to Stop (the turn runs), then to Send,
+        // with the ring; Enter presses it.
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInterrupt")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Tab);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatSend")->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(In("chatSend")->property("visualFocus").toBool());
@@ -3351,6 +3506,9 @@ private slots:
         In("chatInput")->forceActiveFocus();
         Type("x");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInterrupt")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Tab);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatSend")->hasActiveFocus(), TIMEOUT_MS);
         Publish(ONE + ".status",
@@ -3603,7 +3761,7 @@ private slots:
                                  TIMEOUT_MS);
     }
 
-    void TheInputKeepsItsWidthAndTheButtonsShareOne() {
+    void TheInputKeepsItsWidthAndTheButtonsAreOneSize() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -3611,33 +3769,33 @@ private slots:
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSend")), TIMEOUT_MS);
         NextFrame();
-        const qreal input = In("chatInput")->width();
+        QVERIFY(In("chatInputField") != nullptr);
+        const qreal field = In("chatInputField")->width();
         const qreal button = In("chatSend")->width();
-        QVERIFY(input > 100);
-        QCOMPARE(In("chatInterrupt")->width(), button);
+        QVERIFY(field > 100);
+        QCOMPARE(In("chatSend")->height(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_idle"));
 
         // Typing, a long line, the sending of it, a working session: the
-        // field and the buttons stay as they were.
+        // field and the button stay as they were.
         In("chatInput")->forceActiveFocus();
         Type("a rather long line of text that grows the field");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         NextFrame();
-        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
         QVERIFY(Panel()->setProperty("sending", true));
-        QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("text").toString(),
+        QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("tip").toString(),
                                   QString("Sending…"), TIMEOUT_MS);
         NextFrame();
-        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
-        QCOMPARE(In("chatInterrupt")->width(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_sending"));
         QVERIFY(Panel()->setProperty("sending", false));
         Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
-        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatInterrupt"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
         NextFrame();
-        QCOMPARE(In("chatInput")->width(), input);
+        QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatInterrupt")->width(), button);
         QCOMPARE(In("chatSend")->width(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_working"));
@@ -4461,7 +4619,8 @@ private slots:
         for (const char* scene :
              {"mixed", "narrow", "bigfont", "longrequest", "longpath", "failed",
               "edit", "thinking", "unfolded", "editopen", "waiting", "focused",
-              "pinned", "bigbubble", "cut"}) {
+              "pinned", "bigbubble", "cut", "inputidle", "inputrunning",
+              "inputbigidle", "inputbigrunning"}) {
             QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
                 << false << QString(scene);
             QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
@@ -4488,6 +4647,10 @@ private slots:
         if (scene == "bigfont" || scene == "bigbubble") {
             settings["uiFontSize"] = 32.5;
             settings["terminalFont"] = QJsonObject{{"size", 32.5}};
+        }
+        if (scene.startsWith("inputbig")) {
+            settings["uiFontSize"] = 26;
+            settings["terminalFont"] = QJsonObject{{"size", 26}};
         }
         QVERIFY(WriteSettings(settings));
         const auto tool = [](int seq, const QString& status,
@@ -4638,7 +4801,10 @@ private slots:
             edit["seq"] = 5;
             items[5] = edit;
         }
-        Boot({{"open", Result(Snapshot(items))}});
+        const bool input = scene.startsWith("input");
+        Boot({{"open",
+               Result(Snapshot(
+                   items, scene.endsWith("running") ? "working" : "idle"))}});
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -4647,12 +4813,15 @@ private slots:
         if (scene == "narrow") {
             Window()->resize(480, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
-        } else if (scene == "bigfont" || scene == "bigbubble") {
+        } else if (scene == "bigfont" || scene == "bigbubble" ||
+                   scene.startsWith("inputbig")) {
             const qreal before = Panel()->width();
             Window()->resize(1500, 1100);
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > before, TIMEOUT_MS);
         } else {
-            Window()->resize(1240, 800);
+            // A running input scene is shorter than its feed, so that the
+            // "to end" button shows.
+            Window()->resize(1240, scene == "inputrunning" ? 560 : 800);
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > 700, TIMEOUT_MS);
         }
         QTRY_VERIFY2_WITH_TIMEOUT(Rows() == count, qPrintable(Described()),
@@ -4676,6 +4845,22 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(pill->hasActiveFocus(), TIMEOUT_MS);
         } else if (scene == "pinned") {
             QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        } else if (input) {
+            // A line in the field; the running scenes are away from the end,
+            // so that the "to end" button is there.
+            if (scene.endsWith("running")) {
+                ScrollToTopKeepingTheInput();
+                if (QTest::currentTestFailed()) {
+                    return;
+                }
+            }
+            In("chatInput")->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(),
+                                     TIMEOUT_MS);
+            Type("Also check the macOS build");
+            QTRY_COMPARE_WITH_TIMEOUT(
+                In("chatInput")->property("text").toString(),
+                QString("Also check the macOS build"), TIMEOUT_MS);
         }
         NextFrame();
         NextFrame();
