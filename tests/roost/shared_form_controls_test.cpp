@@ -13,6 +13,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QStringListModel>
 #include <QTest>
 
 #include <memory>
@@ -320,9 +321,15 @@ private slots:
         QCOMPARE(content->property("elide").toInt(),
                  static_cast<int>(Qt::ElideRight));
         QCOMPARE(content->property("leftPadding").toReal(), 0.0);
-        QCOMPARE(content->property("rightPadding").toReal(),
-                 Part(combo, "indicator")->width() +
-                     combo->property("spacing").toReal());
+        // The slot of the arrow is in the padding of the box once: the text
+        // has the width of the box less the left padding and one slot (20 at
+        // the default font, as in Fusion).
+        const double slot = Part(combo, "indicator")->width();
+        QCOMPARE(slot, 20.0);
+        QCOMPARE(content->property("rightPadding").toReal(), 0.0);
+        QCOMPARE(content->width(),
+                 combo->width() - combo->property("leftPadding").toReal() -
+                     slot - combo->property("spacing").toReal());
         QVERIFY(content->property("truncated").toBool());
     }
 
@@ -458,6 +465,23 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             combo->property("widestWidth").toDouble() > before + 40,
             TIMEOUT_MS);
+    }
+
+    // A model that is reset with the same count and other rows is measured
+    // again.
+    void TheWidestWidthFollowsAModelThatIsReset() {
+        QQuickItem* const combo = Find("comboRows");
+        QStringListModel model({"info", "warn", "error"});
+        combo->setProperty("textRole", "display");
+        combo->setProperty("model", QVariant::fromValue(&model));
+        QTRY_COMPARE_WITH_TIMEOUT(combo->property("count").toInt(), 3,
+                                  TIMEOUT_MS);
+        const double before = combo->property("widestWidth").toDouble();
+        model.setStringList({"info", "warn", "a very long name of a level"});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            combo->property("widestWidth").toDouble() > before + 40,
+            TIMEOUT_MS);
+        combo->setProperty("model", QVariant());
     }
 
     // At twice the font the arrow of a box, the track and the knob of a

@@ -17,7 +17,8 @@ ComboBox {
     property real minHeight: Roost.theme.fieldHeight
 
     // The width that shows the widest choice whole: its text, the paddings,
-    // and the arrow with the gap before it. For an owner that sizes
+    // and the arrow slot with the gap before it (both are in `rightPadding`;
+    // the field of an editable box has paddings of its own). For an owner that sizes
     // the box: `Math.max(number, widestWidth)`.
     readonly property real widestWidth: {
         // Measured again when the model is replaced or a row of it changes in
@@ -30,7 +31,7 @@ ComboBox {
         for (let at = 0; at < control.count; ++at) {
             widest = Math.max(widest, metrics.advanceWidth(control.textAt(at)));
         }
-        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.indicator.width + control.spacing;
+        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.contentItem.leftPadding + control.contentItem.rightPadding;
     }
 
     // Counts the changes of the rows of a model object in place (dataChanged),
@@ -44,6 +45,11 @@ ComboBox {
         function onDataChanged() {
             control.rowsRevision++;
         }
+
+        function onModelReset() {
+            // Later: the delegate model of the box takes the reset after this slot.
+            Qt.callLater(() => control.rowsRevision++);
+        }
     }
 
     FontMetrics {
@@ -54,12 +60,13 @@ ComboBox {
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
     // The arrow, two chevrons of Tabler Icons (icons/outline/selector.svg,
-    // THIRD_PARTY_LICENSES) that grow with the font. The slot is as wide as the
-    // one of the stock style (40), or as the arrow when that is more.
+    // THIRD_PARTY_LICENSES) that grow with the font. The slot is 20 wide as in
+    // Fusion at the default font and grows with it; the stock `rightPadding`
+    // already holds it, so the text is not shortened by it twice.
     indicator: Item {
         x: control.mirrored ? control.padding : control.width - width - control.padding
         y: control.topPadding + (control.availableHeight - height) / 2
-        width: Math.max(40, height)
+        width: Math.round(20 * Roost.theme.fontScale)
         height: Math.round(16 * Roost.theme.fontScale)
 
         Icon {
@@ -90,7 +97,7 @@ ComboBox {
 
         Text {
             leftPadding: 0
-            rightPadding: control.indicator.width + control.spacing
+            rightPadding: 0
             text: control.displayText
             font: control.font
             color: control.enabled ? Roost.theme.text : Roost.theme.textMuted

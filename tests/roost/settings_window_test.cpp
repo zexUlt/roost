@@ -2054,6 +2054,46 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
     }
 
+    // At the default font and the least size of the window no page cuts a
+    // text (the arrow slot of a box is not taken from the text twice).
+    void NoTextIsCutAtTheDefaultFontInTheNarrowestWindow() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartWithTheDrawnPlugins());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CategoryTitles(*window).contains("Keep awake") &&
+                CategoryTitles(*window).contains("Notifications"),
+            TIMEOUT_MS);
+        QStringList problems;
+        for (const auto& [key, probe, step] : DrawnPages()) {
+            Choose(*window, key);
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, probe), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(window->Find(probe)->width() > 0,
+                                     TIMEOUT_MS);
+            if (step == "chat") {
+                QTRY_VERIFY_WITH_TIMEOUT(!AdapterText(*window).isEmpty(),
+                                         TIMEOUT_MS);
+            }
+            ResizeWindow(*window, QSize(MinimumWidth(*window), 900));
+            QVERIFY(WaitForFrames(*window));
+            // The editable box of the terminal family scrolls a name longer
+            // than the least width of the box, as on trunk before this change:
+            // not a subject of this test.
+            const auto cut = [&] {
+                QStringList texts = CutTexts(*window);
+                texts.removeIf([](const QString& text) {
+                    return text.startsWith(": System monospace");
+                });
+                return texts;
+            };
+            if (!QTest::qWaitFor([&] { return cut().isEmpty(); }, TIMEOUT_MS)) {
+                problems.append(key + ": cut: " + cut().join("; "));
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+    }
+
     // The window at a great font: the list of the categories keeps every
     // name whole on every page (a name with the mark "experimental" is the
     // widest row, and the layout rounds each of its texts up).
