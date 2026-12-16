@@ -9,6 +9,7 @@
 #include <QAbstractListModel>
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -1630,6 +1631,66 @@ private slots:
         QVERIFY(!window->Panel()->property("following").toBool());
         QVERIFY(ContentY(*window) < atTheEnd);
         QVERIFY(!AtEnd(*window));
+    }
+
+    // At uiFontSize 26 the filter row is as high as its text, nothing in it
+    // is cut, and it stays inside the panel.
+    void TheFilterRowAtAGreatFontIsNotCut() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "roost.plugin.logs",
+                                        "the panel is shown")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        const QFuture<rpc::Result> writing = window->Api->Store().Set(
+            QStringLiteral("settings"), QJsonObject{{"uiFontSize", 26}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result());
+        const QQuickItem* filters = window->Find("logFilters");
+        QVERIFY(filters != nullptr);
+        const QQuickItem* level = window->Find("logLevelFilter");
+        const QQuickItem* field = window->Find("logTextFilter");
+        QVERIFY(level != nullptr && field != nullptr);
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                return field->property("font").value<QFont>().pointSizeF() > 20;
+            },
+            TIMEOUT_MS));
+        QVERIFY(Frame(*window));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "filters-font26"));
+        // Each control is as high as its line of text, and none leaves the
+        // row of the filters.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const QQuickItem* control : {level, field}) {
+                    const QFontMetricsF metrics(
+                        control->property("font").value<QFont>());
+                    if (control->height() < metrics.height() ||
+                        control->y() + control->height() > filters->height() ||
+                        control->x() + control->width() >
+                            filters->width() + 0.5) {
+                        return false;
+                    }
+                }
+                return true;
+            }(),
+            TIMEOUT_MS);
+        // No text of the row is cut: the choice of a box and the placeholder.
+        const auto cut = [&] {
+            QStringList found;
+            QList<QQuickItem*> todo{window->Find("logFilters")};
+            while (!todo.isEmpty()) {
+                const QQuickItem* item = todo.takeLast();
+                todo.append(item->childItems());
+                if (item->isVisible() && item->width() > 0 &&
+                    item->metaObject()->indexOfProperty("truncated") >= 0 &&
+                    item->property("truncated").toBool()) {
+                    found.append(item->property("text").toString());
+                }
+            }
+            return found.join("; ");
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(cut().isEmpty(), qPrintable(cut()),
+                                  TIMEOUT_MS);
     }
 
     // Pictures for a person to look at (ROOST_TEST_SNAPSHOTS): the panel open

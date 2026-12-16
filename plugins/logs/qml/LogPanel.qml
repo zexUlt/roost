@@ -165,23 +165,44 @@ FocusScope {
         shown: root.shown
     }
 
-    RowLayout {
+    FontMetrics {
+        id: filterMetrics
+
+        font: Roost.theme.uiFont
+    }
+
+    // The three boxes and the field of the text in one row while they fit
+    // whole at the font; the field goes under the boxes when they do not, so
+    // that a large font cuts neither the choices nor the placeholder.
+    GridLayout {
         id: filters
+
+        // The field in its least: the placeholder and the paddings.
+        readonly property real textLeast: {
+            void filterMetrics.font;
+            return Math.ceil(filterMetrics.advanceWidth(textFilter.placeholderText)) + textFilter.leftPadding + textFilter.rightPadding;
+        }
+        readonly property bool oneRow: levelFilter.Layout.preferredWidth + sourceFilter.Layout.preferredWidth + categoryFilter.Layout.preferredWidth + textLeast + 3 * columnSpacing <= width
 
         objectName: "logFilters"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: 8
-        spacing: 8
+        columns: oneRow ? 4 : 3
+        columnSpacing: 8
+        rowSpacing: 8
 
         RoostComboBox {
-            minHeight: 28
+            id: levelFilter
+            minHeight: Roost.theme.iconButtonSize
             topPadding: 0
             bottomPadding: 0
+
             objectName: "logLevelFilter"
             focus: true
-            Layout.preferredWidth: 150
+            Layout.preferredWidth: Math.max(150, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.levelChoices
@@ -191,11 +212,14 @@ FocusScope {
         }
 
         RoostComboBox {
-            minHeight: 28
+            id: sourceFilter
+            minHeight: Roost.theme.iconButtonSize
             topPadding: 0
             bottomPadding: 0
+
             objectName: "logSourceFilter"
-            Layout.preferredWidth: 130
+            Layout.preferredWidth: Math.max(130, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.sourceChoices
@@ -205,11 +229,14 @@ FocusScope {
         }
 
         RoostComboBox {
-            minHeight: 28
+            id: categoryFilter
+            minHeight: Roost.theme.iconButtonSize
             topPadding: 0
             bottomPadding: 0
+
             objectName: "logCategoryFilter"
-            Layout.preferredWidth: 200
+            Layout.preferredWidth: Math.max(200, widestWidth)
+            Layout.fillWidth: !filters.oneRow
             textRole: "text"
             valueRole: "value"
             model: root.categoryChoices
@@ -219,11 +246,14 @@ FocusScope {
         }
 
         RoostField {
-            minHeight: 28
+            id: textFilter
+            minHeight: Roost.theme.iconButtonSize
             topPadding: 0
             bottomPadding: 0
+
             objectName: "logTextFilter"
             Layout.fillWidth: true
+            Layout.columnSpan: filters.oneRow ? 1 : 3
             placeholderText: "Filter by text"
             text: logModel.text
             Accessible.name: "Text"

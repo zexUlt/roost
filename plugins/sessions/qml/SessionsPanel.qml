@@ -2412,7 +2412,7 @@ FocusScope {
                         objectName: "sessionsTab"
                         variant: "quiet"
                         focusPolicy: Qt.NoFocus
-                        minHeight: 32
+                        minHeight: Roost.theme.compactControlHeight
                         // The text of a chip starts where the title does (20),
                         // and three chips with counts of two digits fit the
                         // panel of 200.
@@ -2677,7 +2677,7 @@ FocusScope {
             // makes the row taller, not the next one overlap. In the compact
             // view a session row is as high as its text: the title alone, or
             // with the second line under the cursor.
-            height: isHeader ? Math.max(34, headerText.implicitHeight + 8) : sessionsList.compact ? lines.implicitHeight + 2 * textPadding : Math.max(Roost.theme.rowHeight, lines.implicitHeight + 2 * textPadding)
+            height: isHeader ? Math.max(Roost.theme.controlHeight, headerText.implicitHeight + 8) : sessionsList.compact ? lines.implicitHeight + 2 * textPadding : Math.max(Roost.theme.rowHeight, lines.implicitHeight + 2 * textPadding)
 
             // The line between the pinned categories and the rest: on the
             // top edge of the first unpinned header, declared before the
@@ -3638,7 +3638,8 @@ FocusScope {
 
             Item {
                 width: parent.width
-                height: 38 + 4
+                // The field of the style, or the text and its paddings when that is more; and the margin below.
+                height: Math.max(Roost.theme.fieldHeight, promptLabel.implicitHeight + 16) + 4
 
                 // The frame of a field of a form (as RoostField): the hairline
                 // of `line`, which the ring of the focus replaces while the

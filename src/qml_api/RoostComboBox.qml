@@ -14,9 +14,69 @@ ComboBox {
     // The name of the box for the assistive technology.
     property string label: ""
     // The least height; the text and the paddings may make it more.
-    property real minHeight: 38
+    property real minHeight: Roost.theme.fieldHeight
+
+    // The width that shows the widest choice whole: its text, the paddings,
+    // and the arrow slot with the gap before it (both are in `rightPadding`;
+    // the field of an editable box has paddings of its own). For an owner that sizes
+    // the box: `Math.max(number, widestWidth)`.
+    readonly property real widestWidth: {
+        // Measured again when the model is replaced or a row of it changes in
+        // place (the same count, a longer name), not only when the count does.
+        void control.model;
+        void control.count;
+        void control.rowsRevision;
+        void metrics.font;
+        let widest = 0;
+        for (let at = 0; at < control.count; ++at) {
+            widest = Math.max(widest, metrics.advanceWidth(control.textAt(at)));
+        }
+        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.contentItem.leftPadding + control.contentItem.rightPadding;
+    }
+
+    // Counts the changes of the rows of a model object in place (dataChanged),
+    // which a reader of `count` does not see; a plain array has no such signal.
+    property int rowsRevision: 0
+
+    Connections {
+        target: control.model !== null && control.model !== undefined && control.model.dataChanged !== undefined ? control.model : null
+        ignoreUnknownSignals: true
+
+        function onDataChanged() {
+            control.rowsRevision++;
+        }
+
+        function onModelReset() {
+            // Later: the delegate model of the box takes the reset after this slot.
+            Qt.callLater(() => control.rowsRevision++);
+        }
+    }
+
+    FontMetrics {
+        id: metrics
+
+        font: control.font
+    }
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
+    // The arrow, two chevrons of Tabler Icons (icons/outline/selector.svg,
+    // THIRD_PARTY_LICENSES) that grow with the font. The slot is 20 wide as in
+    // Fusion at the default font and grows with it; the stock `rightPadding`
+    // already holds it, so the text is not shortened by it twice.
+    indicator: Item {
+        x: control.mirrored ? control.padding : control.width - width - control.padding
+        y: control.topPadding + (control.availableHeight - height) / 2
+        width: Math.round(20 * Roost.theme.fontScale)
+        height: Math.round(16 * Roost.theme.fontScale)
+
+        Icon {
+            objectName: "comboArrow"
+            anchors.centerIn: parent
+            size: parent.height
+            color: control.enabled ? Roost.theme.textSecondary : Roost.theme.textMuted
+            paths: '<path d="M8 9l4 -4l4 4"/><path d="M16 15l-4 4l-4 -4"/>'
+        }
+    }
     leftPadding: 12
     // As the text field of RoostField: a large font grows the box past 38.
     topPadding: 4
@@ -37,7 +97,7 @@ ComboBox {
 
         Text {
             leftPadding: 0
-            rightPadding: control.indicator.width + control.spacing
+            rightPadding: 0
             text: control.displayText
             font: control.font
             color: control.enabled ? Roost.theme.text : Roost.theme.textMuted
@@ -64,7 +124,7 @@ ComboBox {
         required property int index
 
         width: ListView.view ? ListView.view.width : control.width
-        implicitHeight: Math.max(34, implicitContentHeight + topPadding + bottomPadding)
+        implicitHeight: Math.max(Roost.theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
         leftPadding: 12
         highlighted: control.highlightedIndex === index
         font: Roost.theme.rowFont

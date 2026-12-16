@@ -95,6 +95,7 @@ Item {
     readonly property int stderrLines: 3
 
     implicitHeight: column.implicitHeight
+    Layout.minimumWidth: Math.max(eventsGroup.leastWidth, howGroup.leastWidth, commandsGroup.leastWidth)
 
     function isObject(value) {
         return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -569,6 +570,8 @@ Item {
         spacing: 8
 
         SettingsGroup {
+            id: eventsGroup
+
             title: "Notify when a session"
 
             Repeater {
@@ -611,6 +614,8 @@ Item {
         }
 
         SettingsGroup {
+            id: howGroup
+
             title: "How"
 
             // The defaults until the document is read; showDocument() sets them.

@@ -49,6 +49,7 @@
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/palette_model.hpp"
 
 using namespace roost;
@@ -840,6 +841,37 @@ private slots:
         Config_.reset();
         Socket_.reset();
         Home_.reset();
+    }
+
+    // The least size of the panel comes from the font of the interface: at
+    // uiFontSize 26 it is what twelve lines and thirty-two letters of that
+    // font ask, not a number of pixels.
+    void TheLeastSizeOfThePanelFollowsTheFont() {
+        Boot({{"open", Result(Snapshot(QJsonArray{}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const auto least = [&](const char* name) {
+            return Panel()->property(name).toDouble();
+        };
+        const double width = least("minimumWidth");
+        const double height = least("minimumHeight");
+        const QFuture<rpc::Result> writing = Api_->Store().Set(
+            QStringLiteral("settings"), QJsonObject{{"uiFontSize", 26}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result());
+        roost::Theme theme;
+        theme.followFonts({{"uiFontSize", 26}});
+        const QFontMetricsF metrics(theme.rowFont());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            least("minimumHeight") >= 2 * roost::Theme::panelPadding() +
+                                          12 * metrics.lineSpacing() &&
+                least("minimumWidth") >= 2 * roost::Theme::panelPadding() +
+                                             32 * metrics.averageCharWidth(),
+            TIMEOUT_MS);
+        QVERIFY(least("minimumHeight") > height);
+        QVERIFY(least("minimumWidth") > width);
     }
 
     void TheSnapshotAndTheItemsAreShown() {

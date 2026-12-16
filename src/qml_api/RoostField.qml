@@ -15,7 +15,7 @@ TextField {
     // The name of the field for the assistive technology.
     property string label: ""
     // The least height; the text and the paddings may make it more.
-    property real minHeight: 38
+    property real minHeight: Roost.theme.fieldHeight
 
     implicitHeight: Math.max(control.minHeight, control.contentHeight + control.topPadding + control.bottomPadding)
     leftPadding: 12

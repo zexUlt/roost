@@ -91,8 +91,33 @@ Popup {
     property int sessionsTotal: 0
     // The {agent, id} of each row of sessionModel.
     property var sessionRefs: []
-    // The height of a palette row (design.md §18): the least the list may have.
-    readonly property int rowHeight: 47
+    // The height of a palette row (design.md §18): 47, or the two lines of its
+    // text and the paddings when the font is larger; the least the list may
+    // have. Both lines may hold a label of the meta font (the key, "captures
+    // input"). Measured with labels as the row's: a label rounds its line,
+    // FontMetrics does not.
+    readonly property real rowHeight: Math.max(47, Math.max(titleProbe.implicitHeight, keyProbe.implicitHeight) + Math.max(sourceProbe.implicitHeight, keyProbe.implicitHeight) + 1 + 8)
+    Label {
+        id: titleProbe
+
+        visible: false
+        font: root.demiBold(Roost.theme.rowFont)
+        text: "M"
+    }
+    Label {
+        id: keyProbe
+
+        visible: false
+        font: Roost.theme.metaFont
+        text: "M"
+    }
+    Label {
+        id: sourceProbe
+
+        visible: false
+        font: Roost.theme.smallFont
+        text: "M"
+    }
     // The card never gets higher than this: half of the window, but not below
     // the fixed parts and one row, and not above what the window leaves after
     // a margin on each side. Whole pixels: a half pixel blurs the hairline.
@@ -646,7 +671,7 @@ Popup {
 
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.preferredHeight: 56
+            Layout.preferredHeight: Math.max(56, footerKeys.implicitHeight + footerBack.implicitHeight + 3 * spacing)
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             spacing: 4
@@ -656,6 +681,8 @@ Popup {
             }
 
             Label {
+                id: footerKeys
+
                 objectName: "paletteFooterKeys"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
@@ -663,6 +690,8 @@ Popup {
             }
 
             Label {
+                id: footerBack
+
                 objectName: "paletteFooterBack"
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
