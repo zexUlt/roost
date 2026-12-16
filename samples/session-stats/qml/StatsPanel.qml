@@ -29,7 +29,7 @@ Item {
     Column {
         anchors.fill: parent
         anchors.margins: 12
-        spacing: 6
+        spacing: 8
 
         Text {
             objectName: "totalText"

@@ -3327,7 +3327,7 @@ ApplicationWindow {
 
                             anchors.fill: parent
                             anchors.margins: 8
-                            spacing: 10
+                            spacing: 10 // grid-exception: 18-style.md, callout of plugins
 
                             // Tabler Icons' alert-triangle (THIRD_PARTY_LICENSES),
                             // its colours in the file: it reads on any theme.

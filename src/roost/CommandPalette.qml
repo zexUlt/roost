@@ -397,7 +397,7 @@ Popup {
             // The input row is the first of the card and as wide as it: it lies
             // over the field of the strip, same rect.
             Layout.preferredHeight: root.inputHeight
-            leftPadding: 39
+            leftPadding: 39 // grid-exception: 18-style.md, text after the icon of the field
             rightPadding: 12
             placeholderText: root.sessionPanel === null ? "Commands" : "Sessions, or > for commands"
             placeholderTextColor: Roost.theme.textMuted
@@ -439,7 +439,7 @@ Popup {
             Layout.topMargin: 12
             Layout.leftMargin: 20
             Layout.rightMargin: 20
-            spacing: 5
+            spacing: Roost.theme.spaceSmall
 
             Label {
                 objectName: "paletteHeading"
@@ -452,7 +452,7 @@ Popup {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: Roost.theme.space
 
                 Rectangle {
                     implicitWidth: 8

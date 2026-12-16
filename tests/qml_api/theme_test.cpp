@@ -241,6 +241,8 @@ private slots:
             {"cornerInset", 5},
             {"radiusControl", 6},
             {"radiusSmall", 5},
+            {"spaceSmall", 4},
+            {"space", 8},
             {"windowMargin", 16},
             {"panelGap", 12},
             {"panelPadding", 16},

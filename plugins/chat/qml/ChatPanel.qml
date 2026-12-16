@@ -1465,7 +1465,7 @@ FocusScope {
                                     x: 16
                                     y: 12
                                     width: parent.width - 32
-                                    spacing: 6
+                                    spacing: Roost.theme.space
 
                                     Text {
                                         objectName: "chatPlanTitle"
@@ -2168,8 +2168,8 @@ FocusScope {
                         placeholderText: root.dialogOpen ? root.dialogText : "Message"
                         leftPadding: 12
                         rightPadding: 12
-                        topPadding: 6
-                        bottomPadding: 6
+                        topPadding: Roost.theme.space
+                        bottomPadding: Roost.theme.space
                         font: Roost.theme.uiFont
                         color: Roost.theme.text
                         placeholderTextColor: Roost.theme.textMuted

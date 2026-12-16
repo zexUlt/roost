@@ -11,7 +11,7 @@
 | тесты | `.claude/rules/tests.md` |
 | потоки и TSan | `.claude/rules/threads.md` |
 | документы | `.claude/rules/docs.md` |
-| цвета, размеры, шрифты QML | 18-style.md; литерал цвета в QML ловит `tools/check_qml_colors.sh` |
+| цвета, размеры, шрифты QML | 18-style.md; литерал цвета в QML ловит `tools/check_qml_colors.sh`, отступ не из сетки 4 — `tools/check_qml_grid.sh` |
 | поведение интерфейса, клавиши | 19-ux.md, 16-keymap.md |
 | сборка, пресеты, CI | 11-build.md |
 | протокол, коды ошибок JSON-RPC | 04-protocol.md |

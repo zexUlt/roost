@@ -44,8 +44,8 @@ RoostButton {
 
     visible: popup.count > 0
     variant: "quiet"
-    leftPadding: 10
-    rightPadding: 10
+    leftPadding: 12
+    rightPadding: 12
     text: "Pull requests"
     Accessible.name: "Pull requests: " + full
     focusPolicy: Qt.NoFocus
@@ -72,7 +72,7 @@ RoostButton {
     }
 
     contentItem: Item {
-        implicitWidth: 16 + 6 + captionLabel.implicitWidth + (control.failMark ? 4 + 14 : 0)
+        implicitWidth: 16 + 8 + captionLabel.implicitWidth + (control.failMark ? 4 + 14 : 0)
         implicitHeight: 16
 
         Icon {
@@ -88,7 +88,7 @@ RoostButton {
 
             objectName: "buttonCaption"
             anchors.left: parent.left
-            anchors.leftMargin: 22
+            anchors.leftMargin: 24
             anchors.verticalCenter: parent.verticalCenter
             text: control.caption
             font: control.font
