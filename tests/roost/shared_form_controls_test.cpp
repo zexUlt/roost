@@ -17,6 +17,7 @@
 
 #include <memory>
 
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 
 Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
@@ -99,6 +100,7 @@ private slots:
                 readonly property bool longTipShown: longBox.ToolTip.visible
                 readonly property string longTipText: longBox.ToolTip.text
                 readonly property int ringToken: Roost.theme.cursorRingWidth
+                readonly property var themeObject: Roost.theme
                 readonly property real controlRadius: Roost.theme.radiusControl
                 width: 600
                 height: 400
@@ -134,6 +136,18 @@ private slots:
                     objectName: "comboEditOff"; x: 400; y: 250; width: 150; enabled: false
                     editable: true
                     model: ["info"]
+                }
+                ListModel {
+                    id: rowsModel
+                    objectName: "rowsModel"
+                    ListElement { text: "info" }
+                    ListElement { text: "warn" }
+                    ListElement { text: "error" }
+                }
+                RoostComboBox {
+                    objectName: "comboRows"; x: 400; y: 350; width: 150
+                    textRole: "text"
+                    model: rowsModel
                 }
                 MenuRow { objectName: "rowFree"; x: 0; y: 300; text: "Free" }
                 RoostMenu {
@@ -430,6 +444,43 @@ private slots:
         combo->setWidth(widest);
         QTRY_VERIFY_WITH_TIMEOUT(!choice->property("truncated").toBool(),
                                  TIMEOUT_MS);
+    }
+
+    // A row of the list that changes in place (the count stays) is measured
+    // again: `widestWidth` follows the rows, not only their count.
+    void TheWidestWidthFollowsARowChangedInPlace() {
+        QQuickItem* const combo = Find("comboRows");
+        const double before = combo->property("widestWidth").toDouble();
+        QVERIFY(QMetaObject::invokeMethod(
+            Created_->findChild<QObject*>("rowsModel"), "setProperty",
+            Q_ARG(int, 2), Q_ARG(QString, "text"),
+            Q_ARG(QVariant, "a very long name of a level")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            combo->property("widestWidth").toDouble() > before + 40,
+            TIMEOUT_MS);
+    }
+
+    // At twice the font the arrow of a box, the track and the knob of a
+    // switch and the box and the tick of a check box are twice as large: the
+    // marks grow with the text, not only the line.
+    void TheMarksOfTheControlsGrowWithTheFont() {
+        auto* const theme = qobject_cast<roost::Theme*>(
+            Created_->property("themeObject").value<QObject*>());
+        QVERIFY(theme != nullptr);
+        QQuickItem* const combo = Find("combo");
+        QQuickItem* const track =
+            Find("switch")->findChild<QQuickItem*>("switchTrack");
+        QQuickItem* const box = Part(Find("box"), "indicator");
+        const double arrow = Part(combo, "indicator")->height();
+        const double trackHeight = track->height();
+        const double boxSize = box->height();
+        QVERIFY(arrow > 0 && trackHeight > 0 && boxSize > 0);
+        theme->followFonts(
+            {{"uiFontSize", theme->defaultUiFont().pointSizeF() * 2}});
+        QTRY_COMPARE_WITH_TIMEOUT(Part(combo, "indicator")->height(), arrow * 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(track->height(), trackHeight * 2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->height(), boxSize * 2, TIMEOUT_MS);
     }
 
     // A row of the menu is `controlHeight` high at least and as high as its

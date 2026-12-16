@@ -1427,6 +1427,10 @@ private slots:
             back->mapToItem(Card(), QPointF(0, back->height())).y() <=
                 Card()->height(),
             TIMEOUT_MS);
+        // The list keeps one whole row (both its lines) in view: its least
+        // height is the row's own height at this font, not a number.
+        QTRY_VERIFY2_WITH_TIMEOUT(CurrentRowProblem().isEmpty(),
+                                  qPrintable(CurrentRowProblem()), TIMEOUT_MS);
     }
 
     // Typing from many rows to one: the card grows and shrinks downward only,

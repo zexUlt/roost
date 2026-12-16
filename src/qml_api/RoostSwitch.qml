@@ -18,7 +18,7 @@ Switch {
     // The least height; the text and the paddings may make it more.
     property real minHeight: Roost.theme.fieldHeight
 
-    implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
+    implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding, control.indicator.implicitHeight)
     font: Roost.theme.uiFont
     // The right edge stays on the row's line; the left keeps room for the ring and a hit target of 24.
     padding: 0
@@ -30,8 +30,8 @@ Switch {
         objectName: "switchTrack"
         x: control.leftPadding
         y: (control.height - height) / 2
-        implicitWidth: 40
-        implicitHeight: 22
+        implicitWidth: Math.round(40 * Roost.theme.fontScale)
+        implicitHeight: Math.round(22 * Roost.theme.fontScale)
         radius: height / 2
         border.width: control.enabled ? 0 : 1
         border.color: Roost.theme.line

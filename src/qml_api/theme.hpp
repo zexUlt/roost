@@ -131,6 +131,8 @@ class Theme : public QObject {
     // its text with the paddings (21-ui.md, "Плотность").
     Q_PROPERTY(int controlHeight READ controlHeight CONSTANT)
     Q_PROPERTY(int fieldHeight READ fieldHeight CONSTANT)
+    // A button of the chips of a tab strip, a little lower than a button.
+    Q_PROPERTY(int compactControlHeight READ compactControlHeight CONSTANT)
     Q_PROPERTY(int iconButtonSize READ iconButtonSize CONSTANT)
     Q_PROPERTY(int focusRingWidth READ focusRingWidth CONSTANT)
     Q_PROPERTY(int cursorRingWidth READ cursorRingWidth CONSTANT)
@@ -157,6 +159,10 @@ class Theme : public QObject {
     // its `font`, which the Controls and the Labels below it inherit; a plain
     // Text does not, so the panels use Label.
     Q_PROPERTY(QFont uiFont READ uiFont NOTIFY changed)
+    // How many times larger the font of the interface is than the default one
+    // (1 at the default size or below, 2 at twice it): the marks of a control
+    // (the arrow of a box, the knob of a switch, the tick) grow by it.
+    Q_PROPERTY(qreal fontScale READ fontScale NOTIFY changed)
     // The fonts without settings, read once at start (a system font changed
     // later shows after a restart): what an empty field of the settings
     // window stands for, for display only.
@@ -271,6 +277,7 @@ public:
     static constexpr int rowGap() { return 3; }
     static constexpr int controlHeight() { return 34; }
     static constexpr int fieldHeight() { return 38; }
+    static constexpr int compactControlHeight() { return 32; }
     static constexpr int iconButtonSize() { return 28; }
     static constexpr int focusRingWidth() { return 3; }
     static constexpr int cursorRingWidth() { return 2; }
@@ -307,6 +314,12 @@ public:
     QFont terminalFont() const { return TerminalFont_; }
     QString terminalOptionAsAlt() const { return TerminalOptionAsAlt_; }
     QFont uiFont() const { return UiFont_; }
+    qreal fontScale() const {
+        const qreal base = DefaultUiFont_.pointSizeF();
+        return base > 0 && UiFont_.pointSizeF() > base
+                   ? UiFont_.pointSizeF() / base
+                   : 1.0;
+    }
     QFont defaultTerminalFont() const { return DefaultTerminalFont_; }
     QFont defaultUiFont() const { return DefaultUiFont_; }
     QVariantList settingsProblems() const;

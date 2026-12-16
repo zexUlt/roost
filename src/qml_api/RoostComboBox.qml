@@ -20,13 +20,30 @@ ComboBox {
     // and the arrow with the gap before it. For an owner that sizes
     // the box: `Math.max(number, widestWidth)`.
     readonly property real widestWidth: {
+        // Measured again when the model is replaced or a row of it changes in
+        // place (the same count, a longer name), not only when the count does.
+        void control.model;
         void control.count;
+        void control.rowsRevision;
         void metrics.font;
         let widest = 0;
         for (let at = 0; at < control.count; ++at) {
             widest = Math.max(widest, metrics.advanceWidth(control.textAt(at)));
         }
-        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.indicator.width + control.spacing + 2;
+        return Math.ceil(widest) + control.leftPadding + control.rightPadding + control.indicator.width + control.spacing;
+    }
+
+    // Counts the changes of the rows of a model object in place (dataChanged),
+    // which a reader of `count` does not see; a plain array has no such signal.
+    property int rowsRevision: 0
+
+    Connections {
+        target: control.model !== null && control.model !== undefined && control.model.dataChanged !== undefined ? control.model : null
+        ignoreUnknownSignals: true
+
+        function onDataChanged() {
+            control.rowsRevision++;
+        }
     }
 
     FontMetrics {
@@ -36,6 +53,23 @@ ComboBox {
     }
 
     implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
+    // The arrow, two chevrons of Tabler Icons (icons/outline/selector.svg,
+    // THIRD_PARTY_LICENSES) that grow with the font. The slot is as wide as the
+    // one of the stock style (40), or as the arrow when that is more.
+    indicator: Item {
+        x: control.mirrored ? control.padding : control.width - width - control.padding
+        y: control.topPadding + (control.availableHeight - height) / 2
+        width: Math.max(40, height)
+        height: Math.round(16 * Roost.theme.fontScale)
+
+        Icon {
+            objectName: "comboArrow"
+            anchors.centerIn: parent
+            size: parent.height
+            color: control.enabled ? Roost.theme.textSecondary : Roost.theme.textMuted
+            paths: '<path d="M8 9l4 -4l4 4"/><path d="M16 15l-4 4l-4 -4"/>'
+        }
+    }
     leftPadding: 12
     // As the text field of RoostField: a large font grows the box past 38.
     topPadding: 4

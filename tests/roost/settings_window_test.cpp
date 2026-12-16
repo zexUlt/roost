@@ -1941,7 +1941,9 @@ private slots:
         DrawPages(*window, "dark-narrow-", true);
     }
 
-    // The text of the window that is cut: a Text that elides what it shows.
+    // The text of the window that is cut: a Text that elides what it shows, or
+    // a text field whose text is wider than the room inside its paddings (it
+    // scrolls, so an end of the text is out of sight).
     static QStringList CutTexts(const SettingsWindow& window) {
         QStringList cut;
         QList<QQuickItem*> todo{window.Window()->contentItem()};
@@ -1953,6 +1955,15 @@ private slots:
                 item->property("truncated").toBool()) {
                 cut.append(item->objectName() + ": " +
                            item->property("text").toString());
+            }
+            if (item->isVisible() && item->width() > 0 &&
+                item->metaObject()->indexOfProperty("echoMode") >= 0 &&
+                item->property("contentWidth").toReal() >
+                    item->width() - item->property("leftPadding").toReal() -
+                        item->property("rightPadding").toReal() + 0.5) {
+                cut.append(item->objectName() + ": " +
+                           item->property("text").toString() +
+                           " (wider than its field)");
             }
         }
         return cut;

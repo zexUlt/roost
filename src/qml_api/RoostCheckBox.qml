@@ -15,7 +15,7 @@ CheckBox {
     // The least height; the text and the paddings may make it more.
     property real minHeight: Roost.theme.controlHeight
 
-    implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding)
+    implicitHeight: Math.max(control.minHeight, implicitContentHeight + topPadding + bottomPadding, control.indicator.implicitHeight)
     font: Roost.theme.rowFont
     // The right edge stays on the row's line; the left keeps room for the ring and a hit target of 24.
     padding: 0
@@ -26,8 +26,8 @@ CheckBox {
     indicator: Rectangle {
         x: control.leftPadding
         y: (control.height - height) / 2
-        implicitWidth: 20
-        implicitHeight: 20
+        implicitWidth: Math.round(20 * Roost.theme.fontScale)
+        implicitHeight: Math.round(20 * Roost.theme.fontScale)
         radius: Roost.theme.radiusSmall
         color: !control.enabled ? Roost.theme.controlBackground : control.checked ? Roost.theme.primary : Roost.theme.inputBackground
         border.width: 1
@@ -38,7 +38,7 @@ CheckBox {
             objectName: "checkMark"
             anchors.centerIn: parent
             visible: control.checked
-            size: 14
+            size: Math.round(14 * Roost.theme.fontScale)
             color: control.enabled ? Roost.theme.primaryText : Roost.theme.textMuted
             paths: '<path d="M5 12l5 5l10 -10"/>'
         }

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// An item of a RoostMenu: 34 high, the hovered or highlighted one on
+// An item of a RoostMenu: `controlHeight` high or more, the hovered or highlighted one on
 // `hoverBackground`, a disabled one in `textMuted`.
 MenuItem {
     id: control

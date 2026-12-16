@@ -220,14 +220,16 @@ ApplicationWindow {
     // number, or what the font asks when it is more (20 letters and the room
     // of the padding and the arrow; the placeholder of a size field and the
     // padding), so that a large font does not cut what the control shows.
-    readonly property real comboWidth: Math.max(280, Math.ceil(20 * formMetrics.averageCharacterWidth) + 24 + 24)
+    readonly property real comboWidth: Math.max(280, Math.ceil(20 * formMetrics.averageCharacterWidth) + 24 + Math.max(40, Math.ceil(16 * Roost.theme.fontScale)))
     // The least width of a combo box when the window is narrow: the page shown
     // asks no more than the Keys page does, so the least size of the window
     // does not change with the page.
     readonly property real comboLeast: 120
     readonly property real fieldWidth: {
         void formMetrics.font;
-        return Math.max(120, Math.ceil(formMetrics.advanceWidth("default: 100000")) + 24 + 2 * Roost.theme.cursorRingWidth);
+        // The longest of the placeholders: the two sizes and the scrollback.
+        const longest = Math.max(formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)), formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)), formMetrics.advanceWidth("default: 10000"));
+        return Math.max(120, Math.ceil(longest) + 24 + 2 * Roost.theme.cursorRingWidth);
     }
     // The row the capture dialog is for, null when it is closed; and what a
     // key that another command holds waits with until "Move key".
@@ -2146,7 +2148,9 @@ ApplicationWindow {
                             id: fontRow
 
                             measureWidth: root.rowWidth
-                            controlLeast: root.comboLeast
+                            // A name longer than the usual width keeps its width: the window is
+                            // not narrower than the box that shows it whole.
+                            controlLeast: terminalFamilyBox.shownWidth > root.comboWidth ? terminalFamilyBox.shownWidth : root.comboLeast
                             title: "Terminal font"
                             help: "Used in every terminal. Monospace families are listed; any name can be typed."
                             returnTo: terminalFamilyBox
@@ -2173,10 +2177,13 @@ ApplicationWindow {
 
                                 objectName: "terminalFamilyBox"
                                 Accessible.name: fontRow.title
-                                Layout.preferredWidth: root.comboWidth
+                                // As wide as the shown name asks when that is more than the
+                                // usual width: the field scrolls a longer text, and its start is cut.
+                                readonly property real shownWidth: Math.max(root.comboWidth, Math.ceil(formMetrics.advanceWidth(root.shownFamilyText)) + leftPadding + rightPadding + indicator.width + spacing)
+                                Layout.preferredWidth: shownWidth
                                 // Fills down to its least when the row is narrow, up to its width.
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: root.comboWidth
+                                Layout.maximumWidth: shownWidth
                                 Layout.minimumWidth: root.comboLeast
                                 editable: true
                                 onActivated: index => root.commitFamily(textAt(index))
@@ -2629,7 +2636,7 @@ ApplicationWindow {
 
                                 objectName: "focusPresetBox"
                                 Accessible.name: focusRow.title
-                                Layout.preferredWidth: root.fieldWidth
+                                Layout.preferredWidth: Math.max(root.fieldWidth, widestWidth)
                                 model: ["Base", "Contrast", "Custom"]
                                 onActivated: index => {
                                     const preset = root.focusPresets[index];

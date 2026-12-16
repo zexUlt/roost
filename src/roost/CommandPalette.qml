@@ -91,8 +91,25 @@ Popup {
     property int sessionsTotal: 0
     // The {agent, id} of each row of sessionModel.
     property var sessionRefs: []
-    // The height of a palette row (design.md §18): the least the list may have.
-    readonly property int rowHeight: 47
+    // The height of a palette row (design.md §18): 47, or the two lines of its
+    // text and the paddings when the font is larger; the least the list may
+    // have.
+    readonly property real rowHeight: Math.max(47, Math.max(titleMetrics.height, keyMetrics.height) + sourceMetrics.height + 1 + 8)
+    FontMetrics {
+        id: titleMetrics
+
+        font: root.demiBold(Roost.theme.rowFont)
+    }
+    FontMetrics {
+        id: keyMetrics
+
+        font: Roost.theme.metaFont
+    }
+    FontMetrics {
+        id: sourceMetrics
+
+        font: Roost.theme.smallFont
+    }
     // The card never gets higher than this: half of the window, but not below
     // the fixed parts and one row, and not above what the window leaves after
     // a margin on each side. Whole pixels: a half pixel blurs the hairline.

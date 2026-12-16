@@ -383,7 +383,7 @@ RowLayout {
                 required property string section
 
                 width: ListView.view.width
-                height: 24
+                height: Math.max(24, implicitHeight + 8)
                 leftPadding: 8
                 verticalAlignment: Text.AlignVCenter
                 text: section
