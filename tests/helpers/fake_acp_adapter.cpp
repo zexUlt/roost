@@ -24,6 +24,11 @@
 //
 // The service session of the limits (design.md §7), steered by quota.json:
 //   {newSession: "error"?,      `session/new` answers an error, else a session
+//                               `quota-session-<n>` (the n-th, over all runs)
+//    lateNew: true?,            the first `session/new` is answered only when
+//                               the next request of the client has come
+//    stderr: line?,             the second adapter writes it at `initialize`
+//    noCapability: true?,       `initialize` has no `agentCapabilities.quota`
 //    steps: [step...]}          the n-th `quota/status` (over all runs) does
 //                               steps[min(n, last)]:
 //       {pools: [...]}   the answer `{pools}`; with `push: {pools}` it sends
@@ -31,6 +36,8 @@
 //       {empty: true}    `{pools: []}`
 //       {error: {code, message}}
 //       {hang: true}     no answer, ever
+//       {waitForNext: true}  (any step) answers only when the next request of
+//                        the client has come (it timed out and went on)
 // `session/close` is answered with `{}`.
 //
 // It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
@@ -51,6 +58,7 @@
 #include <QProcessEnvironment>
 #include <QThread>
 
+#include <poll.h>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -159,12 +167,22 @@ void Initialize(const QJsonValue& id) {
         Reply(id, {{"result", QJsonObject{{"protocolVersion", 1}}}});
         return;
     }
-    Reply(id,
-          {{"result",
-            QJsonObject{
-                {"protocolVersion", 1},
-                {"_meta", QJsonObject{{"sessionRead",
-                                       QJsonObject{{"supported", true}}}}}}}});
+    const QString stderrLine =
+        ReadJson("quota.json").value("stderr").toString();
+    if (IsQuotaInstance() && !stderrLine.isEmpty()) {
+        std::fprintf(stderr, "%s\n", qUtf8Printable(stderrLine));
+        std::fflush(stderr);
+    }
+    const bool capable = !ReadJson("quota.json").value("noCapability").toBool();
+    Reply(
+        id,
+        {{"result",
+          QJsonObject{
+              {"protocolVersion", 1},
+              {"agentCapabilities",
+               capable ? QJsonObject{{"quota", QJsonObject{}}} : QJsonObject{}},
+              {"_meta", QJsonObject{{"sessionRead",
+                                     QJsonObject{{"supported", true}}}}}}}});
 }
 
 void ReadSession(const QJsonValue& id, const QJsonObject& params) {
@@ -258,13 +276,42 @@ void Read(const QJsonValue& id, const QJsonObject& params) {
     mark("end");
 }
 
+// The n-th call of `name` (over all runs), from 0.
+int Count(const QString& name) {
+    int n = 0;
+    {
+        QFile counter(ControlDirectory() + u'/' + name);
+        if (counter.open(QIODevice::ReadOnly)) {
+            n = counter.readAll().trimmed().toInt();
+        }
+    }
+    QFile counter(ControlDirectory() + u'/' + name);
+    if (counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        counter.write(QByteArray::number(n + 1));
+    }
+    return n;
+}
+
+// Until the client has written the next line (or closed the pipe).
+void WaitForNextRequest() {
+    pollfd input{STDIN_FILENO, POLLIN, 0};
+    while (::poll(&input, 1, 10) == 0) {
+    }
+}
+
 void NewSession(const QJsonValue& id) {
+    const int n = Count(QStringLiteral("quota-new.count"));
+    if (n == 0 && ReadJson("quota.json").value("lateNew").toBool()) {
+        WaitForNextRequest();
+    }
     if (ReadJson("quota.json").value("newSession").toString() == "error") {
         Reply(id, {{"error", QJsonObject{{"code", -32603},
                                          {"message", "cannot start claude"}}}});
         return;
     }
-    Reply(id, {{"result", QJsonObject{{"sessionId", "quota-session"}}}});
+    Reply(id, {{"result",
+                QJsonObject{{"sessionId",
+                             QStringLiteral("quota-session-%1").arg(n)}}}});
 }
 
 void QuotaStatus(const QJsonValue& id) {
@@ -285,6 +332,9 @@ void QuotaStatus(const QJsonValue& id) {
     const QJsonObject step =
         steps.isEmpty() ? QJsonObject{{"empty", true}}
                         : steps.at(qMin(n, steps.size() - 1)).toObject();
+    if (step.value("waitForNext").toBool()) {
+        WaitForNextRequest();
+    }
     if (step.value("hang").toBool()) {
         Hang();
     }

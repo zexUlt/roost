@@ -336,14 +336,13 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
       Host_(std::move(host)),
       Options_(options),
       Reader_([this] { return Start(); }, options.Reader),
-      QuotaReader_([this] { return QuotaStart(); }, options.Reader),
-      Quota_(QuotaReader_,
-             {.Poll = options.QuotaPoll,
-              .BackoffMax = options.QuotaBackoffMax,
-              .RequestTimeout = options.QuotaRequestTimeout,
-              .Cwd = QDir::homePath(),
-              .Enabled = !ClaudePath().isEmpty(),
-              .Now = [] { return QDateTime::currentSecsSinceEpoch(); }}) {
+      QuotaReader_([this] { return QuotaStart(); },
+                   QuotaReaderOptions(options)),
+      Quota_(QuotaReader_, {.Poll = options.QuotaPoll,
+                            .BackoffMax = options.QuotaBackoffMax,
+                            .RequestTimeout = options.QuotaRequestTimeout,
+                            .Cwd = QDir::homePath(),
+                            .Now = [this] { return Now(); }}) {
     // The limits changed: every status line runs again, as for a new turn.
     connect(&Quota_, &QuotaWatcher::Changed, this, [this] {
         for (auto& [id, chat] : Chats_) {
@@ -360,8 +359,11 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
         QuotaReader_.Start();
     });
     // The adapter of the limits lives as long as the one that reads.
-    connect(&Reader_, &AcpReader::Exited, this,
-            [this] { QuotaReader_.Stop(); });
+    connect(&Reader_, &AcpReader::Exited, this, [this] {
+        QuotaReader_.Stop();
+        // No restart of it while the reader is gone.
+        Quota_.Stop();
+    });
     connect(&Reader_, &AcpReader::Failed, this,
             [this](const QString& problem, bool beforeAnswer) {
                 // An adapter of this very install that dies before it says a
@@ -398,6 +400,18 @@ QString ChatSessions::ClaudePath() const {
     return QStandardPaths::findExecutable(Options_.ClaudeProgram);
 }
 
+qint64 ChatSessions::Now() const {
+    return Options_.Clock ? Options_.Clock()
+                          : QDateTime::currentSecsSinceEpoch();
+}
+
+AcpReader::Options ChatSessions::QuotaReaderOptions(
+    const ChatOptions& options) {
+    AcpReader::Options reader = options.Reader;
+    reader.LogName = "claude-acp quota";
+    return reader;
+}
+
 std::optional<AcpStart> ChatSessions::Start() const { return AdapterStart({}); }
 
 std::optional<AcpStart> ChatSessions::QuotaStart() const {
@@ -414,20 +428,22 @@ std::optional<AcpStart> ChatSessions::AdapterStart(
     if (program.isEmpty()) {
         return std::nullopt;
     }
-    // Nothing is inherited: the adapter gets what design.md §7 lists. The
+    // The reader gets what design.md §7 lists and nothing is inherited. The
     // path of `claude` leads nowhere, so that the adapter does not run one.
-    // The adapter of the limits is the one that gets the person's `claude`
-    // (and the directory of it in PATH after the system's, for the `node` of a
-    // script): it runs one for its service session, the reader never does.
+    // The adapter of the limits runs the person's `claude` for its service
+    // session, the way `claude agents` runs it: with the whole environment of
+    // the backend (USER, LANG, TMPDIR, proxies, certificates and ANTHROPIC_*
+    // that its login may need).
     QProcessEnvironment environment;
-    environment.insert(Key("HOME"), QDir::homePath());
-    environment.insert(Key("PATH"), claude.isEmpty()
-                                        ? Key("/usr/bin:/bin")
-                                        : Key("/usr/bin:/bin:") +
-                                              QFileInfo(claude).absolutePath());
-    if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        !config.isEmpty()) {
-        environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
+    if (claude.isEmpty()) {
+        environment.insert(Key("HOME"), QDir::homePath());
+        environment.insert(Key("PATH"), Key("/usr/bin:/bin"));
+        if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            !config.isEmpty()) {
+            environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
+        }
+    } else {
+        environment = QProcessEnvironment::systemEnvironment();
     }
     environment.insert(Key("CLAUDE_AGENT_ACP_PROTOCOL"), Key("v1"));
     environment.insert(Key("CLAUDE_CODE_EXECUTABLE"),
@@ -557,7 +573,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
-    session.Limits = Quota_.Limits().Live(QDateTime::currentSecsSinceEpoch());
+    session.Limits = Quota_.Limits().Live(Now());
     chat.Line->SetSession(session);
 }
 

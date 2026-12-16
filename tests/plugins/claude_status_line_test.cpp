@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "claude/backend/quota_status.hpp"
 #include "claude/backend/status_line.hpp"
 
 constexpr int TIMEOUT_MS = 10000;
@@ -556,6 +557,22 @@ private slots:
         QVERIFY(limits.SevenDay);
         QCOMPARE(limits.SevenDay->UsedPercentage, 41.2);
         QCOMPARE(limits.SevenDay->ResetsAt, 1'893'974'400);
+    }
+
+    // The wait after a failure of the limits doubles from the poll up to the
+    // maximum, and does not overflow.
+    void TheWaitAfterFailuresDoublesUpToTheMaximum() {
+        using std::chrono::milliseconds;
+        const auto wait = [](int failures) {
+            return QuotaBackoff(milliseconds(90), milliseconds(1000), failures)
+                .count();
+        };
+        QCOMPARE(wait(0), 90);
+        QCOMPARE(wait(1), 180);
+        QCOMPARE(wait(2), 360);
+        QCOMPARE(wait(3), 720);
+        QCOMPARE(wait(4), 1000);
+        QCOMPARE(wait(1000), 1000);
     }
 
     void AnAnswerWithNoDataOrWrongTypesGivesNoLimits() {

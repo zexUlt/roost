@@ -82,6 +82,8 @@ public:
         std::chrono::milliseconds Timeout{30'000};
         // Crashes and timeouts in a row after which the reader gives up.
         int MaxFailures = 3;
+        // The prefix of the lines of the adapter in the log.
+        const char* LogName = "claude-acp";
     };
 
     AcpReader(StartSource source, Options options, QObject* parent = nullptr);
@@ -105,6 +107,8 @@ public:
     void Stop();
 
     bool Running() const { return State_ != EState::Stopped; }
+    // The `initialize` answer has `agentCapabilities.quota`.
+    bool QuotaAdvertised() const { return QuotaAdvertised_; }
     // The adapter has answered `initialize` and runs.
     bool Initialized() const {
         return State_ == EState::Idle || State_ == EState::Reading;
@@ -140,9 +144,10 @@ signals:
     // Stop was called and the adapter still runs: the last moment for a
     // Request, which is written before the adapter is killed.
     void Stopping();
-    // The adapter process is gone (killed, crashed or stopped): the requests
-    // that were open are dropped.
-    void Exited();
+    // The adapter process is gone: the requests that were open are dropped.
+    // `unexpected`: it ended by itself (exit, crash, timeout, an oversized
+    // line), not by Stop.
+    void Exited(bool unexpected);
 
 private:
     enum class EState { Stopped, Starting, Idle, Reading };
@@ -165,7 +170,7 @@ private:
     void OnExited(const QString& how);
     void OnTimeout();
     // Kills the process; the queue stays.
-    void Kill();
+    void Kill(bool unexpected);
     // Entry going now to the callback, the reader Idle (or Stopped after a
     // kill), and the queue pumped.
     void Finish(AcpRead result);
@@ -193,6 +198,7 @@ private:
     std::unique_ptr<ChatList> List_;
     QHash<QString, QString> Cursors_;
     int Failures_ = 0;
+    bool QuotaAdvertised_ = false;
     // Lines of the adapter that are no JSON are logged once.
     bool MalformedLogged_ = false;
 };

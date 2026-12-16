@@ -42,7 +42,7 @@ AcpReader::AcpReader(StartSource source, Options options, QObject* parent)
 AcpReader::~AcpReader() {
     // The owner is going: nothing is told.
     disconnect();
-    Kill();
+    Kill(false);
 }
 
 qint64 AcpReader::Request(const QString& method, const QJsonObject& params,
@@ -88,13 +88,13 @@ void AcpReader::Stop() {
     if (Process_) {
         emit Stopping();
     }
-    Kill();
+    Kill(false);
     Queue_.clear();
     Cursors_.clear();
     Failures_ = 0;
 }
 
-void AcpReader::Kill() {
+void AcpReader::Kill(bool unexpected) {
     const bool had = Process_ != nullptr;
     Pending_.clear();
     Timer_.stop();
@@ -110,7 +110,7 @@ void AcpReader::Kill() {
     List_.reset();
     Lifeline_.reset();
     if (had) {
-        emit Exited();
+        emit Exited(unexpected);
     }
 }
 
@@ -160,7 +160,7 @@ void AcpReader::StartProcess() {
             const QString line = QString::fromUtf8(raw).trimmed();
             if (!line.isEmpty()) {
                 LastStderr_ = line;
-                qDebug("claude-acp: %s", qUtf8Printable(line));
+                qDebug("%s: %s", Options_.LogName, qUtf8Printable(line));
             }
         }
     });
@@ -246,7 +246,7 @@ void AcpReader::OnOutput() {
             const QString problem =
                 QStringLiteral("an update is larger than 16 MiB");
             const bool reading = State_ == EState::Reading;
-            Kill();
+            Kill(true);
             if (reading) {
                 // Not a crash of the adapter: it is started again by the next
                 // read.
@@ -296,7 +296,8 @@ void AcpReader::OnLine(const QByteArray& line) {
         }
         case Line::EKind::Malformed:
             if (!std::exchange(MalformedLogged_, true)) {
-                qWarning("claude-acp: a line of stdout is no JSON object");
+                qWarning("%s: a line of stdout is no JSON object",
+                         Options_.LogName);
             }
             return;
         case Line::EKind::Other: {
@@ -336,6 +337,12 @@ void AcpReader::OnInitialized(const QJsonObject& response) {
         return;
     }
     Timer_.stop();
+    QuotaAdvertised_ = response.value(Key("result"))
+                           .toObject()
+                           .value(Key("agentCapabilities"))
+                           .toObject()
+                           .value(Key("quota"))
+                           .isObject();
     State_ = EState::Idle;
     emit Answered();
     Pump();
@@ -424,7 +431,7 @@ void AcpReader::OnExited(const QString& how) {
         last.isEmpty() ? QStringLiteral("Claude ACP adapter: %1").arg(how)
                        : last;
     const EState was = State_;
-    Kill();
+    Kill(true);
     if (was == EState::Starting) {
         GiveUp(problem, true);
     } else if (was == EState::Reading) {
@@ -442,7 +449,7 @@ void AcpReader::OnTimeout() {
         QStringLiteral("Claude ACP adapter did not answer in %1")
             .arg(HowLong(Options_.Timeout));
     const EState was = State_;
-    Kill();
+    Kill(true);
     if (CountFailure()) {
         GiveUp(problem, was == EState::Starting);
     } else if (was == EState::Reading) {
