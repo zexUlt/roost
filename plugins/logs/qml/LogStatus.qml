@@ -131,7 +131,7 @@ Item {
         required property string paths
         readonly property color shown: count > 0 ? tint : Roost.theme.textMuted
 
-        spacing: 4
+        spacing: Roost.theme.spaceSmall
 
         Icon {
             objectName: "logStatusIcon"

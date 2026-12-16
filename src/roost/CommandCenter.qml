@@ -43,7 +43,7 @@ RoostButton {
     ToolTip.text: key === "" ? text : text + " · " + key + (sessions ? " commands" : "")
 
     contentItem: Row {
-        spacing: 8
+        spacing: Roost.theme.space
 
         // Tabler Icons, icons/outline/search.svg (THIRD_PARTY_LICENSES).
         Icon {

@@ -104,13 +104,13 @@ Dialog {
     footer: DialogButtonBox {
         padding: Roost.theme.panelPadding
         topPadding: 0
-        spacing: 8
+        spacing: Roost.theme.space
         background: null
         delegate: FormButton {}
     }
 
     contentItem: ColumnLayout {
-        spacing: 8
+        spacing: Roost.theme.space
 
         Label {
             objectName: "linkEditorEmpty"
@@ -134,7 +134,7 @@ Dialog {
                 readonly property var options: root.optionsOf(modelData)
 
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Roost.theme.space
 
                 Label {
                     objectName: "linkInputLabel"

@@ -102,7 +102,7 @@ RoostButton {
             objectName: "failingMark"
             visible: control.failMark
             anchors.left: captionLabel.right
-            anchors.leftMargin: 4
+            anchors.leftMargin: Roost.theme.spaceSmall
             anchors.verticalCenter: parent.verticalCenter
             size: 14
             color: control.textColor

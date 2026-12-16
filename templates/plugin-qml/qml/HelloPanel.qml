@@ -13,7 +13,7 @@ Item {
 
     Column {
         anchors.centerIn: parent
-        spacing: 8
+        spacing: Roost.theme.space
 
         Label {
             objectName: "pluginIdText"

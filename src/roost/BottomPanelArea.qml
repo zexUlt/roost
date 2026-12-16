@@ -69,8 +69,8 @@ Item {
     }
 
     // The room above and below a line of text in the header, and at its ends.
-    readonly property int verticalPadding: 4
-    readonly property int horizontalPadding: 8
+    readonly property int verticalPadding: Roost.theme.spaceSmall
+    readonly property int horizontalPadding: Roost.theme.space
     // The lines the body is at least as high as, and those it has at first.
     readonly property int minimumLines: 3
     readonly property int defaultLines: 10
@@ -145,7 +145,7 @@ Item {
         anchors.leftMargin: area.horizontalPadding
         anchors.rightMargin: area.horizontalPadding
         height: area.headerHeight
-        spacing: 8
+        spacing: Roost.theme.space
 
         Label {
             objectName: "bottomPanelTitle"

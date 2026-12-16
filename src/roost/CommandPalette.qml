@@ -484,8 +484,8 @@ Popup {
             // One row at least, so a small window does not take the chosen
             // row away.
             Layout.minimumHeight: Math.min(root.rowHeight, contentHeight)
-            Layout.topMargin: 8
-            Layout.bottomMargin: 8
+            Layout.topMargin: Roost.theme.space
+            Layout.bottomMargin: Roost.theme.space
             Layout.leftMargin: Roost.theme.panelPadding
             Layout.rightMargin: Roost.theme.panelPadding
             clip: true
@@ -534,8 +534,8 @@ Popup {
                 objectName: "paletteRow"
                 width: ListView.view.width
                 implicitHeight: Math.max(root.rowHeight, contentItem.implicitHeight + topPadding + bottomPadding)
-                topPadding: 4
-                bottomPadding: 4
+                topPadding: Roost.theme.spaceSmall
+                bottomPadding: Roost.theme.spaceSmall
                 leftPadding: 12
                 rightPadding: 12
                 highlighted: ListView.isCurrentItem
@@ -554,7 +554,7 @@ Popup {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: Roost.theme.space
 
                         Label {
                             objectName: "paletteTitle"
@@ -583,7 +583,7 @@ Popup {
                     // marks of its key. The marks do not elide; the id does.
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: Roost.theme.space
 
                         // As the meta line of the head of the terminal ("state ·
                         // cwd", 06-panels.md): a folder is cut in the middle,
@@ -650,7 +650,7 @@ Popup {
 
             objectName: "paletteEmpty"
             Layout.leftMargin: Roost.theme.panelPadding + 12
-            Layout.bottomMargin: 8
+            Layout.bottomMargin: Roost.theme.space
             visible: list.count === 0
             font: Roost.theme.metaFont
             color: Roost.theme.textMuted
@@ -674,7 +674,7 @@ Popup {
             Layout.preferredHeight: Math.max(56, footerKeys.implicitHeight + footerBack.implicitHeight + 3 * spacing)
             Layout.leftMargin: 20
             Layout.rightMargin: 20
-            spacing: 4
+            spacing: Roost.theme.spaceSmall
 
             Item {
                 Layout.fillHeight: true
