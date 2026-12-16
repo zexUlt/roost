@@ -2691,7 +2691,10 @@ private slots:
         Quota(QJsonArray{Step(Pools(23.5, 41.2))});
         QVERIFY(StartBackend({"--quota-poll-ms", "50"}));
         QVERIFY(Backend_.Open().contains("result"));
-        // The barrier: the reader answered, which is when it would start.
+        // The barrier is weak: the decision is made when the reader answers,
+        // but the spawn is asynchronous, so this case can pass without the
+        // check of the setting. TheAdapterOfTheLimitsEndsWhenNoStatusLineIsLeft
+        // fails without it.
         QTRY_VERIFY_WITH_TIMEOUT(!AcpRequests("initialize").isEmpty(),
                                  TIMEOUT_MS);
         QVERIFY(Backend_.Close().contains("result"));
