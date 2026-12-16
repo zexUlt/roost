@@ -1219,6 +1219,56 @@ private slots:
                  QString());
     }
 
+    // An image that no file matches costs one hash of each file, not one per
+    // read; a new image or a new file is looked at again.
+    void AnImageThatNeverMatchesHashesEachFileOnce() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        WriteAll(directory.filePath("a.png"), "OTHER!!!");
+        ChatList list;
+        const auto sendImage = [&list](const QByteArray& bytes) {
+            list.Apply(
+                {{"sessionUpdate", "user_message_chunk"},
+                 {"content",
+                  QJsonObject{{"type", "image"},
+                              {"data", QString::fromLatin1(bytes.toBase64())}}},
+                 {"messageId", "source-q"}});
+        };
+        // The directory looks old: only its mtime tells of a change.
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const auto setAge = [&directory, now](int seconds) {
+            const qint64 ms = now - seconds * 1000LL;
+            const timespec at{static_cast<time_t>(ms / 1000),
+                              static_cast<long>(ms % 1000) * 1'000'000};
+            const timespec both[2] = {at, at};
+            return utimensat(AT_FDCWD, directory.path().toUtf8().constData(),
+                             both, 0) == 0;
+        };
+        QVERIFY(setAge(60));
+        sendImage("PNGDATA1");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        list.ResolvePictures(directory.path());
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        // A new image: the listing runs again, the old file is not hashed.
+        sendImage("PNGDATA2");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        // A new file under the same mtime of the directory is not looked for;
+        // with a new mtime it is, and hashed once.
+        WriteAll(directory.filePath("b.png"), "PNGDATA1");
+        QVERIFY(setAge(60));
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 1);
+        QVERIFY(setAge(50));
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.PictureHashCount(), 2);
+        const QString found =
+            list.Items().front().value("imagePath").toString();
+        QVERIFY(found.endsWith("b.png"));
+    }
+
     // A prompt with a picture keeps no data of it: it is shown as `[image]`.
     void AnImageOfAQueuedPromptKeepsNoData() {
         QTemporaryDir directory;

@@ -359,6 +359,18 @@ void ChatList::ShowQueued(const QueuedPrompt& prompt) {
 }
 
 void ChatList::ResolvePictures(const QString& directory) {
+    // Nothing new to look for: same directory state, no new image.
+    const QDateTime stamp = QFileInfo(directory).lastModified();
+    // A directory changed within the last seconds is listed anyway: its mtime
+    // may not tell two changes of one tick apart.
+    if (!PicturesDirty_ && directory == PicturesDirectory_ &&
+        stamp == PicturesStamp_ &&
+        stamp.secsTo(QDateTime::currentDateTime()) > 2) {
+        return;
+    }
+    PicturesDirty_ = false;
+    PicturesDirectory_ = directory;
+    PicturesStamp_ = stamp;
     const QFileInfoList files =
         QDir(directory).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
     for (const auto& [seq, digest] : ImageDigests_) {
@@ -373,11 +385,21 @@ void ChatList::ResolvePictures(const QString& directory) {
             if (file.size() != digest.first || file.isSymLink()) {
                 continue;
             }
-            QFile opened(file.filePath());
-            if (!opened.open(QIODevice::ReadOnly) ||
-                QCryptographicHash::hash(opened.readAll(),
-                                         QCryptographicHash::Sha1) !=
-                    digest.second) {
+            // shortcut: keyed by size and mtime, a rewrite within the same
+            // mtime tick is not noticed.
+            PictureHash& cached = PictureHashes_[file.filePath()];
+            if (cached.Mtime != file.lastModified() ||
+                cached.Size != file.size()) {
+                QFile opened(file.filePath());
+                if (!opened.open(QIODevice::ReadOnly)) {
+                    continue;
+                }
+                cached = {file.size(), file.lastModified(),
+                          QCryptographicHash::hash(opened.readAll(),
+                                                   QCryptographicHash::Sha1)};
+                ++PictureHashCount_;
+            }
+            if (cached.Digest != digest.second) {
                 continue;
             }
             item.insert(Key("imagePath"), file.filePath());
@@ -508,6 +530,7 @@ void ChatList::Apply(const QJsonObject& update) {
                 ImageDigests_[NextSeq_] = {
                     bytes.size(),
                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
+                PicturesDirty_ = true;
             }
         }
     }
