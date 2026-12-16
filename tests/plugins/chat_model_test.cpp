@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include "chat/model/diff.hpp"
+#include "chat/model/item.hpp"
 #include "chat/qml_types/chat_model.hpp"
 
 using namespace roost::chat;
@@ -123,6 +124,14 @@ private slots:
     void AnAnswerForAnOldAskAfterAResetLeavesNoGap();
     void AFailureOfAnOldAskKeepsTheNewOneOpen();
     void TheImagePathIsOfAUserItemOnly();
+    void APastedBlockOfAUserItemIsAPartWithNoTags();
+    void APastedTagWithNoPairStaysInTheText();
+    void ACrLfIsALineBreakInTheParts();
+    void AnEmptyBlockAndAPairInsideAnInset();
+    void APasteOfTagsWithNoPairIsParsedAtOnce();
+    void ThePartsAreCappedInNumberAndInCharacters();
+    void ThePinnedTextIsWhatTheBubbleShows();
+    void LinesWithAQuoteMarkAreAQuotePart();
     void UnknownValuesOfAToolFallBackToTheDefaults();
     void APlanKeepsItsEntriesAndANewOneMovesToTheEnd();
     void UnknownKindsAndFieldsAreSkipped();
@@ -447,6 +456,165 @@ void ChatModelTest::TheImagePathIsOfAUserItemOnly() {
     QCOMPARE(Field(model, 0, "imagePath").toString(), "/tmp/a.png");
     QVERIFY(!Field(model, 1, "imagePath").isValid());
     QVERIFY(!Field(model, 2, "imagePath").isValid());
+}
+
+namespace {
+
+// "kind:text" of each part, joined with "|".
+QString FlatParts(const QVariantList& parts) {
+    QStringList flat;
+    for (const QVariant& part : parts) {
+        const QVariantMap map = part.toMap();
+        // A pasted part shows its own parts in brackets.
+        flat.append(map.value("kind").toString() + ":" +
+                    (map.contains("parts")
+                         ? "[" + FlatParts(map.value("parts").toList()) + "]"
+                         : map.value("text").toString()));
+    }
+    return flat.join('|');
+}
+
+QString Flat(const QString& text) {
+    return FlatParts(roost::chat::UserTextParts(text));
+}
+
+}  // namespace
+
+void ChatModelTest::APastedBlockOfAUserItemIsAPartWithNoTags() {
+    QCOMPARE(Flat("see\n<pasted_content id=\"5cd8\">\nlog 1\nlog 2\n"
+                  "</pasted_content id=\"5cd8\">\nand why?"),
+             "text:see|pasted:[text:log 1\nlog 2]|text:and why?");
+    QCOMPARE(Flat("<pasted_content id=\"a\">A</pasted_content id=\"a\">"
+                  " x <pasted_content id=\"b\">B</pasted_content id=\"b\">"),
+             "pasted:[text:A]|text: x |pasted:[text:B]");
+    QCOMPARE(Flat("plain\ntext"), "text:plain\ntext");
+    // The item of the model has them, and the text is as it was.
+    QVariantMap user{
+        {"id", "c0"},
+        {"seq", 0},
+        {"kind", "user"},
+        {"text", "<pasted_content id=\"1\">P</pasted_content id=\"1\">"}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {user}));
+    QCOMPARE(Field(model, 0, "parts").toList().size(), 1);
+    QCOMPARE(Field(model, 0, "parts").toList().at(0).toMap().value("kind"),
+             "pasted");
+    QVERIFY(Field(model, 0, "text").toString().contains("<pasted_content"));
+}
+
+void ChatModelTest::APastedTagWithNoPairStaysInTheText() {
+    QCOMPARE(Flat("a <pasted_content id=\"1\">b"),
+             "text:a <pasted_content id=\"1\">b");
+    QCOMPARE(Flat("<pasted_content id=\"1\">b</pasted_content id=\"2\">"),
+             "text:<pasted_content id=\"1\">b</pasted_content id=\"2\">");
+    // An open with no pair, then a pair.
+    QCOMPARE(Flat("<pasted_content id=\"1\">x <pasted_content id=\"2\">y"
+                  "</pasted_content id=\"2\">"),
+             "text:<pasted_content id=\"1\">x |pasted:[text:y]");
+}
+
+void ChatModelTest::ACrLfIsALineBreakInTheParts() {
+    QCOMPARE(Flat("see\r\n<pasted_content id=\"1\">\r\nlog 1\r\nlog 2\r\n"
+                  "</pasted_content id=\"1\">\r\nwhy?"),
+             "text:see|pasted:[text:log 1\nlog 2]|text:why?");
+    QCOMPARE(Flat("> a\r\n> b\r\nc\r\nd"), "quote:a\nb|text:c\nd");
+}
+
+// Kept as it was: a block with nothing in it is no part and its tags go (the
+// text round it stays two parts); the
+// first close of the same id ends a block, so a pair with another id inside is
+// text of the inset, tags as they are.
+void ChatModelTest::AnEmptyBlockAndAPairInsideAnInset() {
+    QCOMPARE(Flat("a<pasted_content id=\"1\"></pasted_content id=\"1\">b"),
+             "text:a|text:b");
+    QCOMPARE(Flat("<pasted_content id=\"1\">\n\n</pasted_content id=\"1\">"),
+             "");
+    QCOMPARE(Flat("<pasted_content id=\"1\">x<pasted_content id=\"2\">y"
+                  "</pasted_content id=\"2\">z</pasted_content id=\"1\">"),
+             "pasted:[text:x<pasted_content id=\"2\">y"
+             "</pasted_content id=\"2\">z]");
+}
+
+// A lot of opens with no close: each is looked up among the closes of its own
+// id, so the work does not grow with the square of the text.
+void ChatModelTest::APasteOfTagsWithNoPairIsParsedAtOnce() {
+    const QString open = "<pasted_content id=\"a\">\n";
+    QString text;
+    while (text.size() < 60000) {
+        text += open;
+    }
+    const QVariantList parts = roost::chat::UserTextParts(text);
+    QCOMPARE(parts.size(), 1);
+    QCOMPARE(parts.at(0).toMap().value("text").toString(), text);
+    // Opens of many ids, and the close of the last one only.
+    QString many;
+    for (int id = 0; many.size() < 60000; ++id) {
+        many += QString("<pasted_content id=\"%1\">").arg(id);
+    }
+    many += "</pasted_content id=\"0\">";
+    QCOMPARE(roost::chat::UserTextParts(many).size(), 1);
+    QCOMPARE(roost::chat::UserTextParts(many).at(0).toMap().value("kind"),
+             "pasted");
+}
+
+void ChatModelTest::ThePartsAreCappedInNumberAndInCharacters() {
+    QString lines;
+    while (lines.size() < 100000) {
+        lines += "> q\nx\n";
+    }
+    const QVariantList parts = roost::chat::UserTextParts(lines);
+    QVERIFY2(parts.size() <= 70, qPrintable(QString::number(parts.size())));
+    QVERIFY(parts.size() >= 60);
+    // The rest of the lines is one text part as it is, not dropped.
+    const QVariantMap last = parts.last().toMap();
+    QCOMPARE(last.value("kind"), "text");
+    QVERIFY(last.value("text").toString().contains("> q\nx\n> q"));
+    qsizetype total = 0;
+    for (const QVariant& part : parts) {
+        total += part.toMap().value("text").toString().size();
+    }
+    QVERIFY(total <= 65536);
+    QVERIFY(total > 50000);
+    // The same for the parts of blocks.
+    QString blocks;
+    for (int id = 0; id < 500; ++id) {
+        blocks += QString(
+                      "<pasted_content id=\"%1\">p</pasted_content "
+                      "id=\"%1\">\n")
+                      .arg(id);
+    }
+    const QVariantList many = roost::chat::UserTextParts(blocks);
+    QVERIFY2(many.size() <= 70, qPrintable(QString::number(many.size())));
+    // The item keeps the whole text for what needs the original.
+    QVariantMap user{
+        {"id", "c0"}, {"seq", 0}, {"kind", "user"}, {"text", lines}};
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {user}));
+    QCOMPARE(Field(model, 0, "text").toString(), lines);
+}
+
+void ChatModelTest::ThePinnedTextIsWhatTheBubbleShows() {
+    const QString raw =
+        "see\n<pasted_content id=\"1\">\n> a\nb\n</pasted_content id=\"1\">\n"
+        "> why?";
+    ChatModel model;
+    QSignalSpy changed(&model, &ChatModel::lastUserChanged);
+    model.applySnapshot(Snapshot(1, {Text(0, "user", raw)}));
+    QCOMPARE(model.lastUserShown(), "see\na\nb\nwhy?");
+    // The original is for copying.
+    QCOMPARE(model.lastUserText(), raw);
+}
+
+void ChatModelTest::LinesWithAQuoteMarkAreAQuotePart() {
+    QCOMPARE(Flat("> `one`\n> two\nreply\n>\n> three"),
+             "quote:`one`\ntwo|text:reply|quote:\nthree");
+    // A quote inside a pasted block is a quote part of the block, the rest of
+    // the paste stays as it is.
+    QCOMPARE(Flat("<pasted_content id=\"1\">\nhead\n> `a`\n> b\ntail\n"
+                  "</pasted_content id=\"1\">\nwhy?"),
+             "pasted:[text:head|quote:`a`\nb|text:tail]|text:why?");
+    QCOMPARE(Flat("<pasted_content id=\"1\">> q</pasted_content id=\"1\">"),
+             "pasted:[quote:q]");
 }
 
 void ChatModelTest::UnknownValuesOfAToolFallBackToTheDefaults() {

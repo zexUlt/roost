@@ -44,6 +44,9 @@ class ChatModel : public QAbstractListModel {
     // list has none. The panel pins it above the feed once it has scrolled out.
     Q_PROPERTY(int lastUserRow READ lastUserRow NOTIFY lastUserChanged)
     Q_PROPERTY(QString lastUserText READ lastUserText NOTIFY lastUserChanged)
+    // The same text as the bubble shows it: no `<pasted_content>` tags, no ">"
+    // quote marks. `lastUserText` stays the original.
+    Q_PROPERTY(QString lastUserShown READ lastUserShown NOTIFY lastUserChanged)
     // The state of the session from the last `status`: working, blocked, idle,
     // done, failed or removed; empty before the first. `detail` is what a
     // blocked session waits for, `problem` why the session is not read; both
@@ -51,14 +54,10 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QString state READ state NOTIFY statusChanged)
     Q_PROPERTY(QString detail READ detail NOTIFY statusChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY statusChanged)
-    // The footer of the chat, from the same `status`: the model id of the
-    // last assistant message and its short name (`claude-opus-5-5` is `Opus
-    // 5.5`, an id of another shape is its own name); the permission mode as
+    // The footer of the chat, from the same `status`: the permission mode as
     // the transcript names it and its label (empty for `default` and for none
-    // yet; a mode that is not known is its own label). All empty when the
+    // yet; a mode that is not known is its own label). Both empty when the
     // event has none.
-    Q_PROPERTY(QString modelId READ modelId NOTIFY statusChanged)
-    Q_PROPERTY(QString modelName READ modelName NOTIFY statusChanged)
     Q_PROPERTY(QString mode READ mode NOTIFY statusChanged)
     Q_PROPERTY(QString modeName READ modeName NOTIFY statusChanged)
     // The background work of the session from `status`: the running subagents,
@@ -94,11 +93,10 @@ public:
     qlonglong rev() const { return Rev_; }
     int lastUserRow() const { return LastUserRow_; }
     QString lastUserText() const { return LastUserText_; }
+    QString lastUserShown() const { return LastUserShown_; }
     QString state() const { return State_; }
     QString detail() const { return Detail_; }
     QString problem() const { return Problem_; }
-    QString modelId() const { return ModelId_; }
-    QString modelName() const;
     QString mode() const { return Mode_; }
     QString modeName() const;
     QVariantList work() const { return Work_; }
@@ -186,6 +184,7 @@ private:
     qlonglong Rev_ = 0;
     int LastUserRow_ = -1;
     QString LastUserText_;
+    QString LastUserShown_;
     // The `rev` of the last snapshot or reset: older answers of `history` were
     // read from a list that is gone.
     qlonglong ResetRev_ = 0;
@@ -195,7 +194,6 @@ private:
     QString State_;
     QString Detail_;
     QString Problem_;
-    QString ModelId_;
     QString Mode_;
     QVariantList Work_;
     QVariantMap Dialog_;

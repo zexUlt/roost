@@ -1,7 +1,6 @@
 #include "chat/qml_types/chat_model.hpp"
 
 #include <QDebug>
-#include <QRegularExpression>
 
 #include <algorithm>
 #include <iterator>
@@ -17,9 +16,9 @@ namespace {
 // The roles are the fields ParseItem gives, in this order from Qt::UserRole.
 const QList<QByteArray>& roleNameList() {
     static const QList<QByteArray> NAMES = {
-        "seq",   "id",       "kind",      "at",        "text",   "level",
-        "name",  "toolKind", "title",     "input",     "status", "output",
-        "diffs", "parentId", "truncated", "imagePath", "entries"};
+        "seq",   "id",       "kind",      "at",        "text",    "level",
+        "name",  "toolKind", "title",     "input",     "status",  "output",
+        "diffs", "parentId", "truncated", "imagePath", "entries", "parts"};
     return NAMES;
 }
 
@@ -119,6 +118,8 @@ void ChatModel::refreshLastUser() {
     if (row != LastUserRow_ || text != LastUserText_) {
         LastUserRow_ = row;
         LastUserText_ = text;
+        LastUserShown_ =
+            row < 0 ? QString() : UserTextShown(last->value("parts").toList());
         emit lastUserChanged();
     }
 }
@@ -186,21 +187,6 @@ int ChatModel::rowOfItem(const QString& id) const {
                                  : static_cast<int>(found - Items_.begin());
 }
 
-QString ChatModel::modelName() const {
-    // `claude-opus-5-5`, `claude-sonnet-5`, with a date after the version.
-    static const QRegularExpression SHAPE(
-        QStringLiteral("^claude-([a-z]+)-(\\d+)(?:-(\\d{1,2}))?(?:-\\d{8})?$"));
-    const QRegularExpressionMatch match = SHAPE.match(ModelId_);
-    if (!match.hasMatch()) {
-        return ModelId_;
-    }
-    QString family = match.captured(1);
-    family[0] = family[0].toUpper();
-    const QString minor = match.captured(3);
-    return family + QLatin1Char(' ') + match.captured(2) +
-           (minor.isEmpty() ? QString() : QLatin1Char('.') + minor);
-}
-
 QString ChatModel::modeName() const {
     if (Mode_ == QStringLiteral("default")) {
         return {};
@@ -227,20 +213,18 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString state = stringOf(payload, "state");
     const QString detail = stringOf(payload, "detail");
     const QString problem = stringOf(payload, "problem");
-    const QString model = stringOf(payload, "model");
     const QString mode = stringOf(payload, "mode");
     const QVariantList work = payload.value(QStringLiteral("work")).toList();
     const QVariantMap dialog = ParseDialog(payload.value("dialog").toMap());
     const QVariantMap statusLine =
         payload.value(QStringLiteral("statusLine")).toMap();
     if (State_ != state || Detail_ != detail || Problem_ != problem ||
-        ModelId_ != model || Mode_ != mode || Work_ != work ||
-        Dialog_ != dialog || StatusLine_ != statusLine) {
+        Mode_ != mode || Work_ != work || Dialog_ != dialog ||
+        StatusLine_ != statusLine) {
         Dialog_ = dialog;
         State_ = state;
         Detail_ = detail;
         Problem_ = problem;
-        ModelId_ = model;
         Mode_ = mode;
         Work_ = work;
         StatusLine_ = statusLine;

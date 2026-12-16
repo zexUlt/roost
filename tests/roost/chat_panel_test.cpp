@@ -1856,6 +1856,19 @@ private slots:
         QVERIFY(!ToEndShown());
     }
 
+    // The strip shows the text as the bubble does: no tags, no ">" marks.
+    void ThePinnedPromptHasNoPasteTagsAndNoQuoteMarks() {
+        BootPrompt(0,
+                   "<pasted_content id=\"5cd8\">\n> log 1\nlog 2\n"
+                   "</pasted_content id=\"5cd8\">\n> why?");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PinnedShown(), TIMEOUT_MS);
+        QCOMPARE(In("chatPinnedPromptText")->property("text").toString(),
+                 QString("log 1 log 2 why?"));
+    }
+
     void AClickOnThePinnedPromptScrollsToItAndKeepsTheInput() {
         BootPrompt(5);
         if (QTest::currentTestFailed()) {
@@ -3252,7 +3265,7 @@ private slots:
     }
 
     // The footer and the status line start at the left edge of the field, in
-    // the column, on a wide window; the model is not cut.
+    // the column, on a wide window; the mode is not cut.
     void TheFooterAndTheStatusLineAreInTheColumnOfTheField() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         const QJsonArray rows = OneRow({Span("main ", 2), Span("3 changed")});
@@ -3269,7 +3282,7 @@ private slots:
         Open();
         WaitForAWidePanel();
         QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatFooterModel")) && Shown(In("chatStatusLine")),
+            Shown(In("chatFooterMode")) && Shown(In("chatStatusLine")),
             TIMEOUT_MS);
         NextFrame();
         const auto left = [&](const char* name) {
@@ -3292,10 +3305,10 @@ private slots:
         };
         QVERIFY(right("chatFooter") <= right("chatInputField") + 0.5);
         QVERIFY(right("chatStatusLine") <= right("chatInputField") + 0.5);
-        // The model has the width its text needs.
-        QQuickItem* model = In("chatFooterModel");
-        QVERIFY(!model->property("truncated").toBool());
-        QVERIFY(model->width() >= model->property("implicitWidth").toDouble());
+        // The mode has the width its text needs.
+        QQuickItem* mode = In("chatFooterMode");
+        QVERIFY(!mode->property("truncated").toBool());
+        QVERIFY(mode->width() >= mode->property("implicitWidth").toDouble());
         QVERIFY(testing::SaveSnapshot(Window(), "footer_column"));
     }
 
@@ -3697,10 +3710,9 @@ private slots:
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
-    // The footer under the input: the model and the mode of the status, by
-    // name, with the full id and the mode in the accessible name; a later
-    // status changes them, and `default` is no label.
-    void TheFooterShowsTheModelAndTheMode() {
+    // The footer shows the permission mode only: the model is in the status
+    // line of Claude Code, and showing it twice is noise.
+    void TheFooterShowsTheModeAndNotTheModel() {
         QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
         snapshot["status"] = QJsonObject{{"state", "idle"},
                                          {"model", "claude-opus-5-5"},
@@ -3716,25 +3728,20 @@ private slots:
             return accessible == nullptr ? QString()
                                          : accessible->text(QAccessible::Name);
         };
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        QCOMPARE(In("chatFooterModel")->property("text").toString(),
-                 QString("Opus 5.5"));
-        QCOMPARE(name("chatFooterModel"), QString("Model claude-opus-5-5"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterMode")), TIMEOUT_MS);
         QCOMPARE(In("chatFooterMode")->property("text").toString(),
                  QString("Accept edits"));
         QCOMPARE(name("chatFooterMode"),
                  QString("Permission mode Accept edits"));
-        QVERIFY(!In("chatFooterModel")->activeFocusOnTab());
+        QVERIFY(!In("chatFooterMode")->activeFocusOnTab());
+        QVERIFY(In("chatFooterModel") == nullptr);
         QVERIFY(testing::SaveSnapshot(Window(), "footer"));
-        // Later records: another model and mode; an id of another shape is
-        // shown as it is; the default mode has no label.
+        // Later records: another mode; the default mode has no label and,
+        // with a model and nothing else, there is no footer row.
         Publish(ONE + ".status", {{"rev", 2},
                                   {"state", "idle"},
                                   {"model", "claude-sonnet-5-5-20251001"},
                                   {"mode", "plan"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            In("chatFooterModel")->property("text").toString(),
-            QString("Sonnet 5.5"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatFooterMode")->property("text").toString(), QString("Plan"),
             TIMEOUT_MS);
@@ -3742,49 +3749,18 @@ private slots:
                                   {"state", "idle"},
                                   {"model", "my-own-model"},
                                   {"mode", "default"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            In("chatFooterModel")->property("text").toString(),
-            QString("my-own-model"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterMode")->isVisible(),
                                  TIMEOUT_MS);
+        QVERIFY(!In("chatFooter")->isVisible());
         Publish(ONE + ".status",
                 {{"rev", 4}, {"state", "idle"}, {"mode", "dream"}});
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatFooterMode")->property("text").toString(), QString("dream"),
             TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterModel")->isVisible(),
-                                 TIMEOUT_MS);
     }
 
-    // A long model id in a narrow panel is cut with an ellipsis and stays in
-    // the footer, not over the mode label.
-    void ALongModelIdIsElidedInTheFooter() {
-        QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
-        snapshot["status"] = QJsonObject{
-            {"state", "idle"},
-            {"model", "a-very-long-model-id-of-another-vendor-2026-12-14"},
-            {"mode", "acceptEdits"}};
-        Boot({{"open", Result(snapshot)}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Open();
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        Window()->resize(220, Window()->height());
-        QQuickItem* model = In("chatFooterModel");
-        QQuickItem* mode = In("chatFooterMode");
-        QQuickItem* footer = In("chatFooter");
-        QTRY_VERIFY_WITH_TIMEOUT(model->property("truncated").toBool(),
-                                 TIMEOUT_MS);
-        const auto right = [](QQuickItem* item) {
-            return item->mapToScene(QPointF(item->width(), 0)).x();
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(right(model) <= right(footer), TIMEOUT_MS);
-        QVERIFY(right(model) <= mode->mapToScene(QPointF(0, 0)).x());
-    }
-
-    // Neither a model nor a mode: no footer row.
-    void TheFooterIsHiddenWithNeitherModelNorMode() {
+    // No mode and no work: no footer row.
+    void TheFooterIsHiddenWithNoModeAndNoWork() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -3931,12 +3907,13 @@ private slots:
         const auto right = [&](QQuickItem* item) {
             return left(item) + item->width();
         };
-        const QList<QQuickItem*> row{
-            In("chatFooterModel"), In("chatFooterMode"), In("chatFooterAgents"),
-            In("chatFooterTasks")};
+        const QList<QQuickItem*> row{In("chatFooterMode"),
+                                     In("chatFooterAgents"),
+                                     In("chatFooterTasks")};
         QQuickItem* footer = In("chatFooter");
         QTRY_VERIFY_WITH_TIMEOUT(
-            In("chatFooterModel")->property("truncated").toBool(), TIMEOUT_MS);
+            In("chatFooterAgentsText")->property("truncated").toBool(),
+            TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(right(row.last()) <= right(footer) + 0.5,
                                  TIMEOUT_MS);
         for (qsizetype at = 0; at < row.size(); ++at) {
@@ -4697,6 +4674,91 @@ private slots:
         QVERIFY(output->width() > column + 50);
     }
 
+    // A pasted block of a request is an inset and a "> " line a bar, with no
+    // tags and no id in the bubble; a paste that is a quote itself (text copied
+    // from a terminal) has the bar inside the inset and no ">" at all.
+    void APastedBlockAndAQuoteInARequestHaveNoMarkup_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("light") << false << 0;
+        QTest::newRow("dark") << true << 0;
+        QTest::newRow("large") << false << 26;
+    }
+
+    void APastedBlockAndAQuoteInARequestHaveNoMarkup() {
+        QFETCH(bool, dark);
+        QFETCH(int, fontSize);
+        if (fontSize > 0) {
+            QVERIFY(WriteSettings({{"uiFontSize", fontSize}}));
+        }
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        Boot({{"open",
+               Result(Snapshot({Message(
+                   0, "user",
+                   "<pasted_content id=\"5cd8\">\n"
+                   "> The build finished with `3 warnings` and no errors, so\n"
+                   "> the next step is to run the whole suite once more and\n"
+                   "> `compare the timings` with the run from yesterday "
+                   "morning\n"
+                   "> before anything is merged into the main branch.\n"
+                   "</pasted_content id=\"5cd8\">\nwhy is it slower?")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (fontSize > 0) {
+            // The column of 80 letters of the large font is wider than 1400.
+            Window()->resize(2400, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > ColumnText() + 200,
+                                     TIMEOUT_MS);
+        } else {
+            WaitForAWidePanel();
+        }
+        const auto visibleCount = [&](const char* name) {
+            int count = 0;
+            for (QQuickItem* item : ItemsNamed(name)) {
+                count += item->isVisible() ? 1 : 0;
+            }
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatRowText").size(), 2,
+                                  TIMEOUT_MS);
+        QStringList shown;
+        for (QQuickItem* text : ItemsNamed("chatRowText")) {
+            const QString shownText = text->property("text").toString();
+            QVERIFY(!shownText.contains("<pasted_content"));
+            for (const QString& line : shownText.split('\n')) {
+                QVERIFY2(!line.startsWith('>'), qPrintable(line));
+            }
+            shown.append(shownText);
+        }
+        QVERIFY(shown.at(0).startsWith("The build finished"));
+        QVERIFY(shown.at(0).contains("`3 warnings`"));
+        QCOMPARE(shown.at(1), "why is it slower?");
+        QCOMPARE(visibleCount("chatPastedBlock"), 1);
+        QCOMPARE(visibleCount("chatQuoteBar"), 1);
+        // The bar is inside the inset.
+        QQuickItem* inset = ItemsNamed("chatPastedBlock").first();
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* item : ItemsNamed("chatQuoteBar")) {
+            bar = item->isVisible() ? item : bar;
+        }
+        QVERIFY(bar != nullptr);
+        QVERIFY(inset->boundingRect().contains(
+            inset->mapRectFromItem(bar, bar->boundingRect())));
+        QVERIFY(testing::SaveSnapshot(
+            Window(), QString::fromLatin1(QTest::currentDataTag())));
+    }
+
     // A request is a bubble that ends at the right edge of the column; a long
     // one is at most 85 % of it; the colour and the radius are the tokens.
     void ARequestIsABubbleAtTheRightOfTheColumn() {
@@ -5261,7 +5323,8 @@ private slots:
         QVERIFY(bubble != nullptr);
         const qreal line =
             QFontMetricsF(Theme()->property("rowFont").value<QFont>()).height();
-        const qreal left = text->x();
+        // The text is in a column of the parts: its place is in the bubble.
+        const qreal left = text->mapToItem(bubble, QPointF()).x();
         QCOMPARE(std::fmod(left, 4.0), 0.0);
         QVERIFY2(left >= 0.5 * line - 2,
                  qPrintable(QString("%1 < 0.5 * %2").arg(left).arg(line)));

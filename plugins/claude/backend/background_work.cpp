@@ -368,8 +368,14 @@ void BackgroundWork::Notify(const QString& text, qint64 at) {
     if (status.isEmpty() && !expired) {
         return;
     }
+    // A subagent that called SubagentHandback is done: its report is in the
+    // session, the notice only says that it had background work left.
+    // shortcut: the English words Claude Code writes now; a record field for
+    // the handback, if one appears, is the better sign.
     if (item->Kind == QStringLiteral("agent") &&
-        summary.contains(QStringLiteral("is waiting on its own background"))) {
+        summary.contains(QStringLiteral("is waiting on its own background")) &&
+        !TagOf(text, Key("result"))
+             .contains(QStringLiteral("(its SubagentHandback call)"))) {
         return;
     }
     static const QRegularExpression EXIT_CODE(

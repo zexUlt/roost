@@ -1,6 +1,7 @@
 #include "chat/model/item.hpp"
 
 #include <QMetaType>
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QVariantList>
@@ -123,6 +124,144 @@ QVariantMap ParseDialog(const QVariantMap& raw) {
     return card;
 }
 
+namespace {
+
+// What the bubble can take: more than this many parts or characters make
+// thousands of QML items for one message.
+constexpr qsizetype MAX_PARTS = 64;
+constexpr qsizetype MAX_CHARS = 65536;
+
+void AddPart(QVariantList& parts, qsizetype& count, const char* kind,
+             const QString& text) {
+    if (!text.isEmpty()) {
+        parts.append(QVariantMap{{"kind", kind}, {"text", text}});
+        ++count;
+    }
+}
+
+// Runs of lines that start with ">" are quotes (the marker and one space after
+// it dropped), the rest is text. The same inside a pasted block: text copied
+// from a terminal is often a quote itself. At MAX_PARTS the rest of the lines
+// is one text part as it is.
+void AddTextAndQuotes(QVariantList& parts, qsizetype& count,
+                      const QString& text) {
+    QStringList run;
+    bool quoting = false;
+    const auto flush = [&] {
+        AddPart(parts, count, quoting ? "quote" : "text", run.join('\n'));
+        run.clear();
+    };
+    const QStringList lines = text.split('\n');
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString& line = lines[i];
+        const bool quote = line.startsWith('>');
+        if (quote != quoting) {
+            flush();
+            quoting = quote;
+            if (count >= MAX_PARTS - 1) {
+                AddPart(parts, count, "text", lines.mid(i).join('\n'));
+                return;
+            }
+        }
+        run.append(quote
+                       ? line.mid(line.startsWith(QStringLiteral("> ")) ? 2 : 1)
+                       : line);
+    }
+    flush();
+}
+
+QString WithoutOneNewline(QString text, bool front, bool back) {
+    if (front && text.startsWith('\n')) {
+        text.remove(0, 1);
+    }
+    if (back && text.endsWith('\n')) {
+        text.chop(1);
+    }
+    return text;
+}
+
+void AppendShown(const QVariantList& parts, QStringList& out) {
+    for (const QVariant& part : parts) {
+        const QVariantMap map = part.toMap();
+        if (map.contains("parts")) {
+            AppendShown(map.value("parts").toList(), out);
+        } else {
+            out.append(map.value("text").toString());
+        }
+    }
+}
+
+}  // namespace
+
+QVariantList UserTextParts(const QString& original) {
+    // The pair is `<pasted_content id="X">` ... `</pasted_content id="X">` with
+    // the same X; a tag with no pair stays in the text as it is.
+    static const QRegularExpression OPEN(
+        QStringLiteral("<pasted_content id=\"([^\"<>]*)\">"));
+    static const QRegularExpression CLOSE(
+        QStringLiteral("</pasted_content id=\"([^\"<>]*)\">"));
+    QString text = original.left(MAX_CHARS);
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    // Where each close is, by id, found once: an open looks for its close
+    // among those of its id, not in the whole tail.
+    QHash<QString, QList<qsizetype>> closes;
+    for (auto it = CLOSE.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        closes[match.captured(1)].append(match.capturedStart());
+    }
+    QHash<QString, qsizetype> cursor;
+    QVariantList parts;
+    qsizetype count = 0;
+    qsizetype done = 0;
+    qsizetype from = 0;
+    while (count < MAX_PARTS - 1) {
+        const QRegularExpressionMatch open = OPEN.match(text, from);
+        if (!open.hasMatch()) {
+            break;
+        }
+        const QString id = open.captured(1);
+        const QList<qsizetype>& at = closes.value(id);
+        qsizetype& next = cursor[id];
+        while (next < at.size() && at[next] < open.capturedEnd()) {
+            ++next;
+        }
+        if (next >= at.size()) {
+            from = open.capturedEnd();
+            continue;
+        }
+        const qsizetype end = at[next];
+        const qsizetype closeSize =
+            QStringLiteral("</pasted_content id=\"%1\">").arg(id).size();
+        AddTextAndQuotes(
+            parts, count,
+            WithoutOneNewline(text.mid(done, open.capturedStart() - done),
+                              done > 0, true));
+        QVariantList inner;
+        AddTextAndQuotes(inner, count,
+                         WithoutOneNewline(text.mid(open.capturedEnd(),
+                                                    end - open.capturedEnd()),
+                                           true, true));
+        if (!inner.isEmpty()) {
+            parts.append(QVariantMap{{"kind", "pasted"}, {"parts", inner}});
+        }
+        done = end + closeSize;
+        from = done;
+    }
+    const QString rest = WithoutOneNewline(text.mid(done), done > 0, false);
+    if (count >= MAX_PARTS - 1) {
+        AddPart(parts, count, "text", rest);
+    } else {
+        AddTextAndQuotes(parts, count, rest);
+    }
+    return parts;
+}
+
+QString UserTextShown(const QVariantList& parts) {
+    QStringList out;
+    AppendShown(parts, out);
+    return out.join('\n');
+}
+
 std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     const std::optional<qlonglong> seq = WholeNumber(raw.value("seq"));
     const QString id = StringOf(raw, "id").value_or(QString());
@@ -167,6 +306,7 @@ std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     if (!isTool) {
         item.insert("text", StringOf(raw, "text").value_or(QString()));
         if (kind == QStringLiteral("user")) {
+            item.insert("parts", UserTextParts(item.value("text").toString()));
             if (const auto path = StringOf(raw, "imagePath")) {
                 item.insert("imagePath", *path);
             }

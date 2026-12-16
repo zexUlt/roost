@@ -93,6 +93,9 @@ struct StatusLineSession {
     QString ModelId;
     QString Mode;
     std::optional<TokenUsage> Usage;
+    // The file showed more than 200k tokens in the context at some turn: the
+    // window is 1M, also after `/compact` brought the tokens down.
+    bool WideWindow = false;
     qint64 Turns = 0;
     qint64 Compactions = 0;
     // The width of the chat column in characters, from the window.
@@ -102,6 +105,10 @@ struct StatusLineSession {
 // The JSON that the command reads: only what roost knows, so no cost and no
 // rate limits.
 QByteArray StatusLineJson(const StatusLineSession& session);
+
+// The context window of a model id: 1M for `[1m]`, for a model that has it by
+// default, or when the session was seen over 200k; else 200k.
+qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k);
 
 // The status line of one chat. It runs the command when the session has a new
 // assistant message, `/compact` ended, the mode or the width changed, the
