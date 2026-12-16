@@ -24,6 +24,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QMimeData>
+#include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -2643,12 +2644,13 @@ private slots:
         };
         QCOMPARE(visible("chatRowImage").size(), 1);
         QQuickItem* shown = visible("chatRowImage").first();
-        // Image.Ready; the 2:1 file fills the width of the box.
+        // Image.Ready; the 2:1 file fills the picture box, which is its size.
         QTRY_COMPARE_WITH_TIMEOUT(shown->property("status").toInt(), 1,
                                   TIMEOUT_MS);
+        QCOMPARE(shown->width(), 40.0);
+        QCOMPARE(shown->height(), 20.0);
         QCOMPARE(shown->property("paintedWidth").toDouble(), shown->width());
-        QCOMPARE(shown->property("paintedHeight").toDouble(),
-                 shown->height() / 2);
+        QCOMPARE(shown->property("paintedHeight").toDouble(), shown->height());
         QVERIFY(Shown(shown));
         // The row with no path keeps its text; the one with a path has none.
         QStringList texts;
@@ -2656,6 +2658,220 @@ private slots:
             texts.append(text->property("text").toString());
         }
         QCOMPARE(texts.count("[image]"), 1);
+    }
+
+    // The picture of a sent message fills its bubble: the bubble is as big
+    // as the picture, scaled down to the column (the aspect kept), and no
+    // `[image]` text shows next to a picture that is there.
+    void TheBubbleOfAPictureFollowsThePicture() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage small(40, 20, QImage::Format_RGB32);
+        small.fill(Qt::red);
+        QVERIFY(small.save(dir.filePath("small.png"), "PNG"));
+        QImage big(3000, 1500, QImage::Format_RGB32);
+        big.fill(Qt::blue);
+        QVERIFY(big.save(dir.filePath("big.png"), "PNG"));
+        QJsonObject one = Message(0, "user", "[image]");
+        one.insert("imagePath", dir.filePath("small.png"));
+        QJsonObject two = Message(1, "user", "[image]");
+        two.insert("imagePath", dir.filePath("big.png"));
+        // A file that is not a picture: the text is its placeholder.
+        QJsonObject broken = Message(2, "user", "[image]");
+        broken.insert("imagePath", dir.filePath("none.png"));
+        Boot(
+            {{"open", Result(Snapshot(QJsonArray{one, two, broken}, "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The row of the missing file warns, for sure, once.
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression("Cannot open: .*none\\.png"));
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        const auto bubbleOf = [](QQuickItem* picture) {
+            for (QQuickItem* up = picture->parentItem(); up != nullptr;
+                 up = up->parentItem()) {
+                if (up->objectName() == "chatRequestBubble") {
+                    return up;
+                }
+            }
+            return static_cast<QQuickItem*>(nullptr);
+        };
+        QQuickItem* smallBubble = nullptr;
+        QQuickItem* bigBubble = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* picture : ItemsNamed("chatRowImage")) {
+                    if (picture->property("status").toInt() != 1) {
+                        continue;
+                    }
+                    (picture->property("implicitWidth").toDouble() == 40
+                         ? smallBubble
+                         : bigBubble) = bubbleOf(picture);
+                }
+                return smallBubble != nullptr && bigBubble != nullptr;
+            }(),
+            TIMEOUT_MS);
+        // The small one at its own size, with no room round it.
+        QCOMPARE(smallBubble->width(), 40.0);
+        QCOMPARE(smallBubble->height(), 20.0);
+        // The big one is scaled to the column, 2:1 as the file.
+        const qreal most = smallBubble->property("most").toDouble();
+        QCOMPARE(bigBubble->width(), most);
+        QCOMPARE(bigBubble->height(), most / 2);
+        // A picture that is there is not also a text; one that is not gets
+        // its text.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                int texts = 0;
+                for (QQuickItem* text : ItemsNamed("chatRowText")) {
+                    texts += text->isVisible() &&
+                             text->property("text").toString() == "[image]";
+                }
+                return texts == 1;
+            }(),
+            TIMEOUT_MS);
+    }
+
+    // The marks of the pictures are taken off a text by the backend; a text
+    // that is left empty is no bubble.
+    void AUserMessageWithNoTextAndNoPictureTakesNoRoom() {
+        Boot(
+            {{"open", Result(Snapshot(QJsonArray{Message(0, "user", ""),
+                                                 Message(1, "assistant", "ok")},
+                                      "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ItemsNamed("chatRequestBubble").isEmpty(),
+                                 TIMEOUT_MS);
+        for (QQuickItem* bubble : ItemsNamed("chatRequestBubble")) {
+            QVERIFY(!bubble->isVisible());
+        }
+    }
+
+    // The pasted pictures stand in the column of the input, and the button
+    // that removes one is at its corner, not over its middle.
+    void ThePastedPicturesAreInTheColumnAndTheButtonDoesNotHideThem() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Window()->resize(1500, 900);
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage blue(400, 300, QImage::Format_RGB32);
+        blue.fill(Qt::blue);
+        QGuiApplication::clipboard()->setImage(blue);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QQuickItem* thumb = Thumbnails().first();
+        QQuickItem* field = In("chatInputField");
+        QQuickItem* remove = thumb->findChild<QQuickItem*>("chatImageRemove");
+        QQuickItem* picture = thumb->findChild<QQuickItem*>("chatImagePicture");
+        QVERIFY(field != nullptr && remove != nullptr && picture != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(thumb), TIMEOUT_MS);
+        const auto sceneRect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        // The layout has settled: the picture is read and the row sits just
+        // over the input.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            picture->property("status").toInt() == 1 &&
+                qAbs(sceneRect(thumb).bottom() - sceneRect(field).top()) < 40,
+            TIMEOUT_MS);
+        const QRectF column = sceneRect(field);
+        const QRectF at = sceneRect(thumb);
+        QVERIFY2(at.left() >= column.left() - 0.5 &&
+                     at.right() <= column.right() + 0.5,
+                 qPrintable(
+                     QStringLiteral("thumb %1 field %2")
+                         .arg(QDebug::toString(at), QDebug::toString(column))));
+        // The input is centered; the thumbnails start where its text starts.
+        QVERIFY2(at.left() <= column.left() + 24, "not aligned with the input");
+        const QRectF button = sceneRect(remove);
+        const QRectF pic = sceneRect(picture);
+        QVERIFY(!button.contains(pic.center()));
+        // The button covers a corner of the picture at most, not a half.
+        const QRectF covered = button.intersected(pic);
+        QVERIFY(covered.width() * covered.height() <=
+                pic.width() * pic.height() / 8);
+        QVERIFY(pic.width() >= 48 && pic.height() >= 48);
+    }
+
+    void ThePicturesOfTheChatAreDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // The input with a pasted picture, and a feed with a sent one, for a
+    // person to look at (ROOST_TEST_SNAPSHOTS names the directory).
+    void ThePicturesOfTheChatAreDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile file(Dir_->filePath("config/settings.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(R"({"theme": "test"})");
+            file.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage wide(900, 420, QImage::Format_RGB32);
+        QPainter painter(&wide);
+        painter.fillRect(wide.rect(), QColor("#3a86c8"));
+        painter.fillRect(QRect(0, 280, 900, 140), QColor("#2f9e6d"));
+        painter.setBrush(QColor("#f2c14e"));
+        painter.drawEllipse(QPoint(720, 110), 60, 60);
+        painter.end();
+        QVERIFY(wide.save(dir.filePath("wide.png"), "PNG"));
+        QJsonObject picture = Message(1, "user", "[image]");
+        picture.insert("imagePath", dir.filePath("wide.png"));
+        Boot({{"open",
+               Result(Snapshot(
+                   QJsonArray{Message(0, "user", "Look at this"), picture,
+                              Message(2, "assistant", "I see a landscape.")},
+                   "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Window()->resize(1500, 900);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* picture : ItemsNamed("chatRowImage")) {
+                    if (picture->property("status").toInt() == 1) {
+                        return true;
+                    }
+                }
+                return false;
+            }(),
+            TIMEOUT_MS);
+        QVERIFY(SaveCapture(
+            QStringLiteral("feed-%1").arg(dark ? "dark" : "light")));
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QGuiApplication::clipboard()->setImage(wide);
+        Paste();
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(Thumbnails().last()), TIMEOUT_MS);
+        QVERIFY(SaveCapture(
+            QStringLiteral("input-%1").arg(dark ? "dark" : "light")));
     }
 
     void AThumbnailIsRemovedByItsButton() {

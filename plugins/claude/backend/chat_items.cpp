@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
+#include <QUuid>
 
 #include <algorithm>
 #include <utility>
@@ -285,6 +287,8 @@ void ChatList::Evict() {
         last = FirstSeq_;
         OpenTools_.erase(last);
         ImageDigests_.erase(last);
+        ImageBytes_.erase(last);
+        ImageText_.erase(last);
         Changed_.remove(last);
         Bytes_ -= Sizes_.front();
         Sizes_.pop_front();
@@ -359,6 +363,28 @@ void ChatList::ShowQueued(const QueuedPrompt& prompt) {
     }
 }
 
+void ChatList::SetPicture(std::int64_t seq, const QString& path) {
+    Items_[static_cast<std::size_t>(seq - FirstSeq_)].insert(Key("imagePath"),
+                                                             path);
+    Replaced(seq);
+    // The mark of the picture in the text of its message goes: the picture
+    // shows in the feed.
+    const auto text = ImageText_.find(seq);
+    if (text == ImageText_.end() || text->second < FirstSeq_) {
+        return;
+    }
+    QJsonObject& item =
+        Items_[static_cast<std::size_t>(text->second - FirstSeq_)];
+    static const QRegularExpression MARK(
+        QStringLiteral(R"(\[Image #\d+\]\s*)"));
+    QString shown = item.value(Key("text")).toString();
+    if (const auto found = MARK.match(shown); found.hasMatch()) {
+        shown.remove(found.capturedStart(), found.capturedLength());
+        item.insert(Key("text"), shown.trimmed());
+        Replaced(text->second);
+    }
+}
+
 void ChatList::ResolvePictures(const QString& directory) {
     // No image waits for its file: nothing to list.
     const bool waiting =
@@ -369,6 +395,7 @@ void ChatList::ResolvePictures(const QString& directory) {
                        Key("imagePath"));
         });
     if (!waiting) {
+        ImageBytes_.clear();
         return;
     }
     const QFileInfoList files =
@@ -402,11 +429,43 @@ void ChatList::ResolvePictures(const QString& directory) {
             if (cached.Digest != digest.second) {
                 continue;
             }
-            item.insert(Key("imagePath"), file.filePath());
-            Replaced(seq);
+            SetPicture(seq, file.filePath());
             break;
         }
     }
+    // No file has the bytes: write them, so the feed has the picture.
+    for (const auto& [seq, bytes] : ImageBytes_) {
+        if (seq < FirstSeq_ || seq >= NextSeq_ ||
+            Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
+                Key("imagePath"))) {
+            continue;
+        }
+        constexpr auto ownerOnly =
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+        const QString name =
+            QUuid::createUuidV5(
+                QUuid(QStringLiteral("6b0d6a58-5c3b-4a53-9a51-3f2f5c1a7b11")),
+                ImageDigests_[seq].second)
+                .toString(QUuid::WithoutBraces) +
+            QStringLiteral(".png");
+        const QString path = directory + QLatin1Char('/') + name;
+        if (!QDir().mkpath(directory, ownerOnly | QFileDevice::ExeOwner)) {
+            continue;
+        }
+        QFile out(path);
+        if (!QFileInfo::exists(path)) {
+            if (!out.open(QIODevice::WriteOnly) ||
+                !out.setPermissions(ownerOnly) ||
+                out.write(bytes) != bytes.size()) {
+                out.close();
+                QFile::remove(path);
+                continue;
+            }
+            out.close();
+        }
+        SetPicture(seq, path);
+    }
+    ImageBytes_.clear();
 }
 
 void ChatList::Apply(const QJsonObject& update) {
@@ -440,9 +499,7 @@ void ChatList::Apply(const QJsonObject& update) {
             ImagesWithoutPath_.front() >= FirstSeq_) {
             const std::int64_t seq = ImagesWithoutPath_.front();
             ImagesWithoutPath_.pop_front();
-            Items_[static_cast<std::size_t>(seq - FirstSeq_)].insert(
-                Key("imagePath"), source);
-            Replaced(seq);
+            SetPicture(seq, source);
             return;
         }
         item.insert(Key("kind"), QStringLiteral("user"));
@@ -521,6 +578,7 @@ void ChatList::Apply(const QJsonObject& update) {
     }
     if (isImageChunk) {
         ImagesWithoutPath_.push_back(NextSeq_);
+        ImageText_[NextSeq_] = TextMessage_ == messageOfChunk ? TextSeq_ : -1;
         // The data of the adapter is `data` (base64); a too big one is no
         // sent picture.
         const QString data = content.value(Key("data")).toString();
@@ -530,10 +588,17 @@ void ChatList::Apply(const QJsonObject& update) {
                 ImageDigests_[NextSeq_] = {
                     bytes.size(),
                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
+                ImageBytes_[NextSeq_] = bytes;
             }
         }
     }
     ImageMessage_ = messageOfChunk;
+    if (kind == QStringLiteral("user_message_chunk") &&
+        item.value(Key("kind")).toString() == QStringLiteral("user") &&
+        content.value(Key("type")).toString() == QStringLiteral("text")) {
+        TextMessage_ = messageOfChunk;
+        TextSeq_ = NextSeq_;
+    }
     Push(std::move(item));
 }
 

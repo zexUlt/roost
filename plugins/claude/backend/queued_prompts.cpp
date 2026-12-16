@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "claude/backend/acp_reader.hpp"
+#include "claude/backend/chat_items.hpp"
 
 namespace roost::claude {
 
@@ -26,13 +27,23 @@ QString Key(const char* name) { return QString::fromLatin1(name); }
 // The blocks of a prompt: a string is one text block.
 QJsonArray BlocksOf(const QJsonValue& prompt) {
     if (prompt.isArray()) {
-        // An image is shown as `[image]`: its data is not kept.
+        // An image keeps its base64 `data` (as the adapter gives it) up to
+        // the size of a picture; the feed writes it to a file.
         QJsonArray blocks;
         for (const QJsonValue block : prompt.toArray()) {
-            const QString type = block.toObject().value(Key("type")).toString();
-            blocks.append(type == QStringLiteral("text")
-                              ? block
-                              : QJsonValue(QJsonObject{{Key("type"), type}}));
+            const QJsonObject object = block.toObject();
+            const QString type = object.value(Key("type")).toString();
+            QJsonObject kept{{Key("type"), type}};
+            const QString data = object.value(Key("source"))
+                                     .toObject()
+                                     .value(Key("data"))
+                                     .toString();
+            if (type == QStringLiteral("image") &&
+                data.size() <= MAX_PICTURE_BYTES * 4 / 3 + 4) {
+                kept.insert(Key("data"), data);
+            }
+            blocks.append(type == QStringLiteral("text") ? block
+                                                         : QJsonValue(kept));
         }
         return blocks;
     }

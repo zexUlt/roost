@@ -1398,11 +1398,15 @@ FocusScope {
                             required property int index
 
                             readonly property bool hasImage: typeof imagePath === "string" && imagePath !== ""
+                            // The picture could not be read: the text shows in its place.
+                            readonly property bool pictureShown: hasImage && userImage.status !== Image.Error
+                            // The marks of the pictures went from the text: nothing is left to show.
+                            readonly property bool blank: !hasImage && text === ""
                             // The room above a request: a new turn starts.
                             readonly property real gap: index > 0 ? Roost.theme.panelPadding : 0
 
                             width: ListView.view.width
-                            implicitHeight: bubble.height + gap
+                            implicitHeight: blank ? 0 : bubble.height + gap
 
                             Rectangle {
                                 id: bubble
@@ -1415,27 +1419,25 @@ FocusScope {
                                 readonly property int pad: 4 * Math.max(2, Math.round(codeTextMetrics.height / 8))
                                 y: userRow.gap
                                 x: feed.columnLeft + feed.column - 8 - width
-                                width: Math.min(most, (userRow.hasImage ? userImage.width : userText.implicitWidth) + 2 * pad)
-                                height: (userRow.hasImage ? userImage.height : userText.implicitHeight) + 2 * pad
+                                visible: !userRow.blank
+                                // A picture fills its bubble; the text has room round it.
+                                width: userRow.pictureShown ? userImage.width : Math.min(most, userText.implicitWidth + 2 * pad)
+                                height: userRow.pictureShown ? userImage.height : userText.implicitHeight + 2 * pad
                                 radius: Roost.theme.bubbleRadius
                                 color: Roost.theme.promptBackground
 
                                 Image {
                                     id: userImage
 
+                                    // The picture as it is, scaled down to the column and to a height, the aspect kept.
+                                    readonly property real fit: implicitWidth > 0 ? Math.min(1, bubble.most / implicitWidth, Roost.theme.rowHeight * 14 / implicitHeight) : 0
                                     objectName: "chatRowImage"
-                                    visible: userRow.hasImage
-                                    x: bubble.pad
-                                    y: bubble.pad
-                                    // A box of its own size, so the row does not
-                                    // change its height when the file is read.
-                                    width: Roost.theme.rowHeight * 3
-                                    height: Roost.theme.rowHeight * 3
+                                    visible: userRow.pictureShown
+                                    // A box of the size of a thumbnail until the file is read.
+                                    width: status === Image.Ready ? implicitWidth * fit : Roost.theme.rowHeight * 3
+                                    height: status === Image.Ready ? implicitHeight * fit : Roost.theme.rowHeight * 3
                                     asynchronous: true
                                     fillMode: Image.PreserveAspectFit
-                                    horizontalAlignment: Image.AlignLeft
-                                    sourceSize.width: width * 2
-                                    sourceSize.height: height * 2
                                     source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
                                     Accessible.name: "Image in the message"
                                 }
@@ -1446,7 +1448,7 @@ FocusScope {
                                 Column {
                                     id: userText
 
-                                    visible: !userRow.hasImage
+                                    visible: !userRow.pictureShown
                                     x: bubble.pad
                                     y: bubble.pad
                                     spacing: Roost.theme.space
@@ -2466,6 +2468,10 @@ FocusScope {
         Flow {
             objectName: "chatImages"
             Layout.fillWidth: true
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
+            Layout.alignment: Qt.AlignHCenter
             visible: root.feedShown && root.images.length > 0
             spacing: Roost.theme.rowGap
 
@@ -2478,24 +2484,34 @@ FocusScope {
                     required property var modelData
                     required property int index
 
+                    readonly property real box: Roost.theme.rowHeight * 2
+
                     objectName: "chatImage"
-                    width: Roost.theme.rowHeight
-                    height: Roost.theme.rowHeight
+                    // The remove button sits on the top right corner of the picture, half over it.
+                    width: picture.width + remove.width / 2
+                    height: box + remove.height / 2
 
                     Image {
-                        anchors.fill: parent
-                        anchors.margins: 2
+                        id: picture
+
+                        objectName: "chatImagePicture"
+                        x: 0
+                        y: remove.height / 2
+                        // The height of the box, the width of the picture (up to two boxes).
+                        height: thumb.box
+                        width: status === Image.Ready ? Math.min(thumb.box * 2, implicitWidth * thumb.box / implicitHeight) : thumb.box
                         fillMode: Image.PreserveAspectFit
-                        sourceSize.width: width * 2
                         sourceSize.height: height * 2
                         source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
                         Accessible.name: "Pasted image"
                     }
 
                     RoostIconButton {
+                        id: remove
+
                         objectName: "chatImageRemove"
-                        anchors.top: parent.top
-                        anchors.right: parent.right
+                        x: thumb.width - width
+                        y: 0
                         // Over the picture: with the fill and the border.
                         variant: "normal"
                         tip: "Remove image"

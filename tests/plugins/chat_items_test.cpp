@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QRegularExpression>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1483,13 +1484,71 @@ private slots:
             QString("<dir>/a.png"));
     }
 
-    void AnImageWithNoFileStaysAnImage() {
-        QCOMPARE(PathOfQueuedImage({}, "PNGDATA1"), QString());
+    // The data of an image that no file has is written as `<uuid>.png`: the
+    // feed gets a path for every picture that came with data.
+    void AnImageWithNoFileIsWrittenToAFile() {
+        const QString path = PathOfQueuedImage({}, "PNGDATA1");
+        static const QRegularExpression NAME(
+            R"(\A<dir>/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png\z)");
+        QVERIFY2(NAME.match(path).hasMatch(), qPrintable(path));
     }
 
     void AFileOfTheSameSizeButOtherBytesIsNoMatch() {
-        QCOMPARE(PathOfQueuedImage({{"a.png", "PNGDATA2"}}, "PNGDATA1"),
-                 QString());
+        const QString path =
+            PathOfQueuedImage({{"a.png", "PNGDATA2"}}, "PNGDATA1");
+        QVERIFY(!path.isEmpty());
+        QVERIFY(!path.endsWith("/a.png"));
+    }
+
+    // user_blocks: an image block with its data and no source line, as Claude
+    // Code writes a picture pasted in its terminal. It gets a file with the
+    // bytes of the block, owner only.
+    void AnImageWithNoSourceGetsAFileOfItsData() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ChatList list = Parsed("user_blocks");
+        QVERIFY(!list.Items()[1].contains("imagePath"));
+        list.ResolvePictures(directory.path() + "/session");
+        const QString path = list.Items()[1].value("imagePath").toString();
+        QVERIFY(path.startsWith(directory.path() + "/session/"));
+        QCOMPARE(ReadFile(path), QByteArray::fromBase64("iVBORw0KGgo="));
+        QVERIFY(!(QFile::permissions(path) &
+                  (QFileDevice::ReadGroup | QFileDevice::ReadOther |
+                   QFileDevice::WriteGroup | QFileDevice::WriteOther)));
+        // The same bytes the next time: the same file, nothing new.
+        ChatList again = Parsed("user_blocks");
+        again.ResolvePictures(directory.path() + "/session");
+        QCOMPARE(again.Items()[1].value("imagePath").toString(), path);
+        QCOMPARE(
+            QDir(directory.path() + "/session").entryList(QDir::Files).size(),
+            1);
+    }
+
+    // queued_real: the text of the prompt has the `[Image #1]` mark of the
+    // terminal and the image follows it; with the picture shown the mark goes,
+    // without it (no directory to write to) the mark stays.
+    void TheMarkOfAPictureGoesWhenThePictureHasAPath() {
+        QueuedPrompts scanner;
+        const auto prompts =
+            scanner.Scan(Fixture("claude_acp/queued_real.jsonl"));
+        const auto build = [&prompts]() {
+            auto list = std::make_unique<ChatList>();
+            list->SetQueued(prompts);
+            list->FlushQueued();
+            return list;
+        };
+        const auto before = build();
+        QVERIFY(
+            before->Items()[1].value("text").toString().contains("[Image #1]"));
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto list = build();
+        list->ResolvePictures(directory.path());
+        QCOMPARE(list->Items()[1].value("text").toString(),
+                 "Queued with a picture and <pasted_content "
+                 "id=\"paste-1\">Neutral pasted text.</pasted_content "
+                 "id=\"paste-1\">");
+        QVERIFY(list->Items()[2].contains("imagePath"));
     }
 
     // An image that no file matches costs one hash of each file, not one per
@@ -1513,21 +1572,15 @@ private slots:
         list.ResolvePictures(directory.path());
         list.ResolvePictures(directory.path());
         QCOMPARE(list.PictureHashCount(), 1);
-        // A new image: the listing runs again, the old file is not hashed.
-        sendImage("PNGDATA2");
-        list.ResolvePictures(directory.path());
+        // The picture of no file is written, and so is found: no new image
+        // waits, nothing is listed or hashed.
+        QVERIFY(list.Items().front().contains("imagePath"));
         QCOMPARE(list.PictureHashCount(), 1);
-        // A file that came later is found, hashed once.
-        WriteAll(directory.filePath("b.png"), "PNGDATA1");
-        list.ResolvePictures(directory.path());
-        QCOMPARE(list.PictureHashCount(), 2);
-        const QString found =
-            list.Items().front().value("imagePath").toString();
-        QVERIFY(found.endsWith("b.png"));
     }
 
-    // A prompt with a picture keeps no data of it: it is shown as `[image]`.
-    void AnImageOfAQueuedPromptKeepsNoData() {
+    // A prompt with a picture keeps the data of it up to the size of a picture
+    // (the feed writes it to a file); with none it is shown as `[image]`.
+    void AnImageOfAQueuedPromptKeepsItsData() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const QString path = directory.filePath("t.jsonl");
@@ -1545,7 +1598,7 @@ private slots:
         QCOMPARE(prompts.size(), 1U);
         QCOMPARE(prompts[0].Blocks.size(), 2);
         const QJsonObject image = prompts[0].Blocks[1].toObject();
-        QCOMPARE(image, (QJsonObject{{"type", "image"}}));
+        QCOMPARE(image, (QJsonObject{{"type", "image"}, {"data", "AAAA"}}));
         ChatList list;
         list.SetQueued(prompts);
         list.FlushQueued();

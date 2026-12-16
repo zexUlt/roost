@@ -106,8 +106,11 @@ public:
     // "[Image: source: ...]" followed them, as with a prompt that Claude Code
     // queued) the file of `directory` that has the same bytes: the files that a
     // send of roost wrote. Only a `.png` of up to MAX_PICTURE_BYTES with the
-    // size of the image is read. A picture that Claude Code re-encoded finds
-    // no file and stays `[image]`.
+    // size of the image is read. A picture that finds no file (Claude Code
+    // re-encoded it, or it was pasted in the terminal) is written there as
+    // `<uuid>.png` from its own data, so every picture that came with data
+    // gets a path. The `[Image #N]` marks of its message text go: the picture
+    // is there.
     // A file is hashed once while its size and mtime stay; the directory is
     // listed only while an image waits for its file.
     void ResolvePictures(const QString& directory);
@@ -154,6 +157,14 @@ private:
     // `seq` of an image item -> size and SHA-1 of its decoded data, for
     // ResolvePictures; the data itself is not kept.
     std::map<std::int64_t, std::pair<qint64, QByteArray>> ImageDigests_;
+    // The decoded data of the images that have no path yet, until
+    // ResolvePictures writes them; and the `seq` of the text item of the same
+    // message (-1: none) for each image item.
+    std::map<std::int64_t, QByteArray> ImageBytes_;
+    std::map<std::int64_t, std::int64_t> ImageText_;
+    QString TextMessage_;
+    std::int64_t TextSeq_ = -1;
+    void SetPicture(std::int64_t seq, const QString& path);
     struct PictureHash {
         qint64 Size = -1;
         QDateTime Mtime;
