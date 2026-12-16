@@ -13,11 +13,17 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlIncubator>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStringListModel>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -118,6 +124,13 @@ protected:
         }
         return false;
     }
+};
+
+// An incubation controller that never incubates: whatever the engine makes
+// asynchronously stays in the making.
+class StalledController : public QQmlIncubationController {
+public:
+    int InMaking() const { return incubatingObjectCount(); }
 };
 
 }  // namespace
@@ -1018,6 +1031,85 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(bar->property("policy").toInt(), 1,
                                   TIMEOUT_MS);  // AlwaysOff
+    }
+
+    // A ListView with a cache buffer makes the delegates beyond its edge
+    // asynchronously, and a reset of the model that leaves fewer rows than the
+    // index of such a delegate makes it cancel it by that old index:
+    // QQuickItemViewPrivate::clear (qquickitemview.cpp) calls
+    // QQmlDelegateModel::cancel(requestedIndex), which warns "index out range"
+    // against the new count (qqmldelegatemodel.cpp). The controller that never
+    // incubates keeps the delegate in the making, so the case does not depend
+    // on the speed of the machine. Qt's own ListView, as the panel has it.
+private:
+    static void ResetListThatMakesDelegatesAhead(int cacheBuffer) {
+        QStringList rows;
+        for (int n = 0; n < 400; ++n) {
+            rows.append(QStringLiteral("row %1").arg(n));
+        }
+        QStringListModel model(rows);
+        StalledController stalled;
+        QQmlEngine engine;
+        engine.setIncubationController(&stalled);
+        engine.rootContext()->setContextProperty("rows", &model);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            Item {
+                property int ahead
+                width: 200
+                height: 300
+                ListView {
+                    anchors.fill: parent
+                    model: rows
+                    reuseItems: true
+                    cacheBuffer: parent.ahead
+                    delegate: Text {
+                        required property string display
+                        text: display
+                        height: 15
+                    }
+                }
+            })",
+                          QUrl());
+        std::unique_ptr<QObject> root(
+            component.createWithInitialProperties({{"ahead", cacheBuffer}}));
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        auto* item = qobject_cast<QQuickItem*>(root.get());
+        QQuickWindow window;
+        window.resize(200, 300);
+        item->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem* list = item->childItems().first();
+        QTRY_VERIFY_WITH_TIMEOUT(list->property("contentHeight").toDouble() > 0,
+                                 TIMEOUT_MS);
+        if (cacheBuffer == 0) {
+            QCOMPARE(stalled.InMaking(), 0);
+        } else {
+            QTRY_VERIFY_WITH_TIMEOUT(stalled.InMaking() > 0, TIMEOUT_MS);
+            QTest::ignoreMessage(
+                QtWarningMsg,
+                QRegularExpression("DelegateModel::cancel: index out range"));
+        }
+        model.setStringList({"row 399"});
+        QCOMPARE(list->property("count").toInt(), 1);
+    }
+
+private slots:
+    void AListViewWithACacheBufferWarnsAtAResetThatShrinksTheModel() {
+        ResetListThatMakesDelegatesAhead(320);
+    }
+
+    void AListViewWithNoCacheBufferHasNoDelegateInTheMakingAtAReset() {
+        ResetListThatMakesDelegatesAhead(0);
+    }
+
+    void TheListOfThePanelHasNoCacheBuffer() {
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QCOMPARE(window->List()->property("cacheBuffer").toInt(), 0);
     }
 
     // The bar is always on while the lines do not fit and lies over the right
