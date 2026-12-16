@@ -276,6 +276,13 @@ void AcpReader::OnLine(const QByteArray& line) {
                 } else {
                     Updates_.push_back(parsed.Update);
                 }
+            } else if (parsed.Update.value(Key("sessionUpdate")).toString() ==
+                       QStringLiteral("available_commands_update")) {
+                // The adapter of a live session (the service one) tells its
+                // commands; a read never gets this.
+                emit Notification(QStringLiteral("session/update"),
+                                  {{Key("sessionId"), parsed.SessionId},
+                                   {Key("update"), parsed.Update}});
             }
             return;
         case Line::EKind::Response: {

@@ -1244,15 +1244,16 @@ private slots:
                                              .toArray()) {
             ids.insert(command.toObject().value("id").toString());
         }
-        QCOMPARE(ids, (QSet<QString>{
-                          "claude.newSession", "claude.stop", "claude.remove",
-                          "claude.respawn", "claude.respawnAll",
-                          "claude.chat.setup", "claude.chat.runtime",
-                          "claude.chat.open", "claude.chat.close",
-                          "claude.chat.history", "claude.chat.send",
-                          "claude.chat.interrupt", "claude.chat.columns",
-                          "claude.chat.dialog", "claude.chat.window",
-                          "claude.chat.answer", "claude.chat.dialogPlugin"}));
+        QCOMPARE(ids,
+                 (QSet<QString>{
+                     "claude.newSession", "claude.stop", "claude.remove",
+                     "claude.respawn", "claude.respawnAll", "claude.chat.setup",
+                     "claude.chat.runtime", "claude.chat.open",
+                     "claude.chat.close", "claude.chat.history",
+                     "claude.chat.send", "claude.chat.interrupt",
+                     "claude.chat.columns", "claude.chat.commands",
+                     "claude.chat.dialog", "claude.chat.window",
+                     "claude.chat.answer", "claude.chat.dialogPlugin"}));
 
         QCOMPARE(::kill(static_cast<pid_t>(daemon.processId()), SIGTERM), 0);
         QVERIFY(daemon.waitForFinished(TIMEOUT_MS));

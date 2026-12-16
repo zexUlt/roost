@@ -15,6 +15,7 @@ add_library(claude_adapter_lib STATIC
     backend/chat_sessions.cpp
     backend/claude_run.cpp
     backend/queued_prompts.cpp
+    backend/slash_commands.cpp
     backend/status_line.cpp
 )
 target_include_directories(claude_adapter_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)

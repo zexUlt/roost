@@ -11,6 +11,7 @@
 
 #include "claude/backend/background_work.hpp"
 #include "claude/backend/chat_items.hpp"
+#include "claude/backend/slash_commands.hpp"
 
 // The prompts that the person sent during a turn (design.md §7, "Chat
 // Claude"): Claude Code writes them to the transcript as `queued_command`
@@ -70,6 +71,10 @@ public:
     qint64 Turns() const { return Turns_; }
     qint64 Compactions() const { return Compactions_; }
 
+    // The skills of the last `skill_listing` attachments (user, plugin and
+    // bundled ones), for the commands of the chat; none until the first turn.
+    const std::vector<SlashCommand>& Skills() const { return Skills_; }
+
     // The subagents, background shells and monitors that the file shows
     // running (BackgroundWork), from the same scan.
     BackgroundWork& Work() { return Work_; }
@@ -79,6 +84,7 @@ private:
     void Reset();
     void NoteKinds(QByteArrayView line);
     void FeedQueueOperation(QByteArrayView line);
+    void FeedSkillListing(QByteArrayView line);
     void FeedUserSource(QByteArrayView line);
     // Takes the waiting prompt with this text, else the oldest.
     void DropWaiting(const QString& text, bool anyIfNone);
@@ -96,6 +102,7 @@ private:
     qint64 Turns_ = 0;
     qint64 Compactions_ = 0;
     BackgroundWork Work_;
+    std::vector<SlashCommand> Skills_;
     // Kept by Reset, like the one of Work_.
     UnknownKinds Unknown_;
     // The last prompt still takes the keys of the records after it.

@@ -71,6 +71,7 @@ constexpr QLatin1StringView CHAT_WINDOW{"claude.chat.window"};
 constexpr QLatin1StringView CHAT_ANSWER{"claude.chat.answer"};
 constexpr QLatin1StringView CHAT_DIALOG_PLUGIN{"claude.chat.dialogPlugin"};
 constexpr QLatin1StringView CHAT_COLUMNS{"claude.chat.columns"};
+constexpr QLatin1StringView CHAT_COMMANDS{"claude.chat.commands"};
 
 constexpr std::array<CommandSpec, 4> COMMANDS{{
     {QLatin1StringView("claude.stop"), QLatin1StringView("stop"), true,
@@ -511,6 +512,9 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
         return jsonrpc::Ready(Sessions_.SetColumns(
             session, object.value(QStringLiteral("columns"))));
     }
+    if (id == CHAT_COMMANDS) {
+        return jsonrpc::Ready(Sessions_.Commands(object));
+    }
     if (id == CHAT_SEND) {
         return Async([=, this](ChatSessions::Reply reply) {
             Sessions_.Send(session, object.value(QStringLiteral("text")),
@@ -663,7 +667,8 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
         id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
         id == CHAT_INTERRUPT || id == CHAT_DIALOG || id == CHAT_WINDOW ||
-        id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN || id == CHAT_COLUMNS) {
+        id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN || id == CHAT_COLUMNS ||
+        id == CHAT_COMMANDS) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(

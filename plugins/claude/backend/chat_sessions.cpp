@@ -338,6 +338,9 @@ struct ChatSessions::Chat {
     std::unique_ptr<StatusLine> Line;
     // The status line has a setting (it is kept while a warm chat has no line).
     bool LineConfigured = false;
+    // The chat was asked for its commands: the adapter of Claude Code's own
+    // commands runs for it, as for a status line.
+    bool CommandsAsked = false;
     int Columns = 80;
     // The window of the last Stop hook of the roost plugin and the model of
     // the transcript when it came (a `/model` switch makes it stale); lost with
@@ -619,6 +622,35 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Columns = chat.Columns;
     session.Limits = Quota_.Limits().Live(Now());
     chat.Line->SetSession(session);
+}
+
+jsonrpc::Result ChatSessions::Commands(const QJsonObject& args) {
+    const QString id = args.value(Key("session")).toString();
+    Chat* open = FindOpen(id);
+    if (open == nullptr) {
+        return InvalidParams(
+            QStringLiteral("the chat of the session is not open"));
+    }
+    Chat& chat = *open;
+    // The first ask starts the adapter of the commands of Claude Code; the
+    // answer to it has none of them yet.
+    if (!std::exchange(chat.CommandsAsked, true)) {
+        SyncQuota();
+    }
+    // No listing in the transcript before the first turn: the one that another
+    // session of the same folder had is the best guess.
+    static const std::vector<SlashCommand> NONE;
+    const auto cached = SkillsByCwd_.find(chat.Cwd);
+    const std::vector<SlashCommand>& skills =
+        !chat.Queued.Skills().empty()  ? chat.Queued.Skills()
+        : cached != SkillsByCwd_.end() ? cached->second
+                                       : NONE;
+    QJsonArray commands;
+    for (const SlashCommand& command :
+         MergeCommands({&skills, &Quota_.Commands(), &HiddenBuiltIns()})) {
+        commands.append(ToJson(command));
+    }
+    return QJsonObject{{Key("commands"), commands}};
 }
 
 jsonrpc::Result ChatSessions::SetColumns(const QString& id,
@@ -925,6 +957,11 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
     logKinds();
     chat.Queued.Work().RefreshSteps(chat.Path);
+    // The cwd is never sent out; a session of the folder that has not had its
+    // first turn takes this listing.
+    if (!chat.Cwd.isEmpty() && !chat.Queued.Skills().empty()) {
+        SkillsByCwd_[chat.Cwd] = chat.Queued.Skills();
+    }
     FeedStatusLine(chat);
     // The pictures of a send are files of the directory of the chat; an image
     // that came with no path of its own is looked for there by its bytes.
@@ -1186,13 +1223,16 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
     });
 }
 
-// The limits are read only for a status line: with none configured, no second
-// adapter and no `claude` of its own.
+// The second adapter runs only for a status line or for the commands of a chat:
+// with neither, no second adapter and no `claude` of its own.
 void ChatSessions::SyncQuota() {
     bool wanted = false;
+    bool line = false;
     for (const auto& [id, chat] : Chats_) {
-        wanted = wanted || chat->LineConfigured;
+        line = line || chat->LineConfigured;
+        wanted = wanted || chat->LineConfigured || chat->CommandsAsked;
     }
+    Quota_.SetStatusWanted(line);
     if (!wanted) {
         QuotaReader_.Stop();
         Quota_.Stop();
