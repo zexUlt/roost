@@ -1251,7 +1251,8 @@ private slots:
                      "claude.chat.runtime", "claude.chat.open",
                      "claude.chat.close", "claude.chat.history",
                      "claude.chat.send", "claude.chat.interrupt",
-                     "claude.chat.columns", "claude.chat.dialog",
+                     "claude.chat.columns", "claude.chat.commands",
+                     "claude.chat.dialog", "claude.chat.window",
                      "claude.chat.answer", "claude.chat.dialogPlugin"}));
 
         QCOMPARE(::kill(static_cast<pid_t>(daemon.processId()), SIGTERM), 0);

@@ -93,6 +93,18 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
                 if (method == QStringLiteral("quota/status_update") &&
                     !Session_.isEmpty()) {
                     SetLimits(ParseQuotaStatus(params, Options_.Now()));
+                } else if (method == QStringLiteral("session/update")) {
+                    // Claude Code lists its commands after `session/new`, and
+                    // again when they change; the one session is the only
+                    // source of updates here.
+                    if (auto commands = ParseAvailableCommands(params)) {
+                        Commands_ = std::move(*commands);
+                        // Run for the commands only: they are here, the
+                        // process is not needed.
+                        if (!StatusWanted_) {
+                            Reader_.Stop();
+                        }
+                    }
                 }
             });
 }
@@ -119,6 +131,10 @@ void QuotaWatcher::Poll() {
     if (!Reader_.Initialized() || Request_ != 0) {
         return;
     }
+    // Run for the commands only: the session is made, no quota is asked.
+    if (!StatusWanted_ && !Session_.isEmpty()) {
+        return;
+    }
     // An adapter with no `quota` capability answers no `quota/status`: it is
     // not left idle, nor started again until the reader of chats ends.
     if (!Reader_.QuotaAdvertised()) {
@@ -141,7 +157,9 @@ void QuotaWatcher::Poll() {
                  return;
              }
              Session_ = id;
-             AskStatus();
+             if (StatusWanted_) {
+                 AskStatus();
+             }
          });
 }
 
@@ -199,7 +217,28 @@ void QuotaWatcher::Lost() {
     ++Failures_;
 }
 
+void QuotaWatcher::SetStatusWanted(bool wanted) {
+    if (std::exchange(StatusWanted_, wanted) == wanted) {
+        return;
+    }
+    if (wanted) {
+        // A process that runs for the commands has a session and no poll.
+        if (Reader_.Running()) {
+            Poll();
+        }
+    } else {
+        PollTimer_.stop();
+        if (!Commands_.empty()) {
+            Reader_.Stop();
+        }
+    }
+}
+
 void QuotaWatcher::Begin() {
+    // The commands are here and nothing else is wanted: no process.
+    if (!StatusWanted_ && !Commands_.empty()) {
+        return;
+    }
     if (Disabled_ || Reader_.Running() || RestartTimer_.isActive()) {
         return;
     }

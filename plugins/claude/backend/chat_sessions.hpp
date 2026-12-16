@@ -129,6 +129,10 @@ public:
     bool Close(const QString& id);
     // {session, before, limit?} -> {rev, items, more}
     plugin::jsonrpc::Result History(const QJsonObject& args);
+    // {session} -> {commands: [{name, description, hint?}]}: what to suggest
+    // after `/` in the chat of the session (slash_commands.hpp). InvalidParams
+    // for a chat that is not open.
+    plugin::jsonrpc::Result Commands(const QJsonObject& args);
     // `images` is absent, null or [{mime: "image/png", data: <base64>}]: each
     // goes to a file of ImagesDir, then to the session as a pasted path, and
     // the text after them.
@@ -146,6 +150,11 @@ public:
     // or null when the request is not for an open chat, a newer dialog of the
     // chat replaces it, or the dialog closes in the terminal first.
     void Dialog(const QJsonObject& request, Reply reply);
+    // The window of the model that the `Stop` hook of the plugin reports for
+    // the chats of transcript `session_id` (status line, design.md §7);
+    // InvalidParams for input out of bounds, null otherwise, also for a
+    // session with no chat. Kept in memory, per chat.
+    plugin::jsonrpc::Result SetHookWindow(const QJsonObject& args);
     // The answer of the person to the card `dialog` of session `id`
     // (DecisionOfAnswer); InvalidParams for a card that is gone.
     void Answer(const QString& id, const QString& dialog,
@@ -234,6 +243,8 @@ private:
     // Sessions with a send under way: its pastes and the text go together.
     std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
+    // The last skill listing seen in a transcript, by the cwd of its session.
+    std::map<QString, std::vector<SlashCommand>> SkillsByCwd_;
     // The warm chats, the oldest closed first.
     std::deque<QString> Warm_;
 };

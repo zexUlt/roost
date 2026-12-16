@@ -10,6 +10,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "@HOOK_COMMAND@",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

@@ -6,8 +6,11 @@
 // without "./") and are served by a QTcpServer of the test; no network, no
 // real archive, no `claude`.
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -155,8 +158,9 @@ private:
 
     void Trickle(QPointer<QTcpSocket> socket, const QByteArray& body,
                  qsizetype at) {
-        // shortcut: writes all chunks in one processEvents, not one a turn of
-        // the loop; upgrade if a test needs to see the download in between.
+        // One piece per turn of the event loop, so the test sees the progress
+        // in between; the waiter must not sleep between turns (147 turns for
+        // the 1.2 MB archive).
         constexpr qsizetype piece = 8192;
         if (!socket) {
             return;
@@ -305,7 +309,24 @@ public:
                                   : Runtimes.last().value("state").toString();
     }
     bool WaitForState(const QString& state) {
-        return QTest::qWaitFor([&] { return State() == state; }, TIMEOUT_MS);
+        // Not QTest::qWaitFor: it sleeps 10 ms between two turns of the loop,
+        // and the server of the progress test sends a piece a turn (147 turns,
+        // 1.5 s at the least, a lot more on a loaded runner).
+        QTimer wake;
+        wake.setInterval(100);
+        wake.start();
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (State() != state) {
+            if (elapsed.hasExpired(TIMEOUT_MS)) {
+                return false;
+            }
+            QCoreApplication::processEvents(QEventLoop::AllEvents |
+                                            QEventLoop::WaitForMoreEvents);
+            // As qWaitFor does: deleteLater'd objects go away each turn.
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+        return true;
     }
     QString Describe() const {
         return Runtimes.isEmpty()

@@ -261,6 +261,28 @@ QStringList HookCommand(const QString& hook, const QString& appImage) {
     return {hook};
 }
 
+namespace {
+
+constexpr QLatin1StringView HOOKS_JSON{"roost/hooks/hooks.json"};
+
+// The command goes through a shell: every word in single quotes, then the
+// whole written as the JSON string it sits in.
+QByteArray HookCommandLiteral(const QStringList& command) {
+    QStringList quoted;
+    for (const QString& word : command) {
+        QString one = word;
+        one.replace(u'\'', QStringLiteral("'\\''"));
+        quoted.append(u'\'' + one + u'\'');
+    }
+    // A one-element array minus its brackets is the escaped, quoted string.
+    return QJsonDocument(QJsonArray{quoted.join(u' ')})
+        .toJson(QJsonDocument::Compact)
+        .mid(1)
+        .chopped(1);
+}
+
+}  // namespace
+
 std::expected<void, QString> PrepareMarketplace(const QString& source,
                                                 const QStringList& command,
                                                 const QString& target) {
@@ -271,19 +293,7 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
             QStringLiteral("the plugin files of roost are not installed"));
     }
     QDir(target).removeRecursively();
-    // The command goes through a shell: every word in single quotes, then the
-    // whole written as the JSON string it sits in.
-    QStringList quoted;
-    for (const QString& word : command) {
-        QString one = word;
-        one.replace(u'\'', QStringLiteral("'\\''"));
-        quoted.append(u'\'' + one + u'\'');
-    }
-    // A one-element array minus its brackets is the escaped, quoted string.
-    const QByteArray literal = QJsonDocument(QJsonArray{quoted.join(u' ')})
-                                   .toJson(QJsonDocument::Compact)
-                                   .mid(1)
-                                   .chopped(1);
+    const QByteArray literal = HookCommandLiteral(command);
     QDirIterator files(source, QDir::Files | QDir::Hidden,
                        QDirIterator::Subdirectories);
     while (files.hasNext()) {
@@ -306,6 +316,19 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
         }
     }
     return {};
+}
+
+bool HooksJsonIsCurrent(const QString& source, const QStringList& command,
+                        const QString& copy) {
+    QFile in(QDir(source).filePath(HOOKS_JSON));
+    QFile installed(QDir(copy).filePath(HOOKS_JSON));
+    if (command.isEmpty() || !in.open(QIODevice::ReadOnly) ||
+        !installed.open(QIODevice::ReadOnly)) {
+        return true;
+    }
+    QByteArray expected = in.readAll();
+    expected.replace("\"@HOOK_COMMAND@\"", HookCommandLiteral(command));
+    return installed.readAll() == expected;
 }
 
 bool HookCommandExists(const QString& path) {

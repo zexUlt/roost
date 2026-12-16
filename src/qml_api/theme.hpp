@@ -287,7 +287,7 @@ public:
     static constexpr int space() { return 8; }
     static constexpr int windowMargin() { return 16; }
     static constexpr int panelGap() { return 12; }
-    static constexpr int readableColumns() { return 80; }
+    static constexpr int readableColumns() { return 100; }
     static constexpr int bubbleRadius() { return 12; }
     static constexpr int panelPadding() { return 16; }
     static constexpr int rowHeight() { return 56; }

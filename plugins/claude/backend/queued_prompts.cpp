@@ -104,6 +104,7 @@ void QueuedPrompts::Reset() {
     Turns_ = 0;
     Compactions_ = 0;
     Work_.Clear();
+    Skills_.clear();
     Collecting_ = false;
     Offset_ = 0;
 }
@@ -381,6 +382,10 @@ void QueuedPrompts::Feed(QByteArrayView line) {
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
         ++Compactions_;
     }
+    if (line.contains("\"type\":\"skill_listing\"")) {
+        FeedSkillListing(line);
+        return;
+    }
     if (!Collecting_ && !line.contains("queued_command")) {
         return;
     }
@@ -465,6 +470,40 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         shown = true;
     }
     Collecting_ = !shown;
+}
+
+void QueuedPrompts::FeedSkillListing(QByteArrayView line) {
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    const QJsonObject attachment = record.value(Key("attachment")).toObject();
+    if (attachment.value(Key("type")).toString() !=
+            QStringLiteral("skill_listing") ||
+        record.value(Key("isSidechain")).toBool()) {
+        return;
+    }
+    QStringList names;
+    for (const QJsonValue name : attachment.value(Key("names")).toArray()) {
+        names.append(name.toString());
+    }
+    std::vector<SlashCommand> listed =
+        ParseSkillListing(attachment.value(Key("content")).toString(), names);
+    // The first listing of a session (or of a context after a compaction) is
+    // whole; a later one has the skills that were not listed yet.
+    // shortcut: the later listings are taken as additions (the claim comes
+    // from the field name `isInitial`, not from a recorded sample); a skill
+    // that went away stays until the file is another one.
+    if (attachment.value(Key("isInitial")).toBool(true)) {
+        Skills_.clear();
+    }
+    for (SlashCommand& skill : listed) {
+        const auto same =
+            std::ranges::find(Skills_, skill.Name, &SlashCommand::Name);
+        if (same == Skills_.end()) {
+            Skills_.push_back(std::move(skill));
+        } else {
+            *same = std::move(skill);
+        }
+    }
 }
 
 }  // namespace roost::claude

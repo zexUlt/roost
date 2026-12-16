@@ -413,6 +413,45 @@ private:
               cwd);
     }
 
+    // The lines [first, first + count) of the record of skill listings
+    // (tests/fixtures/claude_acp/skill_listing.jsonl), newline included.
+    static QByteArray SkillListings(int first, int count) {
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_acp/skill_listing.jsonl");
+        if (!fixture.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray lines;
+        const QList<QByteArray> all = fixture.readAll().split('\n');
+        for (int i = first; i < first + count; ++i) {
+            lines += all.value(i) + '\n';
+        }
+        return lines;
+    }
+    QJsonArray CommandList(const QString& session = "s1") {
+        return Backend_.Run("claude.chat.commands", Backend::Session(session))
+            .value("result")
+            .toObject()
+            .value("commands")
+            .toArray();
+    }
+    QStringList CommandNames(const QString& session = "s1") {
+        QStringList names;
+        for (const QJsonValue& command : CommandList(session)) {
+            names.append(command.toObject().value("name").toString());
+        }
+        return names;
+    }
+    QJsonObject CommandNamed(const QString& name,
+                             const QString& session = "s1") {
+        for (const QJsonValue& command : CommandList(session)) {
+            if (command.toObject().value("name") == name) {
+                return command.toObject();
+            }
+        }
+        return {};
+    }
+
     QList<QJsonObject> AcpRequests(const QString& method = {}) const {
         QList<QJsonObject> found;
         for (const QJsonObject& line : ReadLines(Control("requests.ndjson"))) {
@@ -2347,6 +2386,120 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
     }
 
+    // The Stop hook of the roost plugin reports the window of the model: the
+    // status line gets it instead of the table's, and a malformed report is
+    // refused and changes nothing.
+    void TheWindowOfTheStopHookIsInTheStatusLine() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 1, TIMEOUT_MS);
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 2, TIMEOUT_MS);
+        // The table says 1M for claude-opus-5-5: 20006 of 400k.
+        QJsonObject context = StatusStdin().value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+        QCOMPARE(context.value("used_percentage").toInt(), 5);
+
+        // The input of the hook as documented (CHANGELOG 2.1.345, sdk.d.ts of
+        // @anthropic-ai/claude-agent-sdk 0.3.348): `model` and
+        // `context_window.context_window_size`; the helper passes these three.
+        const QJsonObject reported{{"session_id", SID1},
+                                   {"model", "claude-opus-5-5"},
+                                   {"context_window_size", 200000}};
+        QVERIFY(
+            Backend_.Run("claude.chat.window", reported).contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 3, TIMEOUT_MS);
+        context = StatusStdin().value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 10);
+
+        for (const QJsonValue& bad :
+             {QJsonValue(0), QJsonValue(-5), QJsonValue(1.5),
+              QJsonValue(1000000000), QJsonValue("1000000"), QJsonValue()}) {
+            QJsonObject wrong = reported;
+            wrong.insert("context_window_size", bad);
+            QVERIFY(
+                Backend_.Run("claude.chat.window", wrong).contains("error"));
+        }
+        QJsonObject longModel = reported;
+        longModel.insert("model", QString(1000, 'm'));
+        QVERIFY(
+            Backend_.Run("claude.chat.window", longModel).contains("error"));
+        // A session with no chat: nothing to keep, no error.
+        QJsonObject other = reported;
+        other.insert("session_id", "99999999-9999-4999-8999-999999999999");
+        QVERIFY(Backend_.Run("claude.chat.window", other).contains("result"));
+        // The barrier: a run that a refused report would have caused comes
+        // before this one.
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusRuns().size(), 4, TIMEOUT_MS);
+        QCOMPARE(StatusStdin()
+                     .value("context_window")
+                     .toObject()
+                     .value("context_window_size")
+                     .toInt(),
+                 200000);
+    }
+
+    int StatusWindow() const {
+        return StatusStdin()
+            .value("context_window")
+            .toObject()
+            .value("context_window_size")
+            .toInt();
+    }
+    // A write of the assistant of `sid` with the model `model`.
+    void AnAssistantMessageOf(const QString& sid, const QString& model) {
+        Touch(sid, "{\"message\":{\"model\":\"" + model +
+                       "\",\"usage\":{\"input_tokens\":6,"
+                       "\"cache_creation_input_tokens\":1000,"
+                       "\"cache_read_input_tokens\":19000,"
+                       "\"output_tokens\":7}},\"type\":\"assistant\"}\n");
+    }
+
+    // `/model`: the window of the hook is of the model it came with; when the
+    // transcript shows another model the table decides again.
+    void AModelSwitchDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID1, "claude-opus-4-7");
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
+    // `/clear` is another transcript: the window of the old one goes.
+    void ANewTranscriptDropsTheWindowOfTheHook() {
+        WriteStatusScript("window.sh", "echo window");
+        WriteStatusSetting("config/settings.json", Path("window.sh"));
+        Agents({Entry("s1", "working", SID1)});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        AnAssistantMessage();
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 200000, TIMEOUT_MS);
+        AnAssistantMessageOf(SID2, "claude-opus-5-5");
+        Agents({Entry("s1", "working", SID2)});
+        QTRY_COMPARE_WITH_TIMEOUT(StatusWindow(), 1000000, TIMEOUT_MS);
+    }
+
     // A command that never ends is killed with what it started, and the chat
     // goes on.
     void AHangingStatusLineIsKilled() {
@@ -2884,6 +3037,190 @@ private slots:
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 55, TIMEOUT_MS);
         QCOMPARE(QuotaRequests("quota/status").size(), 1);
+    }
+
+    // The names after `/`: the skills of the transcript, then the commands of
+    // the adapter (the MCP prompts left out, a name the skills have once), then
+    // the ones that the adapter hides and the TUI runs.
+    void TheCommandsAreTheSkillsTheAdapterAndTheHiddenOnes() {
+        const QStringList skills{"my-skill", "tool:helper", "bundled-skill",
+                                 "context",  "bare-skill",  "long-skill"};
+        const QStringList hidden{"clear", "color",          "doctor",
+                                 "focus", "reload-plugins", "fast"};
+        Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        // The adapter of the commands of Claude Code starts with this first
+        // ask, so its answer has the skills and the hidden ones only.
+        QCOMPARE(CommandNames(), skills + hidden);
+        const QStringList all = skills + QStringList{"compact", "mcp"} + hidden;
+        QTRY_COMPARE_WITH_TIMEOUT(CommandNames(), all, TIMEOUT_MS);
+        QCOMPARE(QuotaRequests("session/new").size(), 1);
+        QCOMPARE(QuotaRequests("session/prompt").size(), 0);
+        // The skill of the transcript has the name of a command of the
+        // adapter: it wins, and the name is once in the list.
+        QCOMPARE(CommandNamed("context").value("description").toString(),
+                 "A skill that has the name of a command of Claude Code");
+        const QJsonObject compact = CommandNamed("compact");
+        QCOMPARE(compact.value("hint").toString(), "<instructions>");
+        QVERIFY(!compact.value("description").toString().isEmpty());
+        QVERIFY(!CommandNamed("context").contains("hint"));
+        QCOMPARE(CommandNamed("tool:helper").value("description").toString(),
+                 "A skill of the plugin `tool`");
+        QCOMPARE(CommandNamed("bare-skill").value("description").toString(),
+                 "");
+        // A long description is cut to its first line, short enough.
+        const QString longText =
+            CommandNamed("long-skill").value("description").toString();
+        QVERIFY(longText.startsWith("Use when the person asks"));
+        QVERIFY(longText.endsWith(QChar(0x2026)));
+        QVERIFY(longText.size() <= 200);
+        QVERIFY(!longText.contains("second line"));
+    }
+
+    // The first listing of a session is whole, a later one adds its skills, an
+    // initial one (after a compaction) replaces them.
+    void ALaterSkillListingAddsAndAnInitialOneReplaces() {
+        Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(CommandNames().contains("my-skill"));
+        Touch(SID1, QString::fromUtf8(SkillListings(1, 1)));
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("new-skill"),
+                                 TIMEOUT_MS);
+        QCOMPARE(CommandNamed("my-skill").value("description").toString(),
+                 "The same skill, described again");
+        QVERIFY(CommandNames().contains("bundled-skill"));
+        Touch(SID1, QString::fromUtf8(SkillListings(2, 1)));
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("fresh-skill"),
+                                 TIMEOUT_MS);
+        QVERIFY(!CommandNames().contains("my-skill"));
+        QVERIFY(!CommandNames().contains("new-skill"));
+        QVERIFY(!CommandNames().contains("bundled-skill"));
+    }
+
+    // Before its first turn a session has no listing: the last one that a
+    // session of the same folder had is used, and one of another folder is not.
+    void ASessionWithNoListingTakesTheOneOfItsFolder() {
+        const QString sid3 = "33333333-3333-4333-8333-333333333333";
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2),
+                Entry("s3", "working", sid3, "/work/p2")});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Script(sid3, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
+        Touch(SID2);
+        Touch(sid3, "{}\n", "/work/p2");
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QVERIFY(Backend_.Open("s3").contains("result"));
+        QVERIFY(CommandNames("s2").contains("my-skill"));
+        QVERIFY(CommandNames("s2").contains("tool:helper"));
+        QVERIFY(!CommandNames("s3").contains("my-skill"));
+        QVERIFY(CommandNames("s3").contains("clear"));
+        // Its own listing, once it has one, is the one that counts.
+        Touch(SID2, QString::fromUtf8(SkillListings(2, 1)));
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames("s2").contains("fresh-skill"),
+                                 TIMEOUT_MS);
+        QVERIFY(!CommandNames("s2").contains("my-skill"));
+        QVERIFY(CommandNames("s1").contains("my-skill"));
+    }
+
+    // The adapter of the commands of Claude Code runs and gives none (it has no
+    // `quota` capability, so it is stopped before it makes a session): the
+    // answer has the skills and the hidden commands, and is no error.
+    void WithNoCommandsOfTheAdapterTheAnswerHasTheRest() {
+        Quota({}, {}, QJsonObject{{"noCapability", true}});
+        Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QStringList expected{
+            "my-skill",   "tool:helper", "bundled-skill",  "context",
+            "bare-skill", "long-skill",  "clear",          "color",
+            "doctor",     "focus",       "reload-plugins", "fast"};
+        QCOMPARE(CommandNames(), expected);
+        // The barrier: the adapter has started, answered `initialize` and been
+        // stopped for its missing capability; it made no session.
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("initialize").size() == 1,
+                                 TIMEOUT_MS);
+        QCOMPARE(CommandNames(), expected);
+        QCOMPARE(QuotaRequests("session/new").size(), 0);
+    }
+
+    // Run for the commands only, the second adapter polls no quota and ends
+    // once the list is here; the list stays for the next ask.
+    void TheAdapterOfCommandsOnlyEndsWhenTheListHasArrived() {
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        CommandNames();
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("compact"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
+                                 TIMEOUT_MS);
+        QCOMPARE(QuotaRequests("quota/status").size(), 0);
+        // Still here with the process gone, and no new process for the ask.
+        QVERIFY(CommandNames().contains("compact"));
+        QVERIFY(CommandNames().contains("clear"));
+        QCOMPARE(QuotaStarts().size(), 1);
+    }
+
+    // With a status line the process stays, and the quota is polled.
+    void TheAdapterStaysForAStatusLine() {
+        WriteStatusScript("line.sh", "echo line");
+        WriteStatusSetting("config/settings.json", Path("line.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        CommandNames();
+        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("compact"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaRequests("quota/status").size(), 1,
+                                  TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(::kill(static_cast<pid_t>(pid), 0) == 0);
+    }
+
+    // The record names its skills: a line of a description that starts with
+    // "- " and is not among them is no skill; one named with no line stays.
+    void OnlyTheNamedSkillsOfAListingAreCommands() {
+        Touch(SID1,
+              "{\"type\":\"attachment\",\"isSidechain\":false,\"attachment\":"
+              "{\"type\":\"skill_listing\",\"isInitial\":true,\"content\":"
+              "\"- real: A skill\\n- Note: something\\n  - nested: no\","
+              "\"names\":[\"real\",\"undescribed\"]}}\n");
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QStringList names = CommandNames();
+        QVERIFY(names.contains("real"));
+        QVERIFY(names.contains("undescribed"));
+        QVERIFY(!names.contains("Note"));
+        QVERIFY(!names.contains("nested"));
+        QCOMPARE(CommandNamed("real").value("description").toString(),
+                 "A skill");
+    }
+
+    // A listing of a sidechain (a sub-agent) is not the chat's.
+    void ASidechainSkillListingIsSkipped() {
+        Touch(SID1,
+              "{\"type\":\"attachment\",\"isSidechain\":true,\"attachment\":"
+              "{\"type\":\"skill_listing\",\"isInitial\":true,\"content\":"
+              "\"- side-skill: x\",\"names\":[\"side-skill\"]}}\n");
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(!CommandNames().contains("side-skill"));
+    }
+
+    // The session is one that a chat has open.
+    void TheCommandsOfAChatThatIsNotOpenAreAnError() {
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Run("claude.chat.commands", Backend::Session("s1"))
+                    .contains("error"));
+        QVERIFY(Backend_.Run("claude.chat.commands", Backend::Session("nope"))
+                    .contains("error"));
+        QVERIFY(Backend_.Run("claude.chat.commands", QJsonObject{})
+                    .contains("error"));
     }
 
     // The width of the chat column in characters is COLUMNS of the command.

@@ -8,6 +8,7 @@
 #include <chrono>
 
 #include "claude/backend/acp_reader.hpp"
+#include "claude/backend/slash_commands.hpp"
 #include "claude/backend/status_line.hpp"
 
 namespace roost::claude {
@@ -60,6 +61,16 @@ public:
     // Empty when there is no data.
     const RateLimits& Limits() const { return Limits_; }
 
+    // The commands of Claude Code of the service session, from the adapter's
+    // `available_commands_update` (MCP prompts left out); empty while the
+    // adapter has told none yet; kept when the adapter ends.
+    const std::vector<SlashCommand>& Commands() const { return Commands_; }
+
+    // Whether a status line needs the limits. Without it (the process runs for
+    // the commands only) no quota is polled, and the process stops once the
+    // commands have arrived; they are kept for the life of the watcher.
+    void SetStatusWanted(bool wanted);
+
     // The owner stopped the adapter (or it is going to) for good: no restart,
     // and the backoff starts over.
     void Stop();
@@ -97,11 +108,13 @@ private:
     QTimer ExpiryTimer_;
     QString Session_;
     RateLimits Limits_;
+    std::vector<SlashCommand> Commands_;
     qint64 Request_ = 0;
     // The request that is open is a `session/new`.
     bool NewPending_ = false;
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
+    bool StatusWanted_ = true;
     int Failures_ = 0;
 };
 

@@ -1,5 +1,5 @@
 {
   "name": "roost",
   "version": "0.1.0",
-  "description": "Passes the PermissionRequest dialogs of a session to the chat of roost. With no roost running the dialog works as without the plugin."
+  "description": "Passes the PermissionRequest dialogs of a session to the chat of roost, and the context window at the end of each turn (Stop) to its status line. With no roost running both work as without the plugin."
 }

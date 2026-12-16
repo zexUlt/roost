@@ -139,7 +139,8 @@ signals:
     // answered (`beforeAnswer`), or failed `MaxFailures` times in a row. It
     // has stopped and dropped everything.
     void Failed(const QString& problem, bool beforeAnswer);
-    // A notification of the adapter that is no session update.
+    // A notification of the adapter that is no session update, and the
+    // `available_commands_update` of a session that is not being read.
     void Notification(const QString& method, const QJsonObject& params);
     // Stop was called and the adapter still runs: the last moment for a
     // Request, which is written before the adapter is killed.
