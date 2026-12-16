@@ -3160,7 +3160,7 @@ FocusScope {
                     objectName: "sessionsNewBack"
                     x: 16
                     y: 18
-                    leftPadding: 4 + 16 + 4
+                    leftPadding: Roost.theme.spaceSmall + 16 + Roost.theme.spaceSmall
                     text: "Sessions"
                     KeyNavigation.tab: newTaskField
                     KeyNavigation.backtab: newCreate

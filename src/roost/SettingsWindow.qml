@@ -2954,7 +2954,7 @@ ApplicationWindow {
                                     Accessible.role: Accessible.Grouping
                                     Accessible.name: focusRow.title
                                     Layout.fillWidth: true
-                                    spacing: 8 + Roost.theme.cursorRingWidth
+                                    spacing: Roost.theme.space + Roost.theme.cursorRingWidth
 
                                     Repeater {
                                         id: swatches

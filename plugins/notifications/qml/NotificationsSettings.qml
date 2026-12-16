@@ -768,7 +768,7 @@ Item {
                     variant: "link"
                     font: Roost.theme.metaFont
                     objectName: "variablesToggle"
-                    leftPadding: 4 + 16 + 4
+                    leftPadding: Roost.theme.spaceSmall + 16 + Roost.theme.spaceSmall
                     text: "What can I use?"
                     Accessible.name: "What can I use?"
                     Accessible.description: root.variablesOpen ? "Shown" : "Hidden"
