@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QNetworkProxyFactory>
 #include <QStandardPaths>
@@ -93,11 +94,45 @@ int main(int argc, char** argv) {
     const QCommandLineOption marketplace(
         "marketplace", "The marketplace of the roost plugin of Claude Code.",
         "dir");
-    parser.addOptions({dialogHook, appImage, marketplace, imagesDir, pollMs,
-                       timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
-                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
-                       acpTar, acpTimeoutMs, interruptGapMs, pasteSettleMs,
-                       statusLineTimeoutMs, warmChatMs, maxWarmChats});
+    const QCommandLineOption quotaPollMs(
+        "quota-poll-ms",
+        "Milliseconds between reads of the rate limits of the account (the "
+        "first one is at once).",
+        "ms");
+    const QCommandLineOption quotaBackoffMaxMs(
+        "quota-backoff-max-ms",
+        "Milliseconds the wait after failed reads of the limits grows up to.",
+        "ms");
+    const QCommandLineOption quotaRequestTimeoutMs(
+        "quota-request-timeout-ms",
+        "Milliseconds a request of the limits may take.", "ms");
+    const QCommandLineOption quotaClockFile(
+        "quota-clock-file",
+        "For tests: a file with the Unix second that is now for the limits.",
+        "path");
+    parser.addOptions({quotaRequestTimeoutMs,
+                       quotaClockFile,
+                       quotaPollMs,
+                       quotaBackoffMaxMs,
+                       dialogHook,
+                       appImage,
+                       marketplace,
+                       imagesDir,
+                       pollMs,
+                       timeoutMs,
+                       commandTimeoutMs,
+                       newSessionTimeoutMs,
+                       jobsDir,
+                       acpStallMs,
+                       acpLockPollMs,
+                       acpLockWaitMs,
+                       acpTar,
+                       acpTimeoutMs,
+                       interruptGapMs,
+                       pasteSettleMs,
+                       statusLineTimeoutMs,
+                       warmChatMs,
+                       maxWarmChats});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -178,6 +213,30 @@ int main(int argc, char** argv) {
         qEnvironmentVariableIsSet("ROOST_CLAUDE_MANAGED_SETTINGS")
             ? qEnvironmentVariable("ROOST_CLAUDE_MANAGED_SETTINGS")
             : roost::claude::DefaultManagedSettingsPath();
+    options.Reading.ClaudeProgram = options.Program;
+    options.Reading.QuotaPoll = roost::plugin::Milliseconds(
+        parser.value(quotaPollMs), options.Reading.QuotaPoll);
+    options.Reading.QuotaBackoffMax = roost::plugin::Milliseconds(
+        parser.value(quotaBackoffMaxMs), options.Reading.QuotaBackoffMax);
+    options.Reading.QuotaRequestTimeout =
+        roost::plugin::Milliseconds(parser.value(quotaRequestTimeoutMs),
+                                    options.Reading.QuotaRequestTimeout);
+    if (parser.isSet(quotaClockFile)) {
+        // A file that is not there for a moment (it is replaced) keeps the
+        // last second read.
+        options.Reading.Clock = [path = parser.value(quotaClockFile),
+                                 last = qint64{0}]() mutable {
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly)) {
+                bool ok = false;
+                const qint64 seconds = file.readAll().trimmed().toLongLong(&ok);
+                if (ok) {
+                    last = seconds;
+                }
+            }
+            return last;
+        };
+    }
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
     // The helper is a binary of the application, beside roostd and the
