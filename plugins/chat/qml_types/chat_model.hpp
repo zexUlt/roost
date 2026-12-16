@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QAbstractListModel>
-#include <QJsonObject>
 #include <QList>
 #include <QPair>
 #include <QString>
@@ -69,9 +68,8 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(QVariantList work READ work NOTIFY statusChanged)
     // The status line of Claude Code from `status`: {rows, padding}, rows of
     // spans as the backend cut them (07-agent-adapters.md); empty when the
-    // event has none. A QJsonObject, so that QML gets plain arrays: a nested
-    // QVariantList comes as a reference object that a delegate may read stale.
-    Q_PROPERTY(QJsonObject statusLine READ statusLine NOTIFY statusChanged)
+    // event has none.
+    Q_PROPERTY(QVariantMap statusLine READ statusLine NOTIFY statusChanged)
     // The readiness of the reader of the agent from the last `runtime`:
     // consent, declined, installing, failed or ready; empty before the first.
     Q_PROPERTY(QString runtimeState READ runtimeState NOTIFY runtimeChanged)
@@ -100,9 +98,7 @@ public:
     QString mode() const { return Mode_; }
     QString modeName() const;
     QVariantList work() const { return Work_; }
-    QJsonObject statusLine() const {
-        return QJsonObject::fromVariantMap(StatusLine_);
-    }
+    QVariantMap statusLine() const { return StatusLine_; }
     QString runtimeState() const { return RuntimeState_; }
     QString runtimeProblem() const { return RuntimeProblem_; }
     QString adapterVersion() const { return AdapterVersion_; }
