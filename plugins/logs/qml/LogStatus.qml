@@ -100,7 +100,7 @@ Item {
                 id: row
 
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: Roost.theme.panelGap
 
                 Counter {
                     objectName: "logErrorCount"

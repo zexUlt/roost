@@ -1,0 +1,3 @@
+Item {
+    spacing: 6
+}

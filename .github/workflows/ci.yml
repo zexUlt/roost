@@ -811,6 +811,9 @@ jobs:
       - name: QML colours gate is green on the tree and catches each violation
         run: tools/check_qml_colors.sh
 
+      - name: QML grid gate is green on the tree and catches each violation
+        run: tools/check_qml_grid.sh
+
       - name: The CI change filter answers its table
         run: tools/ci_changes_test.sh
 
