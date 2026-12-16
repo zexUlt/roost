@@ -307,6 +307,12 @@ struct ChatSessions::Chat {
     // Counts what drops the answers of the reads that are going.
     quint64 Generation = 0;
     QTimer Timer;
+    // A warm chat goes when this runs out.
+    QTimer Expire;
+    // Counts the closes to warm: a queued drop is of the one that queued it.
+    quint64 WarmEpoch = 0;
+    // The size of the file when the chat went warm.
+    qint64 SizeAtWarm = 0;
     QElapsedTimer ReadStarted;
     QElapsedTimer LastEnd;
     qint64 LastMilliseconds = 0;
@@ -361,7 +367,13 @@ bool ChatSessions::Ready() const {
 }
 
 bool ChatSessions::IsOpen(const QString& id) const {
-    return Chats_.contains(id);
+    return FindOpen(id) != nullptr;
+}
+
+ChatSessions::Chat* ChatSessions::FindOpen(const QString& id) const {
+    const auto it = Chats_.find(id);
+    return it != Chats_.end() && it->second->Opens > 0 ? it->second.get()
+                                                       : nullptr;
 }
 
 QString ChatSessions::ConfigDirectory() const {
@@ -474,6 +486,11 @@ QJsonObject ChatSessions::OpenResult(const Chat& chat) const {
 
 void ChatSessions::PublishEvent(Chat& chat, const QString& kind,
                                 QJsonObject payload) {
+    // A warm chat has no client: its changes are in the list, and the open
+    // that wakes it answers with them.
+    if (chat.Opens == 0) {
+        return;
+    }
     payload.insert(Key("rev"), static_cast<qint64>(++chat.Rev));
     Host_.Publish(QStringLiteral("claude.chat.%1.%2").arg(chat.Id, kind),
                   payload);
@@ -506,6 +523,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.ModelId = chat.Queued.Model();
     session.Mode = chat.Queued.Mode();
     session.Usage = chat.Queued.Usage();
+    session.WideWindow = chat.Queued.WideWindow();
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
@@ -514,8 +532,8 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
 
 jsonrpc::Result ChatSessions::SetColumns(const QString& id,
                                          const QJsonValue& columns) {
-    const auto it = Chats_.find(id);
-    if (it == Chats_.end()) {
+    Chat* open = FindOpen(id);
+    if (open == nullptr) {
         return InvalidParams(
             QStringLiteral("the chat of the session is not open"));
     }
@@ -524,7 +542,7 @@ jsonrpc::Result ChatSessions::SetColumns(const QString& id,
         return InvalidParams(
             QStringLiteral("columns is an integer from 1 to 1000"));
     }
-    Chat& chat = *it->second;
+    Chat& chat = *open;
     chat.Columns = static_cast<int>(*width);
     if (chat.Loaded) {
         FeedStatusLine(chat);
@@ -640,6 +658,9 @@ QString ChatSessions::NearestDirectory(const Chat& chat) const {
 void ChatSessions::SyncWatcher() {
     QSet<QString> wanted;
     for (const auto& [id, chat] : Chats_) {
+        if (chat->Opens == 0) {
+            continue;
+        }
         if (!chat->Path.isEmpty()) {
             wanted.insert(chat->Path);
             wanted.insert(QFileInfo(chat->Path).absolutePath());
@@ -674,6 +695,9 @@ void ChatSessions::SyncWatcher() {
 
 void ChatSessions::OnFileEvent(const QString& path) {
     for (auto& [id, chat] : Chats_) {
+        if (chat->Opens == 0) {
+            continue;
+        }
         // Only the file of a chat, its directory, or, with no file, the
         // directory it is watched by.
         const bool mine =
@@ -930,7 +954,10 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
     Listing_ = sessions;
     Listed_ = true;
     for (auto& [id, chat] : Chats_) {
-        ApplyListing(*chat, Find(Listing_, id));
+        // A warm chat is brought up to date by the open that wakes it.
+        if (chat->Opens > 0) {
+            ApplyListing(*chat, Find(Listing_, id));
+        }
     }
     SyncWatcher();
     RemoveGoneImages();
@@ -971,31 +998,54 @@ void ChatSessions::Open(const QString& id, Reply reply) {
             QStringLiteral("session %1 is not in the listing").arg(id)));
         return;
     }
+    if (const auto it = Chats_.find(id); it != Chats_.end() &&
+                                         it->second->Opens == 0 &&
+                                         GrewTooMuch(*it->second)) {
+        // The catch-up would publish more than a cold open answers with: the
+        // warm state goes, and the adapter stays for the open.
+        std::erase(Warm_, id);
+        Reader_.Forget(it->second->TranscriptId);
+        Chats_.erase(it);
+    }
     std::unique_ptr<Chat>& slot = Chats_[id];
     if (!slot) {
         slot = std::make_unique<Chat>();
         slot->Id = id;
         slot->Timer.setSingleShot(true);
+        slot->Expire.setSingleShot(true);
         Chat* chat = slot.get();
         connect(&chat->Timer, &QTimer::timeout, this,
                 [this, chat] { StartRead(*chat); });
+        // Queued: the chat, with this timer, goes in DropWarm. An open and a
+        // close between the two make a new warm chat, which is not this one.
+        connect(&chat->Expire, &QTimer::timeout, this, [this, chat, id] {
+            QMetaObject::invokeMethod(
+                this,
+                [this, id, epoch = chat->WarmEpoch] { DropWarm(id, epoch); },
+                Qt::QueuedConnection);
+        });
         ++slot->Opens;
-        // The user's settings and the file of the trusted workspaces, where
-        // Claude Code keeps them: in CLAUDE_CONFIG_DIR, else in the home.
-        const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        slot->Line = std::make_unique<StatusLine>(
-            StatusLineFiles{
-                .UserSettings =
-                    ConfigDirectory() + QStringLiteral("/settings.json"),
-                .ClaudeJson =
-                    (configured.isEmpty() ? QDir::homePath() : configured) +
-                    QStringLiteral("/.claude.json"),
-                .ManagedSettings = Options_.ManagedSettings},
-            Options_.StatusLineDebounce, Options_.StatusLineTimeout);
-        connect(slot->Line.get(), &StatusLine::Changed, this,
-                [this, chat] { PublishStatus(*chat); });
+        MakeStatusLine(*slot);
         ApplyListing(*slot, found);
         SyncWatcher();
+    } else if (slot->Opens == 0) {
+        // A warm chat: the list is there, the file is read from the cursor.
+        // The listing is applied while the chat is still silent, so that the
+        // answer has all of it and no event goes before the answer.
+        Chat& warm = *slot;
+        warm.Expire.stop();
+        std::erase(Warm_, id);
+        // Before the first status is made: what the answer says is the state
+        // with no problem, and the catch-up read tells a problem that is still
+        // there as a change.
+        warm.TooLarge = false;
+        warm.Problem.clear();
+        warm.LastStatus = {};
+        MakeStatusLine(warm);
+        ApplyListing(warm, found);
+        ++warm.Opens;
+        SyncWatcher();
+        ScheduleRead(warm, true);
     } else {
         ++slot->Opens;
         if (slot->TooLarge) {
@@ -1015,25 +1065,91 @@ void ChatSessions::Open(const QString& id, Reply reply) {
     ScheduleRead(chat, true);
 }
 
+void ChatSessions::MakeStatusLine(Chat& chat) {
+    // The user's settings and the file of the trusted workspaces, where
+    // Claude Code keeps them: in CLAUDE_CONFIG_DIR, else in the home.
+    const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    chat.Line = std::make_unique<StatusLine>(
+        StatusLineFiles{.UserSettings = ConfigDirectory() +
+                                        QStringLiteral("/settings.json"),
+                        .ClaudeJson = (configured.isEmpty() ? QDir::homePath()
+                                                            : configured) +
+                                      QStringLiteral("/.claude.json"),
+                        .ManagedSettings = Options_.ManagedSettings},
+        Options_.StatusLineDebounce, Options_.StatusLineTimeout);
+    Chat* self = &chat;
+    connect(chat.Line.get(), &StatusLine::Changed, this,
+            [this, self] { PublishStatus(*self); });
+}
+
 bool ChatSessions::Close(const QString& id) {
-    const auto it = Chats_.find(id);
-    if (it == Chats_.end()) {
+    Chat* open = FindOpen(id);
+    if (open == nullptr) {
         return false;
     }
-    Chat& chat = *it->second;
+    Chat& chat = *open;
+    if (chat.Opens == 1) {
+        // The last close: the card ends while the chat still publishes.
+        EndDialog(chat);
+    }
     if (--chat.Opens > 0) {
         return true;
     }
-    ++chat.Generation;
     AnswerWaiters(chat);
-    EndDialog(chat);
-    Reader_.Forget(chat.TranscriptId);
-    Chats_.erase(it);
+    if (!chat.Loaded || Options_.MaxWarmChats == 0) {
+        ++chat.Generation;
+        Reader_.Forget(chat.TranscriptId);
+        Chats_.erase(id);
+        SyncWatcher();
+        if (Chats_.empty()) {
+            Reader_.Stop();
+        }
+        return true;
+    }
+    MakeWarm(chat);
+    return true;
+}
+
+// What belongs to an open chat ends: the dialog (before), the status line
+// run, the read that is waiting, the file watch. What the chat needs to be
+// current stays: the list, the cursor in the reader, the adapter. A read that
+// is going lands and is applied with no event.
+void ChatSessions::MakeWarm(Chat& chat) {
+    chat.Timer.stop();
+    chat.Dirty = false;
+    chat.Line.reset();
+    chat.LastStatus = {};
+    ++chat.WarmEpoch;
+    chat.SizeAtWarm = chat.Path.isEmpty() ? 0 : QFileInfo(chat.Path).size();
+    Warm_.push_back(chat.Id);
+    chat.Expire.start(Options_.WarmFor);
     SyncWatcher();
+    while (Warm_.size() > Options_.MaxWarmChats) {
+        DropWarm(Warm_.front());
+    }
+}
+
+// shortcut: the size is what the file has now against what it had at the close;
+// a change that the last read did not see is not counted. Enough for a bound.
+bool ChatSessions::GrewTooMuch(Chat& chat) {
+    FindTranscript(chat);
+    return !chat.Path.isEmpty() &&
+           QFileInfo(chat.Path).size() - chat.SizeAtWarm >
+               MAX_WARM_GROWTH_BYTES;
+}
+
+void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {
+    const auto it = Chats_.find(id);
+    if (it == Chats_.end() || it->second->Opens > 0 ||
+        (epoch && *epoch != it->second->WarmEpoch)) {
+        return;
+    }
+    std::erase(Warm_, id);
+    Reader_.Forget(it->second->TranscriptId);
+    Chats_.erase(it);
     if (Chats_.empty()) {
         Reader_.Stop();
     }
-    return true;
 }
 
 void ChatSessions::EndDialog(Chat& chat) {
@@ -1074,13 +1190,12 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
 
 void ChatSessions::Answer(const QString& id, const QString& dialog,
                           const QJsonObject& answer, Reply reply) {
-    const auto it = Chats_.find(id);
-    if (it == Chats_.end() || !it->second->Dialog ||
-        it->second->Dialog->Id != dialog) {
+    Chat* open = FindOpen(id);
+    if (open == nullptr || !open->Dialog || open->Dialog->Id != dialog) {
         reply(InvalidParams(QStringLiteral("the dialog is gone")));
         return;
     }
-    Chat& chat = *it->second;
+    Chat& chat = *open;
     const auto decision = DecisionOfAnswer(chat.Dialog->Request, answer);
     if (!decision) {
         reply(InvalidParams(decision.error()));
@@ -1109,13 +1224,13 @@ jsonrpc::Result ChatSessions::History(const QJsonObject& args) {
         }
         limit = static_cast<int>(*given);
     }
-    const auto it = Chats_.find(args.value(Key("session")).toString());
-    if (it == Chats_.end()) {
+    const Chat* open = FindOpen(args.value(Key("session")).toString());
+    if (open == nullptr) {
         return InvalidParams(
             QStringLiteral("the chat of the session is not open"));
     }
-    const Page page = TakePage(it->second->List->Items(), *before, limit);
-    return QJsonObject{{Key("rev"), static_cast<qint64>(it->second->Rev)},
+    const Page page = TakePage(open->List->Items(), *before, limit);
+    return QJsonObject{{Key("rev"), static_cast<qint64>(open->Rev)},
                        {Key("items"), page.Items},
                        {Key("more"), page.More}};
 }

@@ -3469,7 +3469,7 @@ private slots:
     }
 
     // The footer and the status line start at the left edge of the field, in
-    // the column, on a wide window; the model is not cut.
+    // the column, on a wide window; the mode is not cut.
     void TheFooterAndTheStatusLineAreInTheColumnOfTheField() {
         QVERIFY(WriteSettings({{"uiFontSize", 8}}));
         const QJsonArray rows = OneRow({Span("main ", 2), Span("3 changed")});
@@ -3486,7 +3486,7 @@ private slots:
         Open();
         WaitForAWidePanel();
         QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatFooterModel")) && Shown(In("chatStatusLine")),
+            Shown(In("chatFooterMode")) && Shown(In("chatStatusLine")),
             TIMEOUT_MS);
         NextFrame();
         const auto left = [&](const char* name) {
@@ -3509,10 +3509,10 @@ private slots:
         };
         QVERIFY(right("chatFooter") <= right("chatInputField") + 0.5);
         QVERIFY(right("chatStatusLine") <= right("chatInputField") + 0.5);
-        // The model has the width its text needs.
-        QQuickItem* model = In("chatFooterModel");
-        QVERIFY(!model->property("truncated").toBool());
-        QVERIFY(model->width() >= model->property("implicitWidth").toDouble());
+        // The mode has the width its text needs.
+        QQuickItem* mode = In("chatFooterMode");
+        QVERIFY(!mode->property("truncated").toBool());
+        QVERIFY(mode->width() >= mode->property("implicitWidth").toDouble());
         QVERIFY(testing::SaveSnapshot(Window(), "footer_column"));
     }
 
@@ -3914,10 +3914,9 @@ private slots:
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
-    // The footer under the input: the model and the mode of the status, by
-    // name, with the full id and the mode in the accessible name; a later
-    // status changes them, and `default` is no label.
-    void TheFooterShowsTheModelAndTheMode() {
+    // The footer shows the permission mode only: the model is in the status
+    // line of Claude Code, and showing it twice is noise.
+    void TheFooterShowsTheModeAndNotTheModel() {
         QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
         snapshot["status"] = QJsonObject{{"state", "idle"},
                                          {"model", "claude-opus-5-5"},
@@ -3933,25 +3932,20 @@ private slots:
             return accessible == nullptr ? QString()
                                          : accessible->text(QAccessible::Name);
         };
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        QCOMPARE(In("chatFooterModel")->property("text").toString(),
-                 QString("Opus 5.5"));
-        QCOMPARE(name("chatFooterModel"), QString("Model claude-opus-5-5"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterMode")), TIMEOUT_MS);
         QCOMPARE(In("chatFooterMode")->property("text").toString(),
                  QString("Accept edits"));
         QCOMPARE(name("chatFooterMode"),
                  QString("Permission mode Accept edits"));
-        QVERIFY(!In("chatFooterModel")->activeFocusOnTab());
+        QVERIFY(!In("chatFooterMode")->activeFocusOnTab());
+        QVERIFY(In("chatFooterModel") == nullptr);
         QVERIFY(testing::SaveSnapshot(Window(), "footer"));
-        // Later records: another model and mode; an id of another shape is
-        // shown as it is; the default mode has no label.
+        // Later records: another mode; the default mode has no label and,
+        // with a model and nothing else, there is no footer row.
         Publish(ONE + ".status", {{"rev", 2},
                                   {"state", "idle"},
                                   {"model", "claude-sonnet-5-5-20251001"},
                                   {"mode", "plan"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            In("chatFooterModel")->property("text").toString(),
-            QString("Sonnet 5.5"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatFooterMode")->property("text").toString(), QString("Plan"),
             TIMEOUT_MS);
@@ -3959,49 +3953,18 @@ private slots:
                                   {"state", "idle"},
                                   {"model", "my-own-model"},
                                   {"mode", "default"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            In("chatFooterModel")->property("text").toString(),
-            QString("my-own-model"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterMode")->isVisible(),
                                  TIMEOUT_MS);
+        QVERIFY(!In("chatFooter")->isVisible());
         Publish(ONE + ".status",
                 {{"rev", 4}, {"state", "idle"}, {"mode", "dream"}});
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatFooterMode")->property("text").toString(), QString("dream"),
             TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterModel")->isVisible(),
-                                 TIMEOUT_MS);
     }
 
-    // A long model id in a narrow panel is cut with an ellipsis and stays in
-    // the footer, not over the mode label.
-    void ALongModelIdIsElidedInTheFooter() {
-        QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
-        snapshot["status"] = QJsonObject{
-            {"state", "idle"},
-            {"model", "a-very-long-model-id-of-another-vendor-2026-12-14"},
-            {"mode", "acceptEdits"}};
-        Boot({{"open", Result(snapshot)}});
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Open();
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        Window()->resize(220, Window()->height());
-        QQuickItem* model = In("chatFooterModel");
-        QQuickItem* mode = In("chatFooterMode");
-        QQuickItem* footer = In("chatFooter");
-        QTRY_VERIFY_WITH_TIMEOUT(model->property("truncated").toBool(),
-                                 TIMEOUT_MS);
-        const auto right = [](QQuickItem* item) {
-            return item->mapToScene(QPointF(item->width(), 0)).x();
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(right(model) <= right(footer), TIMEOUT_MS);
-        QVERIFY(right(model) <= mode->mapToScene(QPointF(0, 0)).x());
-    }
-
-    // Neither a model nor a mode: no footer row.
-    void TheFooterIsHiddenWithNeitherModelNorMode() {
+    // No mode and no work: no footer row.
+    void TheFooterIsHiddenWithNoModeAndNoWork() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -4148,12 +4111,13 @@ private slots:
         const auto right = [&](QQuickItem* item) {
             return left(item) + item->width();
         };
-        const QList<QQuickItem*> row{
-            In("chatFooterModel"), In("chatFooterMode"), In("chatFooterAgents"),
-            In("chatFooterTasks")};
+        const QList<QQuickItem*> row{In("chatFooterMode"),
+                                     In("chatFooterAgents"),
+                                     In("chatFooterTasks")};
         QQuickItem* footer = In("chatFooter");
         QTRY_VERIFY_WITH_TIMEOUT(
-            In("chatFooterModel")->property("truncated").toBool(), TIMEOUT_MS);
+            In("chatFooterAgentsText")->property("truncated").toBool(),
+            TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(right(row.last()) <= right(footer) + 0.5,
                                  TIMEOUT_MS);
         for (qsizetype at = 0; at < row.size(); ++at) {
