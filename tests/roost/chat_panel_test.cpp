@@ -3957,19 +3957,16 @@ private slots:
         OpenWorkList("chatFooterAgents");
         QTRY_COMPARE_WITH_TIMEOUT(
             WorkTexts("chatWorkTitle"),
-            (QStringList{"Review the diff", "Write the tests", "make check",
-                         "npm run dev", "CI of the PR"}),
-            TIMEOUT_MS);
+            (QStringList{"Review the diff", "Write the tests"}), TIMEOUT_MS);
         QCOMPARE(WorkTexts("chatWorkMeta"),
                  (QStringList{"reviewer · foreground · Read /src/main.cpp",
-                              "agent · background", "exit 2", "running",
-                              "running"}));
+                              "agent · background"}));
         QCOMPARE(WorkCursor(), 0);
         QVERIFY(testing::SaveSnapshot(Window(), "work_list"));
         QTest::keyClick(Window(), Qt::Key_Down);
         QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
+        // The cursor stops at the last row.
         QTest::keyClick(Window(), Qt::Key_Down);
-        QTest::keyClick(Window(), Qt::Key_Up);
         QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
         // The background subagent: its call is the first item of the feed.
         QTest::keyClick(Window(), Qt::Key_Return);
@@ -3978,12 +3975,62 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterAgents")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        // The first row, the foreground subagent, from the other button.
+        // The first row of the other button, the shell that failed.
         OpenWorkList("chatFooterTasks");
         QTest::keyClick(Window(), Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(60)), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(120)), TIMEOUT_MS);
         QVERIFY(!Shown(RowItem(0)));
+    }
+
+    // Each button opens its own list: the subagents, or the shells and the
+    // monitors, the latter in sections.
+    void EachWorkButtonOpensItsOwnList_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void EachWorkButtonOpensItsOwnList() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile file(Dir_->filePath("config/settings.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QJsonDocument(QJsonObject{{"theme", "test"}}).toJson());
+            file.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        Boot({{"open", Result(WorkSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        OpenWorkList("chatFooterAgents");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            WorkTexts("chatWorkTitle"),
+            (QStringList{"Review the diff", "Write the tests"}), TIMEOUT_MS);
+        QCOMPARE(WorkList()->property("count").toInt(), 2);
+        QVERIFY(testing::SaveSnapshot(Window(),
+                                      dark ? "agents-dark" : "agents-light"));
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        OpenWorkList("chatFooterTasks");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            WorkTexts("chatWorkTitle"),
+            (QStringList{"make check", "npm run dev", "CI of the PR"}),
+            TIMEOUT_MS);
+        QCOMPARE(WorkTexts("chatWorkMeta"),
+                 (QStringList{"exit 2", "running", "running"}));
+        QVERIFY(testing::SaveSnapshot(Window(),
+                                      dark ? "shells-dark" : "shells-light"));
     }
 
     // Escape and a click outside close the list; a click on a row acts as
@@ -4008,7 +4055,7 @@ private slots:
         QVERIFY(FeedAtEnd());
         // A click on the row of the monitor shows its call.
         OpenWorkList("chatFooterTasks");
-        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 5,
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 3,
                                   TIMEOUT_MS);
         QQuickItem* monitor = ItemsNamed("chatWorkRow").last();
         QTRY_VERIFY_WITH_TIMEOUT(monitor->height() > 0, TIMEOUT_MS);
