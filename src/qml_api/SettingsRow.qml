@@ -111,6 +111,11 @@ Item {
         if (searchWords.length === 0) {
             return true;
         }
+        // Hidden by its author (or by a group or page of the author's): not a
+        // result. The search never sets `visible`, so it does not hide itself.
+        if (!visible) {
+            return false;
+        }
         const text = (title + "\n" + help + "\n" + keywords).toLowerCase();
         return searchWords.every(word => text.includes(word));
     }
@@ -138,7 +143,8 @@ Item {
     }
 
     // The control that the keyboard goes to from the search: `returnTo`, else
-    // the first control of the row that takes the keyboard by Tab.
+    // the first control of the row that takes the keyboard by Tab, in the
+    // control box, else in the footer.
     function firstControl() {
         if (returnTo && returnTo.visible && returnTo.enabled) {
             return returnTo;
@@ -155,7 +161,7 @@ Item {
             }
             return null;
         };
-        return walk(controlBox);
+        return walk(controlBox) ?? walk(footerBox);
     }
 
     Window.onWindowChanged: row.reportTo(Window.window)
@@ -174,16 +180,14 @@ Item {
     implicitHeight: found ? grid.implicitHeight + 2 * padding : 0
     visible: present
 
-    // The row that Enter of the search goes to: the cursor of a list, inside
-    // the row, as a row of a list has it.
+    // The row that Enter of the search goes to: the fill of a selected row. No
+    // ring: the keyboard is in the search field, and only it has the ring.
     Rectangle {
         objectName: "settingCursor"
         anchors.fill: parent
         visible: row.current
         radius: Roost.theme.radiusControl
-        color: Roost.theme.cursorFocused
-        border.width: Roost.theme.cursorRingWidth
-        border.color: Roost.theme.focus
+        color: Roost.theme.selectedBackground
     }
 
     Rectangle {

@@ -24,6 +24,9 @@ ColumnLayout {
         if (!(Window.window?.searching ?? false)) {
             return true;
         }
+        if (!visible) {
+            return false;
+        }
         for (const row of card.children) {
             if (row.isSettingsRow === true && row.found) {
                 return true;
