@@ -803,12 +803,21 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
     chat.Queued.Work().RefreshSteps(chat.Path);
     FeedStatusLine(chat);
+    // The pictures of a send are files of the directory of the chat; an image
+    // that came with no path of its own is looked for there by its bytes.
+    const QString pictures =
+        Options_.ImagesDir.isEmpty()
+            ? QString()
+            : Options_.ImagesDir + QLatin1Char('/') + chat.Id;
     if (!read.FromStart) {
         chat.List->SetQueued(queued);
         for (const QJsonObject& update : read.Updates) {
             chat.List->Apply(update);
         }
         chat.List->FlushQueued();
+        if (!pictures.isEmpty()) {
+            chat.List->ResolvePictures(pictures);
+        }
         chat.List->Reapply();
         log(*chat.List);
         PublishItems(chat, chat.List->TakeChanged());
@@ -819,6 +828,9 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         read.List ? std::move(read.List) : std::make_unique<ChatList>();
     next->SetQueued(queued);
     next->FlushQueued();
+    if (!pictures.isEmpty()) {
+        next->ResolvePictures(pictures);
+    }
     next->SetWaiting(Waits(chat.State, chat.WaitingFor, chat.Status));
     next->TakeChanged();
     log(*next);

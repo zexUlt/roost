@@ -1,5 +1,8 @@
 #include "claude/backend/chat_items.hpp"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -281,6 +284,7 @@ void ChatList::Evict() {
         }
         last = FirstSeq_;
         OpenTools_.erase(last);
+        ImageDigests_.erase(last);
         Changed_.remove(last);
         Bytes_ -= Sizes_.front();
         Sizes_.pop_front();
@@ -352,6 +356,56 @@ void ChatList::ShowQueued(const QueuedPrompt& prompt) {
         Apply({{Key("sessionUpdate"), QStringLiteral("user_message_chunk")},
                {Key("content"), object},
                {Key("messageId"), prompt.Uuid}});
+    }
+}
+
+void ChatList::ResolvePictures(const QString& directory) {
+    // No image waits for its file: nothing to list.
+    const bool waiting =
+        std::ranges::any_of(ImageDigests_, [this](const auto& entry) {
+            const std::int64_t seq = entry.first;
+            return seq >= FirstSeq_ && seq < NextSeq_ &&
+                   !Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
+                       Key("imagePath"));
+        });
+    if (!waiting) {
+        return;
+    }
+    const QFileInfoList files =
+        QDir(directory).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
+    for (const auto& [seq, digest] : ImageDigests_) {
+        if (seq < FirstSeq_ || seq >= NextSeq_) {
+            continue;
+        }
+        QJsonObject& item = Items_[static_cast<std::size_t>(seq - FirstSeq_)];
+        if (item.contains(Key("imagePath"))) {
+            continue;
+        }
+        for (const QFileInfo& file : files) {
+            if (file.size() != digest.first || file.isSymLink()) {
+                continue;
+            }
+            // shortcut: keyed by size and mtime, a rewrite within the same
+            // mtime tick is not noticed.
+            PictureHash& cached = PictureHashes_[file.filePath()];
+            if (cached.Mtime != file.lastModified() ||
+                cached.Size != file.size()) {
+                QFile opened(file.filePath());
+                if (!opened.open(QIODevice::ReadOnly)) {
+                    continue;
+                }
+                cached = {file.size(), file.lastModified(),
+                          QCryptographicHash::hash(opened.readAll(),
+                                                   QCryptographicHash::Sha1)};
+                ++PictureHashCount_;
+            }
+            if (cached.Digest != digest.second) {
+                continue;
+            }
+            item.insert(Key("imagePath"), file.filePath());
+            Replaced(seq);
+            break;
+        }
     }
 }
 
@@ -467,6 +521,17 @@ void ChatList::Apply(const QJsonObject& update) {
     }
     if (isImageChunk) {
         ImagesWithoutPath_.push_back(NextSeq_);
+        // The data of the adapter is `data` (base64); a too big one is no
+        // sent picture.
+        const QString data = content.value(Key("data")).toString();
+        if (!data.isEmpty() && data.size() <= MAX_PICTURE_BYTES * 4 / 3 + 4) {
+            const QByteArray bytes = QByteArray::fromBase64(data.toLatin1());
+            if (!bytes.isEmpty() && bytes.size() <= MAX_PICTURE_BYTES) {
+                ImageDigests_[NextSeq_] = {
+                    bytes.size(),
+                    QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
+            }
+        }
     }
     ImageMessage_ = messageOfChunk;
     Push(std::move(item));
