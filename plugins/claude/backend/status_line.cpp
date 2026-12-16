@@ -20,6 +20,10 @@ constexpr int MAX_PADDING = 20;
 constexpr qsizetype MAX_OSC_CHARS = 4096;
 constexpr qint64 DEFAULT_WINDOW_TOKENS = 200'000;
 constexpr qint64 WIDE_WINDOW_TOKENS = 1'000'000;
+// shortcut: the server's current auto-compact window of a 1M model, it may
+// change; look at https://code.claude.com/docs/en/model-config ("Set the
+// auto-compact window") when the percentages drift.
+constexpr qint64 WIDE_AUTO_COMPACT_TOKENS = 400'000;
 // `exceeds_200k_tokens` is a fixed 200k threshold, whatever the window is.
 constexpr qint64 EXCEEDS_TOKENS = 200'000;
 
@@ -362,6 +366,33 @@ QString DisplayName(const QString& id) {
 
 }  // namespace
 
+qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k) {
+    // The transcript's `message.model` has no `[1m]`, Claude Code's own id has.
+    if (seenOver200k || modelId.endsWith(QStringLiteral("[1m]"))) {
+        return WIDE_WINDOW_TOKENS;
+    }
+    // 1M by default: Fable, Sonnet 5 and later, Haiku 5.5 and later, Opus 4.7
+    // and later. Opus 4.6 and Sonnet 4.6 have 1M only with `[1m]`, the rest and
+    // an id of another shape 200k. https://code.claude.com/docs/en/model-config
+    // ("Extended context").
+    static const QRegularExpression SHAPE(QStringLiteral(
+        R"(\Aclaude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?\z)"));
+    const QRegularExpressionMatch match = SHAPE.match(modelId);
+    if (!match.hasMatch()) {
+        return DEFAULT_WINDOW_TOKENS;
+    }
+    const QString family = match.captured(1);
+    const int major = match.captured(2).toInt();
+    const int minor = match.captured(3).toInt();
+    const bool wide = family == QStringLiteral("fable") ||
+                      (family == QStringLiteral("sonnet") && major >= 5) ||
+                      (family == QStringLiteral("haiku") &&
+                       (major > 5 || (major == 5 && minor >= 5))) ||
+                      (family == QStringLiteral("opus") &&
+                       (major > 4 || (major == 4 && minor >= 7)));
+    return wide ? WIDE_WINDOW_TOKENS : DEFAULT_WINDOW_TOKENS;
+}
+
 QString DefaultManagedSettingsPath() {
 #ifdef Q_OS_MACOS
     return QStringLiteral(
@@ -551,17 +582,16 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
         const TokenUsage& usage = *session.Usage;
         const qint64 input =
             usage.Input + usage.CacheCreation + usage.CacheRead;
-        // The transcript names the API model, without Claude Code's `[1m]`, so
-        // the window is known to be wide from the id if it has the suffix, or
-        // from the tokens: more than 200k in the context cannot be in a 200k
-        // window. shortcut: a 1M session that never went over 200k shows the
-        // percentages of 200k.
-        const qint64 window =
-            session.WideWindow || input > DEFAULT_WINDOW_TOKENS ||
-                    session.ModelId.endsWith(QStringLiteral("[1m]"))
-                ? WIDE_WINDOW_TOKENS
-                : DEFAULT_WINDOW_TOKENS;
-        const qint64 used = input * 100 / window;
+        const qint64 window = ContextWindowTokens(
+            session.ModelId,
+            session.WideWindow || input > DEFAULT_WINDOW_TOKENS);
+        // Since Claude Code v2.1.336 `used_percentage` is of the auto-compact
+        // window (https://code.claude.com/docs/en/statusline, "Context window
+        // fields"), `auto` capped at the model window. The settings
+        // `autoCompactWindow` and `modelSettings` are not read here.
+        const qint64 compact =
+            window == WIDE_WINDOW_TOKENS ? WIDE_AUTO_COMPACT_TOKENS : window;
+        const qint64 used = input * 100 / compact;
         root.insert(
             Key("context_window"),
             QJsonObject{

@@ -106,6 +106,10 @@ struct StatusLineSession {
 // rate limits.
 QByteArray StatusLineJson(const StatusLineSession& session);
 
+// The context window of a model id: 1M for `[1m]`, for a model that has it by
+// default, or when the session was seen over 200k; else 200k.
+qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k);
+
 // The status line of one chat. It runs the command when the session has a new
 // assistant message, `/compact` ended, the mode or the width changed, the
 // setting changed (at once, no debounce) and every `refreshInterval`; a new
