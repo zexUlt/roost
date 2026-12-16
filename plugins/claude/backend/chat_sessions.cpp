@@ -24,6 +24,7 @@
 
 #include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/queued_prompts.hpp"
+#include "claude/backend/session_files.hpp"
 #include "claude/backend/status_line.hpp"
 #include "common/backend_process.hpp"
 
@@ -134,24 +135,6 @@ Page TakePage(const std::deque<QJsonObject>& items, std::int64_t before,
     }
     page.More = begin != items.begin();
     return page;
-}
-
-// What roost calls a path of a directory of projects/ of Claude Code: every
-// character that is no ASCII letter or digit becomes "-".
-QString MungedDirectory(const QString& cwd) {
-    QString result = cwd;
-    for (QChar& c : result) {
-        if (c.unicode() >= 128 || !c.isLetterOrNumber()) {
-            c = u'-';
-        }
-    }
-    return result;
-}
-
-bool IsTranscriptId(const QString& text) {
-    static const QRegularExpression PATTERN(
-        QStringLiteral(R"(\A[0-9A-Za-z_-]+\z)"));
-    return PATTERN.match(text).hasMatch();
 }
 
 unsigned long long InodeOf(const QString& path) {

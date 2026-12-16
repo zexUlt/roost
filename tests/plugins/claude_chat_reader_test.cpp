@@ -3486,6 +3486,191 @@ private slots:
                  "c0,c1");
     }
 
+    // The files of a session (design.md §7, "Файлы сессии"): a session s2 of
+    // its own folder, with a transcript that the tests add lines to.
+    QString FilesCwd() const { return Path("work/files"); }
+    void FilesSession(const QString& id, const QString& sid) {
+        Agents({Entry("s1", "working", SID1),
+                Entry(id, "working", sid, FilesCwd())});
+    }
+    // A record of a Bash call that names `names`; its time is long past.
+    static QByteArray BashCall(const QString& names) {
+        return QJsonDocument(
+                   QJsonObject{
+                       {"type", "assistant"},
+                       {"timestamp", "2025-06-01T00:00:01.000Z"},
+                       {"message",
+                        QJsonObject{{"content",
+                                     QJsonArray{QJsonObject{
+                                         {"type", "tool_use"},
+                                         {"id", "toolu-1"},
+                                         {"name", "Bash"},
+                                         {"input", QJsonObject{{"command",
+                                                                names}}}}}}}}})
+                   .toJson(QJsonDocument::Compact) +
+               '\n';
+    }
+    void AppendTo(const QString& path, const QByteArray& content) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(content);
+    }
+    // The paths of {files: [...]}.
+    static QStringList FilePaths(const QJsonObject& payload) {
+        QStringList paths;
+        for (const QJsonValue file : payload.value("files").toArray()) {
+            paths.append(file.toObject().value("path").toString());
+        }
+        return paths;
+    }
+    QString Canonical(const QString& path) const {
+        return QFileInfo(path).canonicalFilePath();
+    }
+
+private slots:
+    void FilesOpenListsTheFilesTheSessionNamed() {
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()),
+                 BashCall("make out/a.png notes/b.md missing.png"));
+        WriteFile(FilesCwd() + "/out/a.png", "x");
+        WriteFile(FilesCwd() + "/notes/b.md", "x");
+        QVERIFY(StartBackend());
+        const QJsonObject result =
+            Backend_.Run("claude.files.open", Backend::Session("s2"))
+                .value("result")
+                .toObject();
+        QStringList paths = FilePaths(result);
+        paths.sort();
+        QStringList expected{Canonical(FilesCwd() + "/out/a.png"),
+                             Canonical(FilesCwd() + "/notes/b.md")};
+        expected.sort();
+        QCOMPARE(paths, expected);
+        const QJsonObject first = result.value("files").toArray()[0].toObject();
+        QCOMPARE(first.value("size").toInt(), 1);
+        QVERIFY(first.value("mtime").toDouble() > 0);
+        QVERIFY(Backend_.Run("claude.files.open", Backend::Session("nope"))
+                    .contains("error"));
+        QVERIFY(
+            Backend_.Run("claude.files.open", QJsonObject{}).contains("error"));
+    }
+
+    void ANewLineAndFileArePublished() {
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), BashCall("a.png"));
+        WriteFile(FilesCwd() + "/a.png", "x");
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject())
+                .size(),
+            1);
+        WriteFile(FilesCwd() + "/b.png", "x");
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), BashCall("b.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.files.s2.changed").isEmpty(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").last()).size(), 2,
+            TIMEOUT_MS);
+    }
+
+    // The listing poll checks the files again: a file that a background job
+    // writes later is in the list with no new line.
+    void AFileThatComesLaterIsFoundByThePoll() {
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()),
+                 BashCall("later.csv"));
+        QVERIFY(QDir().mkpath(FilesCwd()));
+        QVERIFY(StartBackend());
+        QVERIFY(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject())
+                .isEmpty());
+        WriteFile(FilesCwd() + "/later.csv", "x");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").value(0)),
+            QStringList{Canonical(FilesCwd() + "/later.csv")}, TIMEOUT_MS);
+        // And a deleted one drops out.
+        QVERIFY(QFile::remove(FilesCwd() + "/later.csv"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.Of("claude.files.s2.changed").size() >= 2 &&
+                FilePaths(Backend_.Of("claude.files.s2.changed").last())
+                    .isEmpty(),
+            TIMEOUT_MS);
+    }
+
+    void ASubagentTranscriptIsRead() {
+        FilesSession("s2", SID2);
+        const QString transcript = Transcript(Dir_->path(), SID2, FilesCwd());
+        AppendTo(transcript, "{}\n");
+        WriteFile(FilesCwd() + "/sub.svg", "x");
+        AppendTo(transcript.chopped(6) + "/subagents/agent-a1.jsonl",
+                 BashCall("sub.svg"));
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject()),
+            QStringList{Canonical(FilesCwd() + "/sub.svg")});
+    }
+
+    // A plan in <CLAUDE_CONFIG_DIR>/plans is listed, as a plan, though it is
+    // not under the cwd.
+    void APlanOfThePlansFolderHasTheKindPlan() {
+        FilesSession("s2", SID2);
+        const QString plan =
+            Path("config/plans/plan-how-to-add-vectorized-cook.md");
+        // A captured plan mode session (Claude Code 2.1.346), its paths
+        // swapped for those of the test.
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_acp/plan_mode_real.jsonl");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QByteArray records = fixture.readAll();
+        records.replace("/home/user/.claude", Path("config").toUtf8());
+        records.replace("/home/user/project", FilesCwd().toUtf8());
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), records);
+        WriteFile(plan, "# Plan");
+        QVERIFY(QDir().mkpath(FilesCwd()));
+        QVERIFY(StartBackend());
+        const QJsonArray files =
+            Backend_.Run("claude.files.open", Backend::Session("s2"))
+                .value("result")
+                .toObject()
+                .value("files")
+                .toArray();
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(files[0].toObject().value("path").toString(), Canonical(plan));
+        QCOMPARE(files[0].toObject().value("kind").toString(), "plan");
+    }
+
+    // s3 is the barrier: its events come after those of s2 at each check.
+    void AClosedSessionPublishesNothing() {
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", SID2, FilesCwd()),
+                Entry("s3", "working", "33333333-3333-4333-8333-333333333333",
+                      FilesCwd())});
+        const QString s2 = Transcript(Dir_->path(), SID2, FilesCwd());
+        const QString s3 = Transcript(
+            Dir_->path(), "33333333-3333-4333-8333-333333333333", FilesCwd());
+        AppendTo(s2, "{}\n");
+        AppendTo(s3, "{}\n");
+        QVERIFY(StartBackend());
+        for (const char* id : {"s2", "s3"}) {
+            QVERIFY(!Backend_.Run("claude.files.open", Backend::Session(id))
+                         .contains("error"));
+        }
+        QVERIFY(!Backend_.Run("claude.files.close", Backend::Session("s2"))
+                     .contains("error"));
+        WriteFile(FilesCwd() + "/x.png", "x");
+        AppendTo(s2, BashCall("x.png"));
+        AppendTo(s3, BashCall("x.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.files.s3.changed").isEmpty(), TIMEOUT_MS);
+        QVERIFY(Backend_.Of("claude.files.s2.changed").isEmpty());
+    }
+
 private:
     std::unique_ptr<QTemporaryDir> Dir_;
     Backend Backend_;

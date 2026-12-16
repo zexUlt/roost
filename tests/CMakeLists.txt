@@ -744,6 +744,12 @@ roost_add_qt_test(chat_items_test plugins/chat_items_test.cpp claude_adapter_lib
 target_compile_definitions(chat_items_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
+# The files of a session, from the paths of its transcripts.
+roost_add_qt_test(session_files_test plugins/session_files_test.cpp
+    claude_adapter_lib)
+target_compile_definitions(session_files_test PRIVATE
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # The commands of the Claude plugin: the adapter binary behind a fake `claude`,
 # and the manifest of the built plugin through the real roostd.
 roost_add_qt_test(claude_commands_test plugins/claude_commands_test.cpp roost_api

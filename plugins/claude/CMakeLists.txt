@@ -14,7 +14,9 @@ add_library(claude_adapter_lib STATIC
     backend/chat_runtime.cpp
     backend/chat_sessions.cpp
     backend/claude_run.cpp
+    backend/files_sessions.cpp
     backend/queued_prompts.cpp
+    backend/session_files.cpp
     backend/slash_commands.cpp
     backend/status_line.cpp
 )
