@@ -121,9 +121,9 @@ RowLayout {
         id: control
 
         flat: true
-        padding: 4
-        leftPadding: 8
-        rightPadding: 8
+        padding: Roost.theme.spaceSmall
+        leftPadding: Roost.theme.space
+        rightPadding: Roost.theme.space
         font: Roost.theme.metaFont
         focusPolicy: Qt.StrongFocus
         // The room its content needs when its texts are cut to nothing: the
@@ -166,7 +166,7 @@ RowLayout {
         // The icon and its gap: what is left when the words are cut.
         readonly property real compactWidth: 14 + spacing
 
-        spacing: 4
+        spacing: Roost.theme.spaceSmall
         Layout.fillWidth: true
         Layout.maximumWidth: implicitWidth
 
@@ -219,7 +219,7 @@ RowLayout {
         ToolTip.text: "Background shells and monitors"
 
         contentItem: RowLayout {
-            spacing: 4
+            spacing: Roost.theme.spaceSmall
 
             // Tabler Icons, icons/outline/terminal-2.svg.
             Group {
@@ -298,7 +298,7 @@ RowLayout {
         width: Math.min(480, root.maxWidth)
         x: root.width - width
         y: -height - 4
-        padding: 4
+        padding: Roost.theme.spaceSmall
         focus: true
         // Modal as the list of the pull requests: a press outside closes and
         // does not act on what lies under it.
@@ -384,7 +384,7 @@ RowLayout {
 
                 width: ListView.view.width
                 height: Math.max(24, implicitHeight + 8)
-                leftPadding: 8
+                leftPadding: Roost.theme.space
                 verticalAlignment: Text.AlignVCenter
                 text: section
                 textFormat: Text.PlainText
@@ -415,9 +415,9 @@ RowLayout {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: 8
+                    anchors.leftMargin: Roost.theme.space
+                    anchors.rightMargin: Roost.theme.space
+                    spacing: Roost.theme.space
 
                     Icon {
                         objectName: "chatWorkIcon"

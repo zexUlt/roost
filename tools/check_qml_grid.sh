@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # The QML 4-grid gate (docs/design/21-ui.md, "Сетка и отступы"): a gap, a margin
-# or a padding of the QML of the window and of the plugins is a multiple of 4.
+# or a padding of the QML of the window and of the plugins is a multiple of 4, and
+# the steps 4 and 8 are written as the tokens Roost.theme.spaceSmall and
+# Roost.theme.space.
 #
 # The rule. In every .qml file of the set of tools/check_qml_colors.sh
 # (src/roost, plugins/<id>, templates/plugin-qml, templates/plugin-native,
 # samples/<name>) a line is a violation if a property whose last name segment is
 # "spacing", ends in "Spacing", "Margin", "Margins", "Padding" or is "padding" or "margins"
 # gets a bare number that is none of
-#   - a multiple of 4 (0 too),
+#   - a multiple of 4 other than 4 and 8 (0 too); 4 and 8 (-4, -8) are written
+#     Roost.theme.spaceSmall and Roost.theme.space (-Roost.theme.space),
 #   - 1 (a line) or 2 (the gap of the focus ring).
 # Every property of a line counts (`Row { spacing: 8; leftPadding: 6 }`).
 # A value that is not a bare number (Roost.theme.space, a sum, a ternary) is not
@@ -28,8 +31,9 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 prop='([A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z0-9_]*(Margins?|Padding|Spacing)|padding|margins|spacing)'
-# The number that is on the grid: a multiple of 4 (last two digits), 1, 2.
-grid='-?([0-9]*([02468][048]|[13579][26])|[048]|1|2)'
+# The number that may stay a literal: a multiple of 4 (last two digits) but not
+# the single digits 4 and 8, which are tokens; 0, 1, 2.
+grid='-?([0-9]*([02468][048]|[13579][26])|0|1|2)'
 # One property that gets a bare number; a line may hold several of them.
 end='[[:space:]]*([;}]|//|/\*|$)'
 bare="(^|[^A-Za-z0-9_])${prop}[[:space:]]*:[[:space:]]*-?[0-9.]+${end}"
@@ -80,7 +84,7 @@ failed=0
 if found=$(violations "$root") && [ -z "$found" ]; then
     echo "ok:   no off-grid gap, margin or padding in the QML of the repository"
 else
-    echo "FAIL: off-grid values in the QML of the repository; use a multiple of 4 or a grid-exception comment:"
+    echo "FAIL: off-grid values in the QML of the repository; use a multiple of 4, Roost.theme.spaceSmall/space for 4 and 8, or a grid-exception comment:"
     printf '%s\n' "$found" | sed 's/^/    /'
     failed=1
 fi
@@ -121,5 +125,7 @@ check ends_in_four fail src/roost/Twenty.qml
 check second_on_line fail src/roost/Inline.qml
 check before_brace fail src/roost/Brace.qml
 check no_reason fail src/roost/Reasonless.qml
+check literal_eight fail src/roost/Eight.qml
+check literal_four_negative fail plugins/demo/qml/Four.qml
 
 exit "$failed"

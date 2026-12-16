@@ -197,7 +197,7 @@ Popup {
     width: Math.min(480, maxWidth)
     x: parent ? parent.width - width : 0
     y: parent ? parent.height + 4 : 0
-    padding: 4
+    padding: Roost.theme.spaceSmall
     focus: true
     // Modal as the palette: a press outside closes and does not act on what
     // lies under it, and the keyboard goes back where it was.
@@ -247,7 +247,7 @@ Popup {
     }
 
     contentItem: ColumnLayout {
-        spacing: 4
+        spacing: Roost.theme.spaceSmall
 
         ListView {
             id: list
@@ -296,9 +296,9 @@ Popup {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: 8
+                    anchors.leftMargin: Roost.theme.space
+                    anchors.rightMargin: Roost.theme.space
+                    spacing: Roost.theme.space
 
                     Icon {
                         objectName: "pullIcon"
@@ -365,9 +365,9 @@ Popup {
         Text {
             objectName: "pullsProblem"
             Layout.fillWidth: true
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
-            Layout.bottomMargin: 4
+            Layout.leftMargin: Roost.theme.space
+            Layout.rightMargin: Roost.theme.space
+            Layout.bottomMargin: Roost.theme.spaceSmall
             visible: root.problem !== ""
             text: root.problem
             textFormat: Text.PlainText

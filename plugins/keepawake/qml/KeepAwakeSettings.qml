@@ -51,7 +51,7 @@ Item {
         id: column
 
         width: parent.width
-        spacing: 8
+        spacing: Roost.theme.space
 
         SettingsGroup {
             id: sleepGroup

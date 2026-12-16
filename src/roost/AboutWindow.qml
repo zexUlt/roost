@@ -179,7 +179,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            Layout.topMargin: 8
+            Layout.topMargin: Roost.theme.space
             text: "Apache-2.0"
             color: Roost.theme.textSecondary
         }
@@ -200,7 +200,7 @@ ApplicationWindow {
 
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 12
-            spacing: 8
+            spacing: Roost.theme.space
 
             FormButton {
                 id: pageButton

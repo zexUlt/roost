@@ -107,7 +107,7 @@ Item {
                     id: row
 
                     anchors.centerIn: parent
-                    spacing: 4
+                    spacing: Roost.theme.spaceSmall
 
                     Icon {
                         objectName: root.chrome ? "chatCodeCopyIcon" : ""

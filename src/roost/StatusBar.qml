@@ -27,8 +27,8 @@ Rectangle {
     readonly property var leftItems: items.filter(entry => entry.align === "left")
     readonly property var rightItems: items.filter(entry => entry.align === "right")
     // The room above and below a line of text, and at the ends of the bar.
-    readonly property int verticalPadding: 4
-    readonly property int horizontalPadding: 8
+    readonly property int verticalPadding: Roost.theme.spaceSmall
+    readonly property int horizontalPadding: Roost.theme.space
 
     color: Roost.theme.surface
     implicitHeight: 1 + probe.implicitHeight + 2 * verticalPadding
@@ -120,7 +120,7 @@ Rectangle {
                 anchors.right: parent.horizontalCenter
                 anchors.rightMargin: -11 // grid-exception: the dot sits on the corner of its icon
                 anchors.top: parent.top
-                anchors.topMargin: 4
+                anchors.topMargin: Roost.theme.spaceSmall
             }
         }
 

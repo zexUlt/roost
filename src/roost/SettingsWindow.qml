@@ -2025,7 +2025,7 @@ ApplicationWindow {
     // text above it stays in sight, whatever the font wraps to.
     readonly property real pageLeastHeight: Math.max(firstControlBottom(appearanceTitle, fontsGroup, fontRow), Qt.platform.os === "osx" ? firstControlBottom(keysTitle, optionAsAltGroup, optionAsAltRow) : firstControlBottom(keysTitle, keymapGroup, keymapRow))
     // The room between the edge of the window and the card (design.md §18).
-    readonly property real cardMargin: 8
+    readonly property real cardMargin: Roost.theme.space
     // The room around the list of categories, inside the card: the ring of a
     // row is inside the row, so the list needs no more than a gap to the edge.
     readonly property real listInset: 4
@@ -2037,7 +2037,7 @@ ApplicationWindow {
 
     component SectionTitle: Label {
         font: Roost.theme.titleFont
-        Layout.topMargin: 8
+        Layout.topMargin: Roost.theme.space
     }
 
     // What is wrong with one setting of the theme (Roost.theme.settingsProblems),
@@ -2329,7 +2329,7 @@ ApplicationWindow {
                         anchors.left: parent.left
                         anchors.leftMargin: root.categoryPadding
                         anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 4
+                        anchors.bottomMargin: Roost.theme.spaceSmall
                         font: Roost.theme.metaFont
                         color: Roost.theme.textMuted
                         visible: section === "plugin"
@@ -2540,7 +2540,7 @@ ApplicationWindow {
                     Accessible.ignored: !root.pageShown("appearance")
                     Layout.maximumHeight: root.pageShown("appearance") ? Number.POSITIVE_INFINITY : 0
                     Layout.topMargin: root.pageGap("appearance")
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     SectionTitle {
                         id: appearanceTitle
@@ -2954,7 +2954,7 @@ ApplicationWindow {
                                     Accessible.role: Accessible.Grouping
                                     Accessible.name: focusRow.title
                                     Layout.fillWidth: true
-                                    spacing: 8 + Roost.theme.cursorRingWidth
+                                    spacing: Roost.theme.space + Roost.theme.cursorRingWidth
 
                                     Repeater {
                                         id: swatches
@@ -3013,7 +3013,7 @@ ApplicationWindow {
                                                 // The colour in force: a ring of the surface inside.
                                                 Rectangle {
                                                     anchors.fill: parent
-                                                    anchors.margins: 4
+                                                    anchors.margins: Roost.theme.spaceSmall
                                                     visible: swatch.inForce
                                                     radius: width / 2
                                                     color: "transparent"
@@ -3108,7 +3108,7 @@ ApplicationWindow {
                     Accessible.ignored: !root.pageShown("updates")
                     Layout.maximumHeight: root.pageShown("updates") ? Number.POSITIVE_INFINITY : 0
                     Layout.topMargin: root.pageGap("updates")
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     SectionTitle {
                         Accessible.ignored: !root.pageShown("updates")
@@ -3243,7 +3243,7 @@ ApplicationWindow {
                                     objectName: "updatesOfferButtons"
                                     Layout.fillWidth: true
                                     visible: updatesOfferRow.visible && (Roost.updates.canInstall || Roost.updates.url !== "")
-                                    spacing: 8
+                                    spacing: Roost.theme.space
 
                                     Item {
                                         Layout.fillWidth: true
@@ -3289,7 +3289,7 @@ ApplicationWindow {
                     Accessible.ignored: !root.pageShown("plugins")
                     Layout.maximumHeight: root.pageShown("plugins") ? Number.POSITIVE_INFINITY : 0
                     Layout.topMargin: root.pageGap("plugins")
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     SectionTitle {
                         Accessible.ignored: !root.pageShown("plugins")
@@ -3326,7 +3326,7 @@ ApplicationWindow {
                             id: calloutRow
 
                             anchors.fill: parent
-                            anchors.margins: 8
+                            anchors.margins: Roost.theme.space
                             spacing: 10 // grid-exception: 18-style.md, callout of plugins
 
                             // Tabler Icons' alert-triangle (THIRD_PARTY_LICENSES),
@@ -3346,7 +3346,7 @@ ApplicationWindow {
 
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignTop
-                                spacing: 8
+                                spacing: Roost.theme.space
 
                                 Label {
                                     objectName: "pluginsRestartText"
@@ -3524,7 +3524,7 @@ ApplicationWindow {
                         Accessible.ignored: !root.pageShown("plugin:" + pluginId)
                         Layout.maximumHeight: root.pageShown("plugin:" + pluginId) ? Number.POSITIVE_INFINITY : 0
                         Layout.topMargin: root.pageGap("plugin:" + pluginId)
-                        spacing: 8
+                        spacing: Roost.theme.space
 
                         SectionTitle {
                             Accessible.ignored: !root.pageShown("plugin:" + section.pluginId)
@@ -3614,7 +3614,7 @@ ApplicationWindow {
                     Accessible.ignored: !root.pageShown("keys")
                     Layout.maximumHeight: root.pageShown("keys") ? Number.POSITIVE_INFINITY : 0
                     Layout.topMargin: root.pageGap("keys")
-                    spacing: 8
+                    spacing: Roost.theme.space
 
                     SectionTitle {
                         id: keysTitle
@@ -3629,7 +3629,7 @@ ApplicationWindow {
                         objectName: "keysFilterLine"
                         Layout.fillWidth: true
                         visible: root.keysFilter !== "" && !root.searching
-                        spacing: 8
+                        spacing: Roost.theme.space
 
                         Label {
                             objectName: "keysFilterText"
@@ -3668,7 +3668,7 @@ ApplicationWindow {
                             id: resultsColumn
 
                             anchors.fill: parent
-                            spacing: 8
+                            spacing: Roost.theme.space
 
                             Label {
                                 Layout.fillWidth: true
@@ -3703,7 +3703,7 @@ ApplicationWindow {
 
                                     anchors.fill: parent
                                     anchors.margins: root.resultPadding + 1
-                                    spacing: 4
+                                    spacing: Roost.theme.spaceSmall
 
                                     Repeater {
                                         model: root.keyMatches.slice(0, 6)
@@ -3843,7 +3843,7 @@ ApplicationWindow {
 
                         RowLayout {
                             objectName: "keysUndoLine"
-                            spacing: 8
+                            spacing: Roost.theme.space
 
                             Component.onCompleted: root.keysUndoItem = this
 
@@ -3926,7 +3926,7 @@ ApplicationWindow {
                                     // text as the row asks for it (textNeed, not only
                                     // textMinimum), or the row goes narrow.
                                     readonly property real fixedWidth: keyRow.chrome - keyRow.textMinimum + keyRow.textNeed + 2 + controlBoxSpacing + addButton.implicitWidth
-                                    readonly property real controlBoxSpacing: 8
+                                    readonly property real controlBoxSpacing: Roost.theme.space
                                     // The heading of the category, which revealFocused
                                     // brings into view with the first row of it.
                                     readonly property Item headingLabel: index === 0 ? keyGroup.titleLabel : null
@@ -3986,7 +3986,7 @@ ApplicationWindow {
                                         Layout.preferredWidth: keysPage.keysWidth
                                         Layout.maximumWidth: keysPage.keysWidth
                                         Layout.alignment: Qt.AlignTop
-                                        spacing: 8
+                                        spacing: Roost.theme.space
 
                                         Repeater {
                                             id: chips
@@ -3999,7 +3999,7 @@ ApplicationWindow {
                                                 required property var modelData
                                                 readonly property Item removeButton: removeKeyButton
 
-                                                spacing: 4
+                                                spacing: Roost.theme.spaceSmall
 
                                                 // The key in a keycap for each of its keys, "+"
                                                 // between them. It is one thing to a reader of the
@@ -4010,7 +4010,7 @@ ApplicationWindow {
                                                     objectName: "keymapKey"
                                                     readonly property string text: keyChip.modelData.text
 
-                                                    spacing: 4
+                                                    spacing: Roost.theme.spaceSmall
                                                     Accessible.role: Accessible.StaticText
                                                     Accessible.name: keyCaps.text
 
@@ -4023,7 +4023,7 @@ ApplicationWindow {
                                                             required property int index
                                                             required property string modelData
 
-                                                            spacing: 4
+                                                            spacing: Roost.theme.spaceSmall
 
                                                             Label {
                                                                 objectName: "keymapPlus"

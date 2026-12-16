@@ -68,7 +68,7 @@ Dialog {
     footer: DialogButtonBox {
         padding: Roost.theme.panelPadding
         topPadding: 0
-        spacing: 8
+        spacing: Roost.theme.space
         background: null
 
         FormButton {

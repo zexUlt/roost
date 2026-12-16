@@ -215,7 +215,7 @@ FocusScope {
 
                     objectName: "chatDialogCode"
                     anchors.fill: parent
-                    anchors.margins: 8
+                    anchors.margins: Roost.theme.space
                     clip: true
                     contentWidth: width
                     contentHeight: codeColumn.implicitHeight
@@ -226,7 +226,7 @@ FocusScope {
                         id: codeColumn
 
                         width: codeFlick.width
-                        spacing: 4
+                        spacing: Roost.theme.spaceSmall
 
                         Text {
                             id: summary
