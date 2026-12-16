@@ -1,28 +1,44 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 // A list of suggested strings under a text field, for the field that owns it
-// (the directory of a new session, later the slash commands of the chat). It
-// never takes the focus: the keys stay in the field, whose handler moves
+// (the directory of a new session, the slash commands of the chat). It never
+// takes the focus: the keys stay in the field, whose handler moves
 // `currentIndex` with Up and Down and calls `pick()` on Tab or Enter. The
 // owner shows and hides it with `visible` and sets `parent` to the field; the
-// list is `width` wide under the parent, 8 rows at most before it scrolls.
-// A click on a row also picks it. Looks as the popup of RoostComboBox.
+// list is `width` wide under the parent, 8 rows at most before it scrolls and
+// keeps the chosen row in view. A click on a row also picks it. A row is a
+// string, or an object whose `textRole` field is the string to pick and whose
+// `detailRole` field is a muted one-line description after it. Looks as the
+// popup of RoostComboBox.
 Popup {
     id: control
 
-    // The strings to show, a plain list.
+    // The rows to show, a plain list of strings or of objects (see above).
     property var model: []
+    // The field of an object row that is the string; "" when rows are strings.
+    property string textRole: ""
+    // The field of an object row that is the description; "" for none.
+    property string detailRole: ""
     // The highlighted row, -1 for none.
     property int currentIndex: -1
 
     // The string of the row that was picked.
     signal picked(string text)
 
+    function textOf(entry) {
+        return control.textRole === "" ? entry : entry[control.textRole];
+    }
+
+    function detailOf(entry) {
+        return control.detailRole === "" ? "" : (entry[control.detailRole] ?? "");
+    }
+
     // Picks the highlighted row; nothing when there is none.
     function pick() {
         if (control.currentIndex >= 0 && control.currentIndex < control.model.length) {
-            control.picked(control.model[control.currentIndex]);
+            control.picked(control.textOf(control.model[control.currentIndex]));
         }
     }
 
@@ -95,29 +111,54 @@ Popup {
             positionViewAtIndex(currentIndex, ListView.Contain)
 
         delegate: Rectangle {
-            required property string modelData
+            id: row
+
+            required property var modelData
             required property int index
+            readonly property string name: control.textOf(modelData)
+            readonly property string detail: control.detailOf(modelData)
 
             width: ListView.view.width
             height: Roost.theme.controlHeight
             radius: Roost.theme.radiusControl
             color: index === control.currentIndex ? Roost.theme.selectedBackground : "transparent"
 
-            Text {
+            RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                text: parent.modelData
-                textFormat: Text.PlainText
-                font: Roost.theme.rowFont
-                color: Roost.theme.text
-                elide: Text.ElideMiddle
-                verticalAlignment: Text.AlignVCenter
+                spacing: 12
+
+                Text {
+                    Layout.fillWidth: row.detail === ""
+                    Layout.maximumWidth: row.detail === "" ? -1 : Math.round(row.width / 2)
+                    Layout.fillHeight: true
+                    text: row.name
+                    textFormat: Text.PlainText
+                    font: Roost.theme.rowFont
+                    color: Roost.theme.text
+                    elide: Text.ElideMiddle
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                Text {
+                    objectName: "suggestionDetail"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: row.detail !== ""
+                    text: row.detail
+                    textFormat: Text.PlainText
+                    font: Roost.theme.rowFont
+                    color: Roost.theme.textSecondary
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: control.picked(parent.modelData)
+                onClicked: control.picked(row.name)
             }
         }
     }
