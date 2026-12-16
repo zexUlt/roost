@@ -29,7 +29,7 @@ Item {
     Column {
         anchors.fill: parent
         anchors.margins: 12
-        spacing: 8
+        spacing: Roost.theme.space
 
         Text {
             objectName: "totalText"

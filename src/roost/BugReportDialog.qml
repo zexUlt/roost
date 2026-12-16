@@ -123,7 +123,7 @@ Dialog {
 
             // The bar lies over the body: its room is kept whether it shows or not.
             width: scroll.availableWidth - scroll.ScrollBar.vertical.width
-            spacing: 8
+            spacing: Roost.theme.space
 
             Label {
                 id: askLabel
@@ -285,7 +285,7 @@ Dialog {
             // A Flow: at a narrow window the second button goes to the next line.
             Flow {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Roost.theme.space
                 visible: root.done
 
                 FormButton {
@@ -318,7 +318,7 @@ Dialog {
     footer: DialogButtonBox {
         padding: Roost.theme.panelPadding
         topPadding: 0
-        spacing: 8
+        spacing: Roost.theme.space
         background: null
 
         FormButton {

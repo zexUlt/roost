@@ -6,6 +6,7 @@
 // downloaded, no real adapter and no `claude` run.
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -28,6 +29,18 @@
 namespace {
 
 constexpr int TIMEOUT_MS = 15000;
+
+// What a failed check of a refusal says: which input, how long the answer
+// took, and what came back ({"timeout":true} when Await gave up).
+QString Failure(qsizetype index, const QElapsedTimer& timer,
+                const QJsonObject& response) {
+    return QStringLiteral("input %1, after %2 ms: %3")
+        .arg(index)
+        .arg(timer.elapsed())
+        .arg(QString::fromUtf8(
+                 QJsonDocument(response).toJson(QJsonDocument::Compact))
+                 .left(300));
+}
 const QString SID1 = QStringLiteral("11111111-1111-4111-8111-111111111111");
 const QString SID2 = QStringLiteral("22222222-2222-4222-8222-222222222222");
 const QString VERSION = QStringLiteral("9.9.9");
@@ -1531,10 +1544,13 @@ private slots:
              {"text", 5},
              {"images", QJsonArray{Image("a")}}}};
         for (const QJsonObject& args : bad) {
+            QElapsedTimer timer;
+            timer.start();
             const QJsonObject refused = Backend_.Run("claude.chat.send", args);
-            QVERIFY2(refused.value("error").toObject().value("code").toInt() ==
-                         -32602,
-                     qUtf8Printable(QJsonDocument(args).toJson()));
+            QVERIFY2(
+                refused.value("error").toObject().value("code").toInt() ==
+                    -32602,
+                qUtf8Printable(Failure(bad.indexOf(args), timer, refused)));
         }
         QVERIFY(Backend_.Sends.isEmpty());
         QVERIFY(!QFileInfo::exists(images));
@@ -1561,13 +1577,16 @@ private slots:
             QJsonArray{QJsonObject{{"mime", "text/html"}, {"data", "eA=="}}},
             QJsonArray{"eA=="}, tooMany, QJsonValue("eA==")};
         for (const QJsonValue& given : bad) {
+            QElapsedTimer timer;
+            timer.start();
             const QJsonObject refused = Backend_.Run(
                 "claude.chat.send",
                 QJsonObject{
                     {"session", "s1"}, {"text", "hi"}, {"images", given}});
-            QVERIFY2(refused.value("error").toObject().value("code").toInt() ==
-                         -32602,
-                     qUtf8Printable(QString::number(bad.indexOf(given))));
+            QVERIFY2(
+                refused.value("error").toObject().value("code").toInt() ==
+                    -32602,
+                qUtf8Printable(Failure(bad.indexOf(given), timer, refused)));
         }
         QVERIFY(Backend_.Sends.isEmpty());
         QVERIFY(!QFileInfo::exists(images));
