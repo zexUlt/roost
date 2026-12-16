@@ -2642,12 +2642,16 @@ private slots:
                  (QJsonObject{{"session", ONE},
                               {"dialog", "1"},
                               {"answer", QJsonObject{{"choice", "allow"}}}}));
+        // The card is busy until the reply of the first answer is in: a click
+        // before that is no answer.
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogAllowAlways"), TIMEOUT_MS);
         Click(In("chatDialogAllowAlways"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 2, TIMEOUT_MS);
         QCOMPARE(LastAnswer().value("answer").toObject(),
                  (QJsonObject{{"choice", "allowAlways"}}));
         In("chatDialogMessage")->forceActiveFocus();
         Type("no");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogDeny"), TIMEOUT_MS);
         Click(In("chatDialogDeny"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 3, TIMEOUT_MS);
         QCOMPARE(LastAnswer().value("answer").toObject(),
@@ -2760,6 +2764,7 @@ private slots:
                  (QJsonObject{{"choice", "approve"}}));
         In("chatDialogMessage")->forceActiveFocus();
         Type("more");
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogKeepPlanning"), TIMEOUT_MS);
         Click(In("chatDialogKeepPlanning"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 2, TIMEOUT_MS);
         QCOMPARE(
@@ -2811,6 +2816,118 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Enter);
         Barrier();
         QVERIFY(Calls("answer").isEmpty());
+    }
+
+    // A command of many lines is in the card whole: nothing elided, the card
+    // scrolls inside; the flags that widen what Allow allows are lines of it.
+    void ALongCommandIsInTheCardWholeWithItsFlags() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QString command;
+        for (int i = 0; i < 400; ++i) {
+            command += QStringLiteral("echo line%1 && ").arg(i);
+        }
+        command += QStringLiteral("rm -rf /tmp/the-last-word");
+        QJsonObject dialog = PermissionDialog();
+        dialog.insert("summary", command);
+        dialog.insert("noSandbox", true);
+        dialog.insert("inBackground", true);
+        ShowDialog(dialog, 2);
+        QQuickItem* summary = In("chatDialogSummary");
+        QCOMPARE(summary->property("text").toString(), command);
+        QVERIFY(!summary->property("truncated").toBool());
+        QVERIFY(summary->property("lineCount").toInt() > 24);
+        // The card scrolls: the code area is shorter than the command.
+        QQuickItem* code = In("chatDialogCode");
+        QVERIFY(code->height() < summary->height());
+        QVERIFY(code->property("contentHeight").toDouble() >=
+                summary->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatDialogNoSandbox")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatDialogInBackground")),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "dialog_long_command"));
+    }
+
+    // One choice is a radio button, several are check boxes.
+    void ASingleChoiceIsRadioAndMultiChoiceIsCheckBoxes() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(QuestionDialog(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 4,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        QVERIFY(options.at(0)->property("round").toBool());
+        QVERIFY(options.at(1)->property("round").toBool());
+        QVERIFY(!options.at(2)->property("round").toBool());
+        QVERIFY(!options.at(3)->property("round").toBool());
+    }
+
+    // The placeholder of the input while a card waits fits the field at a large
+    // font.
+    void ThePlaceholderWhileACardWaitsFitsAtALargeFont() {
+        QVERIFY(WriteSettings({{"uiFontSize", 26}}));
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(PermissionDialog(), 2);
+        QQuickItem* input = In("chatInput");
+        QTRY_VERIFY_WITH_TIMEOUT(input->property("placeholderText")
+                                     .toString()
+                                     .startsWith("Answer above"),
+                                 TIMEOUT_MS);
+        const QFontMetricsF metrics(input->property("font").value<QFont>());
+        const qreal text = metrics.horizontalAdvance(
+            input->property("placeholderText").toString());
+        const qreal room = input->width() -
+                           input->property("leftPadding").toReal() -
+                           input->property("rightPadding").toReal();
+        QVERIFY2(text <= room,
+                 qPrintable(QString("%1 > %2").arg(text).arg(room)));
+        QVERIFY(
+            testing::SaveSnapshot(Window(), "dialog_placeholder_large_font"));
+    }
+
+    // Tab to Allow, Enter answers the first dialog. The next dialog does not
+    // bring the keyboard back to a button: Enter does not allow it, and the
+    // keyboard is in the chat input after the first card goes.
+    void EnterNeverAllowsTheNextUnreadCard() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))},
+              {"answer", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        ShowDialog(PermissionDialog("1"), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(Card()->hasActiveFocus(), TIMEOUT_MS);
+        for (int i = 0; i < 4 && !In("chatDialogAllow")->hasActiveFocus();
+             ++i) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+            Barrier();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatDialogAllow")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
+
+        Publish(ONE + ".status", {{"rev", 3}, {"state", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(Card()), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        ShowDialog(PermissionDialog("2"), 4);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTest::keyClick(Window(), Qt::Key_Enter);
+        Barrier();
+        QVERIFY(!In("chatDialogAllow")->hasActiveFocus());
+        QCOMPARE(Calls("answer").size(), 1);
     }
 
     void TheDialogCardsAreDrawnInTheLightAndTheDarkTheme_data() {

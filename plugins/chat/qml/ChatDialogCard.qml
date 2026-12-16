@@ -30,7 +30,8 @@ FocusScope {
     // The answer is on its way, or was refused: the text of the refusal.
     property bool busy: false
     property string error: ""
-    // The most lines of the command and of the plan shown; the rest is cut.
+    // The most lines of the command and of the plan in view at once; the rest
+    // scrolls inside the card, nothing is cut or elided: Allow allows all of it.
     readonly property int maxLines: 24
 
     readonly property string dialogId: dialog.id ?? ""
@@ -48,7 +49,17 @@ FocusScope {
     activeFocusOnTab: true
     implicitHeight: visible ? card.height : 0
 
+    // The focus of the card when it has the keyboard and no button has it. A
+    // card that a button had the focus in must not bring the keyboard back to
+    // that button for the next dialog: Enter would allow what was not read.
+    Item {
+        id: keyboardRest
+
+        focus: true
+    }
+
     onDialogIdChanged: {
+        keyboardRest.focus = true;
         picked = {};
         otherText = {};
         otherOn = {};
@@ -169,64 +180,115 @@ FocusScope {
             Rectangle {
                 Layout.fillWidth: true
                 visible: root.kind === "permission" && (summary.text !== "" || root.rows.length > 0)
-                implicitHeight: codeColumn.implicitHeight + 16
+                implicitHeight: Math.min(codeColumn.implicitHeight + 16, codeMetrics.lineSpacing * root.maxLines + 16)
                 radius: Roost.theme.radiusControl
                 color: Roost.theme.codeBackground
 
-                Column {
-                    id: codeColumn
+                FontMetrics {
+                    id: codeMetrics
 
-                    x: 8
-                    y: 8
-                    width: parent.width - 16
-                    spacing: 4
+                    font: Roost.theme.terminalFont
+                }
 
-                    Text {
-                        id: summary
+                Flickable {
+                    id: codeFlick
 
-                        objectName: "chatDialogSummary"
-                        width: parent.width
-                        visible: text !== ""
-                        text: root.dialog.summary ?? ""
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
-                        maximumLineCount: root.maxLines
-                        elide: Text.ElideRight
-                        font: Roost.theme.terminalFont
-                        color: Roost.theme.text
-                    }
+                    objectName: "chatDialogCode"
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    clip: true
+                    contentWidth: width
+                    contentHeight: codeColumn.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
 
-                    Repeater {
-                        model: root.rows
+                    Column {
+                        id: codeColumn
+
+                        width: codeFlick.width
+                        spacing: 4
 
                         Text {
-                            required property var modelData
+                            id: summary
 
-                            objectName: "chatDialogDiffRow"
-                            width: codeColumn.width
-                            text: modelData.text
+                            objectName: "chatDialogSummary"
+                            width: parent.width
+                            visible: text !== ""
+                            text: root.dialog.summary ?? ""
                             textFormat: Text.PlainText
                             wrapMode: Text.WrapAnywhere
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
                             font: Roost.theme.terminalFont
-                            color: modelData.kind === "header" ? Roost.theme.textSecondary : root.colorOf(modelData.kind)
+                            color: Roost.theme.text
+                        }
+
+                        Repeater {
+                            model: root.rows
+
+                            Text {
+                                required property var modelData
+
+                                objectName: "chatDialogDiffRow"
+                                width: codeColumn.width
+                                text: modelData.text
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                font: Roost.theme.terminalFont
+                                color: modelData.kind === "header" ? Roost.theme.textSecondary : root.colorOf(modelData.kind)
+                            }
                         }
                     }
                 }
             }
 
-            Text {
-                objectName: "chatDialogPlan"
+            Label {
+                objectName: "chatDialogNoSandbox"
                 Layout.fillWidth: true
-                visible: root.kind === "plan"
-                text: root.dialog.plan ?? ""
-                textFormat: Text.PlainText
+                visible: root.dialog.noSandbox === true
+                text: "Runs without the sandbox (dangerouslyDisableSandbox)"
                 wrapMode: Text.Wrap
-                maximumLineCount: root.maxLines * 2
-                elide: Text.ElideRight
-                font: Roost.theme.rowFont
-                color: Roost.theme.text
+                font: Roost.theme.metaFont
+                color: Roost.theme.error
+            }
+
+            Label {
+                objectName: "chatDialogInBackground"
+                Layout.fillWidth: true
+                visible: root.dialog.inBackground === true
+                text: "Runs in the background (run_in_background)"
+                wrapMode: Text.Wrap
+                font: Roost.theme.metaFont
+                color: Roost.theme.textSecondary
+            }
+
+            Flickable {
+                id: planFlick
+
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(plan.implicitHeight, planMetrics.lineSpacing * root.maxLines)
+                visible: root.kind === "plan"
+                clip: true
+                contentWidth: width
+                contentHeight: plan.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+
+                FontMetrics {
+                    id: planMetrics
+
+                    font: Roost.theme.rowFont
+                }
+
+                Text {
+                    id: plan
+
+                    objectName: "chatDialogPlan"
+                    width: planFlick.width
+                    text: root.dialog.plan ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font: Roost.theme.rowFont
+                    color: Roost.theme.text
+                }
             }
 
             Repeater {
@@ -266,6 +328,7 @@ FocusScope {
 
                             objectName: "chatDialogOption"
                             Layout.fillWidth: true
+                            round: !questionBlock.modelData.multiSelect
                             text: modelData.label + (modelData.description !== "" ? " — " + modelData.description : "")
                             checked: (root.picked[questionBlock.index] ?? []).indexOf(modelData.label) >= 0
                             onToggled: root.pick(questionBlock.index, modelData.label, checked)
@@ -275,6 +338,7 @@ FocusScope {
                     RoostCheckBox {
                         objectName: "chatDialogOther"
                         Layout.fillWidth: true
+                        round: !questionBlock.modelData.multiSelect
                         text: "Other"
                         checked: root.otherOn[questionBlock.index] === true
                         onToggled: root.setOther(questionBlock.index, checked)
@@ -309,7 +373,7 @@ FocusScope {
                 objectName: "chatDialogAlways"
                 Layout.fillWidth: true
                 visible: root.kind === "permission" && root.suggestions.length > 0
-                text: "Allow always: " + root.suggestions.join(", ")
+                text: "Allow always will: " + root.suggestions.join("; ")
                 wrapMode: Text.Wrap
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary

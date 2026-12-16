@@ -832,11 +832,11 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
         };
     return Async([=, this](ChatSessions::Reply reply) {
         // The state of the plugin, read back, is the answer of every action.
-        const auto readBack = [=](QString problem) {
+        const auto readBack = [=, this](QString problem) {
             run({QStringLiteral("plugin"), QStringLiteral("list"),
                  QStringLiteral("--json")},
                 QStringLiteral("plugin list"),
-                [=](jsonrpc::Result result, QByteArray output) {
+                [=, this](jsonrpc::Result result, QByteArray output) {
                     const std::optional<bool> installed =
                         result ? PluginInstalled(output) : std::nullopt;
                     if (!installed) {
@@ -846,9 +846,19 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
                                    : result.error().Message));
                         return;
                     }
+                    // Installed, but the command of its hook points at a helper
+                    // that is gone (an AppImage of another mount): "stale".
+                    const bool gone =
+                        *installed &&
+                        !HookCommandExists(
+                            Options_.Chat.DataDir +
+                            QStringLiteral(
+                                "/claude-plugin/roost/hooks/hooks.json"));
                     QJsonObject state{{QStringLiteral("state"),
-                                       *installed ? QStringLiteral("installed")
-                                                  : QStringLiteral("absent")}};
+                                       gone ? QStringLiteral("stale")
+                                       : *installed
+                                           ? QStringLiteral("installed")
+                                           : QStringLiteral("absent")}};
                     if (!problem.isEmpty()) {
                         state.insert(QStringLiteral("problem"), problem);
                     }
@@ -860,7 +870,8 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
             return;
         }
         const QString name = QString::fromLatin1(MARKETPLACE_NAME);
-        if (action == QStringLiteral("remove")) {
+        // Plugin and marketplace go; `next` gets the first failure.
+        const auto takeAway = [=](std::function<void(QString)> next) {
             run({QStringLiteral("plugin"), QStringLiteral("uninstall"),
                  QString::fromLatin1(PLUGIN_ID)},
                 QStringLiteral("plugin uninstall"),
@@ -870,11 +881,14 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
                          QStringLiteral("remove"), name},
                         QStringLiteral("plugin marketplace remove"),
                         [=](jsonrpc::Result second, QByteArray) {
-                            readBack(!first    ? first.error().Message
-                                     : !second ? second.error().Message
-                                               : QString());
+                            next(!first    ? first.error().Message
+                                 : !second ? second.error().Message
+                                           : QString());
                         });
                 });
+        };
+        if (action == QStringLiteral("remove")) {
+            takeAway(readBack);
             return;
         }
         if (Options_.DialogHook.isEmpty() || Options_.Marketplace.isEmpty() ||
@@ -885,28 +899,33 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
         }
         const QString copy =
             Options_.Chat.DataDir + QStringLiteral("/claude-plugin");
-        if (const auto prepared = PrepareMarketplace(Options_.Marketplace,
-                                                     Options_.DialogHook, copy);
+        if (const auto prepared = PrepareMarketplace(
+                Options_.Marketplace,
+                HookCommand(Options_.DialogHook, Options_.AppImage), copy);
             !prepared) {
             reply(Failed(prepared.error()));
             return;
         }
-        run({QStringLiteral("plugin"), QStringLiteral("marketplace"),
-             QStringLiteral("add"), copy},
-            QStringLiteral("plugin marketplace add"),
-            [=](jsonrpc::Result added, QByteArray) {
-                if (!added) {
-                    readBack(added.error().Message);
-                    return;
-                }
-                run({QStringLiteral("plugin"), QStringLiteral("install"),
-                     QString::fromLatin1(PLUGIN_ID)},
-                    QStringLiteral("plugin install"),
-                    [=](jsonrpc::Result installed, QByteArray) {
-                        readBack(installed ? QString()
-                                           : installed.error().Message);
-                    });
-            });
+        // Taken away first, so that a reinstall replaces the copy of an
+        // earlier install (a stale one) and not keeps it.
+        takeAway([=](QString) {
+            run({QStringLiteral("plugin"), QStringLiteral("marketplace"),
+                 QStringLiteral("add"), copy},
+                QStringLiteral("plugin marketplace add"),
+                [=](jsonrpc::Result added, QByteArray) {
+                    if (!added) {
+                        readBack(added.error().Message);
+                        return;
+                    }
+                    run({QStringLiteral("plugin"), QStringLiteral("install"),
+                         QString::fromLatin1(PLUGIN_ID)},
+                        QStringLiteral("plugin install"),
+                        [=](jsonrpc::Result installed, QByteArray) {
+                            readBack(installed ? QString()
+                                               : installed.error().Message);
+                        });
+                });
+        });
     });
 }
 

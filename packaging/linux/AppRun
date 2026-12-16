@@ -1,7 +1,9 @@
 #!/bin/sh
 # The entry point of the AppImage. `--roostd` as the first argument runs the
 # daemon of the same AppDir, with the rest of the arguments; anything else runs
-# the window. The window starts its daemon as `$APPIMAGE --roostd`
+# the window; `--claude-hook` runs the helper of the Claude Code hook the same
+# way (its path is written into the config of Claude Code, and a mount path
+# changes on every run). The window starts its daemon as `$APPIMAGE --roostd`
 # (src/roost/daemon_launcher.cpp), so the daemon keeps a mount of its own after
 # the window is gone.
 #
@@ -28,5 +30,9 @@ done
 if [ "${1:-}" = "--roostd" ]; then
     shift
     exec "$APPDIR/usr/bin/roostd" "$@"
+fi
+if [ "${1:-}" = "--claude-hook" ]; then
+    shift
+    exec "$APPDIR/usr/bin/roost-claude-hook" "$@"
 fi
 exec "$APPDIR/usr/bin/roost" "$@"

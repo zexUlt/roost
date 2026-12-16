@@ -15,25 +15,18 @@ namespace {
 
 QString K(const char* text) { return QString::fromLatin1(text); }
 
-QString Clip(const QString& text, bool* cut = nullptr) {
-    if (text.size() <= MAX_CARD_TEXT) {
-        return text;
-    }
-    if (cut != nullptr) {
-        *cut = true;
-    }
-    return text.left(MAX_CARD_TEXT);
+// A card shows what Allow allows, whole: text that is over the limit sets
+// `tooLong`, and the request gets no card.
+QString Whole(const QString& text, bool& tooLong) {
+    tooLong = tooLong || text.size() > MAX_CARD_TEXT;
+    return text;
 }
 
 QJsonObject Diff(const QString& path, const QString& oldText,
-                 const QString& newText) {
-    bool cut = false;
-    const QString before = Clip(oldText, &cut);
-    const QString after = Clip(newText, &cut);
+                 const QString& newText, bool& tooLong) {
     return {{K("path"), path},
-            {K("oldText"), before},
-            {K("newText"), after},
-            {K("truncated"), cut}};
+            {K("oldText"), Whole(oldText, tooLong)},
+            {K("newText"), Whole(newText, tooLong)}};
 }
 
 QString KindOf(const QString& tool) {
@@ -49,6 +42,7 @@ QString KindOf(const QString& tool) {
 // What one suggestion of the request does, as a person reads it.
 QString SuggestionText(const QJsonObject& update) {
     const QString type = update.value(K("type")).toString();
+    QString what = type;
     if (type == K("addRules") || type == K("replaceRules")) {
         QStringList rules;
         for (const QJsonValue& rule : update.value(K("rules")).toArray()) {
@@ -58,20 +52,23 @@ QString SuggestionText(const QJsonObject& update) {
             rules.append(content.isEmpty() ? tool
                                            : tool + u'(' + content + u')');
         }
-        return rules.join(QStringLiteral(", "));
-    }
-    if (type == K("setMode")) {
-        return QStringLiteral("mode %1").arg(
-            update.value(K("mode")).toString());
+        what = update.value(K("behavior")).toString() + u' ' +
+               rules.join(QStringLiteral(", "));
+    } else if (type == K("setMode")) {
+        what =
+            QStringLiteral("mode %1").arg(update.value(K("mode")).toString());
     }
     if (type == K("addDirectories")) {
         QStringList directories;
         for (const QJsonValue& one : update.value(K("directories")).toArray()) {
             directories.append(one.toString());
         }
-        return QStringLiteral("directory %1").arg(directories.join(u", "));
+        what = QStringLiteral("directory %1").arg(directories.join(u", "));
     }
-    return type;
+    // Where the rule goes: this session, this project, or every project.
+    const QString destination = update.value(K("destination")).toString();
+    return destination.isEmpty() ? what
+                                 : what + QStringLiteral(" in ") + destination;
 }
 
 QJsonObject OutputOf(QJsonObject decision) {
@@ -101,34 +98,43 @@ std::optional<QJsonObject> CardOfRequest(const QJsonObject& request) {
     QJsonObject card{{K("kind"), KindOf(tool)}, {K("tool"), tool}};
     QString summary;
     QJsonArray diffs;
+    bool tooLong = false;
     const QString path = input.value(K("file_path")).toString();
     if (tool == K("Bash")) {
         summary = input.value(K("command")).toString();
         if (const QString description =
                 input.value(K("description")).toString();
             !description.isEmpty()) {
-            card.insert(K("description"), Clip(description));
+            card.insert(K("description"), Whole(description, tooLong));
+        }
+        // What the command does beyond itself, as lines of the card.
+        if (input.value(K("dangerouslyDisableSandbox")).toBool()) {
+            card.insert(K("noSandbox"), true);
+        }
+        if (input.value(K("run_in_background")).toBool()) {
+            card.insert(K("inBackground"), true);
         }
     } else if (tool == K("Edit")) {
         summary = path;
         diffs.append(Diff(path, input.value(K("old_string")).toString(),
-                          input.value(K("new_string")).toString()));
+                          input.value(K("new_string")).toString(), tooLong));
     } else if (tool == K("MultiEdit")) {
         summary = path;
         for (const QJsonValue& edit : input.value(K("edits")).toArray()) {
-            diffs.append(
-                Diff(path, edit.toObject().value(K("old_string")).toString(),
-                     edit.toObject().value(K("new_string")).toString()));
+            diffs.append(Diff(
+                path, edit.toObject().value(K("old_string")).toString(),
+                edit.toObject().value(K("new_string")).toString(), tooLong));
         }
     } else if (tool == K("Write")) {
         summary = path;
-        diffs.append(Diff(path, {}, input.value(K("content")).toString()));
+        diffs.append(
+            Diff(path, {}, input.value(K("content")).toString(), tooLong));
     } else if (card.value(K("kind")).toString() == K("permission")) {
         // shortcut: a tool of another kind shows its input as compact JSON.
         summary = QString::fromUtf8(
             QJsonDocument(input).toJson(QJsonDocument::Compact));
     }
-    card.insert(K("summary"), Clip(summary));
+    card.insert(K("summary"), Whole(summary, tooLong));
     if (!diffs.isEmpty()) {
         card.insert(K("diffs"), diffs);
     }
@@ -162,7 +168,11 @@ std::optional<QJsonObject> CardOfRequest(const QJsonObject& request) {
         card.insert(K("questions"), questions);
     }
     if (card.value(K("kind")).toString() == K("plan")) {
-        card.insert(K("plan"), Clip(input.value(K("plan")).toString()));
+        card.insert(K("plan"),
+                    Whole(input.value(K("plan")).toString(), tooLong));
+    }
+    if (tooLong) {
+        return std::nullopt;
     }
     return card;
 }
@@ -191,6 +201,12 @@ std::expected<QJsonObject, QString> DecisionOfAnswer(
                     "an answer to a question that was not asked"));
             }
             answers.insert(it.key(), it.value().toString().left(MAX_CARD_TEXT));
+        }
+        for (const QString& question : known) {
+            if (!answers.contains(question)) {
+                return std::unexpected(
+                    QStringLiteral("every question takes an answer"));
+            }
         }
         QJsonObject updated = input;
         updated.insert(K("answers"), answers);
@@ -231,20 +247,34 @@ std::expected<QJsonObject, QString> DecisionOfAnswer(
         QStringLiteral("a permission takes choice allow, allowAlways or deny"));
 }
 
+QStringList HookCommand(const QString& hook, const QString& appImage) {
+    if (!appImage.isEmpty()) {
+        return {appImage, QStringLiteral("--claude-hook")};
+    }
+    return {hook};
+}
+
 std::expected<void, QString> PrepareMarketplace(const QString& source,
-                                                const QString& hook,
+                                                const QStringList& command,
                                                 const QString& target) {
     const QDir from(source);
-    if (!from.exists() || !QFileInfo::exists(hook)) {
+    if (!from.exists() || command.isEmpty() ||
+        !QFileInfo::exists(command.first())) {
         return std::unexpected(
             QStringLiteral("the plugin files of roost are not installed"));
     }
     QDir(target).removeRecursively();
-    // The command goes through a shell: the path is quoted, then escaped for
-    // the JSON string it sits in.
-    QString command = u'"' + hook + u'"';
-    command.replace(u'\\', QStringLiteral("\\\\"));
-    command.replace(u'"', QStringLiteral("\\\""));
+    // The command goes through a shell: every word in single quotes, then the
+    // whole escaped for the JSON string it sits in.
+    QStringList quoted;
+    for (const QString& word : command) {
+        QString one = word;
+        one.replace(u'\'', QStringLiteral("'\\''"));
+        quoted.append(u'\'' + one + u'\'');
+    }
+    QString shell = quoted.join(u' ');
+    shell.replace(u'\\', QStringLiteral("\\\\"));
+    shell.replace(u'"', QStringLiteral("\\\""));
     QDirIterator files(source, QDir::Files | QDir::Hidden,
                        QDirIterator::Subdirectories);
     while (files.hasNext()) {
@@ -258,7 +288,7 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
                 QStringLiteral("cannot read %1 or write %2").arg(path, target));
         }
         QByteArray content = in.readAll();
-        content.replace("\"@HOOK_COMMAND@\"", ('"' + command + '"').toUtf8());
+        content.replace("\"@HOOK_COMMAND@\"", ('"' + shell + '"').toUtf8());
         QFile out(destination);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
             out.write(content) != content.size()) {
@@ -267,6 +297,46 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
         }
     }
     return {};
+}
+
+bool HookCommandExists(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return true;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    const QJsonArray groups = document.object()
+                                  .value(K("hooks"))
+                                  .toObject()
+                                  .value(K("PermissionRequest"))
+                                  .toArray();
+    if (groups.isEmpty()) {
+        return true;
+    }
+    const QString command = groups.at(0)
+                                .toObject()
+                                .value(K("hooks"))
+                                .toArray()
+                                .at(0)
+                                .toObject()
+                                .value(K("command"))
+                                .toString();
+    // The first word of the shell command: quoted parts and \' outside them.
+    QString word;
+    bool quoted = false;
+    for (qsizetype i = 0; i < command.size(); ++i) {
+        const QChar c = command.at(i);
+        if (c == u'\'') {
+            quoted = !quoted;
+        } else if (!quoted && c == u'\\' && i + 1 < command.size()) {
+            word.append(command.at(++i));
+        } else if (!quoted && c == u' ') {
+            break;
+        } else {
+            word.append(c);
+        }
+    }
+    return word.isEmpty() || QFileInfo::exists(word);
 }
 
 std::optional<bool> PluginInstalled(QByteArrayView listJson) {

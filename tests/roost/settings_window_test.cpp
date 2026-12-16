@@ -5642,6 +5642,38 @@ private slots:
         QCOMPARE(action->property("text"), QVariant("Remove"));
     }
 
+    // Installed, but the helper of its hook is gone (an AppImage of another
+    // mount): not "Installed", and the button reinstalls.
+    void ThePluginOfTheDialogsWithAMissingHelperNeedsAReinstall() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+             {"dialogPlugin",
+              QJsonObject{{"result", QJsonObject{{"state", "stale"}}}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsAction") != nullptr &&
+                window->Find("chatDialogsAction")->isVisible(),
+            TIMEOUT_MS);
+        QCOMPARE(window->Find("chatDialogsAction")->property("text"),
+                 QVariant("Reinstall"));
+        const QString text =
+            window->Find("chatDialogsText")->property("text").toString();
+        QVERIFY(text.startsWith("Installed, but its helper is gone"));
+        QVERIFY(text.contains("for all sessions"));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "dialogs-stale"));
+        Click(*window, window->Find("chatDialogsAction"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                .last()
+                .value("args")
+                .toObject(),
+            (QJsonObject{{"action", "install"}}), TIMEOUT_MS);
+    }
+
     // The download is in words, as the one of an update: the percent of the
     // bytes that came. Cancel stops it, and the page follows the events.
     void TheChatPageShowsTheDownloadAndCancelsIt() {

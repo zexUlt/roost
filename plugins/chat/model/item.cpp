@@ -91,6 +91,9 @@ QVariantMap ParseDialog(const QVariantMap& raw) {
     for (const char* key : {"tool", "summary", "description", "plan"}) {
         card.insert(key, StringOf(raw, key).value_or(QString()));
     }
+    // The flags of a command that widen what Allow allows.
+    card.insert("noSandbox", IsTrue(raw, "noSandbox"));
+    card.insert("inBackground", IsTrue(raw, "inBackground"));
     QVariantList suggestions;
     for (const QVariant& one : raw.value("suggestions").toList()) {
         if (one.typeId() == QMetaType::QString) {

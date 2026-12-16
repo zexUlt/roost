@@ -13,13 +13,82 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+
+#include <unistd.h>
 
 #include <cstdio>
 
 #include "core/protocol.hpp"
 #include "core/rpc_client.hpp"
+
+namespace {
+
+QString K(const char* text) { return QString::fromLatin1(text); }
+
+// Whether `output` is a decision the adapter could have made for `request`:
+// what comes back over the socket is printed to Claude Code, which runs the
+// tool on it, so a socket that a stranger listens on must not get a say beyond
+// the card. Allow or deny; updatedPermissions only from the suggestions of the
+// request; updatedInput the tool input of the request, with nothing but the
+// `answers` of a question added.
+bool IsDecisionFor(const QJsonObject& request, const QJsonObject& output) {
+    if (output.value(K("hookEventName")).toString() != K("PermissionRequest")) {
+        return false;
+    }
+    const QJsonValue value = output.value(K("decision"));
+    if (!value.isObject()) {
+        return false;
+    }
+    const QJsonObject decision = value.toObject();
+    for (auto it = decision.begin(); it != decision.end(); ++it) {
+        if (it.key() != K("behavior") && it.key() != K("message") &&
+            it.key() != K("updatedInput") &&
+            it.key() != K("updatedPermissions")) {
+            return false;
+        }
+    }
+    const QString behavior = decision.value(K("behavior")).toString();
+    if (behavior != K("allow") && behavior != K("deny")) {
+        return false;
+    }
+    if (behavior == K("deny") && (decision.contains(K("updatedInput")) ||
+                                  decision.contains(K("updatedPermissions")))) {
+        return false;
+    }
+    if (decision.contains(K("updatedPermissions"))) {
+        if (!decision.value(K("updatedPermissions")).isArray()) {
+            return false;
+        }
+        const QJsonArray suggestions =
+            request.value(K("permission_suggestions")).toArray();
+        for (const QJsonValue& one :
+             decision.value(K("updatedPermissions")).toArray()) {
+            if (!suggestions.contains(one)) {
+                return false;
+            }
+        }
+    }
+    if (decision.contains(K("updatedInput"))) {
+        if (!decision.value(K("updatedInput")).isObject()) {
+            return false;
+        }
+        QJsonObject given = decision.value(K("updatedInput")).toObject();
+        QJsonObject asked = request.value(K("tool_input")).toObject();
+        if (request.value(K("tool_name")).toString() == K("AskUserQuestion")) {
+            given.remove(K("answers"));
+            asked.remove(K("answers"));
+        }
+        if (given != asked) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
@@ -42,7 +111,8 @@ int main(int argc, char* argv[]) {
     QFuture<roost::rpc::Result> hello =
         client.Connect(roost::protocol::SocketPath());
     hello.then(&client, [&client, &request, &done](roost::rpc::Result result) {
-        if (!result) {
+        // Only the roostd of this user gets the request.
+        if (!result || client.PeerUid() != static_cast<qint64>(::geteuid())) {
             done(0);
             return;
         }
@@ -51,11 +121,12 @@ int main(int argc, char* argv[]) {
                      QJsonObject{{QStringLiteral("command"),
                                   QStringLiteral("claude.chat.dialog")},
                                  {QStringLiteral("args"), request.object()}})
-            .then(&client, [&done](roost::rpc::Result answer) {
+            .then(&client, [&done, &request](roost::rpc::Result answer) {
                 if (answer && answer->isObject()) {
                     const QJsonValue output = answer->toObject().value(
                         QStringLiteral("hookSpecificOutput"));
-                    if (output.isObject()) {
+                    if (output.isObject() &&
+                        IsDecisionFor(request.object(), output.toObject())) {
                         const QByteArray text =
                             QJsonDocument(
                                 QJsonObject{

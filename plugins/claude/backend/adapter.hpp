@@ -60,6 +60,9 @@ struct AdapterOptions {
     // installed from goes to <Chat.DataDir>/claude-plugin. Empty: the answer
     // of the dialogs in the chat is not offered.
     QString DialogHook;
+    // The AppImage the backend runs from ($APPIMAGE), empty elsewhere: the hook
+    // command is then `<AppImage> --claude-hook`, not the helper in a mount.
+    QString AppImage;
     QString Marketplace;
 };
 

@@ -548,12 +548,15 @@ void ChatModelTest::TheDialogOfAStatusIsACardUntilTheNextStatusDropsIt() {
               {"kind", "permission"},
               {"tool", "Edit"},
               {"summary", "/a.txt"},
+              {"noSandbox", true},
               {"suggestions", QVariantList{"mode acceptEdits", 5}},
               {"diffs", QVariantList{QVariantMap{{"path", "/a.txt"},
                                                  {"oldText", "a\nb\n"},
                                                  {"newText", "a\nc\n"}}}}}}});
     QCOMPARE(model.dialog().value("id"), "7");
     QCOMPARE(model.dialog().value("kind"), "permission");
+    QCOMPARE(model.dialog().value("noSandbox"), true);
+    QCOMPARE(model.dialog().value("inBackground"), false);
     QCOMPARE(model.dialog().value("suggestions").toList(),
              QVariantList{"mode acceptEdits"});
     const QVariantList diffs = model.dialog().value("diffs").toList();

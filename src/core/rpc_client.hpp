@@ -68,6 +68,10 @@ public:
     // is on the wire.
     qint64 PeerPid() const { return PeerPid_; }
 
+    // The uid of that process (getpeereid on macOS, SO_PEERCRED on Linux); -1
+    // before the socket connects or if it is not known.
+    qint64 PeerUid() const { return PeerUid_; }
+
 signals:
     // `frame` is the body of the frame that `params` was parsed from, for the
     // consumer that wants its text (rpc::Value); empty for a frame that is a
@@ -100,6 +104,7 @@ private:
     qint64 NextId_ = 1;
     qint64 HelloId_ = 0;
     qint64 PeerPid_ = 0;
+    qint64 PeerUid_ = -1;
 };
 
 }  // namespace roost

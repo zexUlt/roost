@@ -1046,13 +1046,13 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
             !chat->Present) {
             continue;
         }
-        if (chat->Dialog) {
-            reply(QJsonValue());
-            return;
-        }
+        // A new dialog of the chat replaces the old one: the old card can be
+        // one that the person answered in the terminal and the listing never
+        // showed. Its helper gets no decision.
+        EndDialog(*chat);
         chat->Dialog = Chat::PendingDialog{
-            QString::number(++NextDialog_), request, *card, std::move(reply),
-            DialogOpen(chat->WaitingFor, chat->Status)};
+            QUuid::createUuid().toString(QUuid::WithoutBraces), request, *card,
+            std::move(reply), DialogOpen(chat->WaitingFor, chat->Status)};
         PublishStatus(*chat);
         Host_.PollSoon();
         return;

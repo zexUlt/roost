@@ -121,8 +121,8 @@ public:
     // The request of the `PermissionRequest` hook of the roost plugin
     // (chat_dialogs.hpp) for the chat whose transcript id is its `session_id`.
     // `reply` gets {hookSpecificOutput} once the person answers on the card,
-    // or null when the request is not for an open chat, another dialog is
-    // pending, or the dialog closes in the terminal first.
+    // or null when the request is not for an open chat, a newer dialog of the
+    // chat replaces it, or the dialog closes in the terminal first.
     void Dialog(const QJsonObject& request, Reply reply);
     // The answer of the person to the card `dialog` of session `id`
     // (DecisionOfAnswer); InvalidParams for a card that is gone.
@@ -182,7 +182,6 @@ private:
     bool Listed_ = false;
     unsigned long long Started_ = 0;
     unsigned long long Applied_ = 0;
-    unsigned long long NextDialog_ = 0;
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
     std::set<QString> Warned_;

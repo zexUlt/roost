@@ -54,7 +54,8 @@ Item {
     // click, a double Enter) is the same answer, not a new one.
     property bool answering: false
 
-    // The state of the plugin of the dialogs: "installed", "absent", or ""
+    // The state of the plugin of the dialogs: "installed", "stale" (installed, its
+    // helper is gone), "absent", or ""
     // while it is not read or could not be.
     property string dialogState: ""
     // Install or Remove is running.
@@ -340,7 +341,7 @@ Item {
                 id: dialogRow
 
                 title: "Answer dialogs in the chat"
-                help: (root.dialogState === "installed" ? "Installed in Claude Code. " : "Not installed. ") + "Permission requests, questions and plans of Claude sessions show as cards in the chat; without the plugin they are answered in the terminal. Running sessions get it on their next start."
+                help: (root.dialogState === "installed" ? "Installed in Claude Code. " : root.dialogState === "stale" ? "Installed, but its helper is gone: reinstall. " : "Not installed. ") + "Permission requests, questions and plans show as cards in the chat; otherwise they are answered in the terminal. Changes the Claude Code config for all sessions, not only roost's. Running sessions get it on their next start."
                 helpName: "chatDialogsText"
                 footer: Label {
                     objectName: "chatDialogsError"
@@ -356,7 +357,7 @@ Item {
                     objectName: "chatDialogsAction"
                     enabled: !root.dialogBusy
                     variant: root.dialogState === "installed" ? "normal" : "primary"
-                    text: root.dialogBusy ? (root.dialogState === "installed" ? "Removing\u2026" : "Installing\u2026") : root.dialogState === "installed" ? "Remove" : "Install"
+                    text: root.dialogBusy ? (root.dialogState === "installed" ? "Removing\u2026" : "Installing\u2026") : root.dialogState === "installed" ? "Remove" : root.dialogState === "stale" ? "Reinstall" : "Install"
                     onClicked: root.runDialogPlugin(root.dialogState === "installed" ? "remove" : "install")
                 }
             }

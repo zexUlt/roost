@@ -82,13 +82,16 @@ int main(int argc, char** argv) {
         "dir");
     const QCommandLineOption dialogHook(
         "dialog-hook", "The helper of the PermissionRequest hook.", "path");
+    const QCommandLineOption appImage(
+        "appimage", "The AppImage that runs the helper (default $APPIMAGE).",
+        "path");
     const QCommandLineOption marketplace(
         "marketplace", "The marketplace of the roost plugin of Claude Code.",
         "dir");
-    parser.addOptions({dialogHook, marketplace, imagesDir, pollMs, timeoutMs,
-                       commandTimeoutMs, newSessionTimeoutMs, jobsDir,
-                       acpStallMs, acpLockPollMs, acpLockWaitMs, acpTar,
-                       acpTimeoutMs, interruptGapMs, pasteSettleMs,
+    parser.addOptions({dialogHook, appImage, marketplace, imagesDir, pollMs,
+                       timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
+                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
+                       acpTar, acpTimeoutMs, interruptGapMs, pasteSettleMs,
                        statusLineTimeoutMs});
     parser.addHelpOption();
     parser.process(app);
@@ -179,6 +182,9 @@ int main(int argc, char** argv) {
             }
         }
     }
+    options.AppImage = parser.isSet(appImage)
+                           ? parser.value(appImage)
+                           : qEnvironmentVariable("APPIMAGE");
     options.Marketplace =
         parser.isSet(marketplace)
             ? parser.value(marketplace)

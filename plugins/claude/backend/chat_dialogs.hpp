@@ -3,6 +3,7 @@
 #include <QByteArrayView>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 #include <expected>
 #include <optional>
@@ -14,20 +15,26 @@
 // answer makes.
 namespace roost::claude {
 
-// The longest text of a card field (a command, one side of a diff, a plan).
+// The longest text of a card field (a command, one side of a diff, a plan). A
+// request with a longer one gets no card: Allow would allow what the card does
+// not show.
 inline constexpr int MAX_CARD_TEXT = 20'000;
 
 // The card of a `PermissionRequest` input, or nullopt when the input is not
-// one (no `session_id`, `tool_name` or `tool_input` object):
+// one (no `session_id`, `tool_name` or `tool_input` object) or has a text over
+// MAX_CARD_TEXT:
 //   {kind: permission | question | plan, tool, summary, description?,
-//    diffs?: [{path, oldText, newText, truncated}], suggestions: [string],
+//    noSandbox?, inBackground? (a Bash with those flags on),
+//    diffs?: [{path, oldText, newText}],
+//    suggestions: [string: "<behavior> <rule> in <destination>"],
 //    questions?: [{question, header, multiSelect, options: [{label,
 //    description}]}], plan?}
 // `id` is added by the caller.
 std::optional<QJsonObject> CardOfRequest(const QJsonObject& request);
 
 // The output the hook prints for the answer of the person, or the reason the
-// answer is not one for this request. `answer` is
+// answer is not one for this request (a question needs every question
+// answered). `answer` is
 //   permission: {choice: allow | allowAlways | deny, message?}
 //   question:   {choice: submit, answers: {<question>: <text>}}
 //   plan:       {choice: approve | keepPlanning, message?}
@@ -41,13 +48,23 @@ std::expected<QJsonObject, QString> DecisionOfAnswer(const QJsonObject& request,
 inline constexpr const char* PLUGIN_ID = "roost@roost";
 inline constexpr const char* MARKETPLACE_NAME = "roost";
 
+// The words of the shell command that runs the helper: the helper itself, or,
+// in an AppImage (`appImage` is its path, empty elsewhere), `<appImage>
+// --claude-hook`: the mount the helper sits in is another one on every run.
+QStringList HookCommand(const QString& hook, const QString& appImage);
+
 // Copies the marketplace of the package at `source` to `target` (emptied
-// first), with the token `@HOOK_COMMAND@` of its hooks.json replaced by the
-// path of the helper `hook`: the copy that Claude Code installs from has no
-// way to find the package otherwise.
+// first), with the token `@HOOK_COMMAND@` of its hooks.json replaced by
+// `command` (HookCommand), every word in single quotes: the copy that Claude
+// Code installs from has no way to find the package otherwise.
 std::expected<void, QString> PrepareMarketplace(const QString& source,
-                                                const QString& hook,
+                                                const QStringList& command,
                                                 const QString& target);
+
+// Whether the helper that the hook command of the hooks.json at `path` runs
+// is there. True when the file is not there or not readable: that is not a
+// command that is gone (the state is then what `claude plugin list` says).
+bool HookCommandExists(const QString& path);
 
 // Whether the output of `claude plugin list --json` has PLUGIN_ID; nullopt
 // when it is not a JSON array.
