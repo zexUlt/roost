@@ -26,6 +26,18 @@ Popup {
         }
     }
 
+    // Moves the highlighted row: Down (step > 0) to the next one, at the end
+    // it stays; Up (step < 0) to the previous one, from the first row back to
+    // none (-1), from none to the last row.
+    function move(step) {
+        const last = control.model.length - 1;
+        if (step > 0) {
+            control.currentIndex = Math.min(control.currentIndex + 1, last);
+        } else {
+            control.currentIndex = control.currentIndex < 0 ? last : control.currentIndex - 1;
+        }
+    }
+
     // Keeps the list inside the window: under the field, or above it when
     // there is more room there; the height is cut to the room that is left.
     function place() {
@@ -47,6 +59,8 @@ Popup {
     padding: 4
     focus: false
     onAboutToShow: place()
+    // New rows start with none chosen.
+    onModelChanged: currentIndex = -1
     closePolicy: Popup.NoAutoClose
 
     contentItem: ListView {
@@ -58,6 +72,25 @@ Popup {
         spacing: Roost.theme.rowGap
         interactive: false
         onContentHeightChanged: control.place()
+
+        // The list follows the window when it shrinks and the field when the
+        // form scrolls (the popup item is moved by the field's ancestors).
+        Connections {
+            target: control.parent ? control.parent.Window.window : null
+            function onHeightChanged() {
+                if (control.visible) {
+                    control.place();
+                }
+            }
+        }
+        Connections {
+            target: control.contentItem.parent
+            function onYChanged() {
+                if (control.visible) {
+                    control.place();
+                }
+            }
+        }
         onCurrentIndexChanged: if (currentIndex >= 0)
             positionViewAtIndex(currentIndex, ListView.Contain)
 

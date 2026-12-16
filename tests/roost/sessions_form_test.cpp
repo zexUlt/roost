@@ -2508,6 +2508,24 @@ private slots:
             (QStringList{"~/proj/beta/one/", "~/proj/beta/two/"}), TIMEOUT_MS);
     }
 
+    // The list of the popup lies inside the window, is more than a sliver and
+    // does not cover the Directory field.
+    bool PopupIsInsideAndClearOfTheField() {
+        const QQuickItem* const list = ItemsNamed("suggestionList").value(0);
+        const QQuickItem* const field = DirectoryField();
+        if (list == nullptr || field == nullptr) {
+            return false;
+        }
+        const qreal top = list->mapToScene(QPointF(0, 0)).y();
+        const qreal bottom = list->mapToScene(QPointF(0, list->height())).y();
+        const qreal fieldTop = field->mapToScene(QPointF(0, 0)).y();
+        const qreal fieldBottom =
+            field->mapToScene(QPointF(0, field->height())).y();
+        return list->height() > 60 && top >= 0 &&
+               bottom <= Window()->height() &&
+               (bottom <= fieldTop || top >= fieldBottom);
+    }
+
     // In a short window the popup stays inside it and does not cover the
     // field: it opens above the field or is cut to the room under it.
     void ThePopupStaysInsideAShortWindow() {
@@ -2527,21 +2545,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             Suggestions()->property("model").toStringList().size(), 2,
             TIMEOUT_MS);
-        const QQuickItem* const list = ItemsNamed("suggestionList").value(0);
-        QVERIFY(list != nullptr);
-        const QQuickItem* const field = DirectoryField();
-        const auto inside = [&] {
-            const qreal top = list->mapToScene(QPointF(0, 0)).y();
-            const qreal bottom =
-                list->mapToScene(QPointF(0, list->height())).y();
-            const qreal fieldTop = field->mapToScene(QPointF(0, 0)).y();
-            const qreal fieldBottom =
-                field->mapToScene(QPointF(0, field->height())).y();
-            return list->height() > 60 && top >= 0 &&
-                   bottom <= Window()->height() &&
-                   (bottom <= fieldTop || top >= fieldBottom);
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(inside(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PopupIsInsideAndClearOfTheField(), TIMEOUT_MS);
     }
 
     // Esc closes the popup and only it; the next Esc closes the form.
@@ -2562,6 +2566,179 @@ private slots:
         QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/al"));
         Press(Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!FormOpen(), TIMEOUT_MS);
+    }
+
+    // The window shrinks while the popup is open: it is placed again.
+    void ThePopupIsPlacedAgainWhenTheWindowShrinks() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        // Room under the field: the popup opens there.
+        Window()->resize(Window()->width(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->height() == 1000, TIMEOUT_MS);
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PopupIsInsideAndClearOfTheField(), TIMEOUT_MS);
+        Window()->resize(Window()->width(), 560);
+        QTRY_VERIFY_WITH_TIMEOUT(PopupIsInsideAndClearOfTheField(), TIMEOUT_MS);
+    }
+
+    // Two Tabs with nothing between them list the candidates, as two slow
+    // ones do, and the popup gives way to the list.
+    void TwoQuickTabsListTheCandidates() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Tab();
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Candidates(), (QStringList{"alpha", "alps", "beta"}), TIMEOUT_MS);
+        QVERIFY(DirectoryField()->hasActiveFocus());
+        QTRY_VERIFY_WITH_TIMEOUT(!SuggestionsOpen(), TIMEOUT_MS);
+    }
+
+    // The candidates under the field and the popup are not shown together.
+    void TheCandidatesListTakesThePopupDown() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PanelOf(LIST)->property("dirAmbiguous").toString(),
+            QString("~/proj/"), TIMEOUT_MS);
+        QVERIFY(SuggestionsOpen());
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Candidates(), (QStringList{"alpha", "alps", "beta"}), TIMEOUT_MS);
+        QVERIFY(!SuggestionsOpen());
+    }
+
+    // A pick ends the pending Tab state: an answer for the old text is
+    // dropped and leaves nothing behind.
+    void APickDropsAPendingTabAnswer() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        // A Tab whose answer is for the text before the pick.
+        QVERIFY(PanelOf(LIST)->setProperty("tabPending", 1));
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/alpha/"), TIMEOUT_MS);
+        QCOMPARE(PanelOf(LIST)->property("tabPending").toInt(), 0);
+    }
+
+    // Enter right after a pick has no row to pick again: it creates.
+    void EnterRightAfterAPickCreatesTheSession() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        ArmStart();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        Press(Qt::Key_Return);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alpha/"));
+    }
+
+    // Up on the first row goes back to no row, and Enter then creates even
+    // with the popup open.
+    void UpFromTheFirstRowLeavesNoRowAndEnterCreates() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        ArmStart();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/alpha");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 1,
+            TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("currentIndex").toInt(), 0, TIMEOUT_MS);
+        Press(Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("currentIndex").toInt(), -1, TIMEOUT_MS);
+        QVERIFY(SuggestionsOpen());
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Runs(), 1, TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsNewDirectory"), QString("~/proj/alpha"));
+    }
+
+    // An answer that comes after Esc does not bring the popup back; the next
+    // keystroke does.
+    void ALateAnswerAfterEscDoesNotReopenThePopup() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/al");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!SuggestionsOpen(), TIMEOUT_MS);
+        QVERIFY(PanelOf(LIST)->property("suggestions").toList().isEmpty());
+        // The debounce asks again; its answer is the barrier.
+        QObject* const timer =
+            PanelOf(LIST)->findChild<QObject*>("sessionsNewSuggestTimer");
+        QVERIFY(timer != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(timer, "restart"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !PanelOf(LIST)->property("suggestions").toList().isEmpty(),
+            TIMEOUT_MS);
+        QVERIFY(!SuggestionsOpen());
+        Type("p");
+        QTRY_VERIFY_WITH_TIMEOUT(SuggestionsOpen(), TIMEOUT_MS);
     }
 
     // With the popup closed the arrows still walk the favorites.
