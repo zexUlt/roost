@@ -12,4 +12,7 @@ Column {
     leftPadding: 39 // grid-exception: 18-style.md, an icon in the field
     readonly property real rowGap: 3
     text: "spacing: 6"
+    Row { spacing: 8; leftPadding: 4 }
+    Item { anchors.margins: 4 }
+    Item { anchors.margins: 4 /* a gap */ }
 }

@@ -9,11 +9,13 @@
 # gets a bare number that is none of
 #   - a multiple of 4 (0 too),
 #   - 1 (a line) or 2 (the gap of the focus ring).
+# Every property of a line counts (`Row { spacing: 8; leftPadding: 6 }`).
 # A value that is not a bare number (Roost.theme.space, a sum, a ternary) is not
 # looked at: the gate finds literals. An exception is a comment
 #   // grid-exception: <the reason>
-# on the same line; the reason names the place of 18-style.md or the glyph that
-# the number is tied to. `grep -rn grid-exception` lists them all.
+# on the same line, for every property of it; the reason must be there and names
+# the place of 18-style.md or the glyph that the number is tied to.
+# `grep -rn grid-exception` lists them all.
 #
 # tests/gates/qml_grid/ holds one tree per case, laid out like the repository:
 # "clean" must pass, and every other case breaks the rule one way and must fail
@@ -28,8 +30,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 prop='([A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z0-9_]*(Margins?|Padding|Spacing)|padding|margins|spacing)'
 # The number that is on the grid: a multiple of 4 (last two digits), 1, 2.
 grid='-?([0-9]*([02468][048]|[13579][26])|[048]|1|2)'
-bare="(^|[^A-Za-z0-9_])${prop}[[:space:]]*:[[:space:]]*-?[0-9.]+[[:space:]]*(;|//|\$)"
-ok="(^|[^A-Za-z0-9_])${prop}[[:space:]]*:[[:space:]]*${grid}[[:space:]]*(;|//|\$)"
+# One property that gets a bare number; a line may hold several of them.
+end='[[:space:]]*([;}]|//|/\*|$)'
+bare="(^|[^A-Za-z0-9_])${prop}[[:space:]]*:[[:space:]]*-?[0-9.]+${end}"
+# A match of bare, as grep -no prints it, that is on the grid.
+ok="^[0-9]+:([^A-Za-z0-9_])?${prop}[[:space:]]*:[[:space:]]*${grid}${end}\$"
+# An exception gives its reason.
+exception='grid-exception:[[:space:]]*[^[:space:]]'
 
 scanned() {
     local base=$1 dir
@@ -45,10 +52,16 @@ scanned() {
 
 # violations <root>: the violating lines as file:line:text, relative to root.
 violations() {
-    local base=$1 file
+    local base=$1 file line text
     while IFS= read -r file; do
-        grep -nE "$bare" "$file" | grep -vE "$ok" | grep -v 'grid-exception' |
-            sed "s|^|${file#"$base"/}:|"
+        # Every property on its own (a ";" ends one), then the lines that hold
+        # an off-grid one.
+        sed 's/;/; /g' "$file" | grep -noE "$bare" | grep -vE "$ok" |
+            cut -d: -f1 | sort -un | while IFS= read -r line; do
+            text=$(sed -n "${line}p" "$file")
+            grep -qE "$exception" <<<"$text" ||
+                printf '%s:%s:%s\n' "${file#"$base"/}" "$line" "$text"
+        done
     done < <(scanned "$base" | sort)
     return 0
 }
@@ -105,5 +118,8 @@ check padding_negative fail src/roost/Negative.qml
 check decimal fail src/roost/Decimal.qml
 check anchors_margin fail src/roost/Anchors.qml
 check ends_in_four fail src/roost/Twenty.qml
+check second_on_line fail src/roost/Inline.qml
+check before_brace fail src/roost/Brace.qml
+check no_reason fail src/roost/Reasonless.qml
 
 exit "$failed"

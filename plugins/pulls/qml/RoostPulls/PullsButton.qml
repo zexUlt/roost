@@ -29,7 +29,8 @@ RoostButton {
     readonly property string compact: popup.count + (worst && popup.worstGlyph !== "" ? " " + popup.worstGlyph : "")
     // The failing mark of the narrow caption: Tabler Icons, icons/outline/circle-x.svg (THIRD_PARTY_LICENSES).
     readonly property bool failMark: narrow && worst !== null && worst.word === "failing"
-    readonly property bool narrow: room < 16 + 6 + fullMetrics.width + 20
+    // The width of the full button: the paddings and the content below.
+    readonly property bool narrow: room < leftPadding + 16 + 8 + fullMetrics.implicitWidth + rightPadding
     // What the button says: the full words, or the compact form when narrow.
     readonly property string caption: narrow ? compact : full
     readonly property color textColor: worst ? popup.worstColor : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
@@ -64,10 +65,12 @@ RoostButton {
         maxWidth: control.maxWidth
     }
 
-    TextMetrics {
+    // Measured as the caption is, so the threshold is the full button width.
+    Text {
         id: fullMetrics
 
-        font: Roost.theme.rowFont
+        visible: false
+        font: control.font
         text: control.full
     }
 
